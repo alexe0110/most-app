@@ -228,14 +228,14 @@ func TestService_Backup(t *testing.T) {
 		{
 			name:    "revoked grant is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
-			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveRevoked},
-			wantErr: docsbot.ErrDriveRevoked, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrStorageRevoked},
+			wantErr: docsbot.ErrStorageRevoked, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "full drive is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
-			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveFull},
-			wantErr: docsbot.ErrDriveFull, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrStorageFull},
+			wantErr: docsbot.ErrStorageFull, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "transient upload error is retryable",
@@ -290,7 +290,7 @@ func TestService_Backup_userDisconnectFinishesSilently(t *testing.T) {
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport,
 		TgFileID: "tg-1", BackupStatus: docsbot.BackupPending,
 	})
-	drive := docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveDisconnected}
+	drive := docsbottest.FakeDrive{UploadErr: docsbot.ErrStorageDisconnected}
 	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	res, err := svc.Backup(t.Context(), user, doc.ID)

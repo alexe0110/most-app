@@ -15,13 +15,13 @@ var (
 	ErrTitleTooLong = errors.New("title too long")
 	// ErrFileTooLarge means the file is above Telegram's download limit, so it cannot be backed up to Drive.
 	ErrFileTooLarge = errors.New("file too large for drive")
-	// ErrDriveRevoked means the user's Drive access was revoked; they must reconnect.
-	ErrDriveRevoked = errors.New("drive access revoked")
-	// ErrDriveFull means the user's Drive has no free space left; retrying will not help.
-	ErrDriveFull = errors.New("drive storage full")
-	// ErrDriveDisconnected means the user turned Drive off themselves; the document
+	// ErrStorageRevoked means the user's cloud storage access was revoked; they must reconnect.
+	ErrStorageRevoked = errors.New("storage access revoked")
+	// ErrStorageFull means the user's cloud storage has no free space left; retrying will not help.
+	ErrStorageFull = errors.New("storage full")
+	// ErrStorageDisconnected means the user turned cloud storage off themselves; the document
 	// falls back to Telegram-only: no failure, no reconnect prompt.
-	ErrDriveDisconnected = errors.New("drive access disconnected by user")
+	ErrStorageDisconnected = errors.New("storage access disconnected by user")
 	// ErrNotRetryable means a retry was asked for a document that is not in the
 	// failed state (already retried, in flight, done) or is not the user's.
 	ErrNotRetryable = errors.New("backup not retryable")
@@ -32,8 +32,8 @@ var (
 	// sends of the same file raced.
 	ErrDuplicateFile = errors.New("duplicate file")
 	// ErrRevokeIncomplete means the user's data was removed locally but revoking
-	// Drive access failed; callers treat it as success and only log it.
-	ErrRevokeIncomplete = errors.New("drive revoke incomplete")
+	// cloud storage access failed; callers treat it as success and only log it.
+	ErrRevokeIncomplete = errors.New("storage revoke incomplete")
 	// ErrFeedbackLimit means the user made MaxFeedbackPerHour feedback requests within the last hour.
 	ErrFeedbackLimit = errors.New("feedback limit reached")
 	// ErrFeedbackNotFound means no feedback message of a known user sits under that id.

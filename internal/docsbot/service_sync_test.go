@@ -191,16 +191,16 @@ func TestService_SyncRemote(t *testing.T) {
 			name: "revoked is returned for the worker",
 			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
 			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, MoveErr: docsbot.ErrDriveRevoked}
+				return docsbottest.FakeDrive{Calls: c, MoveErr: docsbot.ErrStorageRevoked}
 			},
-			wantErr:  docsbot.ErrDriveRevoked,
+			wantErr:  docsbot.ErrStorageRevoked,
 			wantSync: docsbot.SyncPending, wantCalls: []string{"move:remote-1:other"},
 		},
 		{
 			name: "disconnected marks failed without a reason",
 			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
 			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, RenameErr: docsbot.ErrDriveDisconnected}
+				return docsbottest.FakeDrive{Calls: c, RenameErr: docsbot.ErrStorageDisconnected}
 			},
 			wantNoop: true, wantSync: docsbot.SyncFailed,
 			wantCalls: []string{"move:remote-1:other", "rename:remote-1:Договор.pdf"},
@@ -227,7 +227,7 @@ func TestService_SyncRemote(t *testing.T) {
 
 			if tt.wantErr != nil {
 				require.Error(t, err)
-				if !errors.Is(tt.wantErr, docsbot.ErrDriveRevoked) {
+				if !errors.Is(tt.wantErr, docsbot.ErrStorageRevoked) {
 					require.ErrorContains(t, err, tt.wantErr.Error())
 				} else {
 					require.ErrorIs(t, err, tt.wantErr)
@@ -328,7 +328,7 @@ func TestService_TrashRemote(t *testing.T) {
 	}{
 		{"ok", nil, nil},
 		{"already gone counts as done", docsbot.ErrRemoteMissing, nil},
-		{"revoked is returned", docsbot.ErrDriveRevoked, docsbot.ErrDriveRevoked},
+		{"revoked is returned", docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

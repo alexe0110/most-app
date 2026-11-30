@@ -21,7 +21,7 @@ type BackupResult struct {
 // Backup uploads a saved document to the user's Drive. It is the upload_document
 // worker's use case and is idempotent: an already backed-up document is a no-op.
 // A file above the download limit is marked too_large and left in Telegram; a
-// revoked grant returns ErrDriveRevoked and a full Drive ErrDriveFull; transient errors are returned for retry.
+// revoked grant returns ErrStorageRevoked and a full Drive ErrStorageFull; transient errors are returned for retry.
 func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (BackupResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
@@ -56,21 +56,21 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
 	file, err := s.storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
-	if errors.Is(err, ErrDriveDisconnected) {
+	if errors.Is(err, ErrStorageDisconnected) {
 		// User disconnected Drive mid-upload: drop back to Telegram-only, finish silently.
 		if serr := s.repo.SetBackupStatus(ctx, user, id, BackupNone); serr != nil {
 			return BackupResult{}, fmt.Errorf("reset backup status: %w", serr)
 		}
 		return BackupResult{Noop: true}, nil
 	}
-	if errors.Is(err, ErrDriveRevoked) {
-		return BackupResult{}, ErrDriveRevoked
+	if errors.Is(err, ErrStorageRevoked) {
+		return BackupResult{}, ErrStorageRevoked
 	}
-	if errors.Is(err, ErrDriveFull) {
-		return BackupResult{}, ErrDriveFull
+	if errors.Is(err, ErrStorageFull) {
+		return BackupResult{}, ErrStorageFull
 	}
 	if err != nil {
-		return BackupResult{}, fmt.Errorf("upload to drive: %w", err)
+		return BackupResult{}, fmt.Errorf("upload to storage: %w", err)
 	}
 
 	queued, err := s.syncs.MarkBackedUp(ctx, user, id, file.ID, startVersion, pages)

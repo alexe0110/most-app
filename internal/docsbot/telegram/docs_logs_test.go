@@ -95,7 +95,7 @@ func TestSettingsActions_logEventsWithoutLeaks(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:dd"))
 
 	out := sink.String()
-	for _, ev := range []string{"transfer started", "export started", "drive disconnected", "delete data requested"} {
+	for _, ev := range []string{"transfer started", "export started", "storage disconnected", "delete data requested"} {
 		require.Contains(t, out, ev)
 	}
 	for _, leak := range []string{"ПаспортSECRET", "SECRET", "123:ABC", "chat_id", "tg_user_id"} {

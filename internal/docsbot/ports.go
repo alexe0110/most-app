@@ -117,7 +117,7 @@ type BackupStatusCount struct {
 type Storage interface {
 	Connected(ctx context.Context, user UserID) (bool, error)
 	// Upload stores the document's bytes on the user's Drive. A revoked grant
-	// returns ErrDriveRevoked.
+	// returns ErrStorageRevoked.
 	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
 	// Revoke best-effort revokes the user's Drive access at Google and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
@@ -127,15 +127,15 @@ type Storage interface {
 	// disconnected-by-user, so later uploads fall back to Telegram silently.
 	Disconnect(ctx context.Context, user UserID) error
 	// Rename gives the remote file a new name. ErrRemoteMissing if it is gone;
-	// ErrDriveRevoked / ErrDriveDisconnected as for Upload.
+	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
 	Rename(ctx context.Context, user UserID, remoteID, name string) error
 	// Move puts the remote file into the category's folder.
 	Move(ctx context.Context, user UserID, remoteID string, cat Category) error
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
 	Trash(ctx context.Context, user UserID, remoteID string) error
 	// FileExists reports whether the remote file is still there; a file in the
-	// provider's trash counts as gone. A revoked grant returns ErrDriveRevoked,
-	// a disconnect ErrDriveDisconnected.
+	// provider's trash counts as gone. A revoked grant returns ErrStorageRevoked,
+	// a disconnect ErrStorageDisconnected.
 	FileExists(ctx context.Context, user UserID, remoteID string) (bool, error)
 	// Replace overwrites the remote file's content, keeping its id, name and folder.
 	Replace(ctx context.Context, user UserID, remoteID, mime string, data []byte) error

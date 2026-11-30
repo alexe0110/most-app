@@ -136,7 +136,7 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "disconnect", err)
 		return
 	}
-	d.log.InfoContext(ctx, "drive disconnected", "user_id", user)
+	d.log.InfoContext(ctx, "storage disconnected", "user_id", user)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
 	d.out(b).Edit(ctx, chatID, msgID, textDisconnected, tg.WithKeyboard(nil))
 }
@@ -176,7 +176,7 @@ func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, us
 		return
 	}
 	if err := d.svc.DeleteAllData(ctx, user); errors.Is(err, docsbot.ErrRevokeIncomplete) {
-		d.log.WarnContext(ctx, "drive revoke incomplete", "err", err, "user_id", user)
+		d.log.WarnContext(ctx, "storage revoke incomplete", "err", err, "user_id", user)
 	} else if err != nil {
 		d.fail(ctx, b, chatID, "delete all data", err)
 		return
@@ -227,7 +227,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	// A stale button of an old offer: Drive is already linked, nothing to explain.
 	connected, err := d.svc.DriveConnected(ctx, p.user)
 	if err != nil {
-		d.fail(ctx, b, p.chatID, "drive status", err)
+		d.fail(ctx, b, p.chatID, "storage status", err)
 		return
 	}
 	if connected {

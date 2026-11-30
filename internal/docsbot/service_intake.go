@@ -195,7 +195,7 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Saved{}, fmt.Errorf("drive status: %w", err)
+		return Saved{}, fmt.Errorf("storage status: %w", err)
 	}
 	if connected {
 		choice.Backup = BackupPending
@@ -288,7 +288,7 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 	// Without Drive only the row changes, like a rename: the Drive file stays old.
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return nil, fmt.Errorf("drive status: %w", err)
+		return nil, fmt.Errorf("storage status: %w", err)
 	}
 	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, connected)
 	if errors.Is(err, ErrDuplicateFile) {

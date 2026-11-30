@@ -273,11 +273,11 @@ func storageErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, gdrive.ErrAccessRevoked), errors.Is(err, oauth.ErrAccessRevoked):
-		return docsbot.ErrDriveRevoked
+		return docsbot.ErrStorageRevoked
 	case errors.Is(err, gdrive.ErrAccessDisconnected), errors.Is(err, oauth.ErrAccessDisconnected):
-		return docsbot.ErrDriveDisconnected
+		return docsbot.ErrStorageDisconnected
 	case errors.Is(err, gdrive.ErrStorageFull):
-		return docsbot.ErrDriveFull
+		return docsbot.ErrStorageFull
 	case errors.Is(err, gdrive.ErrFileNotFound):
 		return docsbot.ErrRemoteMissing
 	}

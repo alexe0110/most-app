@@ -46,7 +46,7 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return card, fmt.Errorf("drive status: %w", err)
+		return card, fmt.Errorf("storage status: %w", err)
 	}
 	if !connected {
 		return card, nil
@@ -108,7 +108,7 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Card{}, fmt.Errorf("drive status: %w", err)
+		return Card{}, fmt.Errorf("storage status: %w", err)
 	}
 	if _, err = s.syncs.SetTitle(ctx, user, id, title, connected); err != nil {
 		return Card{}, fmt.Errorf("rename document: %w", err)
@@ -129,7 +129,7 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Card{}, fmt.Errorf("drive status: %w", err)
+		return Card{}, fmt.Errorf("storage status: %w", err)
 	}
 	if _, err = s.syncs.SetCategory(ctx, user, id, cat, connected); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
@@ -153,7 +153,7 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Deleted, error) {
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Deleted{}, fmt.Errorf("drive status: %w", err)
+		return Deleted{}, fmt.Errorf("storage status: %w", err)
 	}
 	// Whether the Drive file is trashed is decided on the deleted row itself.
 	kept, err := s.syncs.DeleteDocument(ctx, user, id, connected)
@@ -172,7 +172,7 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Catalog{}, fmt.Errorf("drive status: %w", err)
+		return Catalog{}, fmt.Errorf("storage status: %w", err)
 	}
 	var notInDrive int
 	if connected {
@@ -205,7 +205,7 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return CategoryPage{}, fmt.Errorf("drive status: %w", err)
+		return CategoryPage{}, fmt.Errorf("storage status: %w", err)
 	}
 	folderID, _, err := s.folders.CategoryFolderID(ctx, user, cat)
 	if err != nil {
@@ -230,7 +230,7 @@ func (s *Service) Search(ctx context.Context, user UserID, query string) (Found,
 	}
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return Found{}, fmt.Errorf("drive status: %w", err)
+		return Found{}, fmt.Errorf("storage status: %w", err)
 	}
 	return Found{Query: query, Docs: docs, DriveConnected: connected}, nil
 }

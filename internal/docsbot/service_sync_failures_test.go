@@ -33,10 +33,10 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 		{
 			name: "replace revoked is terminal for the worker",
 			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, ReplaceErr: docsbot.ErrDriveRevoked}
+				return docsbottest.FakeDrive{Calls: c, ReplaceErr: docsbot.ErrStorageRevoked}
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			wantErr:  docsbot.ErrDriveRevoked,
+			wantErr:  docsbot.ErrStorageRevoked,
 			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:remote-1"},
 		},
 		{
@@ -68,8 +68,8 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 			switch {
 			case tt.wantErr == nil:
 				require.NoError(t, err)
-			case errors.Is(tt.wantErr, docsbot.ErrDriveRevoked):
-				require.ErrorIs(t, err, docsbot.ErrDriveRevoked)
+			case errors.Is(tt.wantErr, docsbot.ErrStorageRevoked):
+				require.ErrorIs(t, err, docsbot.ErrStorageRevoked)
 			default:
 				require.ErrorContains(t, err, tt.wantErr.Error())
 			}

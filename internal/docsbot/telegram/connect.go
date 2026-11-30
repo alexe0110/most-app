@@ -74,11 +74,11 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		if err := counter.OnDriveConnected(ctx, docsbot.UserID(userID)); err != nil {
 			return fmt.Errorf("reset drive folders: %w", err)
 		}
-		log.InfoContext(ctx, "drive folder cache reset", "user_id", userID, "reason", "reconnect")
+		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "reason", "reconnect")
 		if _, err := out.TrySend(ctx, chatID, textDriveConnected); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
-		log.InfoContext(ctx, "drive connected", "user_id", userID)
+		log.InfoContext(ctx, "storage connected", "user_id", userID)
 		cs.refresh(ctx, out, chatID, docsbot.UserID(userID))
 		n, err := counter.NotBackedUpCount(ctx, docsbot.UserID(userID))
 		if err != nil {

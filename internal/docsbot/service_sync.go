@@ -20,7 +20,7 @@ type SyncResult struct {
 
 // SyncRemote makes the cloud file match the document row: content (when dirty),
 // category folder and name. It is the storage_sync worker's use case, idempotent
-// and safe to retry. A revoked grant returns ErrDriveRevoked; other errors are
+// and safe to retry. A revoked grant returns ErrStorageRevoked; other errors are
 // returned for retry.
 func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (SyncResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
@@ -43,9 +43,9 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 		}
 		doc.SyncStatus = SyncMissing
 		return SyncResult{Doc: doc, Missing: true}, nil
-	case errors.Is(err, ErrDriveRevoked):
-		return SyncResult{}, ErrDriveRevoked
-	case errors.Is(err, ErrDriveDisconnected):
+	case errors.Is(err, ErrStorageRevoked):
+		return SyncResult{}, ErrStorageRevoked
+	case errors.Is(err, ErrStorageDisconnected):
 		if serr := s.repo.SetSyncStatus(ctx, user, id, SyncFailed, ""); serr != nil {
 			return SyncResult{}, fmt.Errorf("mark sync failed: %w", serr)
 		}

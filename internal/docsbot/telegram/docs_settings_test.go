@@ -42,7 +42,7 @@ func TestDeleteData_revokeFailureIsWarnedAndConfirmed(t *testing.T) {
 
 	require.True(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
 	require.Contains(t, buf.String(), `"level":"WARN"`)
-	require.Contains(t, buf.String(), "drive revoke incomplete")
+	require.Contains(t, buf.String(), "storage revoke incomplete")
 	require.NotContains(t, buf.String(), "delete all data", "not treated as a failure")
 }
 

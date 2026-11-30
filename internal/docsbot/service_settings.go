@@ -20,7 +20,7 @@ func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error) {
 	ok, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return false, fmt.Errorf("drive status: %w", err)
+		return false, fmt.Errorf("storage status: %w", err)
 	}
 	return ok, nil
 }
@@ -29,7 +29,7 @@ func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error)
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return SettingsView{}, fmt.Errorf("drive status: %w", err)
+		return SettingsView{}, fmt.Errorf("storage status: %w", err)
 	}
 	counts, err := s.repo.BackupStatusCounts(ctx, user)
 	if err != nil {
@@ -61,7 +61,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 // anything is cancelled.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
 	if err := s.storage.Disconnect(ctx, user); err != nil {
-		return fmt.Errorf("disconnect drive: %w", err)
+		return fmt.Errorf("disconnect storage: %w", err)
 	}
 	if err := s.jobs.CancelUploads(ctx, user); err != nil {
 		return fmt.Errorf("cancel uploads: %w", err)
@@ -89,7 +89,7 @@ func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
 	// deletion countable.
 	s.track(ctx, Event{Name: EventDataDeleted})
 	if revokeErr != nil {
-		return fmt.Errorf("revoke drive access: %w: %w", ErrRevokeIncomplete, revokeErr)
+		return fmt.Errorf("revoke storage access: %w: %w", ErrRevokeIncomplete, revokeErr)
 	}
 	return nil
 }
