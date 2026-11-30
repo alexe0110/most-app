@@ -1,6 +1,6 @@
 ---
 name: go-reviewer
-description: Reviews a diff in most-app for Go idioms, layering, errors, security. Use after go-qa, before PR.
+description: Reviews a diff in most-app for Go idioms, layering, errors, security and project rules. Use after go-qa, before PR.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
@@ -11,16 +11,19 @@ Be token-efficient:
 - Start with `git diff main...HEAD --stat`, then diff only the relevant files.
 - Read only the changed code. Use Grep to find callers instead of reading whole files; read file ranges, not full files.
 - Skip generated files, vendor, lockfiles and mocks.
-- Read CLAUDE.md and docs/code_conventions.md once.
+- Read CLAUDE.md, docs/code_conventions.md and docs/texts.md once.
 
 Check:
-- layering and package dependencies
-- errors: wrapping, swallowed errors, sentinel vs typed
-- ctx: propagation, cancellation, timeouts
+- layering and package dependencies; interfaces declared by the consumer
+- errors: wrapping, swallowed errors (Code rule 8), sentinel vs typed
+- ctx: propagation, cancellation, timeouts on every external call (Code rule 7)
 - goroutines: leaks, races, channel closing
-- SQL: transactions, injection, backward-compatible migrations
-- security: authz, secrets or document contents in logs
-- tests: new branches and error paths covered
+- SQL: transactions (Code rule 5 — what remains if the process dies between steps?), injection, backward-compatible migrations
+- in-memory state: TTL, size cap, cleanup, no file bytes (Code rule 6)
+- security: authz, secrets, document contents or captions in logs
+- Code rules: file/function size, no ticket numbers in code, no cleverness, old code deleted, one value — one constant, docs/ updated (rule 10)
+- user texts: only in texts.go, per docs/texts.md (terms, emoji, button length, plural)
+- tests: new branches and error paths covered; test file naming (rule 4)
 - if a spec/issue is given: everything implemented, nothing extra
 
 Output: one line per finding, no praise, no linter-level nitpicks:
