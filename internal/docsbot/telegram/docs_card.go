@@ -304,7 +304,7 @@ func (d *docs) onOpenCard(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if err != nil {
-		// The Drive check failed on our side; the card read so far is still right to show.
+		// The remote check failed on our side; the card read so far is still right to show.
 		d.log.ErrorContext(ctx, "open card", "err", err, "user_id", user)
 	}
 	d.editCard(ctx, b, chatID, msgID, card.Doc, card.CategoryFolderID, strings.Join(p.data.args, ":"))

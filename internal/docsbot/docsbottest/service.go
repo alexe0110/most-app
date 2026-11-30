@@ -35,7 +35,7 @@ type repoWithPorts interface {
 	docsbot.Feedback
 }
 
-// NewDeps builds a Service over fresh fakes with the chosen Drive state and
+// NewDeps builds a Service over fresh fakes with the chosen storage state and
 // returns the repository behind it. Files are never reached and uploads accept
 // every choice without a queue.
 func NewDeps(storage FakeStorage) (*docsbot.Service, *FakeRepo) {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// BackupResult is the outcome of a Drive upload attempt.
+// BackupResult is the outcome of a cloud upload attempt.
 type BackupResult struct {
 	Doc      Document
 	TooLarge bool
@@ -14,14 +14,14 @@ type BackupResult struct {
 	// (document gone or already backed up) and the user is not notified.
 	Noop bool
 	// OrphanTrashErr is set when the document was deleted mid-upload and trashing
-	// the uploaded file failed: the file stays in Drive as an orphan.
+	// the uploaded file failed: the file stays in the cloud as an orphan.
 	OrphanTrashErr error
 }
 
-// Backup uploads a saved document to the user's Drive. It is the upload_document
+// Backup uploads a saved document to the user's cloud storage. It is the upload_document
 // worker's use case and is idempotent: an already backed-up document is a no-op.
 // A file above the download limit is marked too_large and left in Telegram; a
-// revoked grant returns ErrStorageRevoked and a full Drive ErrStorageFull; transient errors are returned for retry.
+// revoked grant returns ErrStorageRevoked and full cloud storage ErrStorageFull; transient errors are returned for retry.
 func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (BackupResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
@@ -57,7 +57,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
 	file, err := s.storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
 	if errors.Is(err, ErrStorageDisconnected) {
-		// User disconnected Drive mid-upload: drop back to Telegram-only, finish silently.
+		// User disconnected cloud storage mid-upload: drop back to Telegram-only, finish silently.
 		if serr := s.repo.SetBackupStatus(ctx, user, id, BackupNone); serr != nil {
 			return BackupResult{}, fmt.Errorf("reset backup status: %w", serr)
 		}
@@ -154,7 +154,7 @@ func (s *Service) SweepStuckUploads(ctx context.Context) (SweepResult, error) {
 	return s.sweepStuckSyncs(ctx, now, res)
 }
 
-// TransferSaved moves every saved document not yet backed up to Drive, tracked by
+// TransferSaved moves every saved document not yet backed up to the cloud, tracked by
 // one transfer status message that takes over the given Telegram message. ok is
 // false when there is nothing to transfer.
 func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
@@ -165,7 +165,7 @@ func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, 
 	return s.startGroupedUpload(ctx, user, chatID, messageID, ids)
 }
 
-// NotBackedUpCount reports how many saved documents are not yet on Drive.
+// NotBackedUpCount reports how many saved documents are not yet in the cloud.
 func (s *Service) NotBackedUpCount(ctx context.Context, user UserID) (int, error) {
 	n, err := s.repo.CountNotBackedUp(ctx, user)
 	if err != nil {
@@ -174,7 +174,7 @@ func (s *Service) NotBackedUpCount(ctx context.Context, user UserID) (int, error
 	return n, nil
 }
 
-// RetryBackup re-enqueues a failed document's Drive upload. Any other state
+// RetryBackup re-enqueues a failed document's cloud upload. Any other state
 // (done, in flight, already retried) or a foreign document returns ErrNotRetryable.
 func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) error {
 	queued, err := s.claimAndRequeue(ctx, user, id)
@@ -203,7 +203,7 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentI
 	return true, nil
 }
 
-// RetryFailed re-queues every failed Drive upload under one transfer status
+// RetryFailed re-queues every failed cloud upload under one transfer status
 // message that takes over the given Telegram message. ok is false when nothing failed.
 func (s *Service) RetryFailed(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
 	ids, err := s.repo.ClaimAllFailed(ctx, user)

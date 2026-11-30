@@ -39,7 +39,7 @@ func (r *Documents) CountSaved(ctx context.Context, user docsbot.UserID) (int, e
 	return int(n), nil
 }
 
-// CountNotBackedUp counts saved documents not yet on Drive.
+// CountNotBackedUp counts saved documents not yet in the cloud.
 func (r *Documents) CountNotBackedUp(ctx context.Context, user docsbot.UserID) (int, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {

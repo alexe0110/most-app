@@ -13,12 +13,12 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// UploadQueue is the River queue for Drive uploads. It runs one worker so
+// UploadQueue is the River queue for cloud uploads. It runs one worker so
 // parallel uploads cannot race on creating the same Drive folders. Sync
 // correctness does not depend on it: meta_version guards stale syncs.
 const UploadQueue = "drive_upload"
 
-// UploadDocumentArgs is the River job that backs a saved document up to Drive.
+// UploadDocumentArgs is the River job that backs a saved document up to the cloud.
 type UploadDocumentArgs struct {
 	UserID     string
 	DocumentID string
@@ -64,7 +64,7 @@ type uploadWorker struct {
 }
 
 // Work uploads one document. A revoked grant is terminal until the user
-// reconnects, a full Drive until the user frees space; other errors are retried by River until MaxAttempts.
+// reconnects, full cloud storage until the user frees space; other errors are retried by River until MaxAttempts.
 func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentArgs]) error {
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)

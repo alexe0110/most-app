@@ -12,7 +12,7 @@ type NeedCategory struct{ Doc Document }
 type AlreadySaved struct{ Doc Document }
 
 // Saved means the document is stored. OfferDrive nudges the user to connect
-// Drive (on the 1st and 5th document, while Drive is not connected).
+// cloud storage (on the 1st and 5th document, while it is not connected).
 type Saved struct {
 	Doc        Document
 	OfferDrive bool
@@ -32,7 +32,7 @@ type Replaced struct{ Doc Document }
 // uploading or a cloud sync is in flight.
 type ReplaceBusy struct{}
 
-// ReplaceMissing means the document's Drive file is gone; the user must re-upload
+// ReplaceMissing means the document's remote file is gone; the user must re-upload
 // it before replacing.
 type ReplaceMissing struct{}
 
@@ -69,7 +69,7 @@ type SavedGroup struct {
 }
 
 // Deleted is the outcome of deleting a document. RemoteKept is true when the
-// document had a file on Drive that could not be trashed (Drive not connected),
+// document had a file in the cloud that could not be trashed (storage not connected),
 // so the user has to remove it by hand.
 type Deleted struct{ RemoteKept bool }
 
@@ -80,13 +80,13 @@ type Card struct {
 	// while the folder has not been created.
 	CategoryFolderID string
 	// FileInOldFolder is set right after a backed-up document changed category
-	// while Drive is not connected: the file stays in its previous Drive folder,
+	// while cloud storage is not connected: the file stays in its previous Drive folder,
 	// so the card links to the file.
 	FileInOldFolder bool
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
-// DriveConnected drive the 📥 banner, shown only once Drive is connected.
+// DriveConnected drive the 📥 banner, shown only once cloud storage is connected.
 type Catalog struct {
 	Counts         []CategoryCount
 	NotInDrive     int
@@ -115,7 +115,7 @@ type Found struct {
 	DriveConnected bool
 }
 
-// SettingsView is the /settings screen: Drive state and document counts.
+// SettingsView is the /settings screen: storage state and document counts.
 // OnlyTelegram is saved documents neither backed up nor failed.
 type SettingsView struct {
 	DriveConnected bool

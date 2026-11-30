@@ -27,7 +27,7 @@ const (
 	sweepFailAfter = 24 * time.Hour
 	// maxQueryRunes caps a search query's length.
 	maxQueryRunes = 100
-	// MaxDriveBytes is the largest file the bot uploads to Drive; a bigger one
+	// MaxDriveBytes is the largest file the bot uploads to the cloud; a bigger one
 	// stays in Telegram (backup_status too_large). It equals the Bot API download
 	// limit tg.MaxFileBytes, which the domain cannot import (depguard).
 	MaxDriveBytes = 20 << 20
@@ -41,14 +41,14 @@ const (
 	intakeWindow = time.Minute
 	// pendingTTL is how long a document may wait for a category before it is purged.
 	pendingTTL = 24 * time.Hour
-	// remoteCheckTimeout bounds the Drive existence check made when a card opens.
+	// remoteCheckTimeout bounds the remote existence check made when a card opens.
 	remoteCheckTimeout = 3 * time.Second
 	// remoteCheckEvery is the minimum gap between existence checks of one document.
 	remoteCheckEvery = time.Minute
 )
 
 // Service holds the Most Docs use cases. It depends only on ports, never on
-// Telegram, Postgres or Drive SDKs.
+// Telegram, Postgres or cloud storage SDKs.
 type Service struct {
 	repo     Repo
 	storage  Storage
@@ -64,7 +64,7 @@ type Service struct {
 	now      func() time.Time
 	loc      *time.Location
 
-	// checks remembers when each document's Drive file was last looked up, to
+	// checks remembers when each document's remote file was last looked up, to
 	// throttle OpenCard; guarded by checksMu.
 	checksMu sync.Mutex
 	checks   map[DocumentID]time.Time

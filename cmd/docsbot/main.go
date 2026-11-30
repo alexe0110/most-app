@@ -97,9 +97,9 @@ func run() error {
 	renames := telegram.NewRenames()               // shared by the bot handlers and the notifier
 	settingsMsgs := telegram.NewSettingsMessages() // shared by the /settings handlers and the connect callback
 	// oauth.Service and docsbot.Service need each other: the service checks the
-	// Drive connection through oauth, and oauth notifies the user through the
-	// service when Drive connects. The closure reads svc and oauthSvc only when a
-	// user connects Drive, which cannot happen before startup finishes.
+	// storage connection through oauth, and oauth notifies the user through the
+	// service when storage connects. The closure reads svc and oauthSvc only when a
+	// user connects cloud storage, which cannot happen before startup finishes.
 	var (
 		svc      *docsbot.Service
 		oauthSvc *oauth.Service

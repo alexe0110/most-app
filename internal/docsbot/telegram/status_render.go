@@ -45,9 +45,9 @@ func renderStatusMessage(sm docsbot.StatusMessage, lines []docsbot.Document, fol
 // statusTally is what a batch status message is drawn from.
 type statusTally struct {
 	total, done, backedUp, failed int
-	// notDone counts documents that did not reach Drive (failed or too large).
+	// notDone counts documents that did not reach the cloud (failed or too large).
 	notDone int
-	// quota is set when some upload failed for lack of space on Drive.
+	// quota is set when some upload failed for lack of space in the cloud.
 	quota bool
 	// lines holds the rendered line of every document per category (unknown
 	// categories fold into «Другое»), in upload order.
@@ -80,7 +80,7 @@ func tallyStatus(docs []docsbot.Document) statusTally {
 }
 
 // statusLine is «• <state> <title>» of one document; a document that did not
-// reach Drive says why.
+// reach the cloud says why.
 func statusLine(d docsbot.Document) string {
 	title := html.EscapeString(truncateMiddle(d.Title, listTitleRunes))
 	switch d.BackupStatus {
@@ -93,7 +93,7 @@ func statusLine(d docsbot.Document) string {
 	}
 }
 
-// failureText is the reason a document did not reach Drive.
+// failureText is the reason a document did not reach the cloud.
 func failureText(d docsbot.Document) string {
 	if d.BackupStatus == docsbot.BackupTooLarge {
 		return fmt.Sprintf(textReasonTooLarge, docsbot.MaxDriveBytes>>20)

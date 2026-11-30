@@ -144,7 +144,7 @@ func (d *docs) logReceived(ctx context.Context, user docsbot.UserID, rep docsbot
 }
 
 // onCategory saves a new document under the chosen category. The picker message
-// becomes the card (Drive off) or a live upload card / batch status (Drive on).
+// becomes the card (storage off) or a live upload card / batch status (storage on).
 func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
 	id := p.data.docID
@@ -171,13 +171,13 @@ func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 	d.RenderSaved(ctx, b, chatID, msgID, user, saved)
 }
 
-// RenderSaved turns the text message msgID into the saved document's card (Drive
-// off) or a live upload card / batch status (Drive on), then offers Drive.
+// RenderSaved turns the text message msgID into the saved document's card (storage
+// off) or a live upload card / batch status (storage on), then offers cloud storage.
 func (d *docs) RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID int, user docsbot.UserID, saved docsbot.Saved) {
 	d.log.InfoContext(ctx, "document saved", "user_id", user, "doc_id", saved.Doc.ID,
 		"category", saved.Doc.Category, "backup_status", saved.Doc.BackupStatus)
 	if saved.Doc.BackupStatus == docsbot.BackupPending {
-		// Drive is connected: the upload is queued and tracked in a status message.
+		// Cloud storage is connected: the upload is queued and tracked in a status message.
 		d.trackUpload(ctx, b, chatID, user, saved.Doc, msgID)
 		if saved.First {
 			d.hintFirstDoc(ctx, b, chatID)
@@ -199,7 +199,7 @@ func (d *docs) hintFirstDoc(ctx context.Context, b *bot.Bot, chatID int64) {
 }
 
 // onCategoryGroup saves a whole album under the chosen category. The picker
-// message becomes the card (one file), a batch status (Drive on) or a summary.
+// message becomes the card (one file), a batch status (storage on) or a summary.
 func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
 	id := p.data.docID

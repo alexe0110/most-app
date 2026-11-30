@@ -36,7 +36,7 @@ func (d *docs) onDeleteAsk(ctx context.Context, b *bot.Bot, p press) {
 }
 
 // deleteConfirmText names the document and, when it is in a connected Drive,
-// warns that the Drive file goes to the trash. A failed Drive status falls back
+// warns that the remote file goes to the trash. A failed storage status falls back
 // to the plain text.
 func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc docsbot.Document) string {
 	if !doc.InDrive() {
@@ -67,7 +67,7 @@ func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
 	// The message stops being a card; its origin is read once more below to return there.
 	defer d.origins.Delete(originKey{chatID, msgID})
 	if deleted.RemoteKept {
-		// The Drive file stays: say so on the "deleted" note instead of returning to the list.
+		// The remote file stays: say so on the "deleted" note instead of returning to the list.
 		d.out(b).Edit(ctx, chatID, msgID, textDeletedRemoteKept, tg.WithKeyboard(myDocsKeyboard()))
 		return
 	}

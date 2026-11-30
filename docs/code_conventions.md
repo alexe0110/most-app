@@ -54,7 +54,7 @@ internal/
     errors.go              # доменные ошибки
     reply.go               # ответы юзкейсов (смысл, не UI)
     service*_test.go       # unit-тесты по темам, фейки портов — из docsbottest
-    docsbottest/           # общие фейки портов (FakeRepo, FakeDrive, ...) для тестов домена и адаптеров; только из _test.go
+    docsbottest/           # общие фейки портов (FakeRepo, FakeStorage, ...) для тестов домена и адаптеров; только из _test.go
     telegram/              # входящий адаптер: апдейт → service → рендер; texts.go — тексты; сообщения отправляет только tg.Sender (platform/tg)
       converter/           # диалог /convert и меню «Преобразовать»; свои тексты, кнопки и сессии; не импортирует telegram
     jobs/                  # входящий адаптер: воркеры River (upload, sync, trash, sweep, purge_pending)

@@ -25,10 +25,10 @@ func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, e
 }
 
 // OpenCard is Card for a card the user opens from a list or search: when the
-// document has a live Drive file it also checks, at most once a minute and within
+// document has a live remote file it also checks, at most once a minute and within
 // remoteCheckTimeout, that the file still exists, and flips the sync status
 // ok <-> missing accordingly. A failure of the check itself (network, timeout,
-// revoked or disconnected Drive) is not an error: the card stays as it is. A
+// revoked or disconnected storage) is not an error: the card stays as it is. A
 // database error comes back together with the card read so far (Card.Doc.ID set),
 // which the caller may still show; nothing is re-uploaded here.
 func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Card, error) {
@@ -76,7 +76,7 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	return card, nil
 }
 
-// allowRemoteCheck reports whether the document's Drive file may be checked now,
+// allowRemoteCheck reports whether the document's remote file may be checked now,
 // and records the attempt. Entries older than the throttle window are dropped on
 // the way, so the map does not grow without bound.
 func (s *Service) allowRemoteCheck(id DocumentID) bool {
@@ -97,7 +97,7 @@ func (s *Service) allowRemoteCheck(id DocumentID) bool {
 
 // Rename changes a document's title to a normalized, non-blank value of at most
 // MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. When
-// Drive is connected a backed-up document's file is renamed by the sync worker.
+// cloud storage is connected a backed-up document's file is renamed by the sync worker.
 func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title string) (Card, error) {
 	title = collapseTitle(title)
 	if title == "" {
@@ -116,7 +116,7 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 	return s.Card(ctx, user, id)
 }
 
-// Recategorize moves a document to another category. When Drive is connected a
+// Recategorize moves a document to another category. When cloud storage is connected a
 // backed-up document's file is moved by the sync worker; otherwise it stays in
 // its old Drive folder and the card says so.
 func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, cat Category) (Card, error) {
@@ -155,7 +155,7 @@ func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Delet
 	if err != nil {
 		return Deleted{}, fmt.Errorf("storage status: %w", err)
 	}
-	// Whether the Drive file is trashed is decided on the deleted row itself.
+	// Whether the remote file is trashed is decided on the deleted row itself.
 	kept, err := s.syncs.DeleteDocument(ctx, user, id, connected)
 	if err != nil {
 		return Deleted{}, fmt.Errorf("delete document: %w", err)
@@ -164,7 +164,7 @@ func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Delet
 }
 
 // Catalog lists the user's categories with counts. The 📥 banner (NotInDrive)
-// is only meaningful once Drive is connected.
+// is only meaningful once cloud storage is connected.
 func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	counts, err := s.repo.CategoryCounts(ctx, user)
 	if err != nil {

@@ -13,7 +13,7 @@ type SyncResult struct {
 	// Noop true means there was nothing to do (document gone, not backed up, or
 	// already in sync); the worker finishes silently.
 	Noop bool
-	// Missing true means the Drive file is gone; the document is now sync_status
+	// Missing true means the remote file is gone; the document is now sync_status
 	// missing and the user can re-upload it.
 	Missing bool
 }

@@ -46,7 +46,7 @@ type screenInfo struct {
 	privacyURL  string // empty leaves the privacy line out
 }
 
-// renderSettings draws the /settings screen: Drive state, document counts, and
+// renderSettings draws the /settings screen: storage state, document counts, and
 // the available actions. connectURL is the Google consent link of the reconnect
 // button; haveURL is false when it could not be built (then that button is left out).
 func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) (string, *models.InlineKeyboardMarkup) {
@@ -82,7 +82,7 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 	if v.DriveConnected {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnDisconnect, CallbackData: docCB(actDisconnectAsk, "")}})
 	}
-	// Retry only makes sense while Drive is connected; a disconnected retry would
+	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
 	if v.DriveConnected && v.Failed > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{
@@ -203,7 +203,7 @@ const listTitleRunes = 30
 
 // listLabel is a document's button text in a list or search result:
 // "<storage> <type> <title>", e.g. "☁️ 📄 ВНЖ". The storage icon says where the
-// file lives (☁️ in Drive, 📥 only in Telegram, also when its Drive file is gone),
+// file lives (☁️ in the cloud, 📥 only in Telegram, also when its remote file is gone),
 // the type icon what it is (🖼 image, 📄 anything else). While Google Drive is
 // not connected every document is only in Telegram, so 📥 would tell nothing and
 // is left out.

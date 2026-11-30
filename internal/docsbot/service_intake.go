@@ -171,9 +171,9 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 
 // ChooseCategory saves a pending document under cat. It is idempotent: a second
 // tap on an already-saved document returns it flagged Already and changes
-// nothing. The category, the default title and, when Drive is connected, the
+// nothing. The category, the default title and, when cloud storage is connected, the
 // upload job are written in one transaction (Uploads.SaveChosen), so a failure
-// leaves the document pending for the next tap. Without Drive the document stays
+// leaves the document pending for the next tap. Without cloud storage the document stays
 // in Telegram and we may offer to connect it.
 func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID, cat Category) (Saved, error) {
 	if !cat.Valid() {
@@ -264,8 +264,8 @@ const maxTitleSuffix = 100
 // swapped too: it stays pending. The user's other document with the same
 // file is AlreadySaved and nothing changes; the same file as the current one is
 // Replaced unchanged. A backed-up document is queued for a cloud sync; one that
-// is not on Drive changes in the database only, and its upload takes the new file.
-// A document that is uploading or syncing is ReplaceBusy, one whose Drive file is
+// is not in the cloud changes in the database only, and its upload takes the new file.
+// A document that is uploading or syncing is ReplaceBusy, one whose remote file is
 // gone ReplaceMissing, an unknown one ErrNotFound.
 func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile) (Reply, error) {
 	in.UserID = user
@@ -285,7 +285,7 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 		return nil, fmt.Errorf("lookup document: %w", err)
 	}
 
-	// Without Drive only the row changes, like a rename: the Drive file stays old.
+	// Without cloud storage only the row changes, like a rename: the remote file stays old.
 	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
 		return nil, fmt.Errorf("storage status: %w", err)

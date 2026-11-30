@@ -20,7 +20,7 @@ func needsSync(backup, sync string) bool {
 }
 
 // SetTitle renames the document. With cloud set, a backed-up document whose
-// Drive file is live also goes sync-pending and a sync job is queued in the same
+// remote file is live also goes sync-pending and a sync job is queued in the same
 // transaction; queued reports that. ErrNotFound if the user has no such document.
 func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud bool) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
@@ -91,7 +91,7 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 }
 
 // ReplaceContent swaps the document's file and, for a backed-up document when
-// cloud is set (Drive connected), queues a sync in the same transaction. replaced
+// cloud is set (storage connected), queues a sync in the same transaction. replaced
 // is false when the update touched no row (gone, uploading, sync in flight or
 // file missing).
 func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud bool) (replaced bool, err error) {
@@ -132,7 +132,7 @@ func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id 
 }
 
 // EnqueueSync marks a backed-up document sync-pending and queues a sync in the
-// same transaction. A document that is gone, not backed up or missing on Drive
+// same transaction. A document that is gone, not backed up or missing in the cloud
 // queues nothing.
 func (r *Documents) EnqueueSync(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
 	docID, uid, err := ids(id, user)
@@ -173,9 +173,9 @@ func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsb
 }
 
 // DeleteDocument deletes the document row and reports, under the row lock, what
-// its Drive copy was. With cloud set and a live Drive file, trashing it is queued
+// its cloud copy was. With cloud set and a live remote file, trashing it is queued
 // in the same transaction; without cloud, remoteKept tells that a live file stays
-// in Drive. ErrNotFound if the user has no such document.
+// in the cloud. ErrNotFound if the user has no such document.
 func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud bool) (remoteKept bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
@@ -228,7 +228,7 @@ func (r *Documents) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (saved
 		saved = true
 		if c.Title != "" {
 			// Cloud stays false: a document saved a moment ago cannot be backed up yet,
-			// so there is no Drive file for a sync to rename.
+			// so there is no remote file for a sync to rename.
 			if _, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: c.Title, Cloud: false}); err != nil {
 				return notFoundOr(err, "set default title")
 			}
