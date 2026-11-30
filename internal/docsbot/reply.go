@@ -80,7 +80,7 @@ type Card struct {
 	// while the folder has not been created.
 	CategoryFolderID string
 	// FileInOldFolder is set right after a backed-up document changed category
-	// while cloud storage is not connected: the file stays in its previous Drive folder,
+	// while cloud storage is not connected: the file stays in its previous category folder,
 	// so the card links to the file.
 	FileInOldFolder bool
 }

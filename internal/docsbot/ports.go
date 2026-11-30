@@ -147,7 +147,7 @@ type StorageUpload struct {
 	Name     string
 	MIME     string
 	Data     []byte
-	DocID    string // stable document id, written to Drive appProperties for idempotent re-upload
+	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
 }
 
 // RemoteFile is a stored remote file.

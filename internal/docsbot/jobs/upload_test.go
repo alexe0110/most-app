@@ -59,7 +59,7 @@ func (s *spyReconnect) RemoteKept(context.Context, docsbot.UserID) error {
 	return nil
 }
 
-// A revoked Drive grant (the mapped error of driveBridge.Upload) is terminal:
+// A revoked Drive grant (the mapped error of gdriveStorage.Upload) is terminal:
 // the document is marked failed, the user is told, asked to reconnect, and the
 // job is not retried. Detecting a file deleted or renamed in Drive needs a new
 // Drive call and is deferred.

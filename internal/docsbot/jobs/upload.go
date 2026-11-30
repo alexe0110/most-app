@@ -89,7 +89,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
-		w.log.WarnContext(ctx, "storage upload: storage full", "job_id", job.ID, "attempt", job.Attempt,
+		w.log.WarnContext(ctx, "storage upload: no space left", "job_id", job.ID, "attempt", job.Attempt,
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
 	case err != nil:

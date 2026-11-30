@@ -88,7 +88,7 @@ func (s *Service) RevokeBestEffort(ctx context.Context, userID, bot string) erro
 	if err == nil || errors.Is(err, ErrNoIntegration) {
 		return nil
 	}
-	s.log.WarnContext(ctx, "storage revoke failed; forcing local revoke", "err", err, "user_id", userID)
+	s.log.WarnContext(ctx, "oauth revoke failed; forcing local revoke", "err", err, "user_id", userID)
 	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, statusRevoked); mErr != nil {
 		return fmt.Errorf("mark integration revoked: %w", mErr)
 	}
@@ -103,7 +103,7 @@ func (s *Service) DisconnectBestEffort(ctx context.Context, userID, bot string) 
 	if err == nil || errors.Is(err, ErrNoIntegration) {
 		return nil
 	}
-	s.log.WarnContext(ctx, "storage disconnect failed; forcing local disconnect", "err", err, "user_id", userID)
+	s.log.WarnContext(ctx, "oauth disconnect failed; forcing local disconnect", "err", err, "user_id", userID)
 	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, statusDisconnected); mErr != nil {
 		return fmt.Errorf("mark integration disconnected: %w", mErr)
 	}

@@ -174,12 +174,12 @@ func (plainClients) Client(context.Context, string) (*http.Client, error) {
 	return http.DefaultClient, nil
 }
 
-// raceDrive adapts gdrive to docsbot.Storage, like driveBridge in cmd/docsbot.
-type raceDrive struct{ gd *gdrive.Service }
+// raceStorage adapts gdrive to docsbot.Storage, like gdriveStorage in cmd/docsbot.
+type raceStorage struct{ gd *gdrive.Service }
 
-func (raceDrive) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
+func (raceStorage) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
 
-func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -194,21 +194,21 @@ func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.S
 	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (raceDrive) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
+func (raceStorage) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
 
-func (raceDrive) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
+func (raceStorage) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
 
-func (raceDrive) Trash(context.Context, docsbot.UserID, string) error { return nil }
+func (raceStorage) Trash(context.Context, docsbot.UserID, string) error { return nil }
 
-func (raceDrive) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (raceStorage) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
 	return true, nil
 }
 
-func (raceDrive) Replace(context.Context, docsbot.UserID, string, string, []byte) error { return nil }
+func (raceStorage) Replace(context.Context, docsbot.UserID, string, string, []byte) error { return nil }
 
-func (raceDrive) Revoke(context.Context, docsbot.UserID) error { return nil }
+func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }
 
-func (raceDrive) Disconnect(context.Context, docsbot.UserID) error { return nil }
+func (raceStorage) Disconnect(context.Context, docsbot.UserID) error { return nil }
 
 func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	const total = 10
@@ -242,7 +242,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	require.NoError(t, err)
 	jq := jobs.NewQueue(inserter)
 	enq := postgres.NewDocuments(pool, jq)
-	svc := newService(pool, enq, jq, raceDrive{gd: gd})
+	svc := newService(pool, enq, jq, raceStorage{gd: gd})
 	workers := river.NewWorkers()
 	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{})
 	queue, err := pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})

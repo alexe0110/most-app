@@ -14,7 +14,7 @@ var (
 	// ErrTitleTooLong means a rename was given a title above MaxTitleRunes.
 	ErrTitleTooLong = errors.New("title too long")
 	// ErrFileTooLarge means the file is above Telegram's download limit, so it cannot be backed up to the cloud.
-	ErrFileTooLarge = errors.New("file too large for drive")
+	ErrFileTooLarge = errors.New("file too large for storage")
 	// ErrStorageRevoked means the user's cloud storage access was revoked; they must reconnect.
 	ErrStorageRevoked = errors.New("storage access revoked")
 	// ErrStorageFull means the user's cloud storage has no free space left; retrying will not help.
