@@ -87,7 +87,7 @@ type syncEnv struct {
 
 // setupSync seeds a backed-up document and wires the sync and trash workers
 // without starting the queue.
-func setupSync(t *testing.T, drive docsbot.Drive) syncEnv {
+func setupSync(t *testing.T, drive docsbot.Storage) syncEnv {
 	t.Helper()
 	ctx := t.Context()
 	pool := dbtest.New(t)

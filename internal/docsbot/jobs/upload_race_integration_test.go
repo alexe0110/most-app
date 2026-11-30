@@ -174,12 +174,12 @@ func (plainClients) Client(context.Context, string) (*http.Client, error) {
 	return http.DefaultClient, nil
 }
 
-// raceDrive adapts gdrive to docsbot.Drive, like driveBridge in cmd/docsbot.
+// raceDrive adapts gdrive to docsbot.Storage, like driveBridge in cmd/docsbot.
 type raceDrive struct{ gd *gdrive.Service }
 
 func (raceDrive) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
 
-func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -189,9 +189,9 @@ func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.D
 		DocID:      in.DocID,
 	})
 	if err != nil {
-		return docsbot.DriveFile{}, err
+		return docsbot.RemoteFile{}, err
 	}
-	return docsbot.DriveFile{ID: f.ID}, nil
+	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
 func (raceDrive) Rename(context.Context, docsbot.UserID, string, string) error { return nil }

@@ -20,7 +20,7 @@ type renamedDuringUpload struct {
 	title string
 }
 
-func (d renamedDuringUpload) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d renamedDuringUpload) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	if d.title != "" {
 		_ = d.repo.SetTitle(ctx, user, d.id, d.title)
 	}
@@ -45,7 +45,7 @@ func TestService_Backup_syncQueuedExactlyWhenVersionChanged(t *testing.T) {
 			})
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
 			drive := renamedDuringUpload{
-				FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-1"}},
+				FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-1"}},
 				repo:      repo, id: doc.ID, title: tt.rename,
 			}
 			svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
@@ -81,16 +81,16 @@ func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id d
 // for the same DocID returns the file created the first time.
 type idempotentDrive struct {
 	docsbottest.FakeDrive
-	files map[string]docsbot.DriveFile
+	files map[string]docsbot.RemoteFile
 	docs  []string // DocID of every Upload call
 }
 
-func (d *idempotentDrive) Upload(_ context.Context, _ docsbot.UserID, up docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d *idempotentDrive) Upload(_ context.Context, _ docsbot.UserID, up docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	d.docs = append(d.docs, up.DocID)
 	if f, ok := d.files[up.DocID]; ok {
 		return f, nil
 	}
-	f := docsbot.DriveFile{ID: "drv-" + up.DocID}
+	f := docsbot.RemoteFile{ID: "drv-" + up.DocID}
 	d.files[up.DocID] = f
 	return f, nil
 }
@@ -103,7 +103,7 @@ func TestService_Backup_retryAfterLostResultReusesDocID(t *testing.T) {
 	doc := repo.Seed(docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, Title: "t", TgFileID: "tg",
 	})
-	drive := &idempotentDrive{files: map[string]docsbot.DriveFile{}}
+	drive := &idempotentDrive{files: map[string]docsbot.RemoteFile{}}
 	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 	_, err := svc.Backup(t.Context(), user, doc.ID)
@@ -217,7 +217,7 @@ func TestService_Backup(t *testing.T) {
 		{
 			name:       "success",
 			files:      docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			drive:      docsbottest.FakeDrive{UploadFile: docsbot.DriveFile{ID: "drv-1"}},
+			drive:      docsbottest.FakeDrive{UploadFile: docsbot.RemoteFile{ID: "drv-1"}},
 			wantStatus: docsbot.BackupBackedUp, wantFileID: "drv-1", wantDownload: 1, wantUpload: 1,
 		},
 		{

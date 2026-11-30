@@ -272,7 +272,7 @@ func TestService_Backup_orphanTrashFailureIsReported(t *testing.T) {
 	})
 	boom := errors.New("drive down")
 	drive := renamingDrive{
-		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-9"}, TrashErr: boom},
+		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-9"}, TrashErr: boom},
 		onUpload:  func() { _ = repo.DeleteDocument(t.Context(), user, doc.ID) },
 	}
 	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})

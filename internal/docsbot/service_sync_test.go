@@ -352,7 +352,7 @@ func TestService_Backup_changeDuringUploadQueuesSync(t *testing.T) {
 	syncs := &docsbottest.FakeSyncs{Repo: repo}
 	var name string
 	drive := renamingDrive{
-		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-9"}, UploadedAs: &name},
+		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-9"}, UploadedAs: &name},
 		onUpload:  func() { _ = repo.SetTitle(t.Context(), user, doc.ID, "renamed") },
 	}
 	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
@@ -378,7 +378,7 @@ func TestService_Backup_markBackedUpFailureIsAtomic(t *testing.T) {
 	syncs := &docsbottest.FakeSyncs{Repo: repo}
 	uploads := 0
 	drive := renamingDrive{
-		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-9"}},
+		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-9"}},
 		onUpload: func() {
 			if uploads++; uploads > 1 {
 				return
@@ -410,7 +410,7 @@ func TestService_Backup_deletedDuringUploadTrashesFile(t *testing.T) {
 	})
 	var calls []string
 	drive := renamingDrive{
-		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-9"}, Calls: &calls},
+		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-9"}, Calls: &calls},
 		onUpload:  func() { _ = repo.DeleteDocument(t.Context(), user, doc.ID) },
 	}
 	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
@@ -428,7 +428,7 @@ type renamingDrive struct {
 	onUpload func()
 }
 
-func (d renamingDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d renamingDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	d.onUpload()
 	return d.FakeDrive.Upload(ctx, user, in)
 }

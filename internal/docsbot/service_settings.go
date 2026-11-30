@@ -18,7 +18,7 @@ func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 
 // DriveConnected reports whether the user's Drive is connected.
 func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error) {
-	ok, err := s.drive.Connected(ctx, user)
+	ok, err := s.storage.Connected(ctx, user)
 	if err != nil {
 		return false, fmt.Errorf("drive status: %w", err)
 	}
@@ -27,7 +27,7 @@ func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error)
 
 // Settings reports the Drive connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
-	connected, err := s.drive.Connected(ctx, user)
+	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("drive status: %w", err)
 	}
@@ -60,7 +60,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 // integration status was not updated (still active): it is returned before
 // anything is cancelled.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	if err := s.drive.Disconnect(ctx, user); err != nil {
+	if err := s.storage.Disconnect(ctx, user); err != nil {
 		return fmt.Errorf("disconnect drive: %w", err)
 	}
 	if err := s.jobs.CancelUploads(ctx, user); err != nil {
@@ -78,7 +78,7 @@ func (s *Service) Disconnect(ctx context.Context, user UserID) error {
 // the deletion: it is reported afterwards as ErrRevokeIncomplete, which callers
 // treat as success.
 func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
-	revokeErr := s.drive.Revoke(ctx, user)
+	revokeErr := s.storage.Revoke(ctx, user)
 	if err := s.jobs.CancelUserJobs(ctx, user); err != nil {
 		return fmt.Errorf("cancel jobs: %w", err)
 	}

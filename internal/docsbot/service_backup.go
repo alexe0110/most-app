@@ -55,7 +55,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	file, err := s.drive.Upload(ctx, user, DriveUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
+	file, err := s.storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
 	if errors.Is(err, ErrDriveDisconnected) {
 		// User disconnected Drive mid-upload: drop back to Telegram-only, finish silently.
 		if serr := s.repo.SetBackupStatus(ctx, user, id, BackupNone); serr != nil {
@@ -78,7 +78,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 		// Deleted while the file was uploading: nobody references the file, so
 		// trash it (best effort; a failure leaves an orphan the user can delete
 		// and is reported to the worker to log).
-		return BackupResult{Noop: true, OrphanTrashErr: s.drive.Trash(ctx, user, file.ID)}, nil
+		return BackupResult{Noop: true, OrphanTrashErr: s.storage.Trash(ctx, user, file.ID)}, nil
 	}
 	if err != nil {
 		return BackupResult{}, fmt.Errorf("mark backed up: %w", err)

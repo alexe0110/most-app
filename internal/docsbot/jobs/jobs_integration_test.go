@@ -23,8 +23,8 @@ import (
 type fakeDrive struct{}
 
 func (fakeDrive) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
-func (fakeDrive) Upload(context.Context, docsbot.UserID, docsbot.DriveUpload) (docsbot.DriveFile, error) {
-	return docsbot.DriveFile{ID: "drive-1"}, nil
+func (fakeDrive) Upload(context.Context, docsbot.UserID, docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+	return docsbot.RemoteFile{ID: "drive-1"}, nil
 }
 func (fakeDrive) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
 
@@ -87,16 +87,16 @@ func enqueueUpload(ctx context.Context, pool *pgxpool.Pool, docs *postgres.Docum
 }
 
 // newService wires a Service over docs and the queue that docs inserts its jobs into.
-func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, drive docsbot.Drive) *docsbot.Service {
+func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, drive docsbot.Storage) *docsbot.Service {
 	return docsbot.NewService(docsbot.Ports{
-		Repo: docs, Drive: drive, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
+		Repo: docs, Storage: drive, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
 	})
 }
 
 // setupUpload seeds a saved document and wires the queue, enqueuer and spy
 // without starting the queue.
-func setupUpload(t *testing.T, drive docsbot.Drive, log *slog.Logger) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
+func setupUpload(t *testing.T, drive docsbot.Storage, log *slog.Logger) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
 	t.Helper()
 	ctx := t.Context()
 	pool = dbtest.New(t)
@@ -177,7 +177,7 @@ type countingDrive struct {
 	calls int
 }
 
-func (d *countingDrive) Upload(ctx context.Context, u docsbot.UserID, up docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d *countingDrive) Upload(ctx context.Context, u docsbot.UserID, up docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	d.mu.Lock()
 	d.calls++
 	d.mu.Unlock()

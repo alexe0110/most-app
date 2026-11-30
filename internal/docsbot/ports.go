@@ -113,12 +113,12 @@ type BackupStatusCount struct {
 	Count  int
 }
 
-// Drive reports a user's Google Drive connection and stores files there.
-type Drive interface {
+// Storage reports a user's Google Drive connection and stores files there.
+type Storage interface {
 	Connected(ctx context.Context, user UserID) (bool, error)
 	// Upload stores the document's bytes on the user's Drive. A revoked grant
 	// returns ErrDriveRevoked.
-	Upload(ctx context.Context, user UserID, in DriveUpload) (DriveFile, error)
+	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
 	// Revoke best-effort revokes the user's Drive access at Google and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
 	// Google is unreachable; an error means the local state could not be updated.
@@ -141,8 +141,8 @@ type Drive interface {
 	Replace(ctx context.Context, user UserID, remoteID, mime string, data []byte) error
 }
 
-// DriveUpload is a file to copy to the user's Drive.
-type DriveUpload struct {
+// StorageUpload is a file to copy to the user's Drive.
+type StorageUpload struct {
 	Category Category
 	Name     string
 	MIME     string
@@ -150,8 +150,8 @@ type DriveUpload struct {
 	DocID    string // stable document id, written to Drive appProperties for idempotent re-upload
 }
 
-// DriveFile is a stored Drive file.
-type DriveFile struct {
+// RemoteFile is a stored Drive file.
+type RemoteFile struct {
 	ID string
 }
 

@@ -47,7 +47,7 @@ func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
 // document into the given backup_status and age, and creates the user's Drive
 // integration with integrationStatus ("" means no integration row). start runs
 // the upload queue.
-func setupSweep(t *testing.T, drive docsbot.Drive, backup, age, integrationStatus string) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, svc *docsbot.Service, spy *spyNotifier, enq *postgres.Documents, start func()) {
+func setupSweep(t *testing.T, drive docsbot.Storage, backup, age, integrationStatus string) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, svc *docsbot.Service, spy *spyNotifier, enq *postgres.Documents, start func()) {
 	t.Helper()
 	pool, user, id, spy, enq, queue := setupUpload(t, drive, slog.New(slog.DiscardHandler))
 	svc = newService(pool, enq, jobs.NewQueue(queue.Inserter), drive)

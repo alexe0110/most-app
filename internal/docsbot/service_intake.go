@@ -193,7 +193,7 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 			return Saved{}, err
 		}
 	}
-	connected, err := s.drive.Connected(ctx, user)
+	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
 		return Saved{}, fmt.Errorf("drive status: %w", err)
 	}
@@ -286,7 +286,7 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 	}
 
 	// Without Drive only the row changes, like a rename: the Drive file stays old.
-	connected, err := s.drive.Connected(ctx, user)
+	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
 		return nil, fmt.Errorf("drive status: %w", err)
 	}

@@ -55,7 +55,7 @@ func TestService_Backup_countsPdfPages(t *testing.T) {
 				fp.calls = &calls
 				opts = append(opts, docsbot.WithPageCounter(fp))
 			}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{UploadFile: docsbot.DriveFile{ID: "drv"}}, docsbottest.FakeFiles{Data: []byte("x"), MIME: tt.dlMIME},
+			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{UploadFile: docsbot.RemoteFile{ID: "drv"}}, docsbottest.FakeFiles{Data: []byte("x"), MIME: tt.dlMIME},
 				&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, opts...)
 
 			res, err := svc.Backup(t.Context(), user, doc.ID)

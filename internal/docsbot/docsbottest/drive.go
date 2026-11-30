@@ -14,7 +14,7 @@ import (
 type FakeDrive struct {
 	IsConnected bool // IsConnected, not Connected: that is the port method
 	Err         error
-	UploadFile  docsbot.DriveFile
+	UploadFile  docsbot.RemoteFile
 	UploadErr   error
 	Uploads     *int  // counts Upload calls when set
 	RevokeErr   error // returned by Revoke
@@ -82,7 +82,7 @@ func (d FakeDrive) Connected(context.Context, docsbot.UserID) (bool, error) {
 	return d.IsConnected, d.Err
 }
 
-func (d FakeDrive) Upload(_ context.Context, _ docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d FakeDrive) Upload(_ context.Context, _ docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	if d.Uploads != nil {
 		*d.Uploads++
 	}
