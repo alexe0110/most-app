@@ -128,7 +128,7 @@ func TestService_Inline(t *testing.T) {
 			if tt.off {
 				require.NoError(t, repo.SetInlineEnabled(t.Context(), user, false))
 			}
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			res, err := svc.Inline(t.Context(), tt.user, tt.query, tt.offset)
 
@@ -149,7 +149,7 @@ func TestService_Inline_pagination(t *testing.T) {
 	for i := range 45 {
 		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: fmt.Sprintf("doc %02d", i), Category: docsbot.CatOther})
 	}
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	p1, err := svc.Inline(t.Context(), user, "", "")
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestService_Inline_pagination(t *testing.T) {
 	for range 20 {
 		repo2.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "x", Category: docsbot.CatOther})
 	}
-	svc2, _ := edgeService(repo2, docsbottest.FakeDrive{})
+	svc2, _ := edgeService(repo2, docsbottest.FakeStorage{})
 	full, err := svc2.Inline(t.Context(), user, "x", "")
 	require.NoError(t, err)
 	require.Len(t, full.Docs, 20)
@@ -182,7 +182,7 @@ func TestService_Inline_pagination(t *testing.T) {
 
 func TestService_Inline_unknownUserReadsNothing(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	res, err := svc.Inline(t.Context(), "", "q", "")
 
@@ -192,7 +192,7 @@ func TestService_Inline_unknownUserReadsNothing(t *testing.T) {
 
 func TestService_SettingsInlineSwitch(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	view, err := svc.Settings(t.Context(), user)
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestService_Inline_queryNormalization(t *testing.T) {
 			for _, d := range tt.seed {
 				repo.Seed(d)
 			}
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			res, err := svc.Inline(t.Context(), user, tt.query, "")
 
@@ -244,7 +244,7 @@ func TestService_Inline_boundaries(t *testing.T) {
 			for range n {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "x", Category: docsbot.CatOther})
 			}
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			res, err := svc.Inline(t.Context(), user, "", "")
 
@@ -309,7 +309,7 @@ func TestService_Inline_repoErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.repo.FakeRepo, tt.repo.err = docsbottest.NewFakeRepo(), boom // no documents: CountSaved is reached
-			svc := docsbottest.NewService(tt.repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: tt.repo.FakeRepo}, tt.repo, docsbottest.NewFakeStatus(tt.repo.FakeRepo), &docsbottest.FakeSyncs{Repo: tt.repo.FakeRepo})
+			svc := docsbottest.NewService(tt.repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: tt.repo.FakeRepo}, tt.repo, docsbottest.NewFakeStatus(tt.repo.FakeRepo), &docsbottest.FakeSyncs{Repo: tt.repo.FakeRepo})
 
 			_, err := svc.Inline(t.Context(), user, tt.query, "")
 

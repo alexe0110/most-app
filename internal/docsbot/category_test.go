@@ -46,7 +46,7 @@ func TestService_Catalog_foldsRetiredSlugs(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "b", Category: docsbot.CatOther})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "c", Category: docsbot.CatWork})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "d", Category: docsbot.CatPassport})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	cat, err := svc.Catalog(t.Context(), user)
 	require.NoError(t, err)

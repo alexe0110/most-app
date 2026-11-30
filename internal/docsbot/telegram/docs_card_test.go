@@ -25,7 +25,7 @@ func TestSetCategory_backedUpCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: tt.connected, ExistsRes: true})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected, ExistsRes: true})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
@@ -42,7 +42,7 @@ func TestSetCategory_backedUpCard(t *testing.T) {
 }
 
 func TestOpenCard_backedUpShowsFileButNoFolder(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	repo.Folders = map[docsbot.Category]string{docsbot.CatAuto: "folder-1"}
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	doc := repo.Seed(docsbot.Document{
@@ -139,7 +139,7 @@ func TestOpenCard_detectsFileDeletedInDrive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: !tt.gone})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: !tt.gone})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatPassport,
@@ -309,7 +309,7 @@ func TestChangeCategory_staleButtons(t *testing.T) {
 }
 
 func TestChangeCategory_backOnLiveStatusMessageKeepsStatus(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	id := seedPending(repo, 1)[0]
 	pick(ctx, b, id, 11)

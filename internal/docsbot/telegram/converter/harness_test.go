@@ -273,7 +273,7 @@ func newConvHarness(t *testing.T, opts ...telegram.Option) *convHarness {
 
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
-	svc, repo := docsbottest.NewDeps(docsbottest.FakeDrive{})
+	svc, repo := docsbottest.NewDeps(docsbottest.FakeStorage{})
 	log := slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	telegram.Register(b, telegram.Deps{Log: log, Svc: svc, Auth: docsbottest.FakeAuth{}, Files: h}, opts...)
 

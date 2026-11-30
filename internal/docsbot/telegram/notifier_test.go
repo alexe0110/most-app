@@ -154,7 +154,7 @@ func newNotifierEnv(t *testing.T) *notifierEnv {
 	repo := docsbottest.NewFakeRepo()
 	status := docsbottest.NewFakeStatus(repo)
 	svc := docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storage: docsbottest.FakeDrive{IsConnected: true, ExistsRes: true}, Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
+		Repo: repo, Storage: docsbottest.FakeStorage{IsConnected: true, ExistsRes: true}, Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
 		Folders: repo, Status: status, Syncs: &docsbottest.FakeSyncs{Repo: repo},
 		Events: docsbottest.NoEvents{},
 	})

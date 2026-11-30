@@ -14,7 +14,7 @@ import (
 
 // trueDrive reports the file as present and runs onCheck during the lookup.
 type trueDrive struct {
-	docsbottest.FakeDrive
+	docsbottest.FakeStorage
 	onCheck func()
 }
 
@@ -28,10 +28,10 @@ func TestService_OpenCard_missingToOkDoesNotOverwritePendingSync(t *testing.T) {
 	// conditional missing -> ok update must lose to the newer pending state.
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing })
-	drive := &trueDrive{FakeDrive: docsbottest.FakeDrive{IsConnected: true}, onCheck: func() {
+	storage := &trueDrive{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, onCheck: func() {
 		_ = repo.SetSyncStatus(context.Background(), user, doc.ID, docsbot.SyncPending, "")
 	}}
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	card, err := svc.OpenCard(t.Context(), user, doc.ID)
 
@@ -44,8 +44,8 @@ func TestService_OpenCard_cancelledContextLeavesCardUnchanged(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
 	ctx, cancel := context.WithCancel(t.Context())
-	drive := &racingDrive{FakeDrive: docsbottest.FakeDrive{IsConnected: true}, onCheck: cancel} // reports "deleted" after cancel
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	storage := &racingDrive{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, onCheck: cancel} // reports "deleted" after cancel
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	// The drive says "gone" but the caller is already cancelled: whatever the
 	// service decides, it must not panic and must return the card.
@@ -85,8 +85,8 @@ func TestService_OpenCard(t *testing.T) {
 			doc := backedUpDoc(repo, tt.mod)
 			var calls int
 			var left time.Duration
-			drive := docsbottest.FakeDrive{IsConnected: tt.connected, ExistsRes: tt.exists, ExistsErr: tt.existsErr, ExistsCalls: &calls, CheckDeadline: &left}
-			svc, syncs := syncService(repo, drive, docsbottest.FakeFiles{})
+			storage := docsbottest.FakeStorage{IsConnected: tt.connected, ExistsRes: tt.exists, ExistsErr: tt.existsErr, ExistsCalls: &calls, CheckDeadline: &left}
+			svc, syncs := syncService(repo, storage, docsbottest.FakeFiles{})
 
 			card, err := svc.OpenCard(t.Context(), user, doc.ID)
 
@@ -109,7 +109,7 @@ func TestService_OpenCard_throttle(t *testing.T) {
 	other := backedUpDoc(repo, func(d *docsbot.Document) { d.TgFileUniqueID = "other" })
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	var calls int
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true, ExistsRes: true, ExistsCalls: &calls}, docsbottest.FakeFiles{},
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true, ExistsCalls: &calls}, docsbottest.FakeFiles{},
 		&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo},
 		docsbot.WithClock(func() time.Time { return now }))
 	open := func(id docsbot.DocumentID) {
@@ -137,7 +137,7 @@ func TestService_OpenCard_failedCheckIsThrottledToo(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
 	var calls int
-	svc, _ := syncService(repo, docsbottest.FakeDrive{IsConnected: true, ExistsErr: errors.New("net"), ExistsCalls: &calls}, docsbottest.FakeFiles{})
+	svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, ExistsErr: errors.New("net"), ExistsCalls: &calls}, docsbottest.FakeFiles{})
 	for range 3 {
 		_, err := svc.OpenCard(t.Context(), user, doc.ID)
 		require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestService_OpenCard_failedCheckIsThrottledToo(t *testing.T) {
 }
 
 func TestService_OpenCard_notFound(t *testing.T) {
-	svc, _ := syncService(docsbottest.NewFakeRepo(), docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{})
+	svc, _ := syncService(docsbottest.NewFakeRepo(), docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{})
 	_, err := svc.OpenCard(t.Context(), user, "nope")
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 }
@@ -156,10 +156,10 @@ func TestService_OpenCard_doesNotOverwriteNewerSync(t *testing.T) {
 	// a sync): the conditional update must not clobber it.
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
-	drive := &racingDrive{FakeDrive: docsbottest.FakeDrive{IsConnected: true}, onCheck: func() {
+	storage := &racingDrive{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, onCheck: func() {
 		_ = repo.SetSyncStatus(context.Background(), user, doc.ID, docsbot.SyncPending, "")
 	}}
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	card, err := svc.OpenCard(t.Context(), user, doc.ID)
 
@@ -170,7 +170,7 @@ func TestService_OpenCard_doesNotOverwriteNewerSync(t *testing.T) {
 
 // racingDrive runs onCheck during FileExists and reports the file as deleted.
 type racingDrive struct {
-	docsbottest.FakeDrive
+	docsbottest.FakeStorage
 	onCheck func()
 }
 
@@ -190,7 +190,7 @@ func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
 	t.Run("drive status", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := backedUpDoc(repo, nil)
-		svc, _ := syncService(repo, docsbottest.FakeDrive{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{})
+		svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{})
 
 		card, err := svc.OpenCard(t.Context(), user, doc.ID)
 
@@ -200,7 +200,7 @@ func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
 	t.Run("transition", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := backedUpDoc(repo, nil)
-		svc := docsbottest.NewService(failingTransitionRepo{repo}, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo},
+		svc := docsbottest.NewService(failingTransitionRepo{repo}, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo},
 			repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		card, err := svc.OpenCard(t.Context(), user, doc.ID)
@@ -212,7 +212,7 @@ func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
 	t.Run("a Drive check failure is not an error", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := backedUpDoc(repo, nil)
-		svc, _ := syncService(repo, docsbottest.FakeDrive{IsConnected: true, ExistsErr: errors.New("net")}, docsbottest.FakeFiles{})
+		svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, ExistsErr: errors.New("net")}, docsbottest.FakeFiles{})
 		_, err := svc.OpenCard(t.Context(), user, doc.ID)
 		require.NoError(t, err)
 	})
@@ -222,12 +222,12 @@ func TestService_OpenCard_throttleIsCheckedBeforeDriveStatus(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
 	var calls int
-	svc, _ := syncService(repo, docsbottest.FakeDrive{IsConnected: true, ExistsRes: true, ExistsCalls: &calls}, docsbottest.FakeFiles{})
+	svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true, ExistsCalls: &calls}, docsbottest.FakeFiles{})
 	_, err := svc.OpenCard(t.Context(), user, doc.ID)
 	require.NoError(t, err)
 
 	// Within the window the status lookup is not even attempted, so its failure is not seen.
-	svc2 := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{},
+	svc2 := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{},
 		&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 	_, err = svc2.OpenCard(t.Context(), user, doc.ID)
 	require.Error(t, err, "first open on svc2 does consult the status")

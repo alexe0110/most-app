@@ -65,7 +65,7 @@ func TestService_Track(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.EventsErr = tt.eventsErr
 			var logs bytes.Buffer
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{},
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{},
 				&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo},
 				docsbot.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
 
@@ -150,7 +150,7 @@ func TestService_recordsEvents(t *testing.T) {
 	for _, tt := range eventScenarios() {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			require.NoError(t, tt.run(t, svc, repo))
 
@@ -164,7 +164,7 @@ func TestService_eventWriteFailureChangesNothing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.EventsErr = errors.New("db down")
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			require.NoError(t, tt.run(t, svc, repo), "the scenario succeeds without its event")
 
@@ -190,7 +190,7 @@ func TestService_Start(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			for _, p := range tt.payloads {
 				svc.Start(t.Context(), user, p)
@@ -211,7 +211,7 @@ func TestService_Start_writeFailureIsLogged(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.EventsErr = errors.New("db down")
 	var logs bytes.Buffer
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{},
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{},
 		&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo},
 		docsbot.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
 
@@ -238,7 +238,7 @@ func TestService_eventsCarryNoUserText(t *testing.T) {
 	for _, tt := range scenarios {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			require.NoError(t, tt.run(t, svc, repo))
 
@@ -255,32 +255,32 @@ func TestService_noEventWhenScenarioFails(t *testing.T) {
 	boom := errors.New("boom")
 	tests := []struct {
 		name    string
-		drive   docsbottest.FakeDrive
+		storage docsbottest.FakeStorage
 		enqueue error
 		run     func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error
 		wantErr error
 	}{
-		{"unknown category", docsbottest.FakeDrive{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+		{"unknown category", docsbottest.FakeStorage{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending})
 			_, err := svc.ChooseCategory(t.Context(), user, doc.ID, "nope")
 			return err
 		}, docsbot.ErrUnknownCategory},
-		{"someone else's document", docsbottest.FakeDrive{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+		{"someone else's document", docsbottest.FakeStorage{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusPending})
 			_, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 			return err
 		}, docsbot.ErrNotFound},
-		{"upload could not be queued", docsbottest.FakeDrive{IsConnected: true}, boom, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+		{"upload could not be queued", docsbottest.FakeStorage{IsConnected: true}, boom, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending})
 			_, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 			return err
 		}, boom},
-		{"someone else's card", docsbottest.FakeDrive{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+		{"someone else's card", docsbottest.FakeStorage{}, nil, func(svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusSaved})
 			_, err := svc.OpenCard(t.Context(), user, doc.ID)
 			return err
 		}, docsbot.ErrNotFound},
-		{"disconnect failed", docsbottest.FakeDrive{DisconnectErr: boom}, nil, func(svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
+		{"disconnect failed", docsbottest.FakeStorage{DisconnectErr: boom}, nil, func(svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
 			return svc.Disconnect(t.Context(), user)
 		}, boom},
 	}
@@ -288,7 +288,7 @@ func TestService_noEventWhenScenarioFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			uploads := &docsbottest.FakeUploads{Repo: repo, EnqueueErr: tt.enqueue}
-			svc := docsbottest.NewService(repo, tt.drive, docsbottest.FakeFiles{}, uploads, repo,
+			svc := docsbottest.NewService(repo, tt.storage, docsbottest.FakeFiles{}, uploads, repo,
 				docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			require.ErrorIs(t, tt.run(svc, repo), tt.wantErr)
@@ -301,7 +301,7 @@ func TestService_noEventWhenScenarioFails(t *testing.T) {
 // The data is gone even when Google refused the revoke, so the deletion counts.
 func TestService_DeleteAllData_revokeFailureStillCountsTheDeletion(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{RevokeErr: errors.New("google down")})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{RevokeErr: errors.New("google down")})
 
 	err := svc.DeleteAllData(t.Context(), user)
 
@@ -311,7 +311,7 @@ func TestService_DeleteAllData_revokeFailureStillCountsTheDeletion(t *testing.T)
 
 func TestService_ChooseCategory_parallelTapsRecordOneDocSaved(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Kind: docsbot.KindPhoto})
 
 	parallel(8, func(int) {
@@ -323,7 +323,7 @@ func TestService_ChooseCategory_parallelTapsRecordOneDocSaved(t *testing.T) {
 
 func TestService_Start_parallelStartsHaveOneNewUser(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	parallel(8, func(int) { svc.Start(t.Context(), user, "ad_1") })
 

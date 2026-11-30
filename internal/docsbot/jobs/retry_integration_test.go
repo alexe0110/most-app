@@ -17,9 +17,9 @@ import (
 // Several simultaneous taps on "Повторить" for a failed document must claim it
 // once, queue one job and upload the file once.
 func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, spy, enq, queue := setupUpload(t, drive, slog.New(slog.DiscardHandler))
-	svc := newService(pool, enq, jobs.NewQueue(queue.Inserter), drive)
+	storage := &countingDrive{}
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, slog.New(slog.DiscardHandler))
+	svc := newService(pool, enq, jobs.NewQueue(queue.Inserter), storage)
 	_, err := pool.Exec(t.Context(), `update documents set backup_status = 'failed' where id = $1::uuid`, string(id))
 	require.NoError(t, err)
 
@@ -52,7 +52,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool { return len(spy.seen()) >= 1 }, 5*time.Second, 50*time.Millisecond)
 	awaitQueueDrained(t, pool) // a wrongly inserted second job would have run by now
-	require.Equal(t, 1, drive.count())
+	require.Equal(t, 1, storage.count())
 
 	// A stale button on the now backed-up document is a quiet no-op.
 	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, id), docsbot.ErrNotRetryable)

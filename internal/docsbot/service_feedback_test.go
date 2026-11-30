@@ -35,7 +35,7 @@ func TestService_CheckFeedback(t *testing.T) {
 				repo.SeedFeedback(user, now.Add(-61*time.Minute))
 			}
 			repo.SeedFeedback(stranger, now.Add(-time.Minute)) // another user's requests do not count
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{},
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{},
 				&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo},
 				docsbot.WithClock(func() time.Time { return now }))
 
@@ -49,7 +49,7 @@ func TestService_CheckFeedback(t *testing.T) {
 func TestService_CheckFeedback_storageError(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.FeedbackErr = errors.New("db down")
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	err := svc.CheckFeedback(t.Context(), user)
 
@@ -69,7 +69,7 @@ func TestService_RecordFeedback(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.FeedbackErr = tt.storeErr
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			err := svc.RecordFeedback(t.Context(), user, -100, []int{4, 5, 6})
 
@@ -88,7 +88,7 @@ func TestService_RecordFeedback(t *testing.T) {
 func TestService_FeedbackAuthor(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.FeedbackTgUsers = map[docsbot.UserID]int64{user: 777}
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 	require.NoError(t, svc.RecordFeedback(t.Context(), user, -100, []int{4, 5}))
 
 	got, err := svc.FeedbackAuthor(t.Context(), -100, 5)

@@ -87,16 +87,16 @@ func enqueueUpload(ctx context.Context, pool *pgxpool.Pool, docs *postgres.Docum
 }
 
 // newService wires a Service over docs and the queue that docs inserts its jobs into.
-func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, drive docsbot.Storage) *docsbot.Service {
+func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, storage docsbot.Storage) *docsbot.Service {
 	return docsbot.NewService(docsbot.Ports{
-		Repo: docs, Storage: drive, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
+		Repo: docs, Storage: storage, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
 	})
 }
 
 // setupUpload seeds a saved document and wires the queue, enqueuer and spy
 // without starting the queue.
-func setupUpload(t *testing.T, drive docsbot.Storage, log *slog.Logger) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
+func setupUpload(t *testing.T, storage docsbot.Storage, log *slog.Logger) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
 	t.Helper()
 	ctx := t.Context()
 	pool = dbtest.New(t)
@@ -113,7 +113,7 @@ func setupUpload(t *testing.T, drive docsbot.Storage, log *slog.Logger) (pool *p
 	require.NoError(t, err)
 	jq := jobs.NewQueue(inserter)
 	enq = postgres.NewDocuments(pool, jq)
-	svc := newService(pool, enq, jq, drive)
+	svc := newService(pool, enq, jq, storage)
 	spy = &spyNotifier{}
 	workers := river.NewWorkers()
 	jobs.RegisterUploadDocument(workers, log, svc, spy)
@@ -191,8 +191,8 @@ func (d *countingDrive) count() int {
 }
 
 func TestUploadJob_dedupsWhileQueued(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, spy, enq, queue := setupUpload(t, drive, slog.New(slog.DiscardHandler))
+	storage := &countingDrive{}
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, slog.New(slog.DiscardHandler))
 
 	// Queue is not started, so the first job stays available and the second is a duplicate.
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
@@ -205,6 +205,6 @@ func TestUploadJob_dedupsWhileQueued(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool { return len(spy.seen()) >= 1 }, 5*time.Second, 50*time.Millisecond)
 	awaitQueueDrained(t, pool) // a wrongly inserted second job would have run by now
-	require.Equal(t, 1, drive.count())
+	require.Equal(t, 1, storage.count())
 	require.Len(t, spy.seen(), 1)
 }

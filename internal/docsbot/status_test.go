@@ -32,7 +32,7 @@ func TestService_StatusTarget(t *testing.T) {
 			if tt.msg != nil {
 				status.Msgs[tt.msg.ID] = *tt.msg
 			}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			sm, ok, err := svc.StatusTarget(context.Background(), user)
 			require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestService_StatusView(t *testing.T) {
 	t.Run("not grouped", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := repo.Seed(docsbot.Document{UserID: user})
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		v, err := svc.StatusView(context.Background(), user, doc.ID)
 		require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestService_StatusView(t *testing.T) {
 			require.NoError(t, err)
 			a := repo.Seed(docsbot.Document{UserID: user, Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp, StatusMessageID: sm.ID})
 			b := repo.Seed(docsbot.Document{UserID: user, Category: docsbot.CatAuto, BackupStatus: tt.second, StatusMessageID: sm.ID})
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
 			v, err := svc.StatusView(context.Background(), user, a.ID)
 			require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestService_RetryStatusFailed(t *testing.T) {
 			ids[name] = repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, StatusMessageID: sm.ID}).ID
 		}
 		up := &docsbottest.FakeUploads{Repo: repo}
-		return docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, up, repo, status, &docsbottest.FakeSyncs{Repo: repo}), up, repo, sm.ID, ids
+		return docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, up, repo, status, &docsbottest.FakeSyncs{Repo: repo}), up, repo, sm.ID, ids
 	}
 
 	t.Run("requeues only failed and flips them back to pending", func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestService_OpenAndAttachStatus(t *testing.T) {
 	ctx := context.Background()
 	repo := docsbottest.NewFakeRepo()
 	status := docsbottest.NewFakeStatus(repo)
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 	a := repo.Seed(docsbot.Document{UserID: user})
 	b := repo.Seed(docsbot.Document{UserID: user})
 

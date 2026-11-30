@@ -87,7 +87,7 @@ type syncEnv struct {
 
 // setupSync seeds a backed-up document and wires the sync and trash workers
 // without starting the queue.
-func setupSync(t *testing.T, drive docsbot.Storage) syncEnv {
+func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 	t.Helper()
 	ctx := t.Context()
 	pool := dbtest.New(t)
@@ -102,7 +102,7 @@ func setupSync(t *testing.T, drive docsbot.Storage) syncEnv {
 	inserter, err := pjobs.NewInserter(pool, log)
 	require.NoError(t, err)
 	jq := jobs.NewQueue(inserter)
-	svc := newService(pool, postgres.NewDocuments(pool, jq), jq, drive)
+	svc := newService(pool, postgres.NewDocuments(pool, jq), jq, storage)
 	workers := river.NewWorkers()
 	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{})
 	jobs.RegisterStorageTrash(workers, log, svc, quietSyncNotifier{})
@@ -127,22 +127,22 @@ func (e syncEnv) jobCount(t *testing.T, kind, state string) int {
 }
 
 func TestStorageSync_renameRunsAndMarksOK(t *testing.T) {
-	drive := &cloudDrive{fakeDrive: fakeDrive{}}
-	e := setupSync(t, drive)
+	storage := &cloudDrive{fakeDrive: fakeDrive{}}
+	e := setupSync(t, storage)
 	startQueue(t, e.queue)
 
 	_, err := e.svc.Rename(t.Context(), e.user, e.id, "Договор")
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool { return e.syncStatus(t) == "ok" }, 10*time.Second, 100*time.Millisecond)
-	require.Equal(t, []string{"Договор.pdf"}, drive.renamed())
+	require.Equal(t, []string{"Договор.pdf"}, storage.renamed())
 }
 
 // Changes made before the worker picks the jobs up queue extra jobs, but the
 // worker applies the latest state once; the rest are no-ops.
 func TestStorageSync_queuedChangesApplyLatestOnce(t *testing.T) {
-	drive := &cloudDrive{fakeDrive: fakeDrive{}}
-	e := setupSync(t, drive)
+	storage := &cloudDrive{fakeDrive: fakeDrive{}}
+	e := setupSync(t, storage)
 
 	for _, title := range []string{"Первое", "Второе", "Третье"} {
 		_, err := e.svc.Rename(t.Context(), e.user, e.id, title)
@@ -153,21 +153,21 @@ func TestStorageSync_queuedChangesApplyLatestOnce(t *testing.T) {
 
 	startQueue(t, e.queue)
 	require.Eventually(t, func() bool { return e.syncStatus(t) == "ok" }, 10*time.Second, 100*time.Millisecond)
-	require.Equal(t, []string{"Третье.pdf"}, drive.renamed())
+	require.Equal(t, []string{"Третье.pdf"}, storage.renamed())
 }
 
 // A rename that arrives while a sync is running must queue a follow-up job
 // (the running one may have read the old title), and the end state matches the
 // newest title.
 func TestStorageSync_changeDuringRunningSyncQueuesFollowUp(t *testing.T) {
-	drive := &cloudDrive{fakeDrive: fakeDrive{}, entered: make(chan struct{}), release: make(chan struct{})}
-	e := setupSync(t, drive)
+	storage := &cloudDrive{fakeDrive: fakeDrive{}, entered: make(chan struct{}), release: make(chan struct{})}
+	e := setupSync(t, storage)
 	startQueue(t, e.queue)
 
 	_, err := e.svc.Rename(t.Context(), e.user, e.id, "Первое")
 	require.NoError(t, err)
 	select {
-	case <-drive.entered:
+	case <-storage.entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("sync did not start")
 	}
@@ -176,20 +176,20 @@ func TestStorageSync_changeDuringRunningSyncQueuesFollowUp(t *testing.T) {
 	_, err = e.svc.Rename(t.Context(), e.user, e.id, "Второе")
 	require.NoError(t, err)
 	require.Equal(t, 1, e.jobCount(t, "storage_sync", "available"), "follow-up queued next to the running job")
-	close(drive.release)
+	close(storage.release)
 
 	require.Eventually(t, func() bool {
-		return e.syncStatus(t) == "ok" && len(drive.renamed()) >= 2
+		return e.syncStatus(t) == "ok" && len(storage.renamed()) >= 2
 	}, 10*time.Second, 100*time.Millisecond)
-	names := drive.renamed()
+	names := storage.renamed()
 	require.Equal(t, "Второе.pdf", names[len(names)-1], "the last sync applies the newest title")
 }
 
 // Deleting a backed-up document queues the trash job with the row deletion, the
 // worker trashes that very Drive file, and a double tap queues nothing more.
 func TestStorageTrash_deleteTrashesRemoteFile(t *testing.T) {
-	drive := &cloudDrive{fakeDrive: fakeDrive{}}
-	e := setupSync(t, drive)
+	storage := &cloudDrive{fakeDrive: fakeDrive{}}
+	e := setupSync(t, storage)
 
 	got, err := e.svc.Delete(t.Context(), e.user, e.id)
 	require.NoError(t, err)
@@ -197,12 +197,12 @@ func TestStorageTrash_deleteTrashesRemoteFile(t *testing.T) {
 	require.Equal(t, 1, e.jobCount(t, "storage_trash", ""), "queued with the row deletion")
 
 	startQueue(t, e.queue)
-	require.Eventually(t, func() bool { return len(drive.trashed()) == 1 }, 10*time.Second, 100*time.Millisecond)
-	require.Equal(t, []string{"remote-1"}, drive.trashed())
+	require.Eventually(t, func() bool { return len(storage.trashed()) == 1 }, 10*time.Second, 100*time.Millisecond)
+	require.Equal(t, []string{"remote-1"}, storage.trashed())
 
 	_, err = e.svc.Delete(t.Context(), e.user, e.id)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	awaitQueueDrained(t, e.pool)
 	require.Equal(t, 1, e.jobCount(t, "storage_trash", ""), "the double tap queued no second job")
-	require.Len(t, drive.trashed(), 1)
+	require.Len(t, storage.trashed(), 1)
 }

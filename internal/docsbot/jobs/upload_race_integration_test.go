@@ -30,8 +30,8 @@ func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // Many simultaneous taps / duplicate updates for one document give one upload.
 func TestUploadJob_concurrentSameDocumentUploadsOnce(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, spy, enq, queue := setupUpload(t, drive, discardLog())
+	storage := &countingDrive{}
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, discardLog())
 
 	const taps = 10
 	var wg sync.WaitGroup
@@ -51,14 +51,14 @@ func TestUploadJob_concurrentSameDocumentUploadsOnce(t *testing.T) {
 		return status == "backed_up"
 	}, 10*time.Second, 100*time.Millisecond)
 	awaitQueueDrained(t, pool) // a duplicate job would have run by now
-	require.Equal(t, 1, drive.count())
+	require.Equal(t, 1, storage.count())
 	require.Len(t, spy.seen(), 1)
 }
 
 // "Retry" after a failed upload: the earlier job is finished, so a new one is created.
 func TestUploadJob_retryAfterFailedRuns(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, _, enq, queue := setupUpload(t, drive, discardLog())
+	storage := &countingDrive{}
+	pool, user, id, _, enq, queue := setupUpload(t, storage, discardLog())
 	startQueue(t, queue)
 
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
@@ -75,7 +75,7 @@ func TestUploadJob_retryAfterFailedRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
 
-	require.Eventually(t, func() bool { return drive.count() == 2 }, 10*time.Second, 100*time.Millisecond)
+	require.Eventually(t, func() bool { return storage.count() == 2 }, 10*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool {
 		status, _ := backupState(t, pool, id)
 		return status == "backed_up"

@@ -128,17 +128,17 @@ func newBot(t *testing.T) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 // newBotWithLog is newBot with a caller-supplied logger.
 func newBotWithLog(t *testing.T, log *slog.Logger) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 	t.Helper()
-	return newBotWith(t, log, docsbottest.FakeDrive{})
+	return newBotWith(t, log, docsbottest.FakeStorage{})
 }
 
 // newBotWith is newBotWithLog with a chosen Drive state.
-func newBotWith(t *testing.T, log *slog.Logger, drive docsbottest.FakeDrive) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
+func newBotWith(t *testing.T, log *slog.Logger, storage docsbottest.FakeStorage) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 	t.Helper()
-	return newBotOpts(t, log, drive)
+	return newBotOpts(t, log, storage)
 }
 
 // newBotOpts is newBotWith with adapter options.
-func newBotOpts(t *testing.T, log *slog.Logger, drive docsbottest.FakeDrive, opts ...telegram.Option) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
+func newBotOpts(t *testing.T, log *slog.Logger, storage docsbottest.FakeStorage, opts ...telegram.Option) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 	t.Helper()
 	sent := &capture{}
 
@@ -239,7 +239,7 @@ func newBotOpts(t *testing.T, log *slog.Logger, drive docsbottest.FakeDrive, opt
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
 
-	svc, repo := docsbottest.NewDeps(drive)
+	svc, repo := docsbottest.NewDeps(storage)
 	telegram.Register(b, telegram.Deps{Log: log, Svc: svc, Auth: docsbottest.FakeAuth{}, Files: docsbottest.NoFiles{}}, opts...)
 	return b, sent, repo
 }
@@ -332,4 +332,4 @@ func (l *lockedBuffer) String() string {
 	return l.buf.String()
 }
 
-// docsbottest.FakeDrive reports a configurable connection state; by default "not connected",
+// docsbottest.FakeStorage reports a configurable connection state; by default "not connected",

@@ -28,10 +28,10 @@ func albumPhoto(group, uniqueID string) *models.Update {
 	}}
 }
 
-func albumBot(t *testing.T, drive docsbottest.FakeDrive) (*docsbottest.FakeTimer, func(*models.Update), *capture, *docsbottest.FakeRepo) {
+func albumBot(t *testing.T, storage docsbottest.FakeStorage) (*docsbottest.FakeTimer, func(*models.Update), *capture, *docsbottest.FakeRepo) {
 	t.Helper()
 	ft := &docsbottest.FakeTimer{}
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), drive, telegram.WithAlbumTimer(ft.After))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), storage, telegram.WithAlbumTimer(ft.After))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	send := func(u *models.Update) { b.ProcessUpdate(ctx, u) }
 	return ft, send, sent, repo
@@ -49,7 +49,7 @@ func pendingCount(repo *docsbottest.FakeRepo) int {
 }
 
 func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 
 	for _, uid := range []string{"p1", "p2", "p3"} {
 		send(albumPhoto("alb", uid))
@@ -69,7 +69,7 @@ func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
 }
 
 func TestAlbum_callbackDataFitsTelegramLimit(t *testing.T) {
-	ft, send, sent, _ := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, _ := albumBot(t, docsbottest.FakeStorage{})
 	send(albumPhoto("alb", "p1"))
 	ft.Fire()
 
@@ -82,7 +82,7 @@ func TestAlbum_callbackDataFitsTelegramLimit(t *testing.T) {
 }
 
 func TestAlbum_withDuplicateReportsCount(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 	repo.Seed(docsbot.Document{
 		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatOther,
 		TgFileID: "f-p2", TgFileUniqueID: "p2", BackupStatus: docsbot.BackupNone,
@@ -100,7 +100,7 @@ func TestAlbum_withDuplicateReportsCount(t *testing.T) {
 }
 
 func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 	var first docsbot.DocumentID
 	for _, uid := range []string{"p1", "p2", "p3"} {
 		send(albumPhoto("alb", uid))
@@ -121,7 +121,7 @@ func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
 }
 
 func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
-	ft, send, sent, _ := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, _ := albumBot(t, docsbottest.FakeStorage{})
 	send(albumPhoto("a", "a1"))
 	send(albumPhoto("b", "b1"))
 	ft.Fire()
@@ -129,7 +129,7 @@ func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
 }
 
 func TestAlbum_limitRefusalIsShownOnce(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 	for i := range 20 {
 		repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, TgFileUniqueID: "old" + string(rune('a'+i)), CreatedAt: time.Now().Add(-time.Hour)})
 	}
@@ -210,7 +210,7 @@ func TestReceive_limitRepliesAreRendered(t *testing.T) {
 }
 
 func TestChooseCategory_tooLargeStaysInTelegram(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	doc := repo.Seed(docsbot.Document{
 		UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, Kind: docsbot.KindDocument,
 		Title: "Видео.mp4", TgFileID: "f", TgFileUniqueID: "u", FileSize: docsbot.MaxDriveBytes + 1,
@@ -277,7 +277,7 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 			for _, u := range tt.send {
 				send(u)
 			}
@@ -293,7 +293,7 @@ func TestAlbum_captionIsNeverLogged(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ft := &docsbottest.FakeTimer{}
-	b, sent, repo := newBotOpts(t, log, docsbottest.FakeDrive{}, telegram.WithAlbumTimer(ft.After))
+	b, sent, repo := newBotOpts(t, log, docsbottest.FakeStorage{}, telegram.WithAlbumTimer(ft.After))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, captioned(albumPhoto("alb", "p1"), "СекретнаяПодпись"))
@@ -323,7 +323,7 @@ func albumDocument(uniqueID, name string) *models.Update {
 }
 
 func TestAlbum_allDuplicatesShowNoPicker(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 	for _, uid := range []string{"p1", "p2"} {
 		repo.Seed(docsbot.Document{
 			UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatOther,
@@ -342,7 +342,7 @@ func TestAlbum_allDuplicatesShowNoPicker(t *testing.T) {
 }
 
 func TestAlbum_photosAndDocumentsGetOnePicker(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 
 	send(albumPhoto("alb", "p1"))
 	send(albumDocument("d1", "scan.pdf"))
@@ -357,7 +357,7 @@ func TestAlbum_photosAndDocumentsGetOnePicker(t *testing.T) {
 func TestAlbum_pickerAfterRestartStillSavesAlbum(t *testing.T) {
 	// A fresh bot (no in-memory album state) with the album already in the DB:
 	// the picker button alone must save every pending photo.
-	_, send, _, repo := albumBot(t, docsbottest.FakeDrive{})
+	_, send, _, repo := albumBot(t, docsbottest.FakeStorage{})
 	var anchor docsbot.DocumentID
 	for _, uid := range []string{"p1", "p2"} {
 		d := repo.Seed(docsbot.Document{
@@ -374,7 +374,7 @@ func TestAlbum_pickerAfterRestartStillSavesAlbum(t *testing.T) {
 }
 
 func TestAlbum_pickerDoubleTapOpensOneStatus(t *testing.T) {
-	_, send, sent, repo := albumBot(t, docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	_, send, sent, repo := albumBot(t, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	var anchor docsbot.DocumentID
 	for _, uid := range []string{"p1", "p2"} {
 		d := repo.Seed(docsbot.Document{
@@ -411,7 +411,7 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.n), func(t *testing.T) {
 			// Images only.
-			ft, send, sent, _ := albumBot(t, docsbottest.FakeDrive{})
+			ft, send, sent, _ := albumBot(t, docsbottest.FakeStorage{})
 			for i := range tt.n {
 				send(albumPhoto("alb", fmt.Sprintf("p%d", i)))
 			}
@@ -420,7 +420,7 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 			require.Equal(t, tt.wantImages, sent.texts[0])
 
 			// One document among the photos: no PDF offer, a plain category picker.
-			ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{})
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 			for i := range tt.n - 1 {
 				send(albumPhoto("alb", fmt.Sprintf("p%d", i)))
 			}

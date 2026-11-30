@@ -48,7 +48,7 @@ func pick(ctx context.Context, b *bot.Bot, id docsbot.DocumentID, msgID int) {
 }
 
 func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	id := seedPending(repo, 1)[0]
 
@@ -67,7 +67,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 }
 
 func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	ids := seedPending(repo, 5)
 
@@ -97,7 +97,7 @@ func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
 }
 
 func TestChooseCategory_driveOn_closedBatchOpensNewCard(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	ids := seedPending(repo, 2)
 
@@ -155,7 +155,7 @@ func retryUpdate(smID docsbot.StatusMessageID) *models.Update {
 }
 
 func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	sm := newSM(t, repo, docsbottest.TestUserID)
@@ -172,7 +172,7 @@ func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
 }
 
 func TestRetryBatch_foreignMessageIsIgnored(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), "99999999-9999-9999-9999-999999999999")
 
 	sm := newSM(t, repo, docsbottest.TestUserID)
@@ -185,7 +185,7 @@ func TestRetryBatch_foreignMessageIsIgnored(t *testing.T) {
 }
 
 func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	for i := 0; i < 3; i++ {
 		repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: fmt.Sprintf("f%d", i)})
@@ -199,7 +199,7 @@ func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
 }
 
 func TestTransfer_nothingToTransfer(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
@@ -209,7 +209,7 @@ func TestTransfer_nothingToTransfer(t *testing.T) {
 }
 
 func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, Title: "x"})
 
@@ -248,7 +248,7 @@ func TestChooseCategory_driveOff_nudgeOnlyOnFirstAndFifth(t *testing.T) {
 }
 
 func TestChooseCategory_driveOn_neverNudges(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	for i, id := range seedPending(repo, 5) {
@@ -258,7 +258,7 @@ func TestChooseCategory_driveOn_neverNudges(t *testing.T) {
 }
 
 func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	var seeded []docsbot.DocumentID
 	for i := 0; i < 7; i++ {
@@ -284,7 +284,7 @@ func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
 }
 
 func TestRetryAll_nothingFailed(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp, Title: "x"})
 
@@ -296,7 +296,7 @@ func TestRetryAll_nothingFailed(t *testing.T) {
 }
 
 func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	other := repo.Seed(docsbot.Document{UserID: "other-user", Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "theirs"})
 
@@ -309,7 +309,7 @@ func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 func TestLogs_retryAllAndUploadStartWithoutLeaks(t *testing.T) {
 	var sink lockedBuffer
 	log := slog.New(slog.NewJSONHandler(&sink, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, _, repo := newBotWith(t, log, docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, _, repo := newBotWith(t, log, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, Title: "СекретныйTITLE"})
 

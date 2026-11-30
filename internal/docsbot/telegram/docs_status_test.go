@@ -15,7 +15,7 @@ import (
 )
 
 func TestRetry_failedDocumentIsRequeued(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 
@@ -29,7 +29,7 @@ func TestRetry_failedDocumentIsRequeued(t *testing.T) {
 func TestRetry_notFailedShowsQuietToast(t *testing.T) {
 	for _, st := range []docsbot.BackupStatus{docsbot.BackupBackedUp, docsbot.BackupUploading, docsbot.BackupPending} {
 		t.Run(string(st), func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: st})
 
@@ -44,7 +44,7 @@ func TestRetry_notFailedShowsQuietToast(t *testing.T) {
 }
 
 func TestRetry_foreignDocumentIsIgnored(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), "99999999-9999-9999-9999-999999999999")
 	doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 
@@ -123,7 +123,7 @@ func TestRetrySync(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 			user := cmp.Or(tt.user, docsbottest.TestUserID)
 			ctx := tg.ContextWithUserID(t.Context(), user)
 			tt.doc.UserID, tt.doc.Status = docsbottest.TestUserID, docsbot.StatusSaved

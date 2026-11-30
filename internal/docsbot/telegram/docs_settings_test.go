@@ -19,7 +19,7 @@ import (
 )
 
 func TestDeleteData_revokeFailureStillConfirms(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "p", TgFileUniqueID: "u1"})
 
@@ -34,7 +34,7 @@ func TestDeleteData_revokeFailureStillConfirms(t *testing.T) {
 func TestDeleteData_revokeFailureIsWarnedAndConfirmed(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, sent, _ := newBotWith(t, log, docsbottest.FakeDrive{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
+	b, sent, _ := newBotWith(t, log, docsbottest.FakeStorage{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallback("d:dd"))
@@ -47,7 +47,7 @@ func TestDeleteData_revokeFailureIsWarnedAndConfirmed(t *testing.T) {
 }
 
 func TestStart_driveFolder(t *testing.T) {
-	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithDriveFolder("Most Docs Test"))
+	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Most Docs Test"))
 
 	b.ProcessUpdate(t.Context(), commandUpdate("start"))
 
@@ -290,7 +290,7 @@ func TestHelp_optionalLines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, tt.opts...)
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
 
 			b.ProcessUpdate(t.Context(), commandUpdate("help"))
 
@@ -340,7 +340,7 @@ func TestSettings_optionalLinesAndEscaping(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, tt.opts...)
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 			b.ProcessUpdate(ctx, commandUpdate("settings"))
@@ -375,7 +375,7 @@ func TestStart_inlineHintNeedsTheBotUsername(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, tt.opts...)
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
 
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
 

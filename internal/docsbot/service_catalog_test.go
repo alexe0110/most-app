@@ -15,7 +15,7 @@ import (
 
 func TestService_Search_hugeAndOddQueries(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 	for _, q := range []string{"%", "_", `\`, "😀😀", "ДОГОВОР"} {
 		found, err := svc.Search(t.Context(), user, q)
 		require.NoError(t, err, q)
@@ -54,7 +54,7 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spy := &searchSpy{FakeRepo: docsbottest.NewFakeRepo()}
-			svc := docsbottest.NewService(spy, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: spy.FakeRepo}, spy, docsbottest.NewFakeStatus(spy.FakeRepo), &docsbottest.FakeSyncs{Repo: spy.FakeRepo})
+			svc := docsbottest.NewService(spy, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: spy.FakeRepo}, spy, docsbottest.NewFakeStatus(spy.FakeRepo), &docsbottest.FakeSyncs{Repo: spy.FakeRepo})
 
 			found, err := svc.Search(t.Context(), user, tt.query)
 
@@ -76,7 +76,7 @@ func TestService_Card_backedUpHasNoFolderLink(t *testing.T) {
 	backed := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto,
 		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1"})
 	tgOnly := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	card, err := svc.Card(t.Context(), user, backed.ID)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestService_CategoryPage_paginates(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
 	}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	page, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 2)
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestService_Search(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "Паспорт РК"})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "Договор аренды"})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	found, err := svc.Search(t.Context(), user, "паспорт")
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestService_Search(t *testing.T) {
 func TestService_Search_driveStatusFailure(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	boom := errors.New("drive status down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{Err: boom}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Err: boom}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.Search(t.Context(), user, "паспорт")
 
@@ -145,7 +145,7 @@ func TestService_folderLinks(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.Folders = tt.folders
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			card, err := svc.Card(t.Context(), user, doc.ID)
 			require.NoError(t, err)
@@ -171,7 +171,7 @@ func TestService_folderLinks_error(t *testing.T) {
 	boom := errors.New("boom")
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, failingFolders{Folders: repo, err: boom}, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, failingFolders{Folders: repo, err: boom}, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.Card(t.Context(), user, doc.ID)
 	require.ErrorIs(t, err, boom)
@@ -184,7 +184,7 @@ func TestService_Card_pendingNoFolder(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Folders = map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: "x", TgFileUniqueID: "u"})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	card, err := svc.Card(t.Context(), user, doc.ID)
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestService_listsReportDriveConnection(t *testing.T) {
 		t.Run(map[bool]string{false: "drive off", true: "drive on"}[connected], func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts, Title: "Чек"})
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: connected}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: connected}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			page, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
 			require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestService_listsReportDriveConnection(t *testing.T) {
 
 func TestService_Search_keepsQueryForTheNothingFoundText(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	found, err := svc.Search(t.Context(), user, "  Страховка  ")
 
