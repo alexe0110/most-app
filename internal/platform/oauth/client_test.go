@@ -216,6 +216,7 @@ func TestClient_cache(t *testing.T) {
 		{name: "second call hits the cache", wantRefreshes: 1},
 		{name: "token inside the expiry leeway is not cached", expiresIn: 30, wantRefreshes: 2},
 		{name: "reconnect misses the cache", reconnect: true, wantRefreshes: 2},
+		{name: "token without expiry is not cached", expiresIn: -1, wantRefreshes: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -379,4 +380,59 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 			require.Equal(t, tt.wantRefreshes, g.refreshes.Load())
 		})
 	}
+}
+
+func TestClient_invalidGrantAfterReconnectDropsCache(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{}
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+	_, err := svc.Client(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+	require.NotEmpty(t, svc.tokens.entries)
+
+	seedIntegration(t, svc, store, StatusActive) // reconnect: the cached token no longer matches
+	g.invalidGrant = true
+	_, err = svc.Client(t.Context(), "user-1", "docs")
+
+	require.ErrorIs(t, err, ErrAccessRevoked)
+	require.Empty(t, svc.tokens.entries, "a dead grant leaves no cached token")
+	require.Empty(t, svc.tokens.locks)
+}
+
+func TestClient_cancelledContextFailsWithoutRevoking(t *testing.T) {
+	store := newFakeStore()
+	svc := newTestService(t, store, nil, &fakeGoogle{})
+	seedIntegration(t, svc, store, StatusActive)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := svc.Client(ctx, "user-1", "docs")
+
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrAccessRevoked)
+	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+	require.NoError(t, err)
+	require.Equal(t, StatusActive, ig.Status, "a cancelled request is not a revoked grant")
+	require.Empty(t, svc.tokens.locks)
+}
+
+func TestClient_parallelCallsRotateOnce(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{rotate: true}
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := svc.Client(t.Context(), "user-1", "docs")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	require.Equal(t, int32(1), g.refreshes.Load(), "later callers reuse the token cached under the rotated ciphertext")
+	require.Equal(t, 1, store.replaces)
+	require.Empty(t, svc.tokens.locks)
 }
