@@ -187,8 +187,10 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		if err != nil {
 			return notFoundOr(err, "delete document")
 		}
+		// remote_id and backup_provider are set together (a check constraint), so
+		// a remote id implies its cloud.
 		live := row.BackupStatus == string(docsbot.BackupBackedUp) && row.RemoteID.Valid &&
-			row.RemoteID.String != "" && row.BackupProvider.Valid && row.SyncStatus != string(docsbot.SyncMissing)
+			row.RemoteID.String != "" && row.SyncStatus != string(docsbot.SyncMissing)
 		if !live {
 			return nil
 		}

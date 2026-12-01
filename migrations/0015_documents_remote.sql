@@ -11,6 +11,10 @@ alter table documents
 update documents
 set backup_provider = 'google'
 where remote_id is not null;
+-- A file id means nothing without its cloud, and a cloud without a file is no copy.
+alter table documents
+    add constraint documents_remote_provider_check
+        check ((remote_id is null) = (backup_provider is null));
 
 -- +goose Down
 -- The old schema cannot tell a Yandex file from a Google one: refuse to lose that
@@ -24,6 +28,8 @@ begin
 end
 $$;
 -- +goose StatementEnd
+alter table documents
+    drop constraint documents_remote_provider_check;
 alter table documents
     drop column backup_provider;
 alter table documents

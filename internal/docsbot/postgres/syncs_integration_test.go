@@ -574,7 +574,7 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 		backup     string
 		sync       string
 		trash      bool
-		provider   string // overrides the seeded cloud; "null" clears it
+		provider   string // overrides the seeded cloud
 		wantKept   bool
 		wantInsert int
 		wantCloud  docsbot.Provider
@@ -584,18 +584,12 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 		{"backed up, disconnected: file kept", "backed_up", "ok", false, "", true, 0, ""},
 		{"remote file missing: nothing to trash or keep", "backed_up", "missing", true, "", false, 0, ""},
 		{"not on drive: plain delete", "none", "ok", true, "", false, 0, ""},
-		{"file id without a cloud: nothing to trash", "backed_up", "ok", true, "null", false, 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
-			switch tt.provider {
-			case "":
-			case "null":
-				_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = null where id = $1::uuid`, string(id))
-				require.NoError(t, err)
-			default:
+			if tt.provider != "" {
 				_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
 				require.NoError(t, err)
 			}

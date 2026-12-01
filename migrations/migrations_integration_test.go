@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -27,6 +28,8 @@ const (
 func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }
 
 // newProvider returns a goose provider over a fresh, fully migrated database.
+// The tests roll back with DownTo(storageFirst-1), which also rolls back every
+// later migration: an irreversible 0019+ would need these tests adjusted.
 func newProvider(t *testing.T) (*pgxpool.Pool, *goose.Provider) {
 	t.Helper()
 	pool := dbtest.New(t)
@@ -85,6 +88,19 @@ func TestStorageMigrations_upKeepsOldDataAsGoogle(t *testing.T) {
 
 	_, err = provider.UpTo(ctx, storageLast)
 	require.NoError(t, err)
+
+	// remote_id and backup_provider are set together or not at all.
+	for _, cols := range []string{
+		`'remote-x', null`,
+		`null, 'google'`,
+	} {
+		_, err = pool.Exec(ctx,
+			`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider)
+			 values ($1::uuid, 'saved', 'document', 'other', 't', 'x', 'x', 'backed_up', `+cols+`)`, active)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr, cols)
+		require.Equal(t, "documents_remote_provider_check", pgErr.ConstraintName, cols)
+	}
 
 	docs := []struct {
 		name         string
