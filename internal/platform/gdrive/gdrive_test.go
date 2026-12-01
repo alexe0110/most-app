@@ -73,6 +73,8 @@ type fakeDrive struct {
 
 type storedFile struct {
 	id, docID, parent, name string
+	extraParents            []string // further parents of a multi-parent file
+	trashed                 bool
 }
 
 func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -103,8 +105,11 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(q, "appProperties has") {
 			d.lastFileQ = q
 			for _, f := range d.stored {
+				if f.trashed && strings.Contains(q, "trashed=false") {
+					continue // the query excludes trashed files
+				}
 				if strings.Contains(q, "value='"+f.docID+"'") && strings.Contains(q, "trashed=false") {
-					found := map[string]any{"id": f.id, "name": f.name, "parents": []string{f.parent}}
+					found := map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...)}
 					writeJSON(w, map[string]any{"files": []map[string]any{found}})
 					return
 				}
@@ -525,6 +530,9 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 		name        string
 		first       Upload // the earlier upload
 		existing    string // a name already taken in the category folder
+		extraParent string // a second parent of the earlier file
+		trashed     bool   // the earlier file is in the trash
+		wantUploads int    // 0 means 1
 		wantPatches int
 		wantQuery   []string
 		wantBody    string
@@ -544,6 +552,28 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 			wantPatches: 1,
 			wantBody:    `{"name":"scan (1).pdf"}`,
 		},
+		{
+			name:        "several parents are all replaced",
+			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			extraParent: "side",
+			wantPatches: 1,
+			wantQuery:   []string{"addParents=folder-%D0%9F", "removeParents=folder-%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5%2Cside"},
+			wantBody:    `{"name":"scan.pdf"}`,
+		},
+		{
+			name:        "category folder among several parents is kept",
+			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			extraParent: "folder-Паспорт и ID",
+			wantPatches: 1,
+			wantQuery:   []string{"removeParents=folder-%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
+			wantBody:    `{"name":"scan.pdf"}`,
+		},
+		{
+			name:        "trashed file is not reused",
+			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			trashed:     true,
+			wantUploads: 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -554,12 +584,22 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 			f1, err := svc.Upload(context.Background(), "user-1", first)
 			require.NoError(t, err)
 			d.existingName = tt.existing
+			if tt.extraParent != "" {
+				d.stored[0].extraParents = []string{tt.extraParent}
+			}
+			d.stored[0].trashed = tt.trashed
 
 			up := testUpload()
 			up.DocID = "doc-1"
 			f2, err := svc.Upload(context.Background(), "user-1", up)
 
 			require.NoError(t, err)
+			if tt.wantUploads > 0 {
+				require.NotEqual(t, f1.ID, f2.ID)
+				require.Equal(t, tt.wantUploads, d.uploads)
+				require.Contains(t, d.lastFileQ, "trashed=false")
+				return
+			}
 			require.Equal(t, f1.ID, f2.ID)
 			require.Equal(t, 1, d.uploads, "no new upload")
 			require.Len(t, d.patches, tt.wantPatches)
@@ -567,6 +607,9 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 				require.JSONEq(t, tt.wantBody, d.patches[0].body)
 				for _, q := range tt.wantQuery {
 					require.Contains(t, d.patches[0].query, q)
+				}
+				if tt.extraParent == "folder-Паспорт и ID" {
+					require.NotContains(t, d.patches[0].query, "removeParents=folder-%D0%9F", "the target stays a parent")
 				}
 				require.Equal(t, "folder-Паспорт и ID", d.stored[0].parent)
 			}

@@ -167,6 +167,16 @@ func TestService_SyncRemote(t *testing.T) {
 			wantRemote: "remote-2",
 		},
 		{
+			name: "dirty content is replaced, then placed under a new id",
+			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.ContentDirty = true },
+			storage: func(c *[]string) docsbottest.FakeStorage {
+				return docsbottest.FakeStorage{Calls: c, PlaceID: "remote-2"}
+			},
+			wantSync:   docsbot.SyncOK,
+			wantCalls:  []string{"replace:remote-1", "place:remote-1:other:Договор.pdf"},
+			wantRemote: "remote-2",
+		},
+		{
 			name:      "dirty content is replaced first",
 			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.ContentDirty = true },
 			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
@@ -314,6 +324,30 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 			require.Equal(t, tt.wantRemote, res.Doc.RemoteID)
 		})
 	}
+}
+
+// failingSetRemoteID fails the follow-up id write that runs when MarkSynced lost.
+type failingSetRemoteID struct {
+	*docsbottest.FakeRepo
+	err error
+}
+
+func (r failingSetRemoteID) SetRemoteID(context.Context, docsbot.UserID, docsbot.DocumentID, docsbot.Provider, string) error {
+	return r.err
+}
+
+func TestService_SyncRemote_setRemoteIDErrorIsReturned(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
+	syncs := &docsbottest.FakeSyncs{Repo: repo}
+	storage := movedDuringSync{FakeStorage: docsbottest.FakeStorage{PlaceID: "remote-2"}, repo: repo, id: doc.ID}
+	boom := errors.New("db down")
+	svc := docsbottest.NewService(failingSetRemoteID{FakeRepo: repo, err: boom}, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+
+	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
+
+	require.ErrorIs(t, err, boom, "the worker retries; the id must not be dropped silently")
+	require.Empty(t, syncs.Jobs, "no follow-up before the id is stored")
 }
 
 func TestService_RetrySync(t *testing.T) {
