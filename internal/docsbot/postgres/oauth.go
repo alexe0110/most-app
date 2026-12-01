@@ -9,17 +9,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 // OAuthStore persists OAuth states and integrations; it implements oauth.Store.
-type OAuthStore struct{ q *Queries }
+// An integration change of the docs bot also moves the user's chosen cloud
+// (docs_settings), in the same transaction; other bots' integrations leave it alone.
+type OAuthStore struct {
+	pool *pgxpool.Pool
+	q    *Queries
+}
 
 var _ oauth.Store = (*OAuthStore)(nil)
 
 // NewOAuthStore wires OAuthStore around an existing pool.
 func NewOAuthStore(pool *pgxpool.Pool) *OAuthStore {
-	return &OAuthStore{q: New(pool)}
+	return &OAuthStore{pool: pool, q: New(pool)}
 }
 
 // This file implements the platform/oauth Store port over the oauth_states and
@@ -62,22 +68,34 @@ func (r *OAuthStore) TakeState(ctx context.Context, state string) (oauth.State, 
 	}, nil
 }
 
-// SaveIntegration upserts the encrypted token and status for (user, bot, provider).
+// SaveIntegration upserts the encrypted token and status for (user, bot,
+// provider). An active one of the docs bot also becomes the user's chosen cloud,
+// so the sweeper picks up their stuck uploads.
 func (r *OAuthStore) SaveIntegration(ctx context.Context, userID, bot, provider, status string, refreshTokenEnc []byte) error {
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
-	if _, err := r.q.UpsertIntegration(ctx, UpsertIntegrationParams{
-		UserID:          uid,
-		Bot:             bot,
-		Provider:        provider,
-		RefreshTokenEnc: refreshTokenEnc,
-		Status:          status,
-	}); err != nil {
-		return fmt.Errorf("upsert integration: %w", err)
-	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if _, err := q.UpsertIntegration(ctx, UpsertIntegrationParams{
+			UserID:          uid,
+			Bot:             bot,
+			Provider:        provider,
+			RefreshTokenEnc: refreshTokenEnc,
+			Status:          status,
+		}); err != nil {
+			return fmt.Errorf("upsert integration: %w", err)
+		}
+		if bot != docsbot.BotName || status != oauth.StatusActive {
+			return nil
+		}
+		if err := q.SetStorageProvider(ctx, SetStorageProviderParams{
+			UserID: uid, StorageProvider: pgtype.Text{String: provider, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("set storage provider: %w", err)
+		}
+		return nil
+	})
 }
 
 // Integration returns the stored connection or oauth.ErrNoIntegration.
@@ -96,19 +114,31 @@ func (r *OAuthStore) Integration(ctx context.Context, userID, bot, provider stri
 	return oauth.Integration{RefreshTokenEnc: ig.RefreshTokenEnc, Status: ig.Status}, nil
 }
 
-// UpdateIntegrationStatus sets the status for (user, bot, provider).
+// UpdateIntegrationStatus sets the status for (user, bot, provider). A docs bot
+// disconnect also clears the user's chosen cloud if it is this provider; a
+// revoked grant keeps it: the user is asked to reconnect the same cloud.
 func (r *OAuthStore) UpdateIntegrationStatus(ctx context.Context, userID, bot, provider, status string) error {
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
-	if err := r.q.SetIntegrationStatus(ctx, SetIntegrationStatusParams{
-		UserID:   uid,
-		Bot:      bot,
-		Provider: provider,
-		Status:   status,
-	}); err != nil {
-		return fmt.Errorf("set integration status: %w", err)
-	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := q.SetIntegrationStatus(ctx, SetIntegrationStatusParams{
+			UserID:   uid,
+			Bot:      bot,
+			Provider: provider,
+			Status:   status,
+		}); err != nil {
+			return fmt.Errorf("set integration status: %w", err)
+		}
+		if bot != docsbot.BotName || status != oauth.StatusDisconnected {
+			return nil
+		}
+		if err := q.ClearStorageProvider(ctx, ClearStorageProviderParams{
+			UserID: uid, StorageProvider: pgtype.Text{String: provider, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("clear storage provider: %w", err)
+		}
+		return nil
+	})
 }

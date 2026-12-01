@@ -21,7 +21,7 @@ func syncService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage, fi
 func backedUpDoc(repo *docsbottest.FakeRepo, mod func(*docsbot.Document)) docsbot.Document {
 	d := docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Договор",
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "remote-1", SyncStatus: docsbot.SyncOK,
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "remote-1", SyncStatus: docsbot.SyncOK,
 		MIME: "application/pdf", Kind: docsbot.KindDocument,
 	}
 	if mod != nil {
@@ -41,7 +41,7 @@ func TestService_Rename_sync(t *testing.T) {
 	}{
 		{"backed up and connected queues a sync", true, nil, docsbot.SyncPending, 1, 1},
 		{"not connected only renames", false, nil, docsbot.SyncOK, 0, 1},
-		{"not backed up only renames", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending; d.DriveFileID = "" }, docsbot.SyncOK, 0, 1},
+		{"not backed up only renames", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending; d.RemoteID = "" }, docsbot.SyncOK, 0, 1},
 		{"missing remote file is left alone", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.SyncMissing, 0, 1},
 	}
 	for _, tt := range tests {
@@ -117,7 +117,7 @@ func TestService_Delete_sync(t *testing.T) {
 		{"in drive and connected trashes the file", true, nil, docsbot.Deleted{}, []string{"remote-1"}},
 		{"in drive but not connected keeps the file", false, nil, docsbot.Deleted{RemoteKept: true}, nil},
 		{"missing file and disconnected: nothing kept", false, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.Deleted{}, nil},
-		{"not in drive is a plain delete", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupNone; d.DriveFileID = "" }, docsbot.Deleted{}, nil},
+		{"not in drive is a plain delete", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupNone; d.RemoteID = "" }, docsbot.Deleted{}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestService_RetryBackup_missingRemoteReuploads(t *testing.T) {
 	got := repo.Docs[doc.ID]
 	require.Equal(t, docsbot.BackupPending, got.BackupStatus)
 	require.Equal(t, docsbot.SyncOK, got.SyncStatus)
-	require.Empty(t, got.DriveFileID)
+	require.Empty(t, got.RemoteID)
 }
 
 func TestService_MarkSyncFailed(t *testing.T) {

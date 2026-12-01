@@ -192,7 +192,7 @@ func toDocument(d Document) docsbot.Document {
 		Kind:            docsbot.Kind(d.Kind),
 		TgFileID:        d.TgFileID,
 		TgFileUniqueID:  d.TgFileUniqueID,
-		DriveFileID:     d.DriveFileID.String,
+		RemoteID:        d.RemoteID.String,
 		FileSize:        d.FileSize.Int64,
 		PageCount:       int(d.PageCount.Int32),
 		Width:           int(d.ImageWidth.Int32),

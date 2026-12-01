@@ -23,11 +23,6 @@ const (
 	provider       = "google"
 	scopeDriveFile = "https://www.googleapis.com/auth/drive.file"
 
-	statusActive  = "active"
-	statusRevoked = "revoked"
-	// statusDisconnected marks an integration the user turned off themselves.
-	statusDisconnected = "disconnected"
-
 	// CallbackPath is where the OAuth redirect lands on the shared HTTP mux.
 	CallbackPath = "/oauth/google/callback"
 
@@ -39,6 +34,15 @@ const (
 	stateTTL         = 10 * time.Minute
 	stateBytes       = 32
 	defaultRevokeURL = "https://oauth2.googleapis.com/revoke"
+)
+
+// Integration statuses the Store persists. Exported so a Store can act on a
+// status change (the bot's chosen cloud follows connect and disconnect).
+const (
+	StatusActive  = "active"
+	StatusRevoked = "revoked"
+	// StatusDisconnected marks an integration the user turned off themselves.
+	StatusDisconnected = "disconnected"
 )
 
 // Config carries the OAuth settings resolved from the environment.
@@ -155,7 +159,7 @@ func (s *Service) Connected(ctx context.Context, userID, bot string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return ig.Status == statusActive, nil
+	return ig.Status == StatusActive, nil
 }
 
 // randomToken returns n cryptographically random bytes, URL-safe base64 encoded.

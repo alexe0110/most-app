@@ -30,7 +30,7 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("load document: %w", err)
 	}
-	if doc.BackupStatus != BackupBackedUp || doc.DriveFileID == "" || doc.SyncStatus == SyncMissing ||
+	if doc.BackupStatus != BackupBackedUp || doc.RemoteID == "" || doc.SyncStatus == SyncMissing ||
 		(doc.SyncStatus == SyncOK && !doc.ContentDirty) {
 		return SyncResult{Doc: doc, Noop: true}, nil
 	}
@@ -87,15 +87,15 @@ func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) e
 		if err != nil {
 			return fmt.Errorf("download file: %w", err)
 		}
-		if err := s.storage.Replace(ctx, user, doc.DriveFileID, mime, data); err != nil {
+		if err := s.storage.Replace(ctx, user, doc.RemoteID, mime, data); err != nil {
 			return fmt.Errorf("replace remote content: %w", err)
 		}
 	}
-	if err := s.storage.Move(ctx, user, doc.DriveFileID, doc.Category); err != nil {
+	if err := s.storage.Move(ctx, user, doc.RemoteID, doc.Category); err != nil {
 		return fmt.Errorf("move remote file: %w", err)
 	}
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	if err := s.storage.Rename(ctx, user, doc.DriveFileID, name); err != nil {
+	if err := s.storage.Rename(ctx, user, doc.RemoteID, name); err != nil {
 		return fmt.Errorf("rename remote file: %w", err)
 	}
 	return nil

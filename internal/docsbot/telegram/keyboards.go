@@ -134,7 +134,7 @@ func retryKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 
 func openDriveKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnOpenDrive, URL: driveURL(doc.DriveFileID)},
+		{Text: btnOpenDrive, URL: driveURL(doc.RemoteID)},
 	}}}
 }
 

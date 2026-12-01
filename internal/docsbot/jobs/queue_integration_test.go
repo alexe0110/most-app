@@ -60,18 +60,18 @@ func (e txEnv) service(ji postgres.JobInserter, connected bool) *docsbot.Service
 func (e txEnv) seed(t *testing.T, status, backup, syncStatus string) docsbot.DocumentID {
 	t.Helper()
 	const unique = "a"
-	category, drive := "other", ""
+	category, remote, provider := "other", "", ""
 	if status == "pending" {
 		category = ""
 	}
 	if backup == "backed_up" {
-		drive = "remote-" + unique
+		remote, provider = "remote-"+unique, string(docsbot.ProviderGoogle)
 	}
 	var id string
 	require.NoError(t, e.pool.QueryRow(t.Context(),
-		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, drive_file_id, sync_status, mime_type)
-		 values ($1::uuid, $2, 'document', $3, 'Старое', $4, $5, $6, nullif($7, ''), $8, 'application/pdf') returning id::text`,
-		string(e.user), status, category, "file-"+unique, unique, backup, drive, syncStatus).Scan(&id))
+		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider, sync_status, mime_type)
+		 values ($1::uuid, $2, 'document', $3, 'Старое', $4, $5, $6, nullif($7, ''), nullif($8, ''), $9, 'application/pdf') returning id::text`,
+		string(e.user), status, category, "file-"+unique, unique, backup, remote, provider, syncStatus).Scan(&id))
 	return docsbot.DocumentID(id)
 }
 
@@ -146,8 +146,8 @@ func (f failAfterInsert) InsertSync(ctx context.Context, tx pgx.Tx, u docsbot.Us
 	return f.err
 }
 
-func (f failAfterInsert) InsertTrash(ctx context.Context, tx pgx.Tx, u docsbot.UserID, remoteID string) error {
-	if err := f.JobInserter.InsertTrash(ctx, tx, u, remoteID); err != nil {
+func (f failAfterInsert) InsertTrash(ctx context.Context, tx pgx.Tx, u docsbot.UserID, provider docsbot.Provider, remoteID string) error {
+	if err := f.JobInserter.InsertTrash(ctx, tx, u, provider, remoteID); err != nil {
 		return err
 	}
 	return f.err
@@ -176,7 +176,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return err
 		}},
 		{"mark backed up after a rename", "saved", "uploading", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.MarkBackedUp(ctx, u, id, "drive-x", -1, 0)
+			_, err := d.MarkBackedUp(ctx, u, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-x", StartVersion: -1})
 			return err
 		}},
 		{"replace content", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -271,7 +271,7 @@ func TestQueue_cancelUserJobsRemovesOnlyTheUsersPendingJobs(t *testing.T) {
 		_, err = e.jq.InsertUpload(ctx, tx, owner, id)
 		require.NoError(t, err)
 		require.NoError(t, e.jq.InsertSync(ctx, tx, owner, id))
-		require.NoError(t, e.jq.InsertTrash(ctx, tx, owner, "remote-1"))
+		require.NoError(t, e.jq.InsertTrash(ctx, tx, owner, docsbot.ProviderGoogle, "remote-1"))
 		require.NoError(t, tx.Commit(ctx))
 	}
 	require.Equal(t, 3, e.jobCount(t, ""))

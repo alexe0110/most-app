@@ -31,7 +31,7 @@ func TestNotifier_SyncOutcome(t *testing.T) {
 			e := newNotifierEnv(t)
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport,
-				BackupStatus: docsbot.BackupBackedUp, DriveFileID: "F1", SyncStatus: tt.sync, SyncReason: tt.reason,
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1", SyncStatus: tt.sync, SyncReason: tt.reason,
 			})
 
 			require.NoError(t, e.n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
@@ -50,7 +50,7 @@ func TestNotifier_SyncOutcome_blockedBotIsNotAnError(t *testing.T) {
 	e.api.blocked = true
 	doc := e.repo.Seed(docsbot.Document{
 		UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport,
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "F1", SyncStatus: docsbot.SyncFailed,
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1", SyncStatus: docsbot.SyncFailed,
 	})
 
 	require.NoError(t, e.n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))

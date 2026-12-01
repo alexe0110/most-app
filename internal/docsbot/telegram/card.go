@@ -134,7 +134,7 @@ func cardKeyboardWith(doc docsbot.Document, folderID, orig, reconnectURL string)
 	// At most two buttons per row, short labels: more are cut off on narrow screens.
 	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
 	if doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing {
-		top = append(top, models.InlineKeyboardButton{Text: btnCardOpen, URL: driveURL(doc.DriveFileID)})
+		top = append(top, models.InlineKeyboardButton{Text: btnCardOpen, URL: driveURL(doc.RemoteID)})
 	}
 	rows := [][]models.InlineKeyboardButton{top}
 	if doc.InDrive() {

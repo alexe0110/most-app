@@ -77,7 +77,7 @@ func TestService_OpenCard(t *testing.T) {
 		{"sync pending: no check", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending }, false, nil, docsbot.SyncPending, 0},
 		{"sync failed: no check", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }, false, nil, docsbot.SyncFailed, 0},
 		{"not in drive: no check", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupNone }, false, nil, docsbot.SyncOK, 0},
-		{"no remote id: no check", true, func(d *docsbot.Document) { d.DriveFileID = "" }, false, nil, docsbot.SyncOK, 0},
+		{"no remote id: no check", true, func(d *docsbot.Document) { d.RemoteID = "" }, false, nil, docsbot.SyncOK, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

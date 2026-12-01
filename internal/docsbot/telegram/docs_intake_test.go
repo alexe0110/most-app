@@ -65,7 +65,7 @@ func TestReceive_duplicateBackedUpLinksFileOnly(t *testing.T) {
 	repo.Seed(docsbot.Document{
 		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatOther,
 		Title: "Паспорт", TgFileID: "f1", TgFileUniqueID: "u1",
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "drive-1",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "drive-1",
 	})
 	b.ProcessUpdate(ctx, &models.Update{Message: &models.Message{
 		From:     &models.User{ID: 100},

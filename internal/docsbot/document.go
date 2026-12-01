@@ -41,6 +41,29 @@ func (b BackupStatus) Terminal() bool {
 	return b == BackupBackedUp || b == BackupFailed || b == BackupTooLarge
 }
 
+// Provider names a cloud storage service: the one a document was backed up to,
+// and the one the user chose.
+type Provider string
+
+// ProviderGoogle is Google Drive. The same value is the provider constant of
+// platform/oauth and a value of the check constraints in migrations 0015 and
+// 0018: a copy forced by layering (the domain imports neither).
+const ProviderGoogle Provider = "google"
+
+// BackedUp is the result of a finished cloud upload, as Syncs.MarkBackedUp
+// records it.
+type BackedUp struct {
+	// Provider is the cloud the file was uploaded to.
+	Provider Provider
+	// RemoteID is the file's id in that cloud.
+	RemoteID string
+	// StartVersion is the meta_version read when the upload started; a different
+	// current version means the title or category changed meanwhile.
+	StartVersion int
+	// Pages is the PDF's page count; 0 means unknown, keep the stored one.
+	Pages int
+}
+
 // BackupReason says why a cloud upload failed.
 type BackupReason string
 
@@ -90,7 +113,7 @@ type Document struct {
 	Kind           Kind
 	TgFileID       string
 	TgFileUniqueID string
-	DriveFileID    string
+	RemoteID       string
 	// FileSize is the size in bytes, 0 if unknown.
 	FileSize int64
 	// PageCount is the number of pages of a PDF, 0 if unknown.

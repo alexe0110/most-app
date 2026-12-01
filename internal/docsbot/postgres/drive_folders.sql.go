@@ -15,16 +15,18 @@ const deleteDriveFolder = `-- name: DeleteDriveFolder :exec
 delete
 from drive_folders
 where user_id = $1
-  and category = $2
+  and provider = $2
+  and category = $3
 `
 
 type DeleteDriveFolderParams struct {
 	UserID   pgtype.UUID
+	Provider string
 	Category string
 }
 
 func (q *Queries) DeleteDriveFolder(ctx context.Context, arg DeleteDriveFolderParams) error {
-	_, err := q.db.Exec(ctx, deleteDriveFolder, arg.UserID, arg.Category)
+	_, err := q.db.Exec(ctx, deleteDriveFolder, arg.UserID, arg.Provider, arg.Category)
 	return err
 }
 
@@ -40,51 +42,61 @@ func (q *Queries) DeleteUserDriveFolders(ctx context.Context, userID pgtype.UUID
 }
 
 const getDriveFolder = `-- name: GetDriveFolder :one
-select user_id, category, drive_folder_id, created_at
+select user_id, category, drive_folder_id, created_at, provider
 from drive_folders
 where user_id = $1
-  and category = $2
+  and provider = $2
+  and category = $3
 `
 
 type GetDriveFolderParams struct {
 	UserID   pgtype.UUID
+	Provider string
 	Category string
 }
 
 func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) (DriveFolder, error) {
-	row := q.db.QueryRow(ctx, getDriveFolder, arg.UserID, arg.Category)
+	row := q.db.QueryRow(ctx, getDriveFolder, arg.UserID, arg.Provider, arg.Category)
 	var i DriveFolder
 	err := row.Scan(
 		&i.UserID,
 		&i.Category,
 		&i.DriveFolderID,
 		&i.CreatedAt,
+		&i.Provider,
 	)
 	return i, err
 }
 
 const upsertDriveFolder = `-- name: UpsertDriveFolder :one
-insert into drive_folders (user_id, category, drive_folder_id)
-values ($1, $2, $3)
-on conflict (user_id, category) do update
+insert into drive_folders (user_id, provider, category, drive_folder_id)
+values ($1, $2, $3, $4)
+on conflict (user_id, provider, category) do update
     set drive_folder_id = excluded.drive_folder_id
-returning user_id, category, drive_folder_id, created_at
+returning user_id, category, drive_folder_id, created_at, provider
 `
 
 type UpsertDriveFolderParams struct {
 	UserID        pgtype.UUID
+	Provider      string
 	Category      string
 	DriveFolderID string
 }
 
 func (q *Queries) UpsertDriveFolder(ctx context.Context, arg UpsertDriveFolderParams) (DriveFolder, error) {
-	row := q.db.QueryRow(ctx, upsertDriveFolder, arg.UserID, arg.Category, arg.DriveFolderID)
+	row := q.db.QueryRow(ctx, upsertDriveFolder,
+		arg.UserID,
+		arg.Provider,
+		arg.Category,
+		arg.DriveFolderID,
+	)
 	var i DriveFolder
 	err := row.Scan(
 		&i.UserID,
 		&i.Category,
 		&i.DriveFolderID,
 		&i.CreatedAt,
+		&i.Provider,
 	)
 	return i, err
 }

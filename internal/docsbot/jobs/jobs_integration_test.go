@@ -146,15 +146,15 @@ func awaitQueueDrained(t *testing.T, pool *pgxpool.Pool) {
 	}, 10*time.Second, 50*time.Millisecond, "the queue must drain")
 }
 
-func backupState(t *testing.T, pool *pgxpool.Pool, id docsbot.DocumentID) (status, driveID string) {
+func backupState(t *testing.T, pool *pgxpool.Pool, id docsbot.DocumentID) (status, remoteID string) {
 	t.Helper()
-	var drive *string
+	var remote *string
 	require.NoError(t, pool.QueryRow(t.Context(),
-		`select backup_status, drive_file_id from documents where id = $1::uuid`, string(id)).Scan(&status, &drive))
-	if drive != nil {
-		driveID = *drive
+		`select backup_status, remote_id from documents where id = $1::uuid`, string(id)).Scan(&status, &remote))
+	if remote != nil {
+		remoteID = *remote
 	}
-	return status, driveID
+	return status, remoteID
 }
 
 func TestUploadDocument_backsUp(t *testing.T) {
@@ -164,8 +164,11 @@ func TestUploadDocument_backsUp(t *testing.T) {
 		status, _ := backupState(t, pool, id)
 		return status == "backed_up"
 	}, 10*time.Second, 100*time.Millisecond)
-	_, driveID := backupState(t, pool, id)
-	require.Equal(t, "drive-1", driveID)
+	_, remoteID := backupState(t, pool, id)
+	require.Equal(t, "drive-1", remoteID)
+	var provider string
+	require.NoError(t, pool.QueryRow(t.Context(), `select backup_provider from documents where id = $1::uuid`, string(id)).Scan(&provider))
+	require.Equal(t, "google", provider)
 	require.Eventually(t, func() bool { return len(spy.seen()) == 1 }, 5*time.Second, 50*time.Millisecond)
 	require.Equal(t, id, spy.seen()[0])
 }

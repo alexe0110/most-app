@@ -81,6 +81,8 @@ type FakeSyncs struct {
 	Jobs    []docsbot.DocumentID // sync jobs enqueued
 	Trashes []string             // remote ids queued for trashing
 	Err     error                // returned by every method when set
+	// BackedUpTo is the provider MarkBackedUp recorded per document.
+	BackedUpTo map[docsbot.DocumentID]docsbot.Provider
 }
 
 var _ docsbot.Syncs = (*FakeSyncs)(nil)
@@ -139,7 +141,7 @@ func (s *FakeSyncs) EnqueueSync(_ context.Context, user docsbot.UserID, id docsb
 	return nil
 }
 
-func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, driveFileID string, startVersion, pages int) (bool, error) {
+func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -149,19 +151,29 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
-	d.BackupStatus, d.DriveFileID = docsbot.BackupBackedUp, driveFileID
-	if pages > 0 {
-		d.PageCount = pages
+	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, up.RemoteID
+	if up.Pages > 0 {
+		d.PageCount = up.Pages
 	}
-	queued := d.MetaVersion != startVersion
+	queued := d.MetaVersion != up.StartVersion
 	if queued {
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
 	}
 	s.Repo.Docs[id] = d
+	s.recordProvider(id, up.Provider)
 	if queued {
 		s.addJob(id)
 	}
 	return queued, nil
+}
+
+func (s *FakeSyncs) recordProvider(id docsbot.DocumentID, provider docsbot.Provider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.BackedUpTo == nil {
+		s.BackedUpTo = map[docsbot.DocumentID]docsbot.Provider{}
+	}
+	s.BackedUpTo[id] = provider
 }
 
 // ReplaceContent mirrors ReplaceDocumentContent: the guarded update, the unique
@@ -225,7 +237,7 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 		return false, docsbot.ErrNotFound
 	}
 	delete(s.Repo.Docs, id)
-	if d.BackupStatus != docsbot.BackupBackedUp || d.DriveFileID == "" || d.SyncStatus == docsbot.SyncMissing {
+	if d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID == "" || d.SyncStatus == docsbot.SyncMissing {
 		return false, nil
 	}
 	if !cloud {
@@ -233,7 +245,7 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Trashes = append(s.Trashes, d.DriveFileID)
+	s.Trashes = append(s.Trashes, d.RemoteID)
 	return false, nil
 }
 

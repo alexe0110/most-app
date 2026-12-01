@@ -21,7 +21,7 @@ func TestCardText(t *testing.T) {
 		{
 			"drive with size and type",
 			docsbot.Document{Title: "a", MIME: "application/pdf", FileSize: 204 * 1024, CreatedAt: created,
-				BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f"},
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "f"},
 			[]string{"📄 <b>a</b>\n", "🗂 Другое · PDF · 204\u00a0КБ\n", "📅 Сохранён 05.03.2026\n", "☁️ Google Диск · копия в Telegram"}, []string{"📥"},
 		},
 		{
@@ -138,7 +138,7 @@ func TestCardKeyboard_backButton(t *testing.T) {
 }
 
 func TestCardKeyboard_folderButton(t *testing.T) {
-	doc := docsbot.Document{ID: "1", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f1"}
+	doc := docsbot.Document{ID: "1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1"}
 	tests := []struct {
 		name     string
 		folderID string
@@ -241,7 +241,7 @@ func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 }
 
 func TestCardKeyboard_backedUpWithoutFolder(t *testing.T) {
-	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1"}
+	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}
 	var urls []string
 	for _, btn := range cardKeyboard(doc, "", "").InlineKeyboard[0] {
 		urls = append(urls, btn.URL)
@@ -261,9 +261,9 @@ func TestCardKeyboard_atMostTwoButtonsPerRow(t *testing.T) {
 		orig     string
 	}{
 		{"plain", docsbot.Document{ID: "1"}, "", ""},
-		{"in drive with folder", docsbot.Document{ID: "1", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f"}, "fld", ""},
+		{"in drive with folder", docsbot.Document{ID: "1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f"}, "fld", ""},
 		{"convertible with back", docsbot.Document{ID: "1", Kind: docsbot.KindPhoto}, "", "s"},
-		{"everything", docsbot.Document{ID: "1", Kind: docsbot.KindPhoto, BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f"}, "fld", "l:auto:1"},
+		{"everything", docsbot.Document{ID: "1", Kind: docsbot.KindPhoto, BackupStatus: docsbot.BackupBackedUp, RemoteID: "f"}, "fld", "l:auto:1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -276,7 +276,7 @@ func TestCardKeyboard_atMostTwoButtonsPerRow(t *testing.T) {
 
 func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 	doc := docsbot.Document{
-		ID: "1", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f",
+		ID: "1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f",
 		SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonRevoked,
 	}
 	buttons := func(kb *models.InlineKeyboardMarkup) (texts []string, urls []string) {
@@ -305,7 +305,7 @@ func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 }
 
 func TestCardKeyboard_layout(t *testing.T) {
-	drive := docsbot.Document{ID: "d1", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "f1", SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
+	drive := docsbot.Document{ID: "d1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1", SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
 	with := func(mod func(*docsbot.Document)) docsbot.Document { d := drive; mod(&d); return d }
 	tests := []struct {
 		name   string

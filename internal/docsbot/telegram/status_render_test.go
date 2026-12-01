@@ -12,7 +12,7 @@ import (
 )
 
 func statusDoc(title string, st docsbot.BackupStatus) docsbot.Document {
-	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, DriveFileID: "F1"}
+	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1"}
 }
 
 func TestRenderStatusMessage_single(t *testing.T) {

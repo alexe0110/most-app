@@ -69,12 +69,12 @@ type flakySyncs struct {
 	failMarks int
 }
 
-func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, driveFileID string, startVersion, pages int) (bool, error) {
+func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (bool, error) {
 	if s.failMarks > 0 {
 		s.failMarks--
 		return false, errors.New("db down")
 	}
-	return s.FakeSyncs.MarkBackedUp(ctx, user, id, driveFileID, startVersion, pages)
+	return s.FakeSyncs.MarkBackedUp(ctx, user, id, up)
 }
 
 // idempotentDrive emulates Drive appProperties idempotency: a repeated upload
@@ -114,7 +114,7 @@ func TestService_Backup_retryAfterLostResultReusesDocID(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.Noop)
 	require.Equal(t, docsbot.BackupBackedUp, repo.Docs[doc.ID].BackupStatus)
-	require.Equal(t, "drv-"+string(doc.ID), repo.Docs[doc.ID].DriveFileID)
+	require.Equal(t, "drv-"+string(doc.ID), repo.Docs[doc.ID].RemoteID)
 	require.Equal(t, []string{string(doc.ID), string(doc.ID)}, storage.docs)
 	require.Len(t, storage.files, 1, "one file on Drive for one document")
 }
@@ -211,6 +211,7 @@ func TestService_Backup(t *testing.T) {
 		wantNoop     bool
 		wantStatus   docsbot.BackupStatus
 		wantFileID   string
+		wantProvider docsbot.Provider
 		wantDownload int
 		wantUpload   int
 	}{
@@ -218,7 +219,7 @@ func TestService_Backup(t *testing.T) {
 			name:       "success",
 			files:      docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			storage:    docsbottest.FakeStorage{UploadFile: docsbot.RemoteFile{ID: "drv-1"}},
-			wantStatus: docsbot.BackupBackedUp, wantFileID: "drv-1", wantDownload: 1, wantUpload: 1,
+			wantStatus: docsbot.BackupBackedUp, wantFileID: "drv-1", wantProvider: docsbot.ProviderGoogle, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:         "too large stays in telegram",
@@ -264,7 +265,8 @@ func TestService_Backup(t *testing.T) {
 			})
 			var downloads, uploads int
 			tt.files.Downloads, tt.storage.Uploads = &downloads, &uploads
-			svc := docsbottest.NewService(repo, tt.storage, tt.files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			syncs := &docsbottest.FakeSyncs{Repo: repo}
+			svc := docsbottest.NewService(repo, tt.storage, tt.files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 			res, err := svc.Backup(t.Context(), user, doc.ID)
 			if tt.wantErr != nil {
@@ -274,10 +276,11 @@ func TestService_Backup(t *testing.T) {
 				require.Equal(t, tt.wantTooLarge, res.TooLarge)
 				require.Equal(t, tt.wantNoop, res.Noop)
 				require.Equal(t, tt.wantStatus, res.Doc.BackupStatus)
-				require.Equal(t, tt.wantFileID, res.Doc.DriveFileID)
+				require.Equal(t, tt.wantFileID, res.Doc.RemoteID)
 			}
 			require.Equal(t, tt.wantStatus, repo.Docs[doc.ID].BackupStatus)
-			require.Equal(t, tt.wantFileID, repo.Docs[doc.ID].DriveFileID)
+			require.Equal(t, tt.wantFileID, repo.Docs[doc.ID].RemoteID)
+			require.Equal(t, tt.wantProvider, syncs.BackedUpTo[doc.ID])
 			require.Equal(t, tt.wantDownload, downloads)
 			require.Equal(t, tt.wantUpload, uploads)
 		})

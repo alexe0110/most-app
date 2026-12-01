@@ -71,7 +71,7 @@ func TestUploadJob_retryAfterFailedRuns(t *testing.T) {
 	// includes Running), so wait for the job to leave the queue first.
 	awaitQueueDrained(t, pool)
 
-	_, err := pool.Exec(t.Context(), `update documents set backup_status = 'failed', drive_file_id = null where id = $1::uuid`, string(id))
+	_, err := pool.Exec(t.Context(), `update documents set backup_status = 'failed', remote_id = null, backup_provider = null where id = $1::uuid`, string(id))
 	require.NoError(t, err)
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
 

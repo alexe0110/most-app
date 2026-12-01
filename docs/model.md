@@ -17,13 +17,13 @@
 |-----------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `users`         | Пользователь Most. Создаётся при первом `/start` в любом боте серии. Один Telegram-аккаунт = один пользователь. Мягкое удаление через `deleted_at`. `source` — метка из ссылки первого `/start` (`?start=<источник>`), `first_start_at` — время первого `/start`: по нему определяется «новый пользователь», он не зависит от событий (они стираются через 180 дней); у пользователей, созданных до появления событий, заполнено `created_at`. Оба поля очищаются при удалении данных.                                          | `unique (tg_user_id)`                                                                                                                                              |
 | `integrations`  | Подключение внешнего аккаунта для конкретного бота. У Most Files и будущего Most Calendar свои токены и свои разрешения (scope).                                                              | `unique (user_id, bot, provider)`                                                                                                                                  |
-| `oauth_states`  | Одноразовый `state` + PKCE verifier OAuth-флоу, привязан к `user_id` и боту. Создаётся при выдаче auth-ссылки, удаляется в callback. TTL 10 минут через `expires_at`.                        | `primary key (state)`<br>`index (expires_at)` — чистка протухших                                                                                                   |
-| `documents`     | Документ, присланный боту. Создаётся при получении, сохраняется сразу после выбора категории (в Telegram по `tg_file_id`). Drive-поля (`drive_file_id`, `backup_status`) заполняются только при выгрузке на Drive. Удаляется сразу, без мягкого удаления. `category` — slug из `docsbot/category.go` (без CHECK); неизвестный slug читается как `other`.                            | `unique (user_id, tg_file_unique_id)` — один файл сохраняется один раз<br>`index (user_id, category)` — каталог<br>`gin (title gin_trgm_ops)` — поиск с опечатками |
+| `oauth_states`  | Одноразовый `state` + PKCE verifier OAuth-флоу, привязан к `user_id`, боту и облаку (`provider`, `google` / `yandex`). Создаётся при выдаче auth-ссылки, удаляется в callback. TTL 10 минут через `expires_at`.                        | `primary key (state)`<br>`index (expires_at)` — чистка протухших                                                                                                   |
+| `documents`     | Документ, присланный боту. Создаётся при получении, сохраняется сразу после выбора категории (в Telegram по `tg_file_id`). Поля облака (`remote_id`, `backup_provider`, `backup_status`) заполняются только при выгрузке в облако: `remote_id` — id файла, `backup_provider` — облако, где он лежит (`google` / `yandex`); оба заданы или оба пусты. Удаляется сразу, без мягкого удаления. `category` — slug из `docsbot/category.go` (без CHECK); неизвестный slug читается как `other`.                            | `unique (user_id, tg_file_unique_id)` — один файл сохраняется один раз<br>`index (user_id, category)` — каталог<br>`gin (title gin_trgm_ops)` — поиск с опечатками |
 | `status_messages` | Сообщение с прогрессом выгрузки, которое бот редактирует на месте. Документы привязаны через `documents.status_message_id`. `kind`: `single`, `batch`, `transfer`; `closed_at` — когда сообщение закрыто. Владелец: `docs`. | `index (user_id) where closed_at is null` — открытое сообщение пользователя |
-| `docs_settings` | Настройки пользователя в Most Files (сейчас `inline_enabled`, по умолчанию включено). Отдельная таблица, а не колонки `users`: `users` общая для всех ботов. Нет строки — значения по умолчанию. Владелец: `docs`. | `primary key (user_id)` |
+| `docs_settings` | Настройки пользователя в Most Files: `inline_enabled` (по умолчанию включено) и `storage_provider` — выбранное облако (`google` / `yandex`, пусто — только Telegram). `storage_provider` ставится при подключении облака, сбрасывается при отключении, при `revoked` остаётся (ждём переподключения); по нему зависшие выгрузки и синхронизации ищутся только у пользователей с активной интеграцией выбранного облака. Отдельная таблица, а не колонки `users`: `users` общая для всех ботов. Нет строки — значения по умолчанию. Владелец: `docs`. | `primary key (user_id)` |
 | `events`        | Продуктовые события для метрик активации и удержания (`start`, `doc_saved`, `search`, `file_info`, `file_cleaned`, …). Общая для всех ботов, бот — в `bot`. В `props` только перечислимые значения (категория, тип, операция, формат файла (`format` у `file_info` и `file_cleaned`: jpeg, png, webp, heic, pdf, docx, xlsx, pptx — по содержимому), источник), никогда названия, подписи, текст поиска и `file_id`. `user_id` пуст только у `data_deleted`: событие остаётся анонимным, чтобы удаления можно было считать. Хранится 180 дней (`purge_users`), события пользователя удаляются вместе с его данными. Владелец: `platform`. | `index (name, created_at)`<br>`index (user_id, created_at)`<br>`index (created_at)` — суточная очистка |
 | `feedback_messages` | Связь «сообщение в чате обратной связи (`FEEDBACK_CHAT_ID`) → пользователь», чтобы ответ команды дошёл до автора. Строка на каждое сообщение обращения (шапка и копии); `feedback_id` один на обращение — по нему лимит считает альбом за одно обращение. `chat_id` в ключе: id сообщений уникальны только внутри чата. Текст и файлы не хранятся — только в Telegram. Общая для всех ботов. Хранится 180 дней (`purge_users`), удаляется вместе с данными пользователя. Владелец: `platform`. | `unique (chat_id, chat_message_id)`<br>`index (user_id, created_at)`<br>`index (created_at)` — суточная очистка |
-| `drive_folders` | Кеш папок `Most Docs/<категория>` (имя корневой папки — `DRIVE_ROOT_FOLDER`) на Drive пользователя, чтобы не искать папку через Drive API при каждой загрузке. Если папку удалили на Drive — запись удаляется и папка создаётся заново. | `primary key (user_id, category)`                                                                                                                                  |
+| `drive_folders` | Кеш папок `Most Docs/<категория>` (имя корневой папки — `DRIVE_ROOT_FOLDER`) в облаке пользователя, чтобы не искать папку через API облака при каждой загрузке. У каждого облака (`provider`) свои папки. Если папку удалили в облаке — запись удаляется и папка создаётся заново. | `primary key (user_id, provider, category)`                                                                                                                        |
 
 ```mermaid
 erDiagram
@@ -57,6 +57,7 @@ erDiagram
         text state PK
         uuid user_id FK
         text bot
+        text provider
         text verifier
         timestamptz expires_at
     }
@@ -68,7 +69,8 @@ erDiagram
         text title
         text kind
         text tg_file_id
-        text drive_file_id "nullable"
+        text remote_id "nullable"
+        text backup_provider "nullable"
         text backup_status
         text backup_reason "nullable"
         text sync_status
@@ -84,6 +86,7 @@ erDiagram
     docs_settings {
         uuid user_id PK
         bool inline_enabled
+        text storage_provider "nullable"
     }
     events {
         uuid id PK
@@ -103,6 +106,7 @@ erDiagram
     }
     drive_folders {
         uuid user_id FK
+        text provider
         text category
         text drive_folder_id
     }
@@ -124,7 +128,7 @@ erDiagram
 | `none`          | Drive не подключён / выгрузка не нужна       | `pending`              |
 | `pending`       | Поставлен в очередь на выгрузку             | `uploading`            |
 | `uploading`     | Задача выгрузки выполняется                 | `backed_up` / `failed` |
-| `backed_up`     | Файл скопирован на Drive (`drive_file_id`)  | —                      |
+| `backed_up`     | Файл скопирован в облако (`remote_id`, `backup_provider`) | —        |
 | `failed`        | Выгрузка не удалась после ретраев           | `uploading` (повтор)   |
 | `too_large`     | Файл > 20 МБ, скачать для выгрузки нельзя; остаётся в Telegram | —                      |
 
@@ -149,7 +153,7 @@ erDiagram
 
 ### Миграции
 
-`0001_init` — `users`, `integrations`, `documents`, `drive_folders`; `0002_oauth_states`; `0003_documents_backup` — `backup_status`, `kind`, статусы `pending`/`saved`; `0004_documents_too_large` — `too_large`; `0005_status_messages`; `0006_documents_size_mime`; `0007_status_messages_kind`; `0008_documents_media_group`; `0009_documents_sync` — `sync_*`, `meta_version`, `content_dirty`; `0010_documents_card_details`; `0011_docs_settings`; `0012_backup_reason`; `0013_events` — `events`, `users.source`, `users.first_start_at`, индекс `events (created_at)`; `0014_feedback_messages`.
+`0001_init` — `users`, `integrations`, `documents`, `drive_folders`; `0002_oauth_states`; `0003_documents_backup` — `backup_status`, `kind`, статусы `pending`/`saved`; `0004_documents_too_large` — `too_large`; `0005_status_messages`; `0006_documents_size_mime`; `0007_status_messages_kind`; `0008_documents_media_group`; `0009_documents_sync` — `sync_*`, `meta_version`, `content_dirty`; `0010_documents_card_details`; `0011_docs_settings`; `0012_backup_reason`; `0013_events` — `events`, `users.source`, `users.first_start_at`, индекс `events (created_at)`; `0014_feedback_messages`; `0015_documents_remote` — `drive_file_id` → `remote_id`, `backup_provider` (существующие файлы — `google`; down отказывает, если есть файлы `yandex`); `0016_drive_folders_provider` — `provider`, ключ `(user_id, provider, category)`; `0017_oauth_states_provider`; `0018_docs_settings_storage` — `storage_provider`, заполняется `google` у интеграций `active` и `revoked`.
 
 ## v2+
 

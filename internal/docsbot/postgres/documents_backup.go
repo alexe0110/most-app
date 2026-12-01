@@ -154,7 +154,7 @@ func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserI
 		return false, err
 	}
 	n, err := r.q.TransitionSyncStatus(ctx, TransitionSyncStatusParams{
-		ID: docID, UserID: uid, FromStatus: string(from), ToStatus: string(to), DriveFileID: pgtype.Text{String: remoteID, Valid: true},
+		ID: docID, UserID: uid, FromStatus: string(from), ToStatus: string(to), RemoteID: pgtype.Text{String: remoteID, Valid: true},
 	})
 	if err != nil {
 		return false, fmt.Errorf("transition sync status: %w", err)

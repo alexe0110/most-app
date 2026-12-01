@@ -44,7 +44,7 @@ func TestRepo_DeleteUserData(t *testing.T) {
 		})
 		require.NoError(t, err)
 		_, err = repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
-			UserID: owner.ID, Category: "passport", DriveFolderID: "folder-1",
+			UserID: owner.ID, Provider: "google", Category: "passport", DriveFolderID: "folder-1",
 		})
 		require.NoError(t, err)
 	}
@@ -99,7 +99,7 @@ func TestRepo_DeleteUserData(t *testing.T) {
 	require.Equal(t, 0, n, "documents deleted")
 	_, err = repo.q.GetIntegration(ctx, postgres.GetIntegrationParams{UserID: u.ID, Bot: "docs", Provider: "google"})
 	require.ErrorIs(t, err, pgx.ErrNoRows, "integration deleted")
-	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Category: "passport"})
+	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Provider: "google", Category: "passport"})
 	require.ErrorIs(t, err, pgx.ErrNoRows, "drive folder deleted")
 	_, err = repo.q.GetUserByTgID(ctx, 400)
 	require.ErrorIs(t, err, pgx.ErrNoRows, "user is soft-deleted (hidden)")
@@ -110,7 +110,7 @@ func TestRepo_DeleteUserData(t *testing.T) {
 	require.Equal(t, 1, n, "other user's documents survive")
 	_, err = repo.q.GetIntegration(ctx, postgres.GetIntegrationParams{UserID: other.ID, Bot: "docs", Provider: "google"})
 	require.NoError(t, err, "other user's integration survives")
-	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: other.ID, Category: "passport"})
+	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: other.ID, Provider: "google", Category: "passport"})
 	require.NoError(t, err, "other user's drive folder survives")
 	_, err = repo.q.GetUserByTgID(ctx, 401)
 	require.NoError(t, err, "other user is not deleted")
