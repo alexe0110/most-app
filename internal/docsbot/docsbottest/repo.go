@@ -218,7 +218,7 @@ func (r *FakeRepo) ClaimFailed(_ context.Context, user docsbot.UserID, id docsbo
 		return false, nil
 	}
 	if missing {
-		d.DriveFileID = ""
+		d.RemoteID = ""
 	}
 	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
 	r.Docs[id] = d

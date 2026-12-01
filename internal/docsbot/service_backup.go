@@ -84,7 +84,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 		return BackupResult{}, fmt.Errorf("mark backed up: %w", err)
 	}
 	doc.BackupStatus = BackupBackedUp
-	doc.DriveFileID = file.ID
+	doc.RemoteID = file.ID
 	if pages > 0 {
 		doc.PageCount = pages
 	}

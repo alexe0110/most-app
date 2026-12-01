@@ -16,7 +16,7 @@ func TestService_RenameRecategorize_notQueuedWhileUploading(t *testing.T) {
 	for _, st := range []docsbot.BackupStatus{docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupFailed, docsbot.BackupNone} {
 		t.Run(string(st), func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.BackupStatus, d.DriveFileID = st, "" })
+			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.BackupStatus, d.RemoteID = st, "" })
 			svc, syncs := syncService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{})
 
 			_, err := svc.Rename(t.Context(), user, doc.ID, "Новое")
@@ -289,7 +289,7 @@ func TestService_Recategorize_driveFileStays(t *testing.T) {
 		wantFolder string
 	}{
 		{"backed up: file stays, no new folder link",
-			docsbot.Document{BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1"}, true, ""},
+			docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}, true, ""},
 		{"telegram only: plain move, folder link as usual",
 			docsbot.Document{BackupStatus: docsbot.BackupNone}, false, "folder-new"},
 	}
@@ -306,7 +306,7 @@ func TestService_Recategorize_driveFileStays(t *testing.T) {
 			require.Equal(t, docsbot.CatAuto, card.Doc.Category)
 			require.Equal(t, tt.wantNote, card.FileInOldFolder)
 			require.Equal(t, tt.wantFolder, card.CategoryFolderID)
-			require.Equal(t, tt.doc.DriveFileID, card.Doc.DriveFileID, "the Drive file id is untouched")
+			require.Equal(t, tt.doc.RemoteID, card.Doc.RemoteID, "the Drive file id is untouched")
 		})
 	}
 }
@@ -315,7 +315,7 @@ func TestService_Recategorize_sameCategoryHasNoOldFolderNote(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1",
 	})
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 

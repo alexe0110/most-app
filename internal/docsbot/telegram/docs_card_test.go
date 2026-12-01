@@ -29,7 +29,7 @@ func TestSetCategory_backedUpCard(t *testing.T) {
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
-				BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1", Title: "a",
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1", Title: "a",
 			})
 
 			b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(doc.ID)+":auto"))
@@ -47,7 +47,7 @@ func TestOpenCard_backedUpShowsFileButNoFolder(t *testing.T) {
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	doc := repo.Seed(docsbot.Document{
 		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatAuto,
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1", Title: "a",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1", Title: "a",
 	})
 
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":s"))
@@ -144,7 +144,7 @@ func TestOpenCard_detectsFileDeletedInDrive(t *testing.T) {
 			doc := repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatPassport,
 				Title: "Паспорт РК", TgFileID: "f", TgFileUniqueID: "u",
-				BackupStatus: docsbot.BackupBackedUp, DriveFileID: "remote", SyncStatus: docsbot.SyncOK,
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "remote", SyncStatus: docsbot.SyncOK,
 			})
 
 			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":s"))

@@ -74,7 +74,7 @@ func TestService_Card_backedUpHasNoFolderLink(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Folders = map[docsbot.Category]string{docsbot.CatAuto: "folder-1"}
 	backed := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto,
-		BackupStatus: docsbot.BackupBackedUp, DriveFileID: "file-1"})
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"})
 	tgOnly := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto})
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 

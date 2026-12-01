@@ -149,7 +149,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
-	d.BackupStatus, d.DriveFileID = docsbot.BackupBackedUp, driveFileID
+	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, driveFileID
 	if pages > 0 {
 		d.PageCount = pages
 	}
@@ -225,7 +225,7 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 		return false, docsbot.ErrNotFound
 	}
 	delete(s.Repo.Docs, id)
-	if d.BackupStatus != docsbot.BackupBackedUp || d.DriveFileID == "" || d.SyncStatus == docsbot.SyncMissing {
+	if d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID == "" || d.SyncStatus == docsbot.SyncMissing {
 		return false, nil
 	}
 	if !cloud {
@@ -233,7 +233,7 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Trashes = append(s.Trashes, d.DriveFileID)
+	s.Trashes = append(s.Trashes, d.RemoteID)
 	return false, nil
 }
 

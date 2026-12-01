@@ -160,7 +160,7 @@ func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
 
 	sm := newSM(t, repo, docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "bad.pdf", BackupStatus: docsbot.BackupFailed, StatusMessageID: sm})
-	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "ok.pdf", BackupStatus: docsbot.BackupBackedUp, DriveFileID: "F", StatusMessageID: sm})
+	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "ok.pdf", BackupStatus: docsbot.BackupBackedUp, RemoteID: "F", StatusMessageID: sm})
 
 	b.ProcessUpdate(ctx, retryUpdate(sm))
 

@@ -26,7 +26,7 @@ func (r *FakeRepo) TransitionSyncStatus(_ context.Context, user docsbot.UserID, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || d.SyncStatus != from || d.BackupStatus != docsbot.BackupBackedUp || d.DriveFileID != remoteID {
+	if !ok || d.UserID != user || d.SyncStatus != from || d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID != remoteID {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = to, ""

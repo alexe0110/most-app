@@ -69,23 +69,23 @@ func TestService_ReplaceContent(t *testing.T) {
 		},
 		{
 			name: "not on drive: database only", in: newFile,
-			mod:       func(d *docsbot.Document) { d.BackupStatus, d.DriveFileID = docsbot.BackupNone, "" },
+			mod:       func(d *docsbot.Document) { d.BackupStatus, d.RemoteID = docsbot.BackupNone, "" },
 			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
 		},
 		{
 			name: "failed upload: database only", in: newFile,
-			mod:       func(d *docsbot.Document) { d.BackupStatus, d.DriveFileID = docsbot.BackupFailed, "" },
+			mod:       func(d *docsbot.Document) { d.BackupStatus, d.RemoteID = docsbot.BackupFailed, "" },
 			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
 		},
 		{
 			name: "too large: database only", in: newFile,
-			mod:       func(d *docsbot.Document) { d.BackupStatus, d.DriveFileID = docsbot.BackupTooLarge, "" },
+			mod:       func(d *docsbot.Document) { d.BackupStatus, d.RemoteID = docsbot.BackupTooLarge, "" },
 			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
 		},
 		{
 			name: "still pending (no category yet): file swapped, stays pending", in: newFile,
 			mod: func(d *docsbot.Document) {
-				d.Status, d.Category, d.BackupStatus, d.DriveFileID = docsbot.StatusPending, "", docsbot.BackupNone, ""
+				d.Status, d.Category, d.BackupStatus, d.RemoteID = docsbot.StatusPending, "", docsbot.BackupNone, ""
 			},
 			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
 		},

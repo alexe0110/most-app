@@ -90,7 +90,7 @@ type Document struct {
 	Kind           Kind
 	TgFileID       string
 	TgFileUniqueID string
-	DriveFileID    string
+	RemoteID       string
 	// FileSize is the size in bytes, 0 if unknown.
 	FileSize int64
 	// PageCount is the number of pages of a PDF, 0 if unknown.

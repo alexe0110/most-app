@@ -170,7 +170,7 @@ func (e *notifierEnv) batch(t *testing.T, statuses ...docsbot.BackupStatus) (doc
 	for _, st := range statuses {
 		docs = append(docs, e.repo.Seed(docsbot.Document{
 			UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: st,
-			DriveFileID: "F1", StatusMessageID: sm.ID,
+			RemoteID: "F1", StatusMessageID: sm.ID,
 		}))
 	}
 	return sm, docs
@@ -297,7 +297,7 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
-			doc := e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status, DriveFileID: "F1"})
+			doc := e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status, RemoteID: "F1"})
 
 			require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
 
@@ -368,7 +368,7 @@ func TestNotifier_UploadOutcome_singleAndTransferKindsSendNoNotice(t *testing.T)
 			require.NoError(t, err)
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport,
-				BackupStatus: docsbot.BackupBackedUp, DriveFileID: "F1", StatusMessageID: sm.ID,
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1", StatusMessageID: sm.ID,
 			})
 
 			require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
@@ -389,7 +389,7 @@ func TestNotifier_UploadOutcome_transferDoneText(t *testing.T) {
 	var last docsbot.Document
 	for i := 0; i < 3; i++ {
 		last = e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport,
-			BackupStatus: docsbot.BackupBackedUp, DriveFileID: "F", StatusMessageID: sm.ID})
+			BackupStatus: docsbot.BackupBackedUp, RemoteID: "F", StatusMessageID: sm.ID})
 	}
 
 	require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, last.ID))

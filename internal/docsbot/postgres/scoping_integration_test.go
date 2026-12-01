@@ -27,7 +27,7 @@ func TestUserScoping_otherUserCannotTouchDocument(t *testing.T) {
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	got := backupOf(t, repo, a, doc.ID)
 	require.Equal(t, docsbot.BackupUploading, got.BackupStatus)
-	require.Empty(t, got.DriveFileID)
+	require.Empty(t, got.RemoteID)
 
 	_, err = repo.SetTitle(ctx, b, doc.ID, "pwned", false)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)

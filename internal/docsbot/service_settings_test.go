@@ -90,7 +90,7 @@ func TestService_Disconnect(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		backed := repo.Seed(docsbot.Document{
 			UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport,
-			BackupStatus: docsbot.BackupBackedUp, DriveFileID: "drv-1",
+			BackupStatus: docsbot.BackupBackedUp, RemoteID: "drv-1",
 		})
 		onlyTg := repo.Seed(docsbot.Document{
 			UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
@@ -104,7 +104,7 @@ func TestService_Disconnect(t *testing.T) {
 		require.Empty(t, repo.Deleted, "disconnect must not delete user data")
 		require.Len(t, repo.Docs, 2, "no documents removed")
 		require.Equal(t, docsbot.BackupBackedUp, repo.Docs[backed.ID].BackupStatus, "backed-up status kept")
-		require.Equal(t, "drv-1", repo.Docs[backed.ID].DriveFileID, "drive_file_id kept")
+		require.Equal(t, "drv-1", repo.Docs[backed.ID].RemoteID, "drive_file_id kept")
 		require.Equal(t, docsbot.BackupNone, repo.Docs[onlyTg.ID].BackupStatus, "telegram-only doc unchanged")
 	})
 }

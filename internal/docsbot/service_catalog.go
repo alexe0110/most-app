@@ -38,7 +38,7 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	}
 	s.track(ctx, Event{User: user, Name: EventDocOpened})
 	doc := card.Doc
-	if !doc.InDrive() || doc.DriveFileID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing) {
+	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing) {
 		return card, nil
 	}
 	if !s.allowRemoteCheck(doc.ID) {
@@ -53,7 +53,7 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
 	defer cancel()
-	exists, err := s.storage.FileExists(checkCtx, user, doc.DriveFileID)
+	exists, err := s.storage.FileExists(checkCtx, user, doc.RemoteID)
 	if err != nil {
 		return card, nil
 	}
@@ -65,7 +65,7 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	if doc.SyncStatus != from {
 		return card, nil
 	}
-	moved, err := s.repo.TransitionSyncStatus(ctx, user, doc.ID, doc.DriveFileID, from, to)
+	moved, err := s.repo.TransitionSyncStatus(ctx, user, doc.ID, doc.RemoteID, from, to)
 	if err != nil {
 		return card, fmt.Errorf("transition sync status: %w", err)
 	}
