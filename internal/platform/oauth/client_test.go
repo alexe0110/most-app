@@ -340,6 +340,7 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 		rotate        bool
 		reconnect     bool  // a reconnect lands while the refresh is in flight
 		replaceErr    error // the store fails the swap
+		cancelCtx     bool  // the caller's ctx ends once the token endpoint answered
 		calls         int   // Client calls in a row
 		wantRefresh   string
 		wantReplaces  int
@@ -349,6 +350,7 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 		{name: "rotated token is stored encrypted and cached", rotate: true, calls: 2, wantRefresh: rotatedPlaintext, wantReplaces: 1, wantRefreshes: 1},
 		{name: "lost race keeps the reconnect", rotate: true, reconnect: true, calls: 1, wantRefresh: "refresh-new", wantReplaces: 1, wantRefreshes: 1},
 		{name: "store failure keeps the old token", rotate: true, replaceErr: errors.New("db down"), calls: 2, wantRefresh: "refresh-abc", wantReplaces: 1, wantRefreshes: 1},
+		{name: "rotation outlives the caller's ctx", rotate: true, cancelCtx: true, calls: 1, wantRefresh: rotatedPlaintext, wantReplaces: 1, wantRefreshes: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -365,8 +367,15 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 				}
 			}
 
+			ctx := t.Context()
+			if tt.cancelCtx {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				svc.httpClient = &http.Client{Transport: cancelOnClose{cancel: cancel}, Timeout: requestTimeout}
+			}
+
 			for range tt.calls {
-				_, err := svc.Client(t.Context(), "user-1", "docs")
+				_, err := svc.Client(ctx, "user-1", "docs")
 				require.NoError(t, err, "a failed or lost rotation never fails Client")
 			}
 

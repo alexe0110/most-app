@@ -96,8 +96,13 @@ func (s *Service) rotate(ctx context.Context, userID, bot string, oldEnc []byte,
 		s.log.ErrorContext(ctx, "encrypt rotated refresh token", "err", err, "user_id", userID)
 		return oldEnc
 	}
+	// The provider may have already invalidated the old token, so a rotation
+	// it handed out must reach the store even if the caller's ctx ends right
+	// now (a job cancelled mid-refresh); the write keeps its own bound.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+	defer cancel()
 	swap := TokenSwap{Old: oldEnc, New: newEnc}
-	if err := s.store.ReplaceRefreshToken(ctx, userID, bot, s.provider.Name, swap); err != nil {
+	if err := s.store.ReplaceRefreshToken(wctx, userID, bot, s.provider.Name, swap); err != nil {
 		s.log.ErrorContext(ctx, "store rotated refresh token", "err", err, "user_id", userID)
 		return oldEnc
 	}

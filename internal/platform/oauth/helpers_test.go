@@ -82,12 +82,15 @@ func (f *fakeStore) UpdateIntegrationStatus(_ context.Context, userID, bot, prov
 	return nil
 }
 
-func (f *fakeStore) ReplaceRefreshToken(_ context.Context, userID, bot, provider string, swap TokenSwap) error {
+func (f *fakeStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provider string, swap TokenSwap) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replaces++
 	if f.replaceErr != nil {
 		return f.replaceErr
+	}
+	if err := ctx.Err(); err != nil { // as a real database call would
+		return err
 	}
 	ig, ok := f.integrations[igKey(userID, bot, provider)]
 	if !ok || !bytes.Equal(ig.RefreshTokenEnc, swap.Old) {
@@ -96,6 +99,32 @@ func (f *fakeStore) ReplaceRefreshToken(_ context.Context, userID, bot, provider
 	ig.RefreshTokenEnc = swap.New
 	f.integrations[igKey(userID, bot, provider)] = ig
 	return nil
+}
+
+// cancelOnClose cancels a ctx once the response body is closed: the token
+// endpoint has answered and the client has read the answer.
+type cancelOnClose struct {
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = closeHook{ReadCloser: resp.Body, cancel: c.cancel}
+	return resp, nil
+}
+
+type closeHook struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (h closeHook) Close() error {
+	err := h.ReadCloser.Close()
+	h.cancel()
+	return err
 }
 
 // fakeGoogle stands in for Google's token and revoke endpoints.
