@@ -28,7 +28,7 @@ func (s *Service) Client(ctx context.Context, userID, bot string) (*http.Client,
 // because Token takes none (the same as oauth2.Config.TokenSource does); it
 // lives only as long as the client built for that ctx.
 type userTokenSource struct {
-	ctx         context.Context // Token takes none; see the type comment
+	ctx         context.Context
 	s           *Service
 	userID, bot string
 }
@@ -68,8 +68,8 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 	}
 	tok, err := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)}).Token()
 	if err != nil {
-		s.tokens.drop(key)
 		if isInvalidGrant(err) {
+			s.tokens.drop(key)
 			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
 				s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
 			}

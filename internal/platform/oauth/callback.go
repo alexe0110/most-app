@@ -1,6 +1,8 @@
 package oauth
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -44,26 +46,13 @@ func (s *Service) Callback() http.HandlerFunc {
 			return
 		}
 
-		tok, err := s.config().Exchange(s.tokenCtx(ctx), code, oauth2.VerifierOption(st.Verifier))
-		if err != nil {
-			s.log.ErrorContext(ctx, "oauth code exchange failed", "err", err)
-			s.redirect(w, r)
-			return
-		}
-		if tok.RefreshToken == "" {
-			s.log.ErrorContext(ctx, "oauth exchange returned no refresh token", "user_id", st.UserID)
-			s.redirect(w, r)
-			return
-		}
-
-		enc, err := s.enc.encrypt([]byte(tok.RefreshToken))
-		if err != nil {
-			s.log.ErrorContext(ctx, "encrypt refresh token", "err", err)
-			s.redirect(w, r)
-			return
-		}
-		if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, s.provider.Name, StatusActive, enc); err != nil {
-			s.log.ErrorContext(ctx, "save integration", "err", err, "user_id", st.UserID)
+		if err := s.connect(ctx, st, code); err != nil {
+			var ce *connectError
+			if errors.As(err, &ce) {
+				s.log.ErrorContext(ctx, ce.step, "err", ce.err, "user_id", st.UserID)
+			} else {
+				s.log.ErrorContext(ctx, "oauth connect failed", "err", err, "user_id", st.UserID)
+			}
 			s.redirect(w, r)
 			return
 		}
@@ -78,6 +67,39 @@ func (s *Service) Callback() http.HandlerFunc {
 
 		s.redirect(w, r)
 	}
+}
+
+// errNoRefreshToken means the exchange succeeded without a refresh token, so
+// there is nothing to keep the connection alive with.
+var errNoRefreshToken = errors.New("no refresh token")
+
+// connectError names the failed step of connect; the step is the log message.
+type connectError struct {
+	step string
+	err  error
+}
+
+func (e *connectError) Error() string { return e.step + ": " + e.err.Error() }
+func (e *connectError) Unwrap() error { return e.err }
+
+// connect exchanges the code for tokens and stores the encrypted refresh token
+// as an active integration.
+func (s *Service) connect(ctx context.Context, st State, code string) error {
+	tok, err := s.config().Exchange(s.tokenCtx(ctx), code, oauth2.VerifierOption(st.Verifier))
+	if err != nil {
+		return &connectError{step: "oauth code exchange failed", err: err}
+	}
+	if tok.RefreshToken == "" {
+		return &connectError{step: "oauth exchange returned no refresh token", err: errNoRefreshToken}
+	}
+	enc, err := s.enc.encrypt([]byte(tok.RefreshToken))
+	if err != nil {
+		return &connectError{step: "encrypt refresh token", err: err}
+	}
+	if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, s.provider.Name, StatusActive, enc); err != nil {
+		return &connectError{step: "save integration", err: err}
+	}
+	return nil
 }
 
 // checkState rejects a taken state that is expired or was issued for another

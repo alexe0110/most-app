@@ -12,8 +12,8 @@ var (
 	ErrStateWrongProvider = errors.New("oauth: state of another provider")
 	// ErrNoIntegration means the user has not connected the provider.
 	ErrNoIntegration = errors.New("oauth: no integration")
-	// ErrAccessRevoked means Google rejected the refresh token; the user must
-	// reconnect. This is the domain-level meaning surfaced to callers.
+	// ErrAccessRevoked means the provider rejected the refresh token; the user
+	// must reconnect. This is the domain-level meaning surfaced to callers.
 	ErrAccessRevoked = errors.New("oauth: access revoked")
 	// ErrAccessDisconnected means the user disconnected the integration
 	// themselves; unlike ErrAccessRevoked there is nothing to reconnect.
