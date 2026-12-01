@@ -117,6 +117,10 @@ func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) (
 	if err != nil {
 		return "", fmt.Errorf("place remote file: %w", err)
 	}
+	if remoteID == "" {
+		// Storing it would detach the row from its file; a retry asks again.
+		return "", errors.New("place remote file: empty remote id")
+	}
 	return remoteID, nil
 }
 

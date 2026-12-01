@@ -177,6 +177,16 @@ func TestService_SyncRemote(t *testing.T) {
 			wantRemote: "remote-2",
 		},
 		{
+			name: "empty id from place is retried, the row keeps its id",
+			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
+			storage: func(c *[]string) docsbottest.FakeStorage {
+				return docsbottest.FakeStorage{Calls: c, PlaceNoID: true}
+			},
+			wantErr:   errors.New("place remote file: empty remote id"),
+			wantSync:  docsbot.SyncPending,
+			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+		},
+		{
 			name:      "dirty content is replaced first",
 			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.ContentDirty = true },
 			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },

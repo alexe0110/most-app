@@ -134,8 +134,12 @@ type Storage interface {
 	// Place puts the remote file into the category's folder under the name and
 	// returns its current remote id. The id is returned because on a path-based
 	// provider (Yandex Disk) it is the path and changes with a rename or move;
-	// Google Drive returns remoteID unchanged. ErrRemoteMissing if the file is
-	// gone; ErrStorageRevoked / ErrStorageDisconnected as for Upload.
+	// Google Drive returns remoteID unchanged. A path-based adapter whose source
+	// path is missing must first look for the document's file (most_doc_id) at
+	// the target path and return it if found: a crash between Place and the
+	// database write leaves the row with the old path, and the retried sync must
+	// not turn that into SyncMissing. ErrRemoteMissing if the file is gone;
+	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
 	Place(ctx context.Context, user UserID, remoteID string, cat Category, name string) (string, error)
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
 	Trash(ctx context.Context, user UserID, remoteID string) error

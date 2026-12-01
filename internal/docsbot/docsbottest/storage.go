@@ -27,6 +27,7 @@ type FakeStorage struct {
 	// matching *Err is returned by that op.
 	Calls      *[]string
 	PlaceID    string // id Place returns; empty returns the same remote id, as on Google Drive
+	PlaceNoID  bool   // Place returns an empty id (a broken adapter)
 	PlaceErr   error
 	TrashErr   error
 	ReplaceErr error
@@ -49,7 +50,7 @@ func (d FakeStorage) record(op string) {
 
 func (d FakeStorage) Place(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
 	d.record("place:" + remoteID + ":" + string(cat) + ":" + name)
-	if d.PlaceErr != nil {
+	if d.PlaceErr != nil || d.PlaceNoID {
 		return "", d.PlaceErr
 	}
 	if d.PlaceID != "" {
