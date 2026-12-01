@@ -7,16 +7,16 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Callback handles GET /oauth/google/callback. The user is always redirected
-// back to the bot; failures are logged with a reason, never with tokens, code
-// or state. This is the one place this flow logs errors.
+// Callback handles GET on the provider's CallbackPath. The user is always
+// redirected back to the bot; failures are logged with a reason, never with
+// tokens, code or state. This is the one place this flow logs errors.
 func (s *Service) Callback() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		q := r.URL.Query()
 
 		if reason := q.Get("error"); reason != "" {
-			// The user declined consent (or Google refused). reason is a short
+			// The user declined consent (or the provider refused). reason is a short
 			// code such as "access_denied" — safe to log.
 			s.log.InfoContext(ctx, "oauth consent not granted", "reason", reason)
 			s.redirect(w, r)
@@ -62,7 +62,7 @@ func (s *Service) Callback() http.HandlerFunc {
 			s.redirect(w, r)
 			return
 		}
-		if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, provider, StatusActive, enc); err != nil {
+		if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, s.provider.Name, StatusActive, enc); err != nil {
 			s.log.ErrorContext(ctx, "save integration", "err", err, "user_id", st.UserID)
 			s.redirect(w, r)
 			return

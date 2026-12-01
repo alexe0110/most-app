@@ -1,6 +1,7 @@
-// Package oauth runs the Google OAuth flow: build the consent URL (one-time
-// state + PKCE), handle the callback, store an encrypted refresh token, and
-// hand out authenticated HTTP clients. Storage is via the Store port, which a
+// Package oauth runs an OAuth flow for one provider per Service (Google, see
+// Provider): build the consent URL (one-time state + PKCE), handle the
+// callback, store an encrypted refresh token, and hand out authenticated HTTP
+// clients. Storage is via the Store port, which a
 // bot's postgres adapter implements, so platform never imports a bot.
 package oauth
 
@@ -16,24 +17,16 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
 const (
-	provider       = "google"
-	scopeDriveFile = "https://www.googleapis.com/auth/drive.file"
-
-	// CallbackPath is where the OAuth redirect lands on the shared HTTP mux.
-	CallbackPath = "/oauth/google/callback"
-
-	// requestTimeout bounds one call to Google's token and revoke endpoints: they
-	// answer in well under a second, and a hung one must not hold a handler or a
-	// worker until its own deadline.
+	// requestTimeout bounds one call to the provider's token and revoke
+	// endpoints: they answer in well under a second, and a hung one must not hold
+	// a handler or a worker until its own deadline.
 	requestTimeout = 10 * time.Second
 
-	stateTTL         = 10 * time.Minute
-	stateBytes       = 32
-	defaultRevokeURL = "https://oauth2.googleapis.com/revoke"
+	stateTTL   = 10 * time.Minute
+	stateBytes = 32
 )
 
 // Integration statuses the Store persists. Exported so a Store can act on a
@@ -64,25 +57,19 @@ type Service struct {
 	onConnected  OnConnected
 	enc          *encryptor
 	log          *slog.Logger
-	endpoint     oauth2.Endpoint
-	revokeURL    string
+	provider     Provider
 	httpClient   *http.Client
 }
 
-// Option overrides a Service default. Used by tests to point at a fake Google.
+// Option overrides a Service default.
 type Option func(*Service)
-
-// WithEndpoint overrides the Google OAuth endpoint (auth and token URLs).
-func WithEndpoint(e oauth2.Endpoint) Option { return func(s *Service) { s.endpoint = e } }
-
-// WithRevokeURL overrides the token-revocation endpoint.
-func WithRevokeURL(u string) Option { return func(s *Service) { s.revokeURL = u } }
 
 // WithHTTPClient overrides the client used for token and revoke requests.
 func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.httpClient = c } }
 
-// New validates the config and builds the Service. onConnected may be nil.
-func New(cfg Config, store Store, onConnected OnConnected, log *slog.Logger, opts ...Option) (*Service, error) {
+// New validates the config and builds the Service for provider p. onConnected
+// may be nil.
+func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog.Logger, opts ...Option) (*Service, error) {
 	enc, err := newEncryptor(cfg.TokenEncKey)
 	if err != nil {
 		return nil, fmt.Errorf("token cipher: %w", err)
@@ -96,8 +83,7 @@ func New(cfg Config, store Store, onConnected OnConnected, log *slog.Logger, opt
 		onConnected:  onConnected,
 		enc:          enc,
 		log:          log,
-		endpoint:     google.Endpoint,
-		revokeURL:    defaultRevokeURL,
+		provider:     p,
 		httpClient:   &http.Client{Timeout: requestTimeout},
 	}
 	for _, o := range opts {
@@ -105,6 +91,10 @@ func New(cfg Config, store Store, onConnected OnConnected, log *slog.Logger, opt
 	}
 	return s, nil
 }
+
+// CallbackPath is where the provider's OAuth redirect lands on the shared HTTP
+// mux.
+func (s *Service) CallbackPath() string { return s.provider.CallbackPath }
 
 // tokenCtx makes the oauth2 library use the Service's client (with its timeout)
 // for token exchange and refresh; otherwise it falls back to http.DefaultClient,
@@ -118,14 +108,14 @@ func (s *Service) config() *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     s.clientID,
 		ClientSecret: s.clientSecret,
-		Endpoint:     s.endpoint,
-		RedirectURL:  s.publicURL + CallbackPath,
-		Scopes:       []string{scopeDriveFile},
+		Endpoint:     s.provider.Endpoint,
+		RedirectURL:  s.publicURL + s.provider.CallbackPath,
+		Scopes:       s.provider.Scopes,
 	}
 }
 
-// AuthURL stores a one-time state with PKCE and returns the Google consent URL.
-// offline + consent make Google return a refresh token on every consent.
+// AuthURL stores a one-time state with PKCE and returns the provider's consent
+// URL, with the provider's extra parameters.
 func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, error) {
 	state, err := randomToken(stateBytes)
 	if err != nil {
@@ -143,16 +133,17 @@ func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, erro
 		return "", fmt.Errorf("save state: %w", err)
 	}
 
-	return s.config().AuthCodeURL(state,
-		oauth2.AccessTypeOffline,
-		oauth2.SetAuthURLParam("prompt", "consent"),
-		oauth2.S256ChallengeOption(verifier),
-	), nil
+	opts := make([]oauth2.AuthCodeOption, 0, len(s.provider.AuthParams)+1)
+	for k, v := range s.provider.AuthParams {
+		opts = append(opts, oauth2.SetAuthURLParam(k, v))
+	}
+	opts = append(opts, oauth2.S256ChallengeOption(verifier))
+	return s.config().AuthCodeURL(state, opts...), nil
 }
 
 // Connected reports whether the user has an active (non-revoked) integration.
 func (s *Service) Connected(ctx context.Context, userID, bot string) (bool, error) {
-	ig, err := s.store.Integration(ctx, userID, bot, provider)
+	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
 	if errors.Is(err, ErrNoIntegration) {
 		return false, nil
 	}

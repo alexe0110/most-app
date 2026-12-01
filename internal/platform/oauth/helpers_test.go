@@ -116,18 +116,23 @@ func newTestService(t *testing.T, store Store, onConnected OnConnected, g *fakeG
 		TokenEncKey:  keyB64(t, 0x09),
 		PublicURL:    "https://most.example",
 		BotURL:       "https://t.me/most_files_bot",
-	}, store, onConnected, discardLog(),
-		WithEndpoint(oauth2.Endpoint{AuthURL: ts.URL + "/auth", TokenURL: ts.URL + "/token"}),
-		WithRevokeURL(ts.URL+"/revoke"),
-	)
+	}, fakeProvider(ts.URL), store, onConnected, discardLog())
 	require.NoError(t, err)
 	return svc
+}
+
+// fakeProvider is Google pointed at a fake server at baseURL.
+func fakeProvider(baseURL string) Provider {
+	p := Google()
+	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
+	p.Revoke = GoogleRevoke(baseURL + "/revoke")
+	return p
 }
 
 // doCallback runs the callback handler with the given raw query (leading "?").
 func doCallback(t *testing.T, svc *Service, rawQuery string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, CallbackPath+rawQuery, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, svc.CallbackPath()+rawQuery, nil)
 	rec := httptest.NewRecorder()
 	svc.Callback()(rec, req)
 	return rec

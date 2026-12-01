@@ -151,9 +151,7 @@ func TestOAuthFlow_tokenEncryptedAtRest(t *testing.T) {
 	svc, err := oauth.New(oauth.Config{
 		ClientID: "id", ClientSecret: "secret", TokenEncKey: key,
 		PublicURL: "https://most.example", BotURL: "https://t.me/most_files_bot",
-	}, repo, nil, slog.New(slog.DiscardHandler),
-		oauth.WithEndpoint(oauth2.Endpoint{AuthURL: google.URL + "/auth", TokenURL: google.URL + "/token"}),
-	)
+	}, googleAt(google.URL), repo, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	// Seed a valid state in the DB, as AuthURL would.
@@ -165,7 +163,7 @@ func TestOAuthFlow_tokenEncryptedAtRest(t *testing.T) {
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}))
 
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, oauth.CallbackPath+"?code=auth-code&state=state-702", nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, svc.CallbackPath()+"?code=auth-code&state=state-702", nil)
 	rec := httptest.NewRecorder()
 	svc.Callback()(rec, req)
 	require.Equal(t, http.StatusFound, rec.Code)
@@ -175,4 +173,12 @@ func TestOAuthFlow_tokenEncryptedAtRest(t *testing.T) {
 		"select refresh_token_enc from integrations where user_id = $1", u.ID).Scan(&raw))
 	require.NotEmpty(t, raw)
 	require.NotContains(t, string(raw), refreshPlaintext, "refresh token must be encrypted at rest")
+}
+
+// googleAt is the Google provider pointed at a fake server at baseURL.
+func googleAt(baseURL string) oauth.Provider {
+	p := oauth.Google()
+	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
+	p.Revoke = oauth.GoogleRevoke(baseURL + "/revoke")
+	return p
 }

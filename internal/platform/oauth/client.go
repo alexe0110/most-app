@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"golang.org/x/oauth2"
 )
@@ -25,7 +23,7 @@ func (s *Service) Client(ctx context.Context, userID, bot string) (*http.Client,
 // a revoked grant is detected now rather than mid-request. On invalid_grant the
 // integration is marked revoked and ErrAccessRevoked is returned.
 func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.TokenSource, error) {
-	ig, err := s.store.Integration(ctx, userID, bot, provider)
+	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +42,7 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 	src := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)})
 	if _, err := src.Token(); err != nil {
 		if isInvalidGrant(err) {
-			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusRevoked); uErr != nil {
+			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
 				s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
 			}
 			return nil, ErrAccessRevoked
@@ -54,14 +52,14 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 	return src, nil
 }
 
-// Revoke revokes the user's token at Google and marks the integration revoked.
+// Revoke revokes the user's grant at the provider and marks the integration revoked.
 func (s *Service) Revoke(ctx context.Context, userID, bot string) error {
 	return s.revokeWithStatus(ctx, userID, bot, StatusRevoked)
 }
 
-// revokeWithStatus revokes the user's token at Google and stores finalStatus.
+// revokeWithStatus revokes the user's grant at the provider and stores finalStatus.
 func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus string) error {
-	ig, err := s.store.Integration(ctx, userID, bot, provider)
+	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
 	if err != nil {
 		return err
 	}
@@ -69,27 +67,27 @@ func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus
 	if err != nil {
 		return fmt.Errorf("decrypt refresh token: %w", err)
 	}
-	if err := s.revokeAtGoogle(ctx, string(refresh)); err != nil {
+	if err := s.provider.Revoke(ctx, s.httpClient, &oauth2.Token{RefreshToken: string(refresh)}); err != nil {
 		return err
 	}
-	if err := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, finalStatus); err != nil {
+	if err := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, finalStatus); err != nil {
 		return fmt.Errorf("mark integration %s: %w", finalStatus, err)
 	}
 	return nil
 }
 
-// RevokeBestEffort revokes the user's token at Google and guarantees the
-// integration ends up marked revoked locally, even when Google is unreachable or
-// the token is already gone. A Google-side failure is logged and swallowed; only a
-// failure to mark the integration revoked in the store is returned. A missing
-// integration is a no-op.
+// RevokeBestEffort revokes the user's grant at the provider and guarantees the
+// integration ends up marked revoked locally, even when the provider is
+// unreachable or the token is already gone. A provider-side failure is logged
+// and swallowed; only a failure to mark the integration revoked in the store is
+// returned. A missing integration is a no-op.
 func (s *Service) RevokeBestEffort(ctx context.Context, userID, bot string) error {
 	err := s.Revoke(ctx, userID, bot)
 	if err == nil || errors.Is(err, ErrNoIntegration) {
 		return nil
 	}
 	s.log.WarnContext(ctx, "oauth revoke failed; forcing local revoke", "err", err, "user_id", userID)
-	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusRevoked); mErr != nil {
+	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); mErr != nil {
 		return fmt.Errorf("mark integration revoked: %w", mErr)
 	}
 	return nil
@@ -104,35 +102,13 @@ func (s *Service) DisconnectBestEffort(ctx context.Context, userID, bot string) 
 		return nil
 	}
 	s.log.WarnContext(ctx, "oauth disconnect failed; forcing local disconnect", "err", err, "user_id", userID)
-	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusDisconnected); mErr != nil {
+	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusDisconnected); mErr != nil {
 		return fmt.Errorf("mark integration disconnected: %w", mErr)
 	}
 	return nil
 }
 
-func (s *Service) revokeAtGoogle(ctx context.Context, token string) error {
-	form := url.Values{"token": {token}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.revokeURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return fmt.Errorf("build revoke request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("revoke at google: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	// Google answers 200 on success and 400 when the token is already invalid;
-	// both leave it unusable, so only a 5xx is a real failure.
-	if resp.StatusCode >= http.StatusInternalServerError {
-		return fmt.Errorf("revoke at google: status %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// isInvalidGrant reports whether err is Google's "invalid_grant" response,
+// isInvalidGrant reports whether err is the provider's "invalid_grant" response,
 // meaning the refresh token is no longer valid.
 func isInvalidGrant(err error) bool {
 	var re *oauth2.RetrieveError

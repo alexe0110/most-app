@@ -16,7 +16,7 @@ func seedIntegration(t *testing.T, svc *Service, store *fakeStore, status string
 	t.Helper()
 	enc, err := svc.enc.encrypt([]byte("refresh-abc"))
 	require.NoError(t, err)
-	store.integrations[igKey("user-1", "docs", provider)] = Integration{RefreshTokenEnc: enc, Status: status}
+	store.integrations[igKey("user-1", "docs", "google")] = Integration{RefreshTokenEnc: enc, Status: status}
 }
 
 func TestClient_success(t *testing.T) {
@@ -37,7 +37,7 @@ func TestClient_invalidGrantRevokes(t *testing.T) {
 	_, err := svc.Client(context.Background(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessRevoked)
 
-	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+	ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 	require.NoError(t, err)
 	require.Equal(t, StatusRevoked, ig.Status, "a rejected grant marks the integration revoked")
 }
@@ -66,7 +66,7 @@ func TestRevoke(t *testing.T) {
 
 	require.NoError(t, svc.Revoke(context.Background(), "user-1", "docs"))
 
-	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+	ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 	require.NoError(t, err)
 	require.Equal(t, StatusRevoked, ig.Status)
 }
@@ -79,7 +79,7 @@ func TestRevokeBestEffort(t *testing.T) {
 
 		require.NoError(t, svc.RevokeBestEffort(context.Background(), "user-1", "docs"))
 
-		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 		require.NoError(t, err)
 		require.Equal(t, StatusRevoked, ig.Status, "a failed Google revoke still disables the integration locally")
 	})
@@ -109,7 +109,7 @@ func TestDisconnectBestEffort(t *testing.T) {
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 
-		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 		require.NoError(t, err)
 		require.Equal(t, StatusDisconnected, ig.Status)
 	})
@@ -120,7 +120,7 @@ func TestDisconnectBestEffort(t *testing.T) {
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 
-		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 		require.NoError(t, err)
 		require.Equal(t, StatusDisconnected, ig.Status)
 	})
@@ -176,7 +176,7 @@ func TestClient_hungTokenEndpointTimesOut(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
 	ts := hangingGoogle(t)
-	svc.endpoint = oauth2.Endpoint{TokenURL: ts.URL}
+	svc.provider.Endpoint = oauth2.Endpoint{TokenURL: ts.URL}
 	svc.httpClient = &http.Client{Timeout: 50 * time.Millisecond}
 	seedIntegration(t, svc, store, StatusActive)
 
@@ -191,14 +191,14 @@ func TestClient_hungTokenEndpointTimesOut(t *testing.T) {
 func TestRevoke_hungEndpointTimesOut(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
-	svc.revokeURL = hangingGoogle(t).URL
+	svc.provider.Revoke = GoogleRevoke(hangingGoogle(t).URL)
 	svc.httpClient = &http.Client{Timeout: 50 * time.Millisecond}
 	seedIntegration(t, svc, store, StatusActive)
 
 	require.Error(t, svc.Revoke(t.Context(), "user-1", "docs"))
 	// The best-effort variant still ends up marked revoked locally.
 	require.NoError(t, svc.RevokeBestEffort(t.Context(), "user-1", "docs"))
-	ig, err := store.Integration(t.Context(), "user-1", "docs", provider)
+	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
 	require.NoError(t, err)
 	require.Equal(t, StatusRevoked, ig.Status)
 }

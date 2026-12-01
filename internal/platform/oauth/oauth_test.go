@@ -22,8 +22,8 @@ func TestAuthURL(t *testing.T) {
 	require.NoError(t, err)
 	q := u.Query()
 	require.Equal(t, "client-id", q.Get("client_id"))
-	require.Equal(t, "https://most.example"+CallbackPath, q.Get("redirect_uri"))
-	require.Equal(t, scopeDriveFile, q.Get("scope"))
+	require.Equal(t, "https://most.example/oauth/google/callback", q.Get("redirect_uri"))
+	require.Equal(t, "https://www.googleapis.com/auth/drive.file", q.Get("scope"))
 	require.Equal(t, "offline", q.Get("access_type"))
 	require.Equal(t, "consent", q.Get("prompt"))
 	require.Equal(t, "S256", q.Get("code_challenge_method"))
@@ -37,6 +37,26 @@ func TestAuthURL(t *testing.T) {
 	require.Equal(t, "docs", saved.Bot)
 	require.NotEmpty(t, saved.Verifier)
 	require.WithinDuration(t, time.Now().Add(stateTTL), saved.ExpiresAt, time.Minute)
+}
+
+func TestAuthURL_providerParams(t *testing.T) {
+	svc := newTestService(t, newFakeStore(), nil, &fakeGoogle{})
+	svc.provider.AuthParams = map[string]string{"force_confirm": "yes"}
+
+	raw, err := svc.AuthURL(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+
+	u, err := url.Parse(raw)
+	require.NoError(t, err)
+	q := u.Query()
+	require.Equal(t, "yes", q.Get("force_confirm"))
+	require.Empty(t, q.Get("access_type"), "only the provider's own params are added")
+	require.Equal(t, "S256", q.Get("code_challenge_method"))
+}
+
+func TestService_CallbackPath(t *testing.T) {
+	svc := newTestService(t, newFakeStore(), nil, &fakeGoogle{})
+	require.Equal(t, "/oauth/google/callback", svc.CallbackPath())
 }
 
 func validState(value string) State {
@@ -64,7 +84,7 @@ func TestCallback_success(t *testing.T) {
 	require.Equal(t, http.StatusFound, rec.Code)
 	require.Equal(t, "https://t.me/most_files_bot", rec.Header().Get("Location"))
 
-	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
+	ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
 	require.NoError(t, err)
 	require.Equal(t, StatusActive, ig.Status)
 	require.NotEmpty(t, ig.RefreshTokenEnc)
