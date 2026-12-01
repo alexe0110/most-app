@@ -1,0 +1,171 @@
+//go:build integration
+
+package migrations_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
+	"github.com/alexe0110/most-app/migrations"
+)
+
+// The storage provider migrations: 0015 documents.remote_id/backup_provider,
+// 0016 drive_folders.provider, 0017 oauth_states.provider, 0018
+// docs_settings.storage_provider.
+const (
+	storageFirst int64 = 15
+	storageLast  int64 = 18
+)
+
+// TestMain shares one Postgres container across the package's tests.
+func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }
+
+// newProvider returns a goose provider over a fresh, fully migrated database.
+func newProvider(t *testing.T) (*pgxpool.Pool, *goose.Provider) {
+	t.Helper()
+	pool := dbtest.New(t)
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	require.NoError(t, err)
+	return pool, provider
+}
+
+// exec runs fixture SQL.
+func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), sql, args...)
+	require.NoError(t, err)
+}
+
+// Data written by the old schema reads as Google after the upgrade: every file,
+// folder and state so far was Google's, and connected users chose Google.
+func TestStorageMigrations_upKeepsOldDataAsGoogle(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	_, err := provider.DownTo(ctx, storageFirst-1)
+	require.NoError(t, err)
+
+	user := func(tgID int64) string {
+		t.Helper()
+		var id string
+		require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values ($1) returning id::text`, tgID).Scan(&id))
+		return id
+	}
+	doc := func(user, unique, backup, driveFileID string) string {
+		t.Helper()
+		var id string
+		require.NoError(t, pool.QueryRow(ctx,
+			`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, drive_file_id)
+			 values ($1::uuid, 'saved', 'document', 'other', 't', $2, $2, $3, nullif($4, '')) returning id::text`,
+			user, unique, backup, driveFileID).Scan(&id))
+		return id
+	}
+	integration := func(user, status string) {
+		t.Helper()
+		exec(t, pool, `insert into integrations (user_id, bot, provider, status) values ($1::uuid, 'docs', 'google', $2)`, user, status)
+	}
+
+	active, revoked, disconnected, withSettings, none := user(1), user(2), user(3), user(4), user(5)
+	backedUp := doc(active, "b", "backed_up", "g-1")
+	failed := doc(active, "f", "failed", "")
+	exec(t, pool, `insert into drive_folders (user_id, category, drive_folder_id) values ($1::uuid, 'passport', 'folder-1')`, active)
+	exec(t, pool, `insert into oauth_states (state, user_id, bot, verifier, expires_at) values ('s-1', $1::uuid, 'docs', 'v', now() + interval '10 minutes')`, active)
+	integration(active, "active")
+	integration(revoked, "revoked")
+	integration(disconnected, "disconnected")
+	integration(withSettings, "active")
+	exec(t, pool, `insert into docs_settings (user_id, inline_enabled) values ($1::uuid, false)`, withSettings)
+
+	_, err = provider.UpTo(ctx, storageLast)
+	require.NoError(t, err)
+
+	docs := []struct {
+		name         string
+		id           string
+		wantRemote   *string
+		wantProvider *string
+	}{
+		{"backed up keeps its file, now Google's", backedUp, new("g-1"), new("google")},
+		{"never uploaded has no cloud", failed, nil, nil},
+	}
+	for _, tt := range docs {
+		t.Run(tt.name, func(t *testing.T) {
+			var remote, prov *string
+			require.NoError(t, pool.QueryRow(ctx, `select remote_id, backup_provider from documents where id = $1::uuid`, tt.id).Scan(&remote, &prov))
+			require.Equal(t, tt.wantRemote, remote)
+			require.Equal(t, tt.wantProvider, prov)
+		})
+	}
+
+	var folderProvider, stateProvider string
+	require.NoError(t, pool.QueryRow(ctx, `select provider from drive_folders where user_id = $1::uuid`, active).Scan(&folderProvider))
+	require.Equal(t, "google", folderProvider)
+	require.NoError(t, pool.QueryRow(ctx, `select provider from oauth_states where state = 's-1'`).Scan(&stateProvider))
+	require.Equal(t, "google", stateProvider)
+
+	settings := []struct {
+		name        string
+		user        string
+		wantRow     bool
+		wantStorage *string
+		wantInline  bool
+	}{
+		{"active chose google", active, true, new("google"), true},
+		{"revoked still chose google", revoked, true, new("google"), true},
+		{"disconnected chose nothing", disconnected, false, nil, true},
+		{"existing settings are kept", withSettings, true, new("google"), false},
+		{"never connected chose nothing", none, false, nil, true},
+	}
+	for _, tt := range settings {
+		t.Run(tt.name, func(t *testing.T) {
+			var n int
+			require.NoError(t, pool.QueryRow(ctx, `select count(*) from docs_settings where user_id = $1::uuid`, tt.user).Scan(&n))
+			require.Equal(t, tt.wantRow, n == 1)
+			if !tt.wantRow {
+				return
+			}
+			var storage *string
+			var inline bool
+			require.NoError(t, pool.QueryRow(ctx,
+				`select storage_provider, inline_enabled from docs_settings where user_id = $1::uuid`, tt.user).Scan(&storage, &inline))
+			require.Equal(t, tt.wantStorage, storage)
+			require.Equal(t, tt.wantInline, inline)
+		})
+	}
+}
+
+// Rolling back must not turn a Yandex file into a "Drive" one: the down refuses
+// while one exists and, once it is gone, restores drive_file_id with its value.
+func TestStorageMigrations_downRefusesYandexFiles(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	var user string
+	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&user))
+	insert := func(unique, cloud string) {
+		t.Helper()
+		exec(t, pool,
+			`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider)
+			 values ($1::uuid, 'saved', 'document', 'other', 't', $2, $2, 'backed_up', $3, $4)`,
+			user, unique, "remote-"+unique, cloud)
+	}
+	insert("g", "google")
+	insert("y", "yandex")
+
+	_, err := provider.DownTo(ctx, storageFirst-1)
+	require.ErrorContains(t, err, "yandex")
+
+	exec(t, pool, `delete from documents where backup_provider = 'yandex'`)
+	_, err = provider.DownTo(ctx, storageFirst-1)
+	require.NoError(t, err)
+
+	var drive string
+	require.NoError(t, pool.QueryRow(ctx, `select drive_file_id from documents where tg_file_unique_id = 'g'`).Scan(&drive))
+	require.Equal(t, "remote-g", drive)
+}
