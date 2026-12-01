@@ -1,13 +1,14 @@
 # CLAUDE.md — Most
 
-Most is a series of Telegram bots built on a shared Go core. The first bot, Most Files (`docsbot`), saves documents to the user's own Google Drive; until Drive is connected, documents are kept in Telegram.
+Most is a series of Telegram bots built on a shared Go core. The first bot, Most Docs (`docsbot`), saves documents to the user's own Google Drive; until Drive is connected, documents are kept in Telegram.
 
-Docs (read only what the task needs, not everything): `docs/code_conventions.md` (read before writing code; skim the relevant sections), `docs/product.md`, `docs/architecture.md`, `docs/model.md`. Tasks: GitHub Issues (milestone MVP).
+Docs (read only what the task needs, not everything): `docs/code_conventions.md` (read before writing code; skim the relevant sections), `docs/product.md`, `docs/architecture.md`, `docs/model.md`, `docs/texts.md` (user-facing texts), `docs/security.md` (privacy, what is stored), `docs/stack.md`. Tasks: GitHub Issues (milestone MVP).
 
 ## Architecture
 
 - `internal/<bot>/` — domain: entities, `Service` with use cases, ports in `ports.go`.
-- `internal/<bot>/<adapter>/` — adapters: `telegram/`, `jobs/` (inbound), `postgres/` (outbound).
+- `internal/<bot>/<adapter>/` — adapters: `telegram/` (with `telegram/converter/` for the file converter flow), `jobs/`, `web/` (public pages for Google OAuth verification) — inbound; `postgres/` — outbound.
+- `internal/<bot>/docsbottest/` — shared port fakes (`FakeRepo`, `FakeDrive`, ...) for domain and adapter tests; import only from `_test.go` (depguard).
 - `internal/platform/` — shared core for all bots (config, logging, db, jobs, tg, oauth, gdrive, convert).
 - `cmd/<bot>/main.go` — manual dependency wiring, no DI frameworks.
 - Use cases return the meaning of a reply (`docsbot.Reply`); the channel adapter renders buttons and texts.
@@ -20,7 +21,7 @@ Docs (read only what the task needs, not everything): `docs/code_conventions.md`
 3. Interfaces are declared by the consumer; add one only for a second implementation or a test fake.
 4. `ctx context.Context` is the first argument of every function that does I/O. Never store it in a struct.
 5. Wrap errors: `fmt.Errorf("...: %w", err)`. Adapters translate their errors into domain errors. Log once, at the top (handler or worker).
-6. SQL only in `.sql` files for `sqlc`, inside `postgres/`. Migrations: `goose`, in `migrations/`.
+6. SQL only in `.sql` files for `sqlc`, in `postgres/queries/`; generated `*.sql.go` is never edited by hand. Migrations: `goose`, in `migrations/`.
 7. Never log tokens, document contents, file captions, IIN or document numbers.
 8. No `utils`, `common`, `helpers` or `models` packages.
 9. No new dependencies in `go.mod` unless explicitly asked.
@@ -41,7 +42,7 @@ Docs (read only what the task needs, not everything): `docs/code_conventions.md`
 ## Adding a feature
 
 1. Domain: entities / errors / `Reply` types, if needed.
-2. `Service` method + table-driven unit test (fakes in `fakes_test.go`).
+2. `Service` method + table-driven unit test (fakes in `docsbottest/`).
 3. Port in `ports.go`, if a new external action is needed.
 4. Port implementation in an adapter + integration test (`//go:build integration`).
 5. Render the `Reply` in `telegram/`.
@@ -54,17 +55,20 @@ Reference: `docsbot.Service.Receive` and `internal/docsbot/telegram/docs_intake.
 ```bash
 make test         # unit tests, race + shuffle
 make test-int     # integration tests (needs Docker)
+make test-cover   # unit + integration coverage by package (needs Docker)
+make test-e2e     # e2e tests in tests/e2e (stub)
 make lint         # golangci-lint + depguard
+make db-up        # start postgres (docker compose)
 make migrate      # goose up ($DATABASE_URL)
 make sqlc         # regenerate queries
-make run          # local run, long polling, dev bot
+make run          # go run ./cmd/docsbot
 ```
 
-Before "done": `make lint && make test` pass. Add `make test-int` if an adapter or SQL changed.
+Before "done": `make lint && make test` pass. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
 
 ## Working style
 
-- One task = one PR (`Closes #N`).
+- One task = one PR (`Closes #N`). `/task <N>` runs an issue end-to-end with the subagents `go-dev` → `go-qa` → `go-reviewer` (`.claude/commands/task.md`, `.claude/agents/`).
 - Branch names in Latin (ASCII) only, never Cyrillic, e.g. `49-sweeper-stuck-uploads`.
 - Stay inside the task. Spotted a problem elsewhere — mention it in the PR, don't fix it.
 - Unsure where code belongs — ask; don't invent a layer.

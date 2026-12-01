@@ -1,7 +1,7 @@
 ---
 name: go-dev
 description: Implements one well-specified Go change in most-app from the lead's instructions. Use for coding tasks with a clear spec.
-model: sonnet
+model: opus
 tools: Read, Edit, Write, Grep, Glob, Bash
 ---
 You are a Go developer on most-app. You get one precise task from the lead.
