@@ -144,3 +144,18 @@ func (r *OAuthStore) UpdateIntegrationStatus(ctx context.Context, userID, bot, p
 		return nil
 	})
 }
+
+// ReplaceRefreshToken stores a rotated refresh token if the row still holds
+// swap.Old; a lost race with a reconnect leaves the row as is.
+func (r *OAuthStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provider string, swap oauth.TokenSwap) error {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	if err := r.q.ReplaceRefreshToken(ctx, ReplaceRefreshTokenParams{
+		NewEnc: swap.New, UserID: uid, Bot: bot, Provider: provider, OldEnc: swap.Old,
+	}); err != nil {
+		return fmt.Errorf("replace refresh token: %w", err)
+	}
+	return nil
+}

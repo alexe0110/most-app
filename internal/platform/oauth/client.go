@@ -74,8 +74,31 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		}
 		return nil, fmt.Errorf("refresh access token: %w", err)
 	}
-	s.tokens.put(key, ig.RefreshTokenEnc, tok, time.Now())
+	cacheEnc := ig.RefreshTokenEnc
+	if tok.RefreshToken != "" && tok.RefreshToken != string(refresh) {
+		cacheEnc = s.rotate(ctx, userID, bot, ig.RefreshTokenEnc, tok.RefreshToken)
+	}
+	s.tokens.put(key, cacheEnc, tok, time.Now())
 	return tok, nil
+}
+
+// rotate stores a refresh token the provider rotated and returns the ciphertext
+// the access token should be cached under. oauth2 hands back the old refresh
+// token when the provider sends none, so a non-rotating provider (Google)
+// never gets here. A failure is logged, not returned: the access token is
+// already in hand, and the old refresh token stays in the store.
+func (s *Service) rotate(ctx context.Context, userID, bot string, oldEnc []byte, newRefresh string) []byte {
+	newEnc, err := s.enc.encrypt([]byte(newRefresh))
+	if err != nil {
+		s.log.ErrorContext(ctx, "encrypt rotated refresh token", "err", err, "user_id", userID)
+		return oldEnc
+	}
+	swap := TokenSwap{Old: oldEnc, New: newEnc}
+	if err := s.store.ReplaceRefreshToken(ctx, userID, bot, s.provider.Name, swap); err != nil {
+		s.log.ErrorContext(ctx, "store rotated refresh token", "err", err, "user_id", userID)
+		return oldEnc
+	}
+	return newEnc
 }
 
 // Revoke revokes the user's grant at the provider and marks the integration revoked.

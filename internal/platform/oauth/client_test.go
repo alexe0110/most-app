@@ -2,12 +2,14 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -327,6 +329,54 @@ func TestRevoke_dropsCacheAndRevokesAtProvider(t *testing.T) {
 			require.Equal(t, "refresh-abc", revoked.RefreshToken)
 			require.Equal(t, "access-xyz", revoked.AccessToken, "the cached access token is passed along")
 			require.Empty(t, svc.tokens.entries, "the cache is dropped")
+		})
+	}
+}
+
+func TestClient_refreshTokenRotation(t *testing.T) {
+	tests := []struct {
+		name          string
+		rotate        bool
+		reconnect     bool  // a reconnect lands while the refresh is in flight
+		replaceErr    error // the store fails the swap
+		calls         int   // Client calls in a row
+		wantRefresh   string
+		wantReplaces  int
+		wantRefreshes int32
+	}{
+		{name: "google keeps its refresh token", calls: 2, wantRefresh: "refresh-abc", wantReplaces: 0, wantRefreshes: 1},
+		{name: "rotated token is stored encrypted and cached", rotate: true, calls: 2, wantRefresh: rotatedPlaintext, wantReplaces: 1, wantRefreshes: 1},
+		{name: "lost race keeps the reconnect", rotate: true, reconnect: true, calls: 1, wantRefresh: "refresh-new", wantReplaces: 1, wantRefreshes: 1},
+		{name: "store failure keeps the old token", rotate: true, replaceErr: errors.New("db down"), calls: 2, wantRefresh: "refresh-abc", wantReplaces: 1, wantRefreshes: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			store.replaceErr = tt.replaceErr
+			g := &fakeGoogle{rotate: tt.rotate}
+			svc := newTestService(t, store, nil, g)
+			seedIntegration(t, svc, store, StatusActive)
+			if tt.reconnect {
+				g.onRefresh = func() {
+					enc, err := svc.enc.encrypt([]byte("refresh-new"))
+					assert.NoError(t, err)
+					assert.NoError(t, store.SaveIntegration(t.Context(), "user-1", "docs", "google", StatusActive, enc))
+				}
+			}
+
+			for range tt.calls {
+				_, err := svc.Client(t.Context(), "user-1", "docs")
+				require.NoError(t, err, "a failed or lost rotation never fails Client")
+			}
+
+			ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+			require.NoError(t, err)
+			require.NotContains(t, string(ig.RefreshTokenEnc), rotatedPlaintext)
+			got, err := svc.enc.decrypt(ig.RefreshTokenEnc)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantRefresh, string(got))
+			require.Equal(t, tt.wantReplaces, store.replaces)
+			require.Equal(t, tt.wantRefreshes, g.refreshes.Load())
 		})
 	}
 }

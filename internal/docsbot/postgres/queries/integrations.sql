@@ -22,6 +22,18 @@ where user_id = $1
   and bot = $2
   and provider = $3;
 
+-- name: ReplaceRefreshToken :exec
+-- Store a rotated refresh token. The match on the old ciphertext keeps a
+-- reconnect that landed during the refresh: its token is newer, so the
+-- rotation becomes a no-op.
+update integrations
+set refresh_token_enc = @new_enc,
+    updated_at        = now()
+where user_id = @user_id
+  and bot = @bot
+  and provider = @provider
+  and refresh_token_enc = @old_enc;
+
 -- name: DeleteUserIntegrations :exec
 delete
 from integrations

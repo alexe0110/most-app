@@ -69,6 +69,32 @@ func TestRepo_Integration_statusRoundTrip(t *testing.T) {
 	require.ErrorIs(t, err, oauth.ErrNoIntegration)
 }
 
+func TestOAuthStore_ReplaceRefreshToken(t *testing.T) {
+	tests := []struct {
+		name string
+		old  []byte
+		want []byte
+	}{
+		{"old matches: replaced", []byte{0x01}, []byte{0x02}},
+		{"old differs (a reconnect landed): untouched", []byte{0x09}, []byte{0x01}},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newAdapters(dbtest.New(t), noJobs{})
+			ctx := t.Context()
+			uid := makeUser(t, repo, int64(720+i)).ID.String()
+			require.NoError(t, repo.SaveIntegration(ctx, uid, "docs", "yandex", oauth.StatusActive, []byte{0x01}))
+
+			require.NoError(t, repo.ReplaceRefreshToken(ctx, uid, "docs", "yandex", oauth.TokenSwap{Old: tt.old, New: []byte{0x02}}))
+
+			ig, err := repo.Integration(ctx, uid, "docs", "yandex")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, ig.RefreshTokenEnc)
+			require.Equal(t, oauth.StatusActive, ig.Status)
+		})
+	}
+}
+
 // The chosen cloud follows the user's own actions: connecting picks it, a
 // disconnect clears it, a revoked grant keeps it (the user is asked to reconnect
 // the same cloud). Other bots' integrations leave it alone, and the row's other

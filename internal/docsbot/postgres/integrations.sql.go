@@ -52,6 +52,38 @@ func (q *Queries) GetIntegration(ctx context.Context, arg GetIntegrationParams) 
 	return i, err
 }
 
+const replaceRefreshToken = `-- name: ReplaceRefreshToken :exec
+update integrations
+set refresh_token_enc = $1,
+    updated_at        = now()
+where user_id = $2
+  and bot = $3
+  and provider = $4
+  and refresh_token_enc = $5
+`
+
+type ReplaceRefreshTokenParams struct {
+	NewEnc   []byte
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+	OldEnc   []byte
+}
+
+// Store a rotated refresh token. The match on the old ciphertext keeps a
+// reconnect that landed during the refresh: its token is newer, so the
+// rotation becomes a no-op.
+func (q *Queries) ReplaceRefreshToken(ctx context.Context, arg ReplaceRefreshTokenParams) error {
+	_, err := q.db.Exec(ctx, replaceRefreshToken,
+		arg.NewEnc,
+		arg.UserID,
+		arg.Bot,
+		arg.Provider,
+		arg.OldEnc,
+	)
+	return err
+}
+
 const setIntegrationStatus = `-- name: SetIntegrationStatus :exec
 update integrations
 set status     = $4,

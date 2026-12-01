@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -24,6 +25,8 @@ type fakeStore struct {
 	mu           sync.Mutex
 	states       map[string]State
 	integrations map[string]Integration // keyed by userID|bot|provider
+	replaces     int                    // ReplaceRefreshToken calls
+	replaceErr   error                  // returned by ReplaceRefreshToken
 }
 
 func newFakeStore() *fakeStore {
@@ -79,21 +82,43 @@ func (f *fakeStore) UpdateIntegrationStatus(_ context.Context, userID, bot, prov
 	return nil
 }
 
+func (f *fakeStore) ReplaceRefreshToken(_ context.Context, userID, bot, provider string, swap TokenSwap) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replaces++
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
+	ig, ok := f.integrations[igKey(userID, bot, provider)]
+	if !ok || !bytes.Equal(ig.RefreshTokenEnc, swap.Old) {
+		return nil
+	}
+	ig.RefreshTokenEnc = swap.New
+	f.integrations[igKey(userID, bot, provider)] = ig
+	return nil
+}
+
 // fakeGoogle stands in for Google's token and revoke endpoints.
 type fakeGoogle struct {
 	invalidGrant bool // refresh returns invalid_grant
 	omitRefresh  bool // the authorization_code exchange omits a refresh token
 	revokeStatus int  // status for /revoke (0 => 200)
 	expiresIn    int  // access token lifetime in seconds (0 => 3600)
+	rotate       bool // refresh returns a new refresh token, as Yandex may
+	// onRefresh runs while a refresh request is in flight.
+	onRefresh func()
 
 	exchanges atomic.Int32 // authorization_code requests served
 	refreshes atomic.Int32 // refresh_token requests served
 	revokes   atomic.Int32 // /revoke requests served
 }
 
-// refreshPlaintext is the token the fake hands out on a code exchange; tests
-// assert it never appears in storage unencrypted.
-const refreshPlaintext = "refresh-plaintext"
+// The refresh tokens the fake hands out on a code exchange and on a rotating
+// refresh; tests assert they never appear in storage unencrypted.
+const (
+	refreshPlaintext = "refresh-plaintext"
+	rotatedPlaintext = "refresh-rotated"
+)
 
 func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
@@ -105,6 +130,9 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.exchanges.Add(1)
 		case "refresh_token":
 			f.refreshes.Add(1)
+			if f.onRefresh != nil {
+				f.onRefresh()
+			}
 		}
 		if grant == "refresh_token" && f.invalidGrant {
 			w.Header().Set("Content-Type", "application/json")
@@ -120,6 +148,9 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body := fmt.Sprintf(`{"access_token":"access-xyz","token_type":"Bearer","expires_in":%d`, expiresIn)
 		if grant == "authorization_code" && !f.omitRefresh {
 			body += `,"refresh_token":"` + refreshPlaintext + `"`
+		}
+		if grant == "refresh_token" && f.rotate {
+			body += `,"refresh_token":"` + rotatedPlaintext + `"`
 		}
 		body += `}`
 		_, _ = io.WriteString(w, body)
