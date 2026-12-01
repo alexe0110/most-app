@@ -41,6 +41,7 @@ func (r *OAuthStore) SaveState(ctx context.Context, s oauth.State) error {
 		State:     s.Value,
 		UserID:    uid,
 		Bot:       s.Bot,
+		Provider:  s.Provider,
 		Verifier:  s.Verifier,
 		ExpiresAt: pgtype.Timestamptz{Time: s.ExpiresAt, Valid: true},
 	}); err != nil {
@@ -63,6 +64,7 @@ func (r *OAuthStore) TakeState(ctx context.Context, state string) (oauth.State, 
 		Value:     state,
 		UserID:    row.UserID.String(),
 		Bot:       row.Bot,
+		Provider:  row.Provider,
 		Verifier:  row.Verifier,
 		ExpiresAt: row.ExpiresAt.Time,
 	}, nil

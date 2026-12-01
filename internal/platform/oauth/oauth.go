@@ -127,6 +127,7 @@ func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, erro
 		Value:     state,
 		UserID:    userID,
 		Bot:       bot,
+		Provider:  s.provider.Name,
 		Verifier:  verifier,
 		ExpiresAt: time.Now().Add(stateTTL),
 	}); err != nil {

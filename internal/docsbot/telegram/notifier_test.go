@@ -430,7 +430,7 @@ func TestNotifyConnected_blockedIsNotAnError(t *testing.T) {
 	e.api.blocked = true
 	notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
 
-	require.NoError(t, notify(t.Context(), docsbottest.TestUserID))
+	require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
 }
 
 const emptyKeyboard = `{"inline_keyboard":[]}`

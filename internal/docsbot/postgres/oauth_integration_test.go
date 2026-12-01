@@ -30,6 +30,7 @@ func TestRepo_OAuthState_oneShot(t *testing.T) {
 		Value:     "state-700",
 		UserID:    u.ID.String(),
 		Bot:       "docs",
+		Provider:  "yandex",
 		Verifier:  "verifier-700",
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}
@@ -39,6 +40,7 @@ func TestRepo_OAuthState_oneShot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, u.ID.String(), got.UserID)
 	require.Equal(t, "docs", got.Bot)
+	require.Equal(t, "yandex", got.Provider)
 	require.Equal(t, "verifier-700", got.Verifier)
 
 	// Second take finds nothing: the state is single-use.
@@ -159,6 +161,7 @@ func TestOAuthFlow_tokenEncryptedAtRest(t *testing.T) {
 		Value:     "state-702",
 		UserID:    u.ID.String(),
 		Bot:       "docs",
+		Provider:  "google",
 		Verifier:  oauth2.GenerateVerifier(),
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}))

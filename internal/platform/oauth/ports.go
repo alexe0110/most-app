@@ -5,12 +5,13 @@ import (
 	"time"
 )
 
-// State is a one-time OAuth state with its PKCE verifier, bound to a user and a
-// bot of the series.
+// State is a one-time OAuth state with its PKCE verifier, bound to a user, a
+// bot of the series and a provider.
 type State struct {
 	Value     string
 	UserID    string // internal user id (UUID)
 	Bot       string
+	Provider  string // Provider.Name of the Service that issued it
 	Verifier  string // PKCE code verifier
 	ExpiresAt time.Time
 }
@@ -39,6 +40,7 @@ type Store interface {
 	UpdateIntegrationStatus(ctx context.Context, userID, bot, provider, status string) error
 }
 
-// OnConnected is called after a successful Drive connection. The bot provides
-// it to notify the user in Telegram; a returned error is logged, not fatal.
-type OnConnected func(ctx context.Context, userID string) error
+// OnConnected is called after a successful connection to provider (its
+// Provider.Name). The bot provides it to notify the user in Telegram; a
+// returned error is logged, not fatal.
+type OnConnected func(ctx context.Context, userID, provider string) error

@@ -110,9 +110,9 @@ func run() error {
 		TokenEncKey:  cfg.TokenEncKey,
 		PublicURL:    cfg.PublicURL,
 		BotURL:       botURL(cfg.TelegramBotUsername),
-	}, oauth.Google(), oauthStore, func(ctx context.Context, userID string) error {
+	}, oauth.Google(), oauthStore, func(ctx context.Context, userID, provider string) error {
 		return telegram.NotifyConnected(tgbot, users, svc, log,
-			telegram.WithConnectSettings(settingsMsgs, svc, oauthSvc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID)
+			telegram.WithConnectSettings(settingsMsgs, svc, oauthSvc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
 	}, log)
 	if err != nil {
 		return fmt.Errorf("new oauth service: %w", err)

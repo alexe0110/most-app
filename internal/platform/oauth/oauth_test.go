@@ -35,6 +35,7 @@ func TestAuthURL(t *testing.T) {
 	require.True(t, ok, "state must be persisted")
 	require.Equal(t, "user-1", saved.UserID)
 	require.Equal(t, "docs", saved.Bot)
+	require.Equal(t, "google", saved.Provider)
 	require.NotEmpty(t, saved.Verifier)
 	require.WithinDuration(t, time.Now().Add(stateTTL), saved.ExpiresAt, time.Minute)
 }
@@ -64,6 +65,7 @@ func validState(value string) State {
 		Value:     value,
 		UserID:    "user-1",
 		Bot:       "docs",
+		Provider:  "google",
 		Verifier:  oauth2.GenerateVerifier(),
 		ExpiresAt: time.Now().Add(stateTTL),
 	}
@@ -71,9 +73,9 @@ func validState(value string) State {
 
 func TestCallback_success(t *testing.T) {
 	store := newFakeStore()
-	var connectedUser string
-	onConnected := func(_ context.Context, userID string) error {
-		connectedUser = userID
+	var connectedUser, connectedProvider string
+	onConnected := func(_ context.Context, userID, provider string) error {
+		connectedUser, connectedProvider = userID, provider
 		return nil
 	}
 	svc := newTestService(t, store, onConnected, &fakeGoogle{})
@@ -90,6 +92,7 @@ func TestCallback_success(t *testing.T) {
 	require.NotEmpty(t, ig.RefreshTokenEnc)
 	require.NotContains(t, string(ig.RefreshTokenEnc), refreshPlaintext, "stored token must be encrypted")
 	require.Equal(t, "user-1", connectedUser)
+	require.Equal(t, "google", connectedProvider)
 	_, ok := store.states["state-1"]
 	require.False(t, ok, "state must be consumed")
 }
@@ -104,12 +107,14 @@ func TestCallback_rejected(t *testing.T) {
 		{"missing code", ptr(validState("st")), "?state=st"},
 		{"unknown state", nil, "?code=auth-code&state=nope"},
 		{"expired state", ptr(expiredState("old")), "?code=auth-code&state=old"},
+		{"another provider's state", ptr(foreignState("ya")), "?code=auth-code&state=ya"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore()
-			svc := newTestService(t, store, failConnect(t), &fakeGoogle{})
+			g := &fakeGoogle{}
+			svc := newTestService(t, store, failConnect(t), g)
 			if tt.seed != nil {
 				store.states[tt.seed.Value] = *tt.seed
 			}
@@ -118,6 +123,7 @@ func TestCallback_rejected(t *testing.T) {
 
 			require.Equal(t, http.StatusFound, rec.Code)
 			require.Empty(t, store.integrations, "nothing is stored on a rejected callback")
+			require.Zero(t, g.exchanges.Load(), "a rejected callback never exchanges the code")
 		})
 	}
 }
@@ -156,11 +162,17 @@ func expiredState(value string) State {
 	return s
 }
 
+func foreignState(value string) State {
+	s := validState(value)
+	s.Provider = "yandex"
+	return s
+}
+
 func ptr(s State) *State { return &s }
 
 // failConnect returns an OnConnected that fails the test if it is ever called.
 func failConnect(t *testing.T) OnConnected {
-	return func(context.Context, string) error {
+	return func(context.Context, string, string) error {
 		t.Error("OnConnected must not run on a rejected callback")
 		return nil
 	}

@@ -38,8 +38,8 @@ func (s *Service) Callback() http.HandlerFunc {
 			s.redirect(w, r)
 			return
 		}
-		if time.Now().After(st.ExpiresAt) {
-			s.log.WarnContext(ctx, "oauth callback rejected", "err", ErrStateExpired)
+		if err := s.checkState(st); err != nil {
+			s.log.WarnContext(ctx, "oauth callback rejected", "err", err)
 			s.redirect(w, r)
 			return
 		}
@@ -69,7 +69,7 @@ func (s *Service) Callback() http.HandlerFunc {
 		}
 
 		if s.onConnected != nil {
-			if err := s.onConnected(ctx, st.UserID); err != nil {
+			if err := s.onConnected(ctx, st.UserID, s.provider.Name); err != nil {
 				// Non-fatal: the integration is stored; the user just missed the
 				// Telegram ping.
 				s.log.ErrorContext(ctx, "notify connected", "err", err, "user_id", st.UserID)
@@ -78,6 +78,19 @@ func (s *Service) Callback() http.HandlerFunc {
 
 		s.redirect(w, r)
 	}
+}
+
+// checkState rejects a taken state that is expired or was issued for another
+// provider: its code belongs to that provider's consent and is never exchanged
+// here.
+func (s *Service) checkState(st State) error {
+	if time.Now().After(st.ExpiresAt) {
+		return ErrStateExpired
+	}
+	if st.Provider != s.provider.Name {
+		return ErrStateWrongProvider
+	}
+	return nil
 }
 
 // redirect sends the user back to the bot. http.Redirect sets 302 Found.

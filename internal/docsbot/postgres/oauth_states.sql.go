@@ -12,14 +12,15 @@ import (
 )
 
 const createOAuthState = `-- name: CreateOAuthState :exec
-insert into oauth_states (state, user_id, bot, verifier, expires_at)
-values ($1, $2, $3, $4, $5)
+insert into oauth_states (state, user_id, bot, provider, verifier, expires_at)
+values ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateOAuthStateParams struct {
 	State     string
 	UserID    pgtype.UUID
 	Bot       string
+	Provider  string
 	Verifier  string
 	ExpiresAt pgtype.Timestamptz
 }
@@ -29,6 +30,7 @@ func (q *Queries) CreateOAuthState(ctx context.Context, arg CreateOAuthStatePara
 		arg.State,
 		arg.UserID,
 		arg.Bot,
+		arg.Provider,
 		arg.Verifier,
 		arg.ExpiresAt,
 	)
@@ -38,12 +40,13 @@ func (q *Queries) CreateOAuthState(ctx context.Context, arg CreateOAuthStatePara
 const takeOAuthState = `-- name: TakeOAuthState :one
 delete from oauth_states
 where state = $1
-returning user_id, bot, verifier, expires_at
+returning user_id, bot, provider, verifier, expires_at
 `
 
 type TakeOAuthStateRow struct {
 	UserID    pgtype.UUID
 	Bot       string
+	Provider  string
 	Verifier  string
 	ExpiresAt pgtype.Timestamptz
 }
@@ -56,6 +59,7 @@ func (q *Queries) TakeOAuthState(ctx context.Context, state string) (TakeOAuthSt
 	err := row.Scan(
 		&i.UserID,
 		&i.Bot,
+		&i.Provider,
 		&i.Verifier,
 		&i.ExpiresAt,
 	)

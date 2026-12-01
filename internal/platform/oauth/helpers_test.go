@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,8 @@ type fakeGoogle struct {
 	invalidGrant bool // refresh returns invalid_grant
 	omitRefresh  bool // the authorization_code exchange omits a refresh token
 	revokeStatus int  // status for /revoke (0 => 200)
+
+	exchanges atomic.Int32 // authorization_code requests served
 }
 
 // refreshPlaintext is the token the fake hands out on a code exchange; tests
@@ -80,6 +83,9 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/token"):
 		grant := r.FormValue("grant_type")
+		if grant == "authorization_code" {
+			f.exchanges.Add(1)
+		}
 		if grant == "refresh_token" && f.invalidGrant {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
