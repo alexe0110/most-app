@@ -436,3 +436,39 @@ func TestClient_parallelCallsRotateOnce(t *testing.T) {
 	require.Equal(t, 1, store.replaces)
 	require.Empty(t, svc.tokens.locks)
 }
+
+// A revoke racing refreshes that rotate the token revokes the token the store
+// ends up with, and leaves the integration revoked.
+func TestRevoke_racingRotationRevokesTheStoredToken(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{rotate: true}
+	svc := newTestService(t, store, nil, g)
+	var revoked *oauth2.Token
+	svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
+		revoked = tok
+		return nil
+	}
+	seedIntegration(t, svc, store, StatusActive)
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			_, err := svc.Client(t.Context(), "user-1", "docs")
+			if err != nil {
+				assert.ErrorIs(t, err, ErrAccessRevoked)
+			}
+		})
+	}
+	wg.Go(func() { assert.NoError(t, svc.Revoke(t.Context(), "user-1", "docs")) })
+	wg.Wait()
+
+	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+	require.NoError(t, err)
+	require.Equal(t, StatusRevoked, ig.Status)
+	stored, err := svc.enc.decrypt(ig.RefreshTokenEnc)
+	require.NoError(t, err)
+	require.NotNil(t, revoked)
+	require.Equal(t, string(stored), revoked.RefreshToken, "the revoked token is the one left in the store")
+	require.Empty(t, svc.tokens.entries)
+	require.Empty(t, svc.tokens.locks)
+}
