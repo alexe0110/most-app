@@ -177,3 +177,31 @@ func failConnect(t *testing.T) OnConnected {
 		return nil
 	}
 }
+
+func TestNew_validatesProvider(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Provider)
+		wantErr string
+	}{
+		{"google is valid", func(*Provider) {}, ""},
+		{"empty name", func(p *Provider) { p.Name = "" }, "empty name"},
+		{"empty callback path", func(p *Provider) { p.CallbackPath = "" }, "empty callback path"},
+		{"empty token url", func(p *Provider) { p.Endpoint.TokenURL = "" }, "empty token url"},
+		{"no revoke", func(p *Provider) { p.Revoke = nil }, "no revoke"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := Google()
+			tt.mutate(&p)
+
+			_, err := New(Config{TokenEncKey: keyB64(t, 0x09)}, p, newFakeStore(), nil, discardLog())
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

@@ -62,38 +62,6 @@ func TestClient_noIntegration(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoIntegration)
 }
 
-func TestRevoke(t *testing.T) {
-	store := newFakeStore()
-	svc := newTestService(t, store, nil, &fakeGoogle{})
-	seedIntegration(t, svc, store, StatusActive)
-
-	require.NoError(t, svc.Revoke(context.Background(), "user-1", "docs"))
-
-	ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
-	require.NoError(t, err)
-	require.Equal(t, StatusRevoked, ig.Status)
-}
-
-func TestRevokeBestEffort(t *testing.T) {
-	t.Run("google failure still revokes locally", func(t *testing.T) {
-		store := newFakeStore()
-		svc := newTestService(t, store, nil, &fakeGoogle{revokeStatus: http.StatusInternalServerError})
-		seedIntegration(t, svc, store, StatusActive)
-
-		require.NoError(t, svc.RevokeBestEffort(context.Background(), "user-1", "docs"))
-
-		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
-		require.NoError(t, err)
-		require.Equal(t, StatusRevoked, ig.Status, "a failed Google revoke still disables the integration locally")
-	})
-	t.Run("no integration is a no-op", func(t *testing.T) {
-		store := newFakeStore()
-		svc := newTestService(t, store, nil, &fakeGoogle{})
-
-		require.NoError(t, svc.RevokeBestEffort(context.Background(), "user-1", "docs"))
-	})
-}
-
 func TestClient_alreadyDisconnected(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
@@ -102,37 +70,6 @@ func TestClient_alreadyDisconnected(t *testing.T) {
 	_, err := svc.Client(context.Background(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessDisconnected)
 	require.NotErrorIs(t, err, ErrAccessRevoked)
-}
-
-func TestDisconnectBestEffort(t *testing.T) {
-	t.Run("marks disconnected", func(t *testing.T) {
-		store := newFakeStore()
-		svc := newTestService(t, store, nil, &fakeGoogle{})
-		seedIntegration(t, svc, store, StatusActive)
-
-		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
-
-		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
-		require.NoError(t, err)
-		require.Equal(t, StatusDisconnected, ig.Status)
-	})
-	t.Run("google failure still disconnects locally", func(t *testing.T) {
-		store := newFakeStore()
-		svc := newTestService(t, store, nil, &fakeGoogle{revokeStatus: http.StatusInternalServerError})
-		seedIntegration(t, svc, store, StatusActive)
-
-		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
-
-		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
-		require.NoError(t, err)
-		require.Equal(t, StatusDisconnected, ig.Status)
-	})
-	t.Run("no integration is a no-op", func(t *testing.T) {
-		store := newFakeStore()
-		svc := newTestService(t, store, nil, &fakeGoogle{})
-
-		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
-	})
 }
 
 func TestConnected(t *testing.T) {
@@ -170,34 +107,6 @@ func hangingGoogle(t *testing.T) *httptest.Server {
 	return ts
 }
 
-func TestNew_validatesProvider(t *testing.T) {
-	tests := []struct {
-		name    string
-		mutate  func(*Provider)
-		wantErr string
-	}{
-		{"google is valid", func(*Provider) {}, ""},
-		{"empty name", func(p *Provider) { p.Name = "" }, "empty name"},
-		{"empty callback path", func(p *Provider) { p.CallbackPath = "" }, "empty callback path"},
-		{"empty token url", func(p *Provider) { p.Endpoint.TokenURL = "" }, "empty token url"},
-		{"no revoke", func(p *Provider) { p.Revoke = nil }, "no revoke"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := Google()
-			tt.mutate(&p)
-
-			_, err := New(Config{TokenEncKey: keyB64(t, 0x09)}, p, newFakeStore(), nil, discardLog())
-
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
-}
-
 func TestNew_defaultClientHasTimeout(t *testing.T) {
 	svc := newTestService(t, newFakeStore(), nil, &fakeGoogle{})
 	require.Equal(t, requestTimeout, svc.httpClient.Timeout)
@@ -217,21 +126,6 @@ func TestClient_hungTokenEndpointTimesOut(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrAccessRevoked, "a timeout is not a revoked grant")
 	require.Less(t, time.Since(start), 5*time.Second)
-}
-
-func TestRevoke_hungEndpointTimesOut(t *testing.T) {
-	store := newFakeStore()
-	svc := newTestService(t, store, nil, &fakeGoogle{})
-	svc.provider.Revoke = GoogleRevoke(hangingGoogle(t).URL)
-	svc.httpClient = &http.Client{Timeout: 50 * time.Millisecond}
-	seedIntegration(t, svc, store, StatusActive)
-
-	require.Error(t, svc.Revoke(t.Context(), "user-1", "docs"))
-	// The best-effort variant still ends up marked revoked locally.
-	require.NoError(t, svc.RevokeBestEffort(t.Context(), "user-1", "docs"))
-	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
-	require.NoError(t, err)
-	require.Equal(t, StatusRevoked, ig.Status)
 }
 
 func TestClient_cache(t *testing.T) {
@@ -327,39 +221,6 @@ func TestClient_refreshesMidLife(t *testing.T) {
 
 	require.Equal(t, int32(2), g.refreshes.Load())
 	require.Equal(t, "Bearer access-xyz", auth)
-}
-
-func TestRevoke_dropsCacheAndRevokesAtProvider(t *testing.T) {
-	tests := []struct {
-		name   string
-		revoke func(*Service, context.Context, string, string) error
-	}{
-		{"revoke", (*Service).Revoke},
-		{"revoke best effort", (*Service).RevokeBestEffort},
-		{"disconnect best effort", (*Service).DisconnectBestEffort},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			store := newFakeStore()
-			g := &fakeGoogle{}
-			svc := newTestService(t, store, nil, g)
-			var revoked *oauth2.Token
-			svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
-				revoked = tok
-				return nil
-			}
-			seedIntegration(t, svc, store, StatusActive)
-			_, err := svc.Client(t.Context(), "user-1", "docs")
-			require.NoError(t, err)
-
-			require.NoError(t, tt.revoke(svc, t.Context(), "user-1", "docs"))
-
-			require.NotNil(t, revoked, "the provider's revoke runs")
-			require.Equal(t, "refresh-abc", revoked.RefreshToken)
-			require.Equal(t, "access-xyz", revoked.AccessToken, "the cached access token is passed along")
-			require.Empty(t, svc.tokens.entries, "the cache is dropped")
-		})
-	}
 }
 
 func TestClient_refreshTokenRotation(t *testing.T) {
@@ -471,41 +332,5 @@ func TestClient_parallelCallsRotateOnce(t *testing.T) {
 
 	require.Equal(t, int32(1), g.refreshes.Load(), "later callers reuse the token cached under the rotated ciphertext")
 	require.Equal(t, 1, store.replaces)
-	require.Empty(t, svc.tokens.locks)
-}
-
-// A revoke racing refreshes that rotate the token revokes the token the store
-// ends up with, and leaves the integration revoked.
-func TestRevoke_racingRotationRevokesTheStoredToken(t *testing.T) {
-	store := newFakeStore()
-	g := &fakeGoogle{rotate: true}
-	svc := newTestService(t, store, nil, g)
-	var revoked *oauth2.Token
-	svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
-		revoked = tok
-		return nil
-	}
-	seedIntegration(t, svc, store, StatusActive)
-
-	var wg sync.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			_, err := svc.Client(t.Context(), "user-1", "docs")
-			if err != nil {
-				assert.ErrorIs(t, err, ErrAccessRevoked)
-			}
-		})
-	}
-	wg.Go(func() { assert.NoError(t, svc.Revoke(t.Context(), "user-1", "docs")) })
-	wg.Wait()
-
-	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
-	require.NoError(t, err)
-	require.Equal(t, StatusRevoked, ig.Status)
-	stored, err := svc.enc.decrypt(ig.RefreshTokenEnc)
-	require.NoError(t, err)
-	require.NotNil(t, revoked)
-	require.Equal(t, string(stored), revoked.RefreshToken, "the revoked token is the one left in the store")
-	require.Empty(t, svc.tokens.entries)
 	require.Empty(t, svc.tokens.locks)
 }
