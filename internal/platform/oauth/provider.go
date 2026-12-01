@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -30,6 +31,21 @@ type Provider struct {
 	CallbackPath string            // route on the shared HTTP mux
 	AuthParams   map[string]string // extra consent URL parameters
 	Revoke       RevokeFunc
+}
+
+// validate rejects a Provider missing what every flow step needs.
+func (p Provider) validate() error {
+	switch {
+	case p.Name == "":
+		return errors.New("oauth provider: empty name")
+	case p.CallbackPath == "":
+		return fmt.Errorf("oauth provider %s: empty callback path", p.Name)
+	case p.Endpoint.TokenURL == "":
+		return fmt.Errorf("oauth provider %s: empty token url", p.Name)
+	case p.Revoke == nil:
+		return fmt.Errorf("oauth provider %s: no revoke", p.Name)
+	}
+	return nil
 }
 
 // Google is the Google Drive provider: drive.file scope; offline + consent

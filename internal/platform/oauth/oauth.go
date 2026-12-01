@@ -71,6 +71,9 @@ func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.httpCli
 // New validates the config and builds the Service for provider p. onConnected
 // may be nil.
 func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog.Logger, opts ...Option) (*Service, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
 	enc, err := newEncryptor(cfg.TokenEncKey)
 	if err != nil {
 		return nil, fmt.Errorf("token cipher: %w", err)
