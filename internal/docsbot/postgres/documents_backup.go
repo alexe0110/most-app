@@ -13,7 +13,7 @@ import (
 
 // This file holds the backup and sync status operations of Documents that queue no job.
 
-// SetBackupStatus updates the Drive upload status.
+// SetBackupStatus updates the cloud upload status.
 func (r *Documents) SetBackupStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, s docsbot.BackupStatus) error {
 	docID, uid, err := ids(id, user)
 	if err != nil {
@@ -65,7 +65,7 @@ func (r *Documents) MarkUploading(ctx context.Context, user docsbot.UserID, id d
 }
 
 // StuckUploads lists pending/uploading saved documents last touched before
-// olderThan, for users with an active Drive integration.
+// olderThan, for users with an active storage integration.
 func (r *Documents) StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]docsbot.StuckUpload, error) {
 	rows, err := r.q.StuckUploads(ctx, StuckUploadsParams{
 		OlderThan: pgtype.Timestamptz{Time: olderThan, Valid: true},
@@ -86,7 +86,7 @@ func (r *Documents) StuckUploads(ctx context.Context, olderThan time.Time, limit
 }
 
 // StuckSyncs lists backed-up documents whose sync has been pending since before
-// olderThan, for users with an active Drive integration.
+// olderThan, for users with an active storage integration.
 func (r *Documents) StuckSyncs(ctx context.Context, olderThan time.Time, limit int) ([]docsbot.StuckUpload, error) {
 	rows, err := r.q.StuckSyncs(ctx, StuckSyncsParams{
 		OlderThan: pgtype.Timestamptz{Time: olderThan, Valid: true},
@@ -147,7 +147,7 @@ func (r *Documents) SetSyncStatus(ctx context.Context, user docsbot.UserID, id d
 }
 
 // TransitionSyncStatus moves sync_status from -> to for a backed-up document and
-// reports whether the row still had the from status and the checked Drive file.
+// reports whether the row still had the from status and the checked remote file.
 func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, remoteID string, from, to docsbot.SyncStatus) (bool, error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {

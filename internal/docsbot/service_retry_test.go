@@ -28,7 +28,7 @@ func TestService_RetryBackup_requeueFailureLeavesPending(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 	boom := errors.New("queue down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	err := svc.RetryBackup(t.Context(), user, doc.ID)
 	require.ErrorIs(t, err, boom)
@@ -43,7 +43,7 @@ func TestService_TransferSaved_requeueFailureKeepsDocsPending(t *testing.T) {
 	a := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther})
 	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupFailed})
 	boom := errors.New("queue down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 
@@ -73,7 +73,7 @@ func TestService_RetryBackup_onlyFromFailed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := repo.Seed(docsbot.Document{UserID: tt.owner, Status: docsbot.StatusSaved, BackupStatus: tt.status})
-			svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 			err := svc.RetryBackup(t.Context(), user, doc.ID)
 
@@ -93,7 +93,7 @@ func TestService_RetryBackup_onlyFromFailed(t *testing.T) {
 func TestService_RetryBackup_doubleTapQueuesOnce(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	require.NoError(t, svc.RetryBackup(t.Context(), user, doc.ID))
 	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, doc.ID), docsbot.ErrNotRetryable)
@@ -103,7 +103,7 @@ func TestService_RetryBackup_doubleTapQueuesOnce(t *testing.T) {
 func TestService_RetryBackup_parallelTapsQueueOnce(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	errs := runParallel(20, func(int) error { return svc.RetryBackup(t.Context(), user, doc.ID) })
 
@@ -125,7 +125,7 @@ func TestService_TransferSaved_secondTapHasNothingToTransfer(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupFailed})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupPending})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupUploading})
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	view, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestService_parallelTransferSaved_exactlyOnce(t *testing.T) {
 	}
 	status := docsbottest.NewFakeStatus(repo)
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
 	var mu sync.Mutex
 	started := 0
@@ -179,7 +179,7 @@ func TestService_parallelRetryFailed_exactlyOnce(t *testing.T) {
 	}
 	status := docsbottest.NewFakeStatus(repo)
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
 	var mu sync.Mutex
 	started := 0
@@ -205,7 +205,7 @@ func TestService_TransferSaved(t *testing.T) {
 	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupFailed})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending})
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	view, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -221,7 +221,7 @@ func TestService_TransferSaved(t *testing.T) {
 func TestService_TransferSaved_nothingToDo(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -236,7 +236,7 @@ func TestService_RetryFailed(t *testing.T) {
 	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	view, ok, err := svc.RetryFailed(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestService_RetryFailed(t *testing.T) {
 	require.Equal(t, []docsbot.DocumentID{a.ID, b.ID}, uploads.Requeued)
 
 	empty := docsbottest.NewFakeRepo()
-	_, ok, err = docsbottest.NewService(empty, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: empty}, empty, docsbottest.NewFakeStatus(empty), &docsbottest.FakeSyncs{Repo: empty}).
+	_, ok, err = docsbottest.NewService(empty, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: empty}, empty, docsbottest.NewFakeStatus(empty), &docsbottest.FakeSyncs{Repo: empty}).
 		RetryFailed(t.Context(), user, 5, 50)
 	require.NoError(t, err)
 	require.False(t, ok)

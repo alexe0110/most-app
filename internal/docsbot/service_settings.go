@@ -5,9 +5,9 @@ import (
 	"fmt"
 )
 
-// OnDriveConnected is the use case of a finished Drive connect. It clears the
+// OnDriveConnected is the use case of a finished storage connect. It clears the
 // user's cached Drive folder ids, so folders are found or created afresh (the
-// Drive may now belong to another Google account).
+// storage may now belong to another account).
 func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 	if err := s.folders.DeleteAllFolders(ctx, user); err != nil {
 		return fmt.Errorf("delete all folders: %w", err)
@@ -16,20 +16,20 @@ func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 	return nil
 }
 
-// DriveConnected reports whether the user's Drive is connected.
+// DriveConnected reports whether the user's cloud storage is connected.
 func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error) {
-	ok, err := s.drive.Connected(ctx, user)
+	ok, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return false, fmt.Errorf("drive status: %w", err)
+		return false, fmt.Errorf("storage status: %w", err)
 	}
 	return ok, nil
 }
 
-// Settings reports the Drive connection and the user's document counts for /settings.
+// Settings reports the storage connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
-	connected, err := s.drive.Connected(ctx, user)
+	connected, err := s.storage.Connected(ctx, user)
 	if err != nil {
-		return SettingsView{}, fmt.Errorf("drive status: %w", err)
+		return SettingsView{}, fmt.Errorf("storage status: %w", err)
 	}
 	counts, err := s.repo.BackupStatusCounts(ctx, user)
 	if err != nil {
@@ -53,15 +53,15 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	return view, nil
 }
 
-// Disconnect turns Drive off at the user's request, cancels the user's pending
+// Disconnect turns cloud storage off at the user's request, cancels the user's pending
 // uploads (sync and trash jobs stay: their workers see the disconnect and settle
 // the document) and resets stuck documents back to Telegram-only. Google failures are
-// already swallowed below this layer, so a Drive error means the local
+// already swallowed below this layer, so a storage error means the local
 // integration status was not updated (still active): it is returned before
 // anything is cancelled.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	if err := s.drive.Disconnect(ctx, user); err != nil {
-		return fmt.Errorf("disconnect drive: %w", err)
+	if err := s.storage.Disconnect(ctx, user); err != nil {
+		return fmt.Errorf("disconnect storage: %w", err)
 	}
 	if err := s.jobs.CancelUploads(ctx, user); err != nil {
 		return fmt.Errorf("cancel uploads: %w", err)
@@ -73,12 +73,12 @@ func (s *Service) Disconnect(ctx context.Context, user UserID) error {
 	return nil
 }
 
-// DeleteAllData revokes Drive access, cancels all pending jobs and deletes all of
+// DeleteAllData revokes storage access, cancels all pending jobs and deletes all of
 // the user's data, then soft-deletes the user. A failing revoke does not block
 // the deletion: it is reported afterwards as ErrRevokeIncomplete, which callers
 // treat as success.
 func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
-	revokeErr := s.drive.Revoke(ctx, user)
+	revokeErr := s.storage.Revoke(ctx, user)
 	if err := s.jobs.CancelUserJobs(ctx, user); err != nil {
 		return fmt.Errorf("cancel jobs: %w", err)
 	}
@@ -89,7 +89,7 @@ func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
 	// deletion countable.
 	s.track(ctx, Event{Name: EventDataDeleted})
 	if revokeErr != nil {
-		return fmt.Errorf("revoke drive access: %w: %w", ErrRevokeIncomplete, revokeErr)
+		return fmt.Errorf("revoke storage access: %w: %w", ErrRevokeIncomplete, revokeErr)
 	}
 	return nil
 }

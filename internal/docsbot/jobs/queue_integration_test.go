@@ -53,7 +53,7 @@ func (e txEnv) docs(ji postgres.JobInserter) *postgres.Documents {
 
 // service is a Service whose Documents insert jobs through ji; Drive is connected or not.
 func (e txEnv) service(ji postgres.JobInserter, connected bool) *docsbot.Service {
-	return newService(e.pool, e.docs(ji), e.jq, driveStatus{connected: connected})
+	return newService(e.pool, e.docs(ji), e.jq, storageStatus{connected: connected})
 }
 
 // seed inserts a document with the given states and returns its id.
@@ -115,13 +115,13 @@ func (e txEnv) receive(t *testing.T, svc *docsbot.Service, unique string, size i
 	return need.Doc
 }
 
-// driveStatus is a Drive that is, or is not, connected.
-type driveStatus struct {
+// storageStatus is a Storage that is, or is not, connected.
+type storageStatus struct {
 	fakeDrive
 	connected bool
 }
 
-func (d driveStatus) Connected(context.Context, docsbot.UserID) (bool, error) {
+func (d storageStatus) Connected(context.Context, docsbot.UserID) (bool, error) {
 	return d.connected, nil
 }
 

@@ -18,14 +18,14 @@ type userLookup interface {
 
 // driveCounter is the part of docsbot.Service the connect callback needs: it
 // records the connect (resetting the user's cached Drive folders) and counts
-// documents not yet on Drive.
+// documents not yet in the cloud.
 type driveCounter interface {
 	OnDriveConnected(ctx context.Context, user docsbot.UserID) error
 	NotBackedUpCount(ctx context.Context, user docsbot.UserID) (int, error)
 }
 
 // settingsReader is the part of docsbot.Service that redraws the /settings
-// screen once Drive is connected.
+// screen once cloud storage is connected.
 type settingsReader interface {
 	Settings(ctx context.Context, user docsbot.UserID) (docsbot.SettingsView, error)
 }
@@ -57,7 +57,7 @@ func WithConnectBot(username, privacyURL, driveFolder string) ConnectOption {
 	}
 }
 
-// NotifyConnected builds the OnConnected callback: after Drive is linked it tells
+// NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
 // transfer any documents still only in Telegram.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
@@ -74,11 +74,11 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		if err := counter.OnDriveConnected(ctx, docsbot.UserID(userID)); err != nil {
 			return fmt.Errorf("reset drive folders: %w", err)
 		}
-		log.InfoContext(ctx, "drive folder cache reset", "user_id", userID, "reason", "reconnect")
+		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "reason", "reconnect")
 		if _, err := out.TrySend(ctx, chatID, textDriveConnected); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
-		log.InfoContext(ctx, "drive connected", "user_id", userID)
+		log.InfoContext(ctx, "storage connected", "user_id", userID)
 		cs.refresh(ctx, out, chatID, docsbot.UserID(userID))
 		n, err := counter.NotBackedUpCount(ctx, docsbot.UserID(userID))
 		if err != nil {

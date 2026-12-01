@@ -51,9 +51,9 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 	case err == nil:
 		w.log.InfoContext(ctx, "remote file trashed", "user_id", user, "provider", job.Args.Provider)
 		return nil
-	case errors.Is(err, docsbot.ErrDriveRevoked), errors.Is(err, docsbot.ErrDriveDisconnected):
+	case errors.Is(err, docsbot.ErrStorageRevoked), errors.Is(err, docsbot.ErrStorageDisconnected):
 		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user), user)
-		w.log.WarnContext(ctx, "remote trash skipped: no drive access", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
+		w.log.WarnContext(ctx, "remote trash skipped: no storage access", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
 		return nil
 	case job.Attempt >= job.MaxAttempts:
 		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user), user)

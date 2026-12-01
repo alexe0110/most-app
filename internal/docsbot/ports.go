@@ -32,7 +32,7 @@ type Repo interface {
 	// Any other status change clears the reason.
 	FailBackup(ctx context.Context, user UserID, id DocumentID, reason BackupReason) error
 	// ClaimFailed atomically moves a failed document to pending; a backed-up
-	// document whose Drive file is missing is claimed too and loses its file id.
+	// document whose remote file is missing is claimed too and loses its file id.
 	// It reports false for any other state or a foreign document.
 	ClaimFailed(ctx context.Context, user UserID, id DocumentID) (bool, error)
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
@@ -45,7 +45,7 @@ type Repo interface {
 	TitleExistsInCategory(ctx context.Context, user UserID, cat Category, title string) (bool, error)
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
-	// CountNotBackedUp counts saved documents not yet on Drive.
+	// CountNotBackedUp counts saved documents not yet in the cloud.
 	CountNotBackedUp(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
 	ListByCategory(ctx context.Context, user UserID, cat Category, limit, offset int) ([]Document, error)
@@ -67,10 +67,10 @@ type Repo interface {
 	// TransitionSyncStatus moves a backed-up document from one sync_status to
 	// another, clearing sync_reason, only while it still has the from status. It
 	// reports false when the status moved on (e.g. an edit queued a sync), the
-	// row now points at another Drive file than remoteID, or the document is gone,
+	// row now points at another remote file than remoteID, or the document is gone,
 	// so a stale check never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, remoteID string, from, to SyncStatus) (bool, error)
-	// ClaimTransferable atomically moves every saved document that is not on Drive
+	// ClaimTransferable atomically moves every saved document that is not in the cloud
 	// (none or failed) to pending and returns their ids, oldest first. Concurrent
 	// callers never receive the same document.
 	ClaimTransferable(ctx context.Context, user UserID) ([]DocumentID, error)
@@ -82,10 +82,10 @@ type Repo interface {
 	// SavedForExport lists up to limit of the user's saved documents, oldest first, to resend from Telegram.
 	SavedForExport(ctx context.Context, user UserID, limit int) ([]Document, error)
 	// StuckUploads lists saved documents stuck in pending/uploading since before
-	// olderThan, for users with an active Drive integration, oldest first.
+	// olderThan, for users with an active storage integration, oldest first.
 	StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
 	// StuckSyncs lists backed-up documents whose sync has been pending since before
-	// olderThan, for users with an active Drive integration, oldest first.
+	// olderThan, for users with an active storage integration, oldest first.
 	StuckSyncs(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
 	// DeleteUserData deletes the user's documents, drive_folders, integrations,
 	// events and feedback links, clears users.source and users.first_start_at and
@@ -94,7 +94,7 @@ type Repo interface {
 }
 
 // StuckUpload is a saved document stuck mid-upload (pending/uploading) for a
-// user whose Drive is connected.
+// user whose cloud storage is connected.
 type StuckUpload struct {
 	User      UserID
 	ID        DocumentID
@@ -113,45 +113,45 @@ type BackupStatusCount struct {
 	Count  int
 }
 
-// Drive reports a user's Google Drive connection and stores files there.
-type Drive interface {
+// Storage reports a user's cloud storage connection and stores files there.
+type Storage interface {
 	Connected(ctx context.Context, user UserID) (bool, error)
-	// Upload stores the document's bytes on the user's Drive. A revoked grant
-	// returns ErrDriveRevoked.
-	Upload(ctx context.Context, user UserID, in DriveUpload) (DriveFile, error)
-	// Revoke best-effort revokes the user's Drive access at Google and marks the
+	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
+	// returns ErrStorageRevoked.
+	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
+	// Revoke best-effort revokes the user's storage access at the provider and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
-	// Google is unreachable; an error means the local state could not be updated.
+	// the provider is unreachable; an error means the local state could not be updated.
 	Revoke(ctx context.Context, user UserID) error
 	// Disconnect is a user-initiated disconnect: it marks the integration
 	// disconnected-by-user, so later uploads fall back to Telegram silently.
 	Disconnect(ctx context.Context, user UserID) error
 	// Rename gives the remote file a new name. ErrRemoteMissing if it is gone;
-	// ErrDriveRevoked / ErrDriveDisconnected as for Upload.
+	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
 	Rename(ctx context.Context, user UserID, remoteID, name string) error
 	// Move puts the remote file into the category's folder.
 	Move(ctx context.Context, user UserID, remoteID string, cat Category) error
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
 	Trash(ctx context.Context, user UserID, remoteID string) error
 	// FileExists reports whether the remote file is still there; a file in the
-	// provider's trash counts as gone. A revoked grant returns ErrDriveRevoked,
-	// a disconnect ErrDriveDisconnected.
+	// provider's trash counts as gone. A revoked grant returns ErrStorageRevoked,
+	// a disconnect ErrStorageDisconnected.
 	FileExists(ctx context.Context, user UserID, remoteID string) (bool, error)
 	// Replace overwrites the remote file's content, keeping its id, name and folder.
 	Replace(ctx context.Context, user UserID, remoteID, mime string, data []byte) error
 }
 
-// DriveUpload is a file to copy to the user's Drive.
-type DriveUpload struct {
+// StorageUpload is a file to copy to the user's cloud storage.
+type StorageUpload struct {
 	Category Category
 	Name     string
 	MIME     string
 	Data     []byte
-	DocID    string // stable document id, written to Drive appProperties for idempotent re-upload
+	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
 }
 
-// DriveFile is a stored Drive file.
-type DriveFile struct {
+// RemoteFile is a stored remote file.
+type RemoteFile struct {
 	ID string
 }
 
@@ -174,7 +174,7 @@ type Folders interface {
 	DeleteAllFolders(ctx context.Context, user UserID) error
 }
 
-// Uploads writes a document's upload state together with its Drive upload job.
+// Uploads writes a document's upload state together with its cloud upload job.
 type Uploads interface {
 	// SaveChosen sets the category of a pending document, marks it saved and, in
 	// the same transaction, applies the title and the backup outcome of the choice
@@ -194,7 +194,7 @@ type SaveChoice struct {
 	Category Category
 	// Title replaces the stored title; empty keeps it.
 	Title string
-	// Backup is BackupNone (Drive not connected), BackupPending (queue the upload)
+	// Backup is BackupNone (storage not connected), BackupPending (queue the upload)
 	// or BackupTooLarge (connected, but the file exceeds MaxDriveBytes).
 	Backup BackupStatus
 }
@@ -212,7 +212,7 @@ type JobCanceler interface {
 // Syncs applies changes that the cloud copy must follow. Every method commits
 // the database change together with its job in one transaction; whether a job is
 // needed is decided in SQL under the row lock. Methods with cloud set act on the
-// cloud copy too (Drive is connected); without it only the row changes.
+// cloud copy too (cloud storage is connected); without it only the row changes.
 type Syncs interface {
 	// SetTitle renames the document; with cloud set, a backed-up document with a
 	// live file also queues a sync. ErrNotFound if the user has no such document.
@@ -223,7 +223,7 @@ type Syncs interface {
 	EnqueueSync(ctx context.Context, user UserID, id DocumentID) error
 	// RetrySync moves a failed sync back to pending and queues it; false when it was not failed.
 	RetrySync(ctx context.Context, user UserID, id DocumentID) (bool, error)
-	// MarkBackedUp records a successful Drive upload (backup_status=backed_up +
+	// MarkBackedUp records a successful cloud upload (backup_status=backed_up +
 	// drive_file_id) and, in the same transaction, marks the document sync-pending and queues a sync when
 	// its meta_version differs from startVersion (title or category changed during
 	// the upload). pages > 0 records the PDF's page count (0: unknown, keep the stored one).
@@ -231,16 +231,16 @@ type Syncs interface {
 	MarkBackedUp(ctx context.Context, user UserID, id DocumentID, driveFileID string, startVersion, pages int) (queued bool, err error)
 	// ReplaceContent swaps the document's file for in (file ids, size, MIME) and
 	// bumps meta_version; a backed-up document also goes content_dirty and
-	// sync-pending with a sync queued, all in one transaction; without cloud (Drive
+	// sync-pending with a sync queued, all in one transaction; without cloud (storage
 	// not connected) only the row changes. It reports false,
 	// changing nothing, when the document is gone, uploading, or has a sync in
-	// flight or a missing Drive file. ErrDuplicateFile if the user already has
+	// flight or a missing remote file. ErrDuplicateFile if the user already has
 	// another document with this file.
 	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud bool) (replaced bool, err error)
 	// DeleteDocument deletes the document row. When cloud is set and the deleted
-	// row had a live Drive file, trashing it is queued in the same transaction;
-	// without cloud, remoteKept reports that a live Drive file stays. A document
-	// whose file is missing in Drive counts as having none. ErrNotFound if the
+	// row had a live remote file, trashing it is queued in the same transaction;
+	// without cloud, remoteKept reports that a live remote file stays. A document
+	// whose file is missing in the cloud counts as having none. ErrNotFound if the
 	// user has no such document.
 	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud bool) (remoteKept bool, err error)
 	// RequeueSync inserts the sync job only, unique, without touching the

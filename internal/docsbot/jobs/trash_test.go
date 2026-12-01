@@ -43,8 +43,8 @@ func TestTrashWorker_work(t *testing.T) {
 		wantLog  string
 	}{
 		{"trashed", nil, 1, nil, 0, "remote file trashed"},
-		{"revoked access: file stays, not retried", docsbot.ErrDriveRevoked, 1, nil, 1, "remote trash skipped: no drive access"},
-		{"disconnected by user: file stays, not retried", docsbot.ErrDriveDisconnected, 1, nil, 1, "remote trash skipped: no drive access"},
+		{"revoked access: file stays, not retried", docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
+		{"disconnected by user: file stays, not retried", docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"early failure is retried silently", boom, 1, boom, 0, "trash retry"},
 		{"last attempt tells the user and still fails the job", boom, 3, boom, 1, "remote trash failed permanently"},
 	}
@@ -80,7 +80,7 @@ func TestTrashWorker_work(t *testing.T) {
 // succeed, and the file is already left behind.
 func TestTrashWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 	log, buf := debugJSONLog()
-	w := &trashWorker{svc: &fakeTrasher{err: docsbot.ErrDriveRevoked}, notify: failingNotifier{}, log: log}
+	w := &trashWorker{svc: &fakeTrasher{err: docsbot.ErrStorageRevoked}, notify: failingNotifier{}, log: log}
 
 	require.NoError(t, w.Work(t.Context(), trashJob(1, 3)))
 

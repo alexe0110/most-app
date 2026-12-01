@@ -19,9 +19,9 @@ func incoming(unique string) docsbot.IncomingFile {
 	}
 }
 
-func edgeService(repo *docsbottest.FakeRepo, drive docsbottest.FakeDrive) (*docsbot.Service, *docsbottest.FakeUploads) {
+func edgeService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage) (*docsbot.Service, *docsbottest.FakeUploads) {
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	return docsbottest.NewService(repo, drive, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}), uploads
+	return docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}), uploads
 }
 
 // parallel runs fn n times at once, released together, for races (run with -race).

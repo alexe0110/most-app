@@ -17,7 +17,7 @@ import (
 
 func TestService_Receive_normalizesTitle(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	in := incoming("norm")
 	in.Title = " a\nb\t"
@@ -34,7 +34,7 @@ func TestService_Receive_normalizesTitle(t *testing.T) {
 
 func TestService_Receive_capsLongTitle(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	in := incoming("long")
 	in.Title = strings.Repeat("я", docsbot.MaxTitleRunes+50)
@@ -74,7 +74,7 @@ func TestService_TitleAlbum(t *testing.T) {
 			}
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "other", Title: tt.other})
 			saved := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, MediaGroupID: "alb", Title: "saved"})
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption))
 
@@ -92,7 +92,7 @@ func TestService_TitleAlbum(t *testing.T) {
 func TestService_TitleAlbum_failureIsReturned(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.NumberErr = errors.New("db down")
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск"), repo.NumberErr)
 }
@@ -104,7 +104,7 @@ func TestService_ChooseCategoryGroup_parallelTapsSaveOnce(t *testing.T) {
 		d := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", TgFileUniqueID: uid})
 		first = d.ID
 	}
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	var mu sync.Mutex
 	saved := 0
@@ -174,7 +174,7 @@ func TestService_Receive(t *testing.T) {
 			if tt.seed != nil {
 				repo.Seed(*tt.seed)
 			}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 			rep, err := svc.Receive(t.Context(), incoming(tt.unique))
 			require.NoError(t, err)
 			tt.assert(t, rep, repo)
@@ -198,7 +198,7 @@ func seedMany(repo *docsbottest.FakeRepo, n int, status docsbot.Status, createdA
 
 func TestService_Receive_albumPhotosBecomeSeparateDocuments(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	for _, uid := range []string{"p1", "p2", "p3"} {
 		in := intakeFile(uid)
@@ -216,7 +216,7 @@ func TestService_Receive_albumPhotosBecomeSeparateDocuments(t *testing.T) {
 func TestService_Receive_albumWithDuplicate(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, TgFileUniqueID: "p2", Category: docsbot.CatOther})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	var kinds []string
 	for _, uid := range []string{"p1", "p2", "p3"} {
@@ -245,7 +245,7 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: tt.connected})
+			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
 			var first docsbot.DocumentID
 			for _, uid := range []string{"p1", "p2", "p3"} {
 				in := intakeFile(uid)
@@ -286,7 +286,7 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 func TestService_ChooseCategoryGroup_rejectsBadInput(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "a"})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	_, err := svc.ChooseCategoryGroup(t.Context(), user, doc.ID, "nope")
 	require.ErrorIs(t, err, docsbot.ErrUnknownCategory)
@@ -309,7 +309,7 @@ func TestService_ChooseCategory_tooLargeStaysInTelegram(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, FileSize: tt.size, TgFileUniqueID: "a"})
-			svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 			saved, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
 
@@ -324,7 +324,7 @@ func TestService_ChooseCategory_tooLargeStaysInTelegram(t *testing.T) {
 func TestService_ChooseCategory_bigFileWithoutDriveIsPlainSaved(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, FileSize: docsbot.MaxDriveBytes * 2, TgFileUniqueID: "a"})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	saved, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
 
@@ -334,7 +334,7 @@ func TestService_ChooseCategory_bigFileWithoutDriveIsPlainSaved(t *testing.T) {
 
 func TestService_ChooseCategoryGroup_tooLargeInAlbum(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 	small := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "g", FileSize: 10, TgFileUniqueID: "a"})
 	big := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "g", FileSize: docsbot.MaxDriveBytes + 1, TgFileUniqueID: "b"})
 
@@ -349,7 +349,7 @@ func TestService_NotBackedUpCount_excludesTooLarge(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone, TgFileUniqueID: "a"})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupTooLarge, TgFileUniqueID: "b"})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	n, err := svc.NotBackedUpCount(t.Context(), user)
 
@@ -359,7 +359,7 @@ func TestService_NotBackedUpCount_excludesTooLarge(t *testing.T) {
 
 func TestService_Receive_duplicateAndDeleteSemantics(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 	ctx := t.Context()
 
 	first, err := svc.Receive(ctx, intakeFile("dup"))
@@ -425,7 +425,7 @@ func TestService_Receive_lostCreateRaceAnswersByTheWinner(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			in := intakeFile("race")
 			winner := docsbot.Document{ID: "winner", UserID: user, Status: tt.status, TgFileUniqueID: in.FileUniqueID, CreatedAt: time.Unix(1, 0)}
-			svc := docsbottest.NewService(racingCreate{FakeRepo: repo, winner: winner, rereadErr: tt.rereadErr, lookupSeen: new(int)}, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo,
+			svc := docsbottest.NewService(racingCreate{FakeRepo: repo, winner: winner, rereadErr: tt.rereadErr, lookupSeen: new(int)}, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo,
 				docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			rep, err := svc.Receive(t.Context(), in)
@@ -448,7 +448,7 @@ func TestService_Receive_multiPagePDFIsOneDocument(t *testing.T) {
 	// Not reproducible: Telegram delivers a multi-page PDF as one document
 	// message, and Receive stores exactly one document per message.
 	repo := docsbottest.NewFakeRepo()
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	rep, err := svc.Receive(t.Context(), docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, FileID: "pdf", FileUniqueID: "pdf-u",
@@ -480,7 +480,7 @@ func TestService_Receive_limits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			tt.setup(repo)
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 			before := len(repo.Docs)
 
 			rep, err := svc.Receive(t.Context(), intakeFile("new"))
@@ -498,7 +498,7 @@ func TestService_Receive_duplicateBypassesLimits(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	seedMany(repo, 20, docsbot.StatusPending, time.Now().Add(-time.Hour))
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, TgFileUniqueID: "known"})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	rep, err := svc.Receive(t.Context(), intakeFile("known"))
 
@@ -552,7 +552,7 @@ func TestService_PurgeStalePending_errors(t *testing.T) {
 			if tt.failRepo {
 				r = failingPurgeRepo{FakeRepo: repo, err: boom}
 			}
-			svc := docsbottest.NewService(r, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, st, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(r, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, st, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			res, err := svc.PurgeStalePending(t.Context())
 
@@ -573,7 +573,7 @@ func TestService_PurgeStalePending(t *testing.T) {
 	status.Msgs["old-closed"] = docsbot.StatusMessage{ID: "old-closed", UserID: user, Closed: true, CreatedAt: now.Add(-48 * time.Hour)}
 	status.Msgs["old-open"] = docsbot.StatusMessage{ID: "old-open", UserID: user, CreatedAt: now.Add(-48 * time.Hour)}
 	status.Msgs["new-closed"] = docsbot.StatusMessage{ID: "new-closed", UserID: user, Closed: true, CreatedAt: now.Add(-time.Hour)}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 	res, err := svc.PurgeStalePending(t.Context())
 

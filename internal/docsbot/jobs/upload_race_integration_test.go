@@ -30,8 +30,8 @@ func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // Many simultaneous taps / duplicate updates for one document give one upload.
 func TestUploadJob_concurrentSameDocumentUploadsOnce(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, spy, enq, queue := setupUpload(t, drive, discardLog())
+	storage := &countingDrive{}
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, discardLog())
 
 	const taps = 10
 	var wg sync.WaitGroup
@@ -51,14 +51,14 @@ func TestUploadJob_concurrentSameDocumentUploadsOnce(t *testing.T) {
 		return status == "backed_up"
 	}, 10*time.Second, 100*time.Millisecond)
 	awaitQueueDrained(t, pool) // a duplicate job would have run by now
-	require.Equal(t, 1, drive.count())
+	require.Equal(t, 1, storage.count())
 	require.Len(t, spy.seen(), 1)
 }
 
 // "Retry" after a failed upload: the earlier job is finished, so a new one is created.
 func TestUploadJob_retryAfterFailedRuns(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, _, enq, queue := setupUpload(t, drive, discardLog())
+	storage := &countingDrive{}
+	pool, user, id, _, enq, queue := setupUpload(t, storage, discardLog())
 	startQueue(t, queue)
 
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
@@ -75,7 +75,7 @@ func TestUploadJob_retryAfterFailedRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
 
-	require.Eventually(t, func() bool { return drive.count() == 2 }, 10*time.Second, 100*time.Millisecond)
+	require.Eventually(t, func() bool { return storage.count() == 2 }, 10*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool {
 		status, _ := backupState(t, pool, id)
 		return status == "backed_up"
@@ -174,12 +174,12 @@ func (plainClients) Client(context.Context, string) (*http.Client, error) {
 	return http.DefaultClient, nil
 }
 
-// raceDrive adapts gdrive to docsbot.Drive, like driveBridge in cmd/docsbot.
-type raceDrive struct{ gd *gdrive.Service }
+// raceStorage adapts gdrive to docsbot.Storage, like gdriveStorage in cmd/docsbot.
+type raceStorage struct{ gd *gdrive.Service }
 
-func (raceDrive) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
+func (raceStorage) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
 
-func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -189,26 +189,26 @@ func (d raceDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.D
 		DocID:      in.DocID,
 	})
 	if err != nil {
-		return docsbot.DriveFile{}, err
+		return docsbot.RemoteFile{}, err
 	}
-	return docsbot.DriveFile{ID: f.ID}, nil
+	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (raceDrive) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
+func (raceStorage) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
 
-func (raceDrive) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
+func (raceStorage) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
 
-func (raceDrive) Trash(context.Context, docsbot.UserID, string) error { return nil }
+func (raceStorage) Trash(context.Context, docsbot.UserID, string) error { return nil }
 
-func (raceDrive) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (raceStorage) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
 	return true, nil
 }
 
-func (raceDrive) Replace(context.Context, docsbot.UserID, string, string, []byte) error { return nil }
+func (raceStorage) Replace(context.Context, docsbot.UserID, string, string, []byte) error { return nil }
 
-func (raceDrive) Revoke(context.Context, docsbot.UserID) error { return nil }
+func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }
 
-func (raceDrive) Disconnect(context.Context, docsbot.UserID) error { return nil }
+func (raceStorage) Disconnect(context.Context, docsbot.UserID) error { return nil }
 
 func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	const total = 10
@@ -242,7 +242,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	require.NoError(t, err)
 	jq := jobs.NewQueue(inserter)
 	enq := postgres.NewDocuments(pool, jq)
-	svc := newService(pool, enq, jq, raceDrive{gd: gd})
+	svc := newService(pool, enq, jq, raceStorage{gd: gd})
 	workers := river.NewWorkers()
 	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{})
 	queue, err := pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})

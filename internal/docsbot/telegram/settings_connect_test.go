@@ -36,7 +36,7 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			msgs := telegram.NewSettingsMessages()
 			if tt.openFrom {
-				b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithSettingsMessages(msgs))
+				b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
 				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
 			}
 			e := newNotifierEnv(t)
@@ -64,7 +64,7 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 	remember := func(t *testing.T) *telegram.SettingsMessages {
 		msgs := telegram.NewSettingsMessages()
-		b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithSettingsMessages(msgs))
+		b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
 		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
 		return msgs
 	}

@@ -77,7 +77,7 @@ func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID,
 }
 
 // CancelUploads removes the user's pending (not yet running) upload_document
-// jobs. Sync and trash jobs stay: their workers handle a disconnected Drive.
+// jobs. Sync and trash jobs stay: their workers handle disconnected cloud storage.
 func (q *Queue) CancelUploads(ctx context.Context, user docsbot.UserID) error {
 	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind())
 }

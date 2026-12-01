@@ -13,12 +13,12 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// UploadQueue is the River queue for Drive uploads. It runs one worker so
+// UploadQueue is the River queue for cloud uploads. It runs one worker so
 // parallel uploads cannot race on creating the same Drive folders. Sync
 // correctness does not depend on it: meta_version guards stale syncs.
 const UploadQueue = "drive_upload"
 
-// UploadDocumentArgs is the River job that backs a saved document up to Drive.
+// UploadDocumentArgs is the River job that backs a saved document up to the cloud.
 type UploadDocumentArgs struct {
 	UserID     string
 	DocumentID string
@@ -64,7 +64,7 @@ type uploadWorker struct {
 }
 
 // Work uploads one document. A revoked grant is terminal until the user
-// reconnects, a full Drive until the user frees space; other errors are retried by River until MaxAttempts.
+// reconnects, full cloud storage until the user frees space; other errors are retried by River until MaxAttempts.
 func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentArgs]) error {
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)
@@ -74,22 +74,22 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 
 	res, err := w.svc.Backup(ctx, user, id)
 	switch {
-	case errors.Is(err, docsbot.ErrDriveRevoked):
+	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 		notifyWarn(ctx, w.log, "Reconnect", w.notify.Reconnect(ctx, user), user)
-		w.log.WarnContext(ctx, "drive upload: access revoked", "job_id", job.ID, "attempt", job.Attempt,
+		w.log.WarnContext(ctx, "storage upload: access revoked", "job_id", job.ID, "attempt", job.Attempt,
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
-	case errors.Is(err, docsbot.ErrDriveFull):
+	case errors.Is(err, docsbot.ErrStorageFull):
 		// Terminal at once, like a revoked grant, but there is nothing to reconnect.
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonQuota); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
-		w.log.WarnContext(ctx, "drive upload: storage full", "job_id", job.ID, "attempt", job.Attempt,
+		w.log.WarnContext(ctx, "storage upload: no space left", "job_id", job.ID, "attempt", job.Attempt,
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
 	case err != nil:
@@ -98,7 +98,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 				w.log.ErrorContext(ctx, "mark backup failed", "err", markErr, "user_id", user, "doc_id", id)
 			}
 			notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
-			w.log.ErrorContext(ctx, "drive upload failed permanently", "job_id", job.ID, "attempt", job.Attempt,
+			w.log.ErrorContext(ctx, "storage upload failed permanently", "job_id", job.ID, "attempt", job.Attempt,
 				"err", err, "user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		} else {
 			w.log.DebugContext(ctx, "upload retry", "attempt", job.Attempt, "err", err, "user_id", user, "doc_id", id)
@@ -106,7 +106,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		return fmt.Errorf("upload document: %w", err)
 	}
 	if res.OrphanTrashErr != nil {
-		w.log.ErrorContext(ctx, "trash orphan drive file failed", "err", res.OrphanTrashErr, "job_id", job.ID, "user_id", user, "doc_id", id)
+		w.log.ErrorContext(ctx, "trash orphan remote file failed", "err", res.OrphanTrashErr, "job_id", job.ID, "user_id", user, "doc_id", id)
 	}
 	if res.Noop {
 		w.log.DebugContext(ctx, "upload noop", "job_id", job.ID, "attempt", job.Attempt, "user_id", user, "doc_id", id)

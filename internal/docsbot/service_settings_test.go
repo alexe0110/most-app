@@ -14,7 +14,7 @@ func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
 	boom := errors.New("google unreachable")
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{RevokeErr: boom})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{RevokeErr: boom})
 
 	err := svc.DeleteAllData(t.Context(), user)
 
@@ -33,7 +33,7 @@ func TestService_Settings(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
 	}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	view, err := svc.Settings(t.Context(), user)
 	require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestService_Settings(t *testing.T) {
 func TestService_OnDriveConnected_resetsFolders(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Folders = map[docsbot.Category]string{"passport": "f1", "insurance": "f2"}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	require.NoError(t, svc.OnDriveConnected(t.Context(), user))
 	require.Empty(t, repo.Folders)
@@ -60,7 +60,7 @@ func TestService_Disconnect(t *testing.T) {
 		failed := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 		other := repo.Seed(docsbot.Document{UserID: "other", Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
 		uploads := &docsbottest.FakeUploads{Repo: repo}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{Disconnected: &disconnected, Revoked: &revoked}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Disconnected: &disconnected, Revoked: &revoked}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		require.NoError(t, svc.Disconnect(t.Context(), user))
 		require.True(t, disconnected)
@@ -76,7 +76,7 @@ func TestService_Disconnect(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		pending := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
 		uploads := &docsbottest.FakeUploads{Repo: repo}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{DisconnectErr: errors.New("boom")}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{DisconnectErr: errors.New("boom")}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		err := svc.Disconnect(t.Context(), user)
 		require.Error(t, err)
@@ -97,7 +97,7 @@ func TestService_Disconnect(t *testing.T) {
 			BackupStatus: docsbot.BackupNone,
 		})
 		uploads := &docsbottest.FakeUploads{Repo: repo}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		require.NoError(t, svc.Disconnect(t.Context(), user))
 
@@ -114,7 +114,7 @@ func TestService_DeleteAllData(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
 	var revoked bool
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{Revoked: &revoked}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Revoked: &revoked}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	require.NoError(t, svc.DeleteAllData(t.Context(), user))
 	require.True(t, revoked)
@@ -130,7 +130,7 @@ func TestService_ExportAll(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
 		}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		exp, err := svc.ExportAll(t.Context(), user)
 		require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestService_ExportAll(t *testing.T) {
 		for i := 0; i < n; i++ {
 			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
 		}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		exp, err := svc.ExportAll(t.Context(), user)
 		require.NoError(t, err)

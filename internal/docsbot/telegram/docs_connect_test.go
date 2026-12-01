@@ -15,7 +15,7 @@ import (
 )
 
 func TestConnect_screenBeforeGoogle(t *testing.T) {
-	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithDriveFolder("Мои Доки"))
+	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Мои Доки"))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	// Settings: the button explains first, it is not the consent link itself.
@@ -74,7 +74,7 @@ func TestConnect_offerAfterFirstDocumentOpensTheScreen(t *testing.T) {
 }
 
 func TestConnect_reconnectStaysADirectLink(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true})
+	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, commandUpdate("settings"))
@@ -86,7 +86,7 @@ func TestConnect_reconnectStaysADirectLink(t *testing.T) {
 // An old offer keeps its button after Drive is linked: the press confirms the
 // connection instead of explaining a consent that is not needed.
 func TestConnect_pressWhenAlreadyConnected(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true})
+	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallback("d:cna"))

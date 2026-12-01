@@ -16,13 +16,13 @@ const TestUserID = "11111111-1111-1111-1111-111111111111"
 // NewService is the one place tests build a Service from fakes. uploads doubles
 // as the JobCanceler when it is one (FakeUploads records the cancels); repo doubles
 // as the Events and Feedback ports too (FakeRepo records the events and the feedback).
-func NewService(repo repoWithPorts, drive docsbot.Drive, files docsbot.FileSource, uploads docsbot.Uploads, folders docsbot.Folders, status docsbot.StatusMessages, syncs docsbot.Syncs, opts ...docsbot.Option) *docsbot.Service {
+func NewService(repo repoWithPorts, storage docsbot.Storage, files docsbot.FileSource, uploads docsbot.Uploads, folders docsbot.Folders, status docsbot.StatusMessages, syncs docsbot.Syncs, opts ...docsbot.Option) *docsbot.Service {
 	jobs, ok := uploads.(docsbot.JobCanceler)
 	if !ok {
 		jobs = NoJobs{}
 	}
 	return docsbot.NewService(docsbot.Ports{
-		Repo: repo, Drive: drive, Files: files, Uploads: uploads, Jobs: jobs,
+		Repo: repo, Storage: storage, Files: files, Uploads: uploads, Jobs: jobs,
 		Folders: folders, Status: status, Syncs: syncs, Events: repo, Feedback: repo,
 	}, opts...)
 }
@@ -35,14 +35,14 @@ type repoWithPorts interface {
 	docsbot.Feedback
 }
 
-// NewDeps builds a Service over fresh fakes with the chosen Drive state and
+// NewDeps builds a Service over fresh fakes with the chosen storage state and
 // returns the repository behind it. Files are never reached and uploads accept
 // every choice without a queue.
-func NewDeps(drive FakeDrive) (*docsbot.Service, *FakeRepo) {
+func NewDeps(storage FakeStorage) (*docsbot.Service, *FakeRepo) {
 	repo := NewFakeRepo()
 	repo.Status = NewFakeStatus(repo)
 	uploads := &FakeUploads{Repo: repo}
-	return NewService(repo, drive, NoFiles{}, uploads, repo, repo.Status, &FakeSyncs{Repo: repo}), repo
+	return NewService(repo, storage, NoFiles{}, uploads, repo, repo.Status, &FakeSyncs{Repo: repo}), repo
 }
 
 // NoEvents is an Events port that records nothing.

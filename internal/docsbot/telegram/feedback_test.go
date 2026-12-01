@@ -32,7 +32,7 @@ type feedbackEnv struct {
 func newFeedbackEnv(t *testing.T, chat int64) *feedbackEnv {
 	t.Helper()
 	ft := &docsbottest.FakeTimer{}
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{},
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{},
 		telegram.WithFeedbackChat(chat), telegram.WithAlbumTimer(ft.After))
 	repo.FeedbackTgUsers = map[docsbot.UserID]int64{docsbottest.TestUserID: 100}
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -294,7 +294,7 @@ func TestFeedback_logsHoldNoText(t *testing.T) {
 			var logs lockedBuffer
 			ft := &docsbottest.FakeTimer{}
 			b, sent, repo := newBotOpts(t, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-				docsbottest.FakeDrive{}, telegram.WithFeedbackChat(feedbackChat), telegram.WithAlbumTimer(ft.After))
+				docsbottest.FakeStorage{}, telegram.WithFeedbackChat(feedbackChat), telegram.WithAlbumTimer(ft.After))
 			repo.FeedbackTgUsers = map[docsbot.UserID]int64{docsbottest.TestUserID: 100}
 			sent.copyDown = tt.name == "answer" // the delivery fails and is logged
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -343,7 +343,7 @@ func TestFeedback_lostLinkDoesNotFailADeliveredRequest(t *testing.T) {
 
 func TestFeedback_textIsNeverLogged(t *testing.T) {
 	var logs lockedBuffer
-	b, _, repo := newBotOpts(t, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), docsbottest.FakeDrive{},
+	b, _, repo := newBotOpts(t, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), docsbottest.FakeStorage{},
 		telegram.WithFeedbackChat(feedbackChat))
 	repo.FeedbackErr = errors.New("db down")
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)

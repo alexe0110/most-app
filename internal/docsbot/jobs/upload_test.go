@@ -59,12 +59,12 @@ func (s *spyReconnect) RemoteKept(context.Context, docsbot.UserID) error {
 	return nil
 }
 
-// A revoked Drive grant (the mapped error of driveBridge.Upload) is terminal:
+// A revoked Drive grant (the mapped error of gdriveStorage.Upload) is terminal:
 // the document is marked failed, the user is told, asked to reconnect, and the
 // job is not retried. Detecting a file deleted or renamed in Drive needs a new
 // Drive call and is deferred.
 func TestUploadWorker_revokedAsksToReconnect(t *testing.T) {
-	svc := &revokedBackuper{err: docsbot.ErrDriveRevoked}
+	svc := &revokedBackuper{err: docsbot.ErrStorageRevoked}
 	notify := &spyReconnect{}
 	w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	job := &river.Job[UploadDocumentArgs]{
@@ -90,7 +90,7 @@ func TestUploadWorker_failureReasons(t *testing.T) {
 		wantReason docsbot.BackupReason
 		wantRetry  bool
 	}{
-		{"drive full is terminal", docsbot.ErrDriveFull, 1, docsbot.BackupReasonQuota, false},
+		{"drive full is terminal", docsbot.ErrStorageFull, 1, docsbot.BackupReasonQuota, false},
 		{"last attempt is unavailable", errors.New("boom"), 3, docsbot.BackupReasonUnavailable, true},
 		{"early attempt is retried unmarked", errors.New("boom"), 1, "", true},
 	}
@@ -139,7 +139,7 @@ func (failingNotifier) RemoteKept(context.Context, docsbot.UserID) error {
 func TestUploadWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	w := &uploadWorker{svc: &revokedBackuper{err: docsbot.ErrDriveRevoked}, notify: failingNotifier{}, log: log}
+	w := &uploadWorker{svc: &revokedBackuper{err: docsbot.ErrStorageRevoked}, notify: failingNotifier{}, log: log}
 	job := &river.Job[UploadDocumentArgs]{
 		JobRow: &rivertype.JobRow{ID: 1, Attempt: 1, MaxAttempts: 3},
 		Args:   UploadDocumentArgs{UserID: "u1", DocumentID: "d1"},
@@ -212,9 +212,9 @@ func TestUploadWorker_logsLifecycle(t *testing.T) {
 		},
 		{
 			name:      "revoke",
-			svc:       &revokedBackuper{err: docsbot.ErrDriveRevoked},
+			svc:       &revokedBackuper{err: docsbot.ErrStorageRevoked},
 			wantLevel: "WARN",
-			wantMsg:   "drive upload: access revoked",
+			wantMsg:   "storage upload: access revoked",
 			wantAttrs: []string{`"duration_ms"`},
 		},
 	}
@@ -252,7 +252,7 @@ func TestUploadWorker_resultBranches(t *testing.T) {
 	}{
 		{"nothing to do stays silent", docsbot.BackupResult{Noop: true}, 0, `"msg":"upload noop"`, `"msg":"upload finished"`},
 		{"too large still updates the status line", docsbot.BackupResult{Doc: docsbot.Document{BackupStatus: docsbot.BackupTooLarge}}, 1, `"backup_status":"too_large"`, ""},
-		{"orphan trash failure is logged and the upload still ends", docsbot.BackupResult{Doc: secretDoc, OrphanTrashErr: errors.New("drive 500")}, 1, `"msg":"trash orphan drive file failed"`, ""},
+		{"orphan trash failure is logged and the upload still ends", docsbot.BackupResult{Doc: secretDoc, OrphanTrashErr: errors.New("drive 500")}, 1, `"msg":"trash orphan remote file failed"`, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

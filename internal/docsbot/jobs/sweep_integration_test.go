@@ -22,8 +22,8 @@ import (
 // Disconnect with a queued job and documents in pending/uploading: the job is
 // removed, the documents fall back to none, nothing is uploaded afterwards.
 func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, svc, spy, enq, start := setupSweep(t, drive, "none", "0 seconds", "active")
+	storage := &countingDrive{}
+	pool, user, id, svc, spy, enq, start := setupSweep(t, storage, "none", "0 seconds", "active")
 
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
 	var uploadingID string
@@ -39,7 +39,7 @@ func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
 		status, _ := backupState(t, pool, d)
 		require.Equal(t, "none", status)
 	}
-	require.Zero(t, drive.count())
+	require.Zero(t, storage.count())
 	require.Empty(t, spy.seen())
 }
 
@@ -47,10 +47,10 @@ func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
 // document into the given backup_status and age, and creates the user's Drive
 // integration with integrationStatus ("" means no integration row). start runs
 // the upload queue.
-func setupSweep(t *testing.T, drive docsbot.Drive, backup, age, integrationStatus string) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, svc *docsbot.Service, spy *spyNotifier, enq *postgres.Documents, start func()) {
+func setupSweep(t *testing.T, storage docsbot.Storage, backup, age, integrationStatus string) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, svc *docsbot.Service, spy *spyNotifier, enq *postgres.Documents, start func()) {
 	t.Helper()
-	pool, user, id, spy, enq, queue := setupUpload(t, drive, slog.New(slog.DiscardHandler))
-	svc = newService(pool, enq, jobs.NewQueue(queue.Inserter), drive)
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, slog.New(slog.DiscardHandler))
+	svc = newService(pool, enq, jobs.NewQueue(queue.Inserter), storage)
 
 	ctx := t.Context()
 	_, err := pool.Exec(ctx, `update documents set backup_status = $2, updated_at = now() - $3::interval where id = $1::uuid`,
@@ -81,8 +81,8 @@ func TestSweepStuckUploads_requeuesStaleAndBacksUp(t *testing.T) {
 }
 
 func TestSweepStuckUploads_liveJobDedups(t *testing.T) {
-	drive := &countingDrive{}
-	pool, user, id, svc, _, enq, start := setupSweep(t, drive, "none", "0 seconds", "active")
+	storage := &countingDrive{}
+	pool, user, id, svc, _, enq, start := setupSweep(t, storage, "none", "0 seconds", "active")
 
 	// The queue is not started, so the enqueued job stays live.
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
@@ -99,7 +99,7 @@ func TestSweepStuckUploads_liveJobDedups(t *testing.T) {
 		return status == "backed_up"
 	}, 10*time.Second, 100*time.Millisecond)
 	awaitQueueDrained(t, pool) // a wrongly inserted second job would have run by now
-	require.Equal(t, 1, drive.count())
+	require.Equal(t, 1, storage.count())
 }
 
 type idleSweeper struct{}

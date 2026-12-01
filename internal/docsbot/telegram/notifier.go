@@ -137,7 +137,7 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc d
 }
 
 // SyncOutcome shows the document's card after a cloud sync failed or found the
-// Drive file gone, with the matching button (retry or re-upload).
+// remote file gone, with the matching button (retry or re-upload).
 func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error {
 	card, err := n.svc.Card(ctx, user, doc)
 	if errors.Is(err, docsbot.ErrNotFound) {
@@ -162,7 +162,7 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
-// RemoteKept tells the user a deleted document's Drive file could not be trashed.
+// RemoteKept tells the user a deleted document's remote file could not be trashed.
 func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID) error {
 	chatID, err := n.users.TgUserID(ctx, string(user))
 	if err != nil {
@@ -186,7 +186,7 @@ func (n *Notifier) throttle(id docsbot.StatusMessageID) {
 	n.mu.Unlock()
 }
 
-// Reconnect asks the user to re-link Drive after access was revoked. At most one
+// Reconnect asks the user to re-link cloud storage after access was revoked. At most one
 // prompt is delivered per reconnectDebounce; a failed send does not count, so a
 // retry can still reach the user. A blocked bot does count: retrying on every
 // upload would not help.

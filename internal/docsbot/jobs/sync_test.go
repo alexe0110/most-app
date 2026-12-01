@@ -54,9 +54,9 @@ func TestSyncWorker_work(t *testing.T) {
 	}{
 		{
 			name:   "revoked grant is terminal and asks to reconnect",
-			syncer: fakeSyncer{err: fmt.Errorf("move: %w", docsbot.ErrDriveRevoked)}, attempt: 1,
+			syncer: fakeSyncer{err: fmt.Errorf("move: %w", docsbot.ErrStorageRevoked)}, attempt: 1,
 			wantMarked: true, wantReason: docsbot.SyncReasonRevoked, wantOutcome: 1, wantReconnect: 1,
-			wantLog: "drive sync: access revoked",
+			wantLog: "storage sync: access revoked",
 		},
 		{
 			name:   "early failure is left to River unmarked",
@@ -67,13 +67,13 @@ func TestSyncWorker_work(t *testing.T) {
 			name:   "last attempt marks failed without a reason and tells the user",
 			syncer: fakeSyncer{err: boom}, attempt: 3, wantErr: boom,
 			wantMarked: true, wantOutcome: 1,
-			wantLog: "drive sync failed permanently",
+			wantLog: "storage sync failed permanently",
 		},
 		{
 			name:   "missing remote file tells the user",
 			syncer: fakeSyncer{res: docsbot.SyncResult{Missing: true}}, attempt: 1,
 			wantOutcome: 1,
-			wantLog:     "drive sync: remote file missing",
+			wantLog:     "storage sync: remote file missing",
 		},
 		{
 			name:   "nothing to do stays silent",
@@ -123,7 +123,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 		attempt int
 		notices []string
 	}{
-		{"revoked", fakeSyncer{err: docsbot.ErrDriveRevoked}, 1, []string{"SyncOutcome", "Reconnect"}},
+		{"revoked", fakeSyncer{err: docsbot.ErrStorageRevoked}, 1, []string{"SyncOutcome", "Reconnect"}},
 		{"missing", fakeSyncer{res: docsbot.SyncResult{Missing: true}}, 1, []string{"SyncOutcome"}},
 		{"permanent failure", fakeSyncer{err: errors.New("boom")}, 3, []string{"SyncOutcome"}},
 	}
@@ -134,7 +134,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 
 			err := w.Work(t.Context(), syncJob(tt.attempt, 3))
 
-			if tt.syncer.err != nil && !errors.Is(tt.syncer.err, docsbot.ErrDriveRevoked) {
+			if tt.syncer.err != nil && !errors.Is(tt.syncer.err, docsbot.ErrStorageRevoked) {
 				require.Error(t, err, "the sync error itself is still returned")
 			} else {
 				require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 func TestSyncWorker_markFailureIsLoggedNotReturned(t *testing.T) {
 	log, buf := debugJSONLog()
 	notify := &spyReconnect{}
-	syncer := &fakeSyncer{err: docsbot.ErrDriveRevoked, markErr: errors.New("db down")}
+	syncer := &fakeSyncer{err: docsbot.ErrStorageRevoked, markErr: errors.New("db down")}
 	w := &syncWorker{svc: syncer, notify: notify, log: log}
 
 	require.NoError(t, w.Work(t.Context(), syncJob(1, 3)))

@@ -13,14 +13,14 @@ type SyncResult struct {
 	// Noop true means there was nothing to do (document gone, not backed up, or
 	// already in sync); the worker finishes silently.
 	Noop bool
-	// Missing true means the Drive file is gone; the document is now sync_status
+	// Missing true means the remote file is gone; the document is now sync_status
 	// missing and the user can re-upload it.
 	Missing bool
 }
 
 // SyncRemote makes the cloud file match the document row: content (when dirty),
 // category folder and name. It is the storage_sync worker's use case, idempotent
-// and safe to retry. A revoked grant returns ErrDriveRevoked; other errors are
+// and safe to retry. A revoked grant returns ErrStorageRevoked; other errors are
 // returned for retry.
 func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (SyncResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
@@ -43,9 +43,9 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 		}
 		doc.SyncStatus = SyncMissing
 		return SyncResult{Doc: doc, Missing: true}, nil
-	case errors.Is(err, ErrDriveRevoked):
-		return SyncResult{}, ErrDriveRevoked
-	case errors.Is(err, ErrDriveDisconnected):
+	case errors.Is(err, ErrStorageRevoked):
+		return SyncResult{}, ErrStorageRevoked
+	case errors.Is(err, ErrStorageDisconnected):
 		if serr := s.repo.SetSyncStatus(ctx, user, id, SyncFailed, ""); serr != nil {
 			return SyncResult{}, fmt.Errorf("mark sync failed: %w", serr)
 		}
@@ -87,15 +87,15 @@ func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) e
 		if err != nil {
 			return fmt.Errorf("download file: %w", err)
 		}
-		if err := s.drive.Replace(ctx, user, doc.DriveFileID, mime, data); err != nil {
+		if err := s.storage.Replace(ctx, user, doc.DriveFileID, mime, data); err != nil {
 			return fmt.Errorf("replace remote content: %w", err)
 		}
 	}
-	if err := s.drive.Move(ctx, user, doc.DriveFileID, doc.Category); err != nil {
+	if err := s.storage.Move(ctx, user, doc.DriveFileID, doc.Category); err != nil {
 		return fmt.Errorf("move remote file: %w", err)
 	}
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	if err := s.drive.Rename(ctx, user, doc.DriveFileID, name); err != nil {
+	if err := s.storage.Rename(ctx, user, doc.DriveFileID, name); err != nil {
 		return fmt.Errorf("rename remote file: %w", err)
 	}
 	return nil
@@ -125,7 +125,7 @@ func (s *Service) RetrySync(ctx context.Context, user UserID, id DocumentID) err
 // TrashRemote moves a deleted document's cloud file to the trash. It is the
 // storage_trash worker's use case; a file that is already gone counts as done.
 func (s *Service) TrashRemote(ctx context.Context, user UserID, remoteID string) error {
-	err := s.drive.Trash(ctx, user, remoteID)
+	err := s.storage.Trash(ctx, user, remoteID)
 	if err != nil && !errors.Is(err, ErrRemoteMissing) {
 		return err
 	}

@@ -15,7 +15,7 @@ import (
 func TestService_race_doubleTapReplaceQueuesOneSync(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.TgFileID, d.TgFileUniqueID = "tg-cur", "uniq-cur" })
-	svc, syncs := syncService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{})
+	svc, syncs := syncService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{})
 	in := docsbot.IncomingFile{FileID: "tg-new", FileUniqueID: "uniq-new", MIME: "application/pdf"}
 
 	parallel(6, func(int) {
@@ -137,7 +137,7 @@ func TestService_ReplaceContent(t *testing.T) {
 					UserID: user, Status: docsbot.StatusSaved, Title: "Другой", TgFileID: "o", TgFileUniqueID: tt.in.FileUniqueID,
 				})
 			}
-			svc, syncs := syncService(repo, docsbottest.FakeDrive{IsConnected: !tt.noDrive}, docsbottest.FakeFiles{})
+			svc, syncs := syncService(repo, docsbottest.FakeStorage{IsConnected: !tt.noDrive}, docsbottest.FakeFiles{})
 
 			rep, err := svc.ReplaceContent(t.Context(), user, doc.ID, tt.in)
 
@@ -198,7 +198,7 @@ func TestService_ReplaceContent_raceBecomesAlreadySaved(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.TgFileID, d.TgFileUniqueID = "tg-cur", "uniq-cur" })
 	syncs := racingSyncs{FakeSyncs: &docsbottest.FakeSyncs{Repo: repo}, repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 	rep, err := svc.ReplaceContent(t.Context(), user, doc.ID, docsbot.IncomingFile{FileID: "n", FileUniqueID: "uniq-new"})
 
@@ -212,7 +212,7 @@ func TestService_ReplaceContent_raceBecomesAlreadySaved(t *testing.T) {
 func TestService_ReplaceContent_unknownAndForeign(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
-	svc, _ := syncService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{})
+	svc, _ := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 	in := docsbot.IncomingFile{FileID: "n", FileUniqueID: "u"}
 
 	_, err := svc.ReplaceContent(t.Context(), user, "nope", in)
@@ -224,7 +224,7 @@ func TestService_ReplaceContent_unknownAndForeign(t *testing.T) {
 func TestService_ReplaceContent_storageError(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, nil)
-	svc, syncs := syncService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{})
+	svc, syncs := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 	syncs.Err = errors.New("db down")
 
 	_, err := svc.ReplaceContent(t.Context(), user, doc.ID, docsbot.IncomingFile{FileID: "n", FileUniqueID: "u"})
@@ -251,7 +251,7 @@ func TestService_SweepStuckSyncs(t *testing.T) {
 			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
 			repo.Updated = map[docsbot.DocumentID]time.Time{doc.ID: now.Add(-tt.age)}
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs, docsbot.WithClock(func() time.Time { return now }))
 
 			res, err := svc.SweepStuckUploads(t.Context())
 
@@ -271,11 +271,11 @@ func TestService_Backup_orphanTrashFailureIsReported(t *testing.T) {
 		BackupStatus: docsbot.BackupPending, TgFileID: "tg-1",
 	})
 	boom := errors.New("drive down")
-	drive := renamingDrive{
-		FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-9"}, TrashErr: boom},
-		onUpload:  func() { _ = repo.DeleteDocument(t.Context(), user, doc.ID) },
+	storage := renamingDrive{
+		FakeStorage: docsbottest.FakeStorage{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-9"}, TrashErr: boom},
+		onUpload:    func() { _ = repo.DeleteDocument(t.Context(), user, doc.ID) },
 	}
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	res, err := svc.Backup(t.Context(), user, doc.ID)
 

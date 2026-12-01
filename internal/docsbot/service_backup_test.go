@@ -14,17 +14,17 @@ import (
 
 // renamedDuringUpload renames the document while its file uploads.
 type renamedDuringUpload struct {
-	docsbottest.FakeDrive
+	docsbottest.FakeStorage
 	repo  *docsbottest.FakeRepo
 	id    docsbot.DocumentID
 	title string
 }
 
-func (d renamedDuringUpload) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d renamedDuringUpload) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	if d.title != "" {
 		_ = d.repo.SetTitle(ctx, user, d.id, d.title)
 	}
-	return d.FakeDrive.Upload(ctx, user, in)
+	return d.FakeStorage.Upload(ctx, user, in)
 }
 
 func TestService_Backup_syncQueuedExactlyWhenVersionChanged(t *testing.T) {
@@ -44,11 +44,11 @@ func TestService_Backup_syncQueuedExactlyWhenVersionChanged(t *testing.T) {
 				BackupStatus: docsbot.BackupPending, TgFileID: "tg-1", MIME: "application/pdf",
 			})
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
-			drive := renamedDuringUpload{
-				FakeDrive: docsbottest.FakeDrive{IsConnected: true, UploadFile: docsbot.DriveFile{ID: "remote-1"}},
-				repo:      repo, id: doc.ID, title: tt.rename,
+			storage := renamedDuringUpload{
+				FakeStorage: docsbottest.FakeStorage{IsConnected: true, UploadFile: docsbot.RemoteFile{ID: "remote-1"}},
+				repo:        repo, id: doc.ID, title: tt.rename,
 			}
-			svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+			svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 			res, err := svc.Backup(t.Context(), user, doc.ID)
 
@@ -80,17 +80,17 @@ func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id d
 // idempotentDrive emulates Drive appProperties idempotency: a repeated upload
 // for the same DocID returns the file created the first time.
 type idempotentDrive struct {
-	docsbottest.FakeDrive
-	files map[string]docsbot.DriveFile
+	docsbottest.FakeStorage
+	files map[string]docsbot.RemoteFile
 	docs  []string // DocID of every Upload call
 }
 
-func (d *idempotentDrive) Upload(_ context.Context, _ docsbot.UserID, up docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d *idempotentDrive) Upload(_ context.Context, _ docsbot.UserID, up docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	d.docs = append(d.docs, up.DocID)
 	if f, ok := d.files[up.DocID]; ok {
 		return f, nil
 	}
-	f := docsbot.DriveFile{ID: "drv-" + up.DocID}
+	f := docsbot.RemoteFile{ID: "drv-" + up.DocID}
 	d.files[up.DocID] = f
 	return f, nil
 }
@@ -103,8 +103,8 @@ func TestService_Backup_retryAfterLostResultReusesDocID(t *testing.T) {
 	doc := repo.Seed(docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, Title: "t", TgFileID: "tg",
 	})
-	drive := &idempotentDrive{files: map[string]docsbot.DriveFile{}}
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	storage := &idempotentDrive{files: map[string]docsbot.RemoteFile{}}
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 	_, err := svc.Backup(t.Context(), user, doc.ID)
 	require.Error(t, err)
@@ -115,15 +115,15 @@ func TestService_Backup_retryAfterLostResultReusesDocID(t *testing.T) {
 	require.False(t, res.Noop)
 	require.Equal(t, docsbot.BackupBackedUp, repo.Docs[doc.ID].BackupStatus)
 	require.Equal(t, "drv-"+string(doc.ID), repo.Docs[doc.ID].DriveFileID)
-	require.Equal(t, []string{string(doc.ID), string(doc.ID)}, drive.docs)
-	require.Len(t, drive.files, 1, "one file on Drive for one document")
+	require.Equal(t, []string{string(doc.ID), string(doc.ID)}, storage.docs)
+	require.Len(t, storage.files, 1, "one file on Drive for one document")
 }
 
 func TestService_Backup_contextCanceledIsRetryable(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, TgFileID: "tg"})
 	var uploads int
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{Uploads: &uploads, UploadErr: context.Canceled}, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Uploads: &uploads, UploadErr: context.Canceled}, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.Backup(t.Context(), user, doc.ID)
 	require.ErrorIs(t, err, context.Canceled)
@@ -148,7 +148,7 @@ func TestService_SweepStuckUploads_thresholds(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
 			repo.Updated = map[docsbot.DocumentID]time.Time{doc.ID: now.Add(-tt.age)}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			res, err := svc.SweepStuckUploads(t.Context())
 			require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestService_SweepStuckUploads_requeueErrorIsReturned(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupUploading})
 	repo.Updated = map[docsbot.DocumentID]time.Time{doc.ID: now.Add(-time.Hour)}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, failingRequeue{&docsbottest.FakeUploads{Repo: repo}}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, failingRequeue{&docsbottest.FakeUploads{Repo: repo}}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 	res, err := svc.SweepStuckUploads(t.Context())
 	require.Error(t, err)
@@ -182,7 +182,7 @@ func TestService_SweepStuckUploads_requeueErrorIsReturned(t *testing.T) {
 func TestService_MarkBackupFailed_ignoresForeignDocument(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupUploading})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	require.NoError(t, svc.MarkBackupFailed(t.Context(), stranger, doc.ID, docsbot.BackupReasonQuota))
 	require.Equal(t, docsbot.BackupUploading, repo.Docs[doc.ID].BackupStatus)
@@ -191,7 +191,7 @@ func TestService_MarkBackupFailed_ignoresForeignDocument(t *testing.T) {
 func TestService_Backup_missingDocumentIsNoop(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	var uploads int
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{Uploads: &uploads}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Uploads: &uploads}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	res, err := svc.Backup(t.Context(), user, "missing")
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestService_Backup(t *testing.T) {
 		name         string
 		backup       docsbot.BackupStatus
 		files        docsbottest.FakeFiles
-		drive        docsbottest.FakeDrive
+		storage      docsbottest.FakeStorage
 		wantErr      error
 		wantTooLarge bool
 		wantNoop     bool
@@ -217,7 +217,7 @@ func TestService_Backup(t *testing.T) {
 		{
 			name:       "success",
 			files:      docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			drive:      docsbottest.FakeDrive{UploadFile: docsbot.DriveFile{ID: "drv-1"}},
+			storage:    docsbottest.FakeStorage{UploadFile: docsbot.RemoteFile{ID: "drv-1"}},
 			wantStatus: docsbot.BackupBackedUp, wantFileID: "drv-1", wantDownload: 1, wantUpload: 1,
 		},
 		{
@@ -228,19 +228,19 @@ func TestService_Backup(t *testing.T) {
 		{
 			name:    "revoked grant is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
-			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveRevoked},
-			wantErr: docsbot.ErrDriveRevoked, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			storage: docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageRevoked},
+			wantErr: docsbot.ErrStorageRevoked, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "full drive is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
-			drive:   docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveFull},
-			wantErr: docsbot.ErrDriveFull, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			storage: docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageFull},
+			wantErr: docsbot.ErrStorageFull, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "transient upload error is retryable",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
-			drive:   docsbottest.FakeDrive{UploadErr: errBoom},
+			storage: docsbottest.FakeStorage{UploadErr: errBoom},
 			wantErr: errBoom, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
 		},
 		{
@@ -263,8 +263,8 @@ func TestService_Backup(t *testing.T) {
 				Title: "Паспорт", TgFileID: "tg-1", BackupStatus: tt.backup,
 			})
 			var downloads, uploads int
-			tt.files.Downloads, tt.drive.Uploads = &downloads, &uploads
-			svc := docsbottest.NewService(repo, tt.drive, tt.files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			tt.files.Downloads, tt.storage.Uploads = &downloads, &uploads
+			svc := docsbottest.NewService(repo, tt.storage, tt.files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			res, err := svc.Backup(t.Context(), user, doc.ID)
 			if tt.wantErr != nil {
@@ -290,8 +290,8 @@ func TestService_Backup_userDisconnectFinishesSilently(t *testing.T) {
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport,
 		TgFileID: "tg-1", BackupStatus: docsbot.BackupPending,
 	})
-	drive := docsbottest.FakeDrive{UploadErr: docsbot.ErrDriveDisconnected}
-	svc := docsbottest.NewService(repo, drive, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	storage := docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageDisconnected}
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	res, err := svc.Backup(t.Context(), user, doc.ID)
 	require.NoError(t, err)
@@ -302,7 +302,7 @@ func TestService_Backup_userDisconnectFinishesSilently(t *testing.T) {
 func TestService_MarkBackupFailed(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupUploading})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	require.NoError(t, svc.MarkBackupFailed(t.Context(), user, doc.ID, docsbot.BackupReasonQuota))
 	require.Equal(t, docsbot.BackupFailed, repo.Docs[doc.ID].BackupStatus)
@@ -337,7 +337,7 @@ func TestService_SweepStuckUploads(t *testing.T) {
 			// The fake has no updated_at column; tests set it here.
 			repo.Updated = map[docsbot.DocumentID]time.Time{doc.ID: now.Add(-tt.age)}
 			uploads := &docsbottest.FakeUploads{Repo: repo}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			res, err := svc.SweepStuckUploads(t.Context())
 			require.NoError(t, err)

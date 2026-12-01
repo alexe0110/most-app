@@ -165,7 +165,7 @@ func TestChooseCategory_firstDocHint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: tt.connected, ExistsRes: true})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected, ExistsRes: true})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			for i := range tt.saved {
 				seedPassport(repo, fmt.Sprintf("old%d", i), fmt.Sprintf("old%d", i))
@@ -209,7 +209,7 @@ func TestAlbum_firstDocHint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ft, send, sent, repo := albumBot(t, docsbottest.FakeDrive{IsConnected: tt.connected, ExistsRes: true})
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{IsConnected: tt.connected, ExistsRes: true})
 			for i := range tt.saved {
 				seedPassport(repo, fmt.Sprintf("old%d", i), fmt.Sprintf("old%d", i))
 			}

@@ -47,7 +47,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	d.out(b).Send(ctx, chatID, fmt.Sprintf(textStart, d.driveFolder))
 }
 
-// settings shows the Drive connection state, document counts, and the data
+// settings shows the storage connection state, document counts, and the data
 // controls: connect/reconnect, disconnect, retry failed, export and delete.
 func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
@@ -123,7 +123,7 @@ func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	d.settingsMsgs.Set(chatID, msgID)
 }
 
-// onDisconnect turns Drive off and stops pending uploads, leaving stored
+// onDisconnect turns cloud storage off and stops pending uploads, leaving stored
 // documents (and any Drive links) untouched. A failure is shown to the user:
 // the integration is then still connected.
 func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
@@ -136,7 +136,7 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "disconnect", err)
 		return
 	}
-	d.log.InfoContext(ctx, "drive disconnected", "user_id", user)
+	d.log.InfoContext(ctx, "storage disconnected", "user_id", user)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
 	d.out(b).Edit(ctx, chatID, msgID, textDisconnected, tg.WithKeyboard(nil))
 }
@@ -176,7 +176,7 @@ func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, us
 		return
 	}
 	if err := d.svc.DeleteAllData(ctx, user); errors.Is(err, docsbot.ErrRevokeIncomplete) {
-		d.log.WarnContext(ctx, "drive revoke incomplete", "err", err, "user_id", user)
+		d.log.WarnContext(ctx, "storage revoke incomplete", "err", err, "user_id", user)
 	} else if err != nil {
 		d.fail(ctx, b, chatID, "delete all data", err)
 		return
@@ -186,7 +186,7 @@ func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, us
 	d.out(b).Send(ctx, chatID, textDataDeleted)
 }
 
-// onTransfer moves every not-yet-backed-up document to Drive; the offer message
+// onTransfer moves every not-yet-backed-up document to the cloud; the offer message
 // turns into a transfer status message.
 func (d *docs) onTransfer(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
@@ -215,7 +215,7 @@ func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, tg.WithKeyboard(nil))
 }
 
-// offerDrive nudges the user to connect Drive; the button opens the screen that
+// offerDrive nudges the user to connect cloud storage; the button opens the screen that
 // explains what Google will ask.
 func (d *docs) offerDrive(ctx context.Context, b *bot.Bot, chatID int64) {
 	d.out(b).Send(ctx, chatID, textOfferDrive, tg.WithKeyboard(connectAskKeyboard()))
@@ -227,7 +227,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	// A stale button of an old offer: Drive is already linked, nothing to explain.
 	connected, err := d.svc.DriveConnected(ctx, p.user)
 	if err != nil {
-		d.fail(ctx, b, p.chatID, "drive status", err)
+		d.fail(ctx, b, p.chatID, "storage status", err)
 		return
 	}
 	if connected {

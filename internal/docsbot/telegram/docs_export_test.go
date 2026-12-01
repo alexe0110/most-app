@@ -51,7 +51,7 @@ func TestExport_rateLimitIsRetriedOnceAndSentIsCounted(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 			sent.mediaLimit, sent.mediaDown = tt.limited, tt.down
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			seedExport(repo, docsbot.KindDocument, 3, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -65,7 +65,7 @@ func TestExport_rateLimitIsRetriedOnceAndSentIsCounted(t *testing.T) {
 }
 
 func TestExport_buttonIsSpentAndASecondRunIsRefused(t *testing.T) {
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(time.Hour, time.Hour))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(time.Hour, time.Hour))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -108,7 +108,7 @@ func seedExport(repo *docsbottest.FakeRepo, kind docsbot.Kind, n int, prefix str
 }
 
 func TestExport_sendsAlbumsByKind(t *testing.T) {
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seedExport(repo, docsbot.KindPhoto, 12, "p", base)                  // an album of 10, then an album of 2
@@ -127,7 +127,7 @@ func TestExport_sendsAlbumsByKind(t *testing.T) {
 }
 
 func TestExport_documentAlbum(t *testing.T) {
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	seedExport(repo, docsbot.KindDocument, 3, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
@@ -155,7 +155,7 @@ func TestExport_commandIsNotInTheMenu(t *testing.T) {
 }
 
 func TestExport_cancelStopsBetweenBatches(t *testing.T) {
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(time.Hour, time.Hour))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(time.Hour, time.Hour))
 	ctx, cancel := context.WithCancel(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID))
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seedExport(repo, docsbot.KindPhoto, 1, "p", base)
@@ -174,7 +174,7 @@ func TestExport_exactlyTenDocumentsIsOneAlbumAndElevenSplits(t *testing.T) {
 		wantGroups int
 		wantFiles  int
 	}{{10, 1, 0}, {11, 1, 1}} {
-		b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+		b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 		ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 		seedExport(repo, docsbot.KindDocument, tt.n, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
@@ -187,7 +187,7 @@ func TestExport_exactlyTenDocumentsIsOneAlbumAndElevenSplits(t *testing.T) {
 }
 
 func TestExport_spentButtonKeyboardIsClearedWithEmptyArray(t *testing.T) {
-	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "a"})
 
@@ -213,7 +213,7 @@ func TestExport_doneTextAgreesWithTheCount(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.n), func(t *testing.T) {
-			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithExportPace(0, 0))
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			seedExport(repo, docsbot.KindDocument, tt.n, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 

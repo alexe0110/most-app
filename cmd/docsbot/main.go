@@ -97,9 +97,9 @@ func run() error {
 	renames := telegram.NewRenames()               // shared by the bot handlers and the notifier
 	settingsMsgs := telegram.NewSettingsMessages() // shared by the /settings handlers and the connect callback
 	// oauth.Service and docsbot.Service need each other: the service checks the
-	// Drive connection through oauth, and oauth notifies the user through the
-	// service when Drive connects. The closure reads svc and oauthSvc only when a
-	// user connects Drive, which cannot happen before startup finishes.
+	// storage connection through oauth, and oauth notifies the user through the
+	// service when storage connects. The closure reads svc and oauthSvc only when a
+	// user connects cloud storage, which cannot happen before startup finishes.
 	var (
 		svc      *docsbot.Service
 		oauthSvc *oauth.Service
@@ -119,9 +119,9 @@ func run() error {
 	}
 
 	gdriveSvc := gdrive.New(gdriveClients{oauth: oauthSvc}, folders, gdrive.WithLogger(log), gdrive.WithRootFolder(cfg.DriveRootFolder))
-	driveAdapter := driveBridge{oauth: oauthSvc, gd: gdriveSvc}
+	storage := gdriveStorage{oauth: oauthSvc, gd: gdriveSvc}
 	svc = docsbot.NewService(docsbot.Ports{
-		Repo: documents, Drive: driveAdapter, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
+		Repo: documents, Storage: storage, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
 		Folders: folders, Status: statusMessages, Syncs: documents, Events: events, Feedback: postgres.NewFeedback(pool),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
 
@@ -214,17 +214,17 @@ func (c gdriveClients) Client(ctx context.Context, userID string) (*http.Client,
 	return c.oauth.Client(ctx, userID, docsbot.BotName)
 }
 
-// driveBridge implements docsbot.Drive over oauth (connection) and gdrive (upload).
-type driveBridge struct {
+// gdriveStorage implements docsbot.Storage over oauth (connection) and gdrive (upload).
+type gdriveStorage struct {
 	oauth *oauth.Service
 	gd    *gdrive.Service
 }
 
-func (d driveBridge) Connected(ctx context.Context, user docsbot.UserID) (bool, error) {
+func (d gdriveStorage) Connected(ctx context.Context, user docsbot.UserID) (bool, error) {
 	return d.oauth.Connected(ctx, string(user), docsbot.BotName)
 }
 
-func (d driveBridge) Upload(ctx context.Context, user docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -234,30 +234,30 @@ func (d driveBridge) Upload(ctx context.Context, user docsbot.UserID, in docsbot
 		DocID:      in.DocID,
 	})
 	if err != nil {
-		return docsbot.DriveFile{}, driveErr(err)
+		return docsbot.RemoteFile{}, storageErr(err)
 	}
-	return docsbot.DriveFile{ID: f.ID}, nil
+	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (d driveBridge) Rename(ctx context.Context, user docsbot.UserID, remoteID, name string) error {
-	return driveErr(d.gd.Rename(ctx, string(user), remoteID, name))
+func (d gdriveStorage) Rename(ctx context.Context, user docsbot.UserID, remoteID, name string) error {
+	return storageErr(d.gd.Rename(ctx, string(user), remoteID, name))
 }
 
-func (d driveBridge) Move(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category) error {
-	return driveErr(d.gd.Move(ctx, string(user), remoteID, string(cat), cat.FolderName()))
+func (d gdriveStorage) Move(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category) error {
+	return storageErr(d.gd.Move(ctx, string(user), remoteID, string(cat), cat.FolderName()))
 }
 
-func (d driveBridge) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {
-	return driveErr(d.gd.Trash(ctx, string(user), remoteID))
+func (d gdriveStorage) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {
+	return storageErr(d.gd.Trash(ctx, string(user), remoteID))
 }
 
-func (d driveBridge) FileExists(ctx context.Context, user docsbot.UserID, remoteID string) (bool, error) {
+func (d gdriveStorage) FileExists(ctx context.Context, user docsbot.UserID, remoteID string) (bool, error) {
 	ok, err := d.gd.Exists(ctx, string(user), remoteID)
-	return ok, driveErr(err)
+	return ok, storageErr(err)
 }
 
-func (d driveBridge) Replace(ctx context.Context, user docsbot.UserID, remoteID, mime string, data []byte) error {
-	return driveErr(d.gd.Replace(ctx, string(user), remoteID, mime, data))
+func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, remoteID, mime string, data []byte) error {
+	return storageErr(d.gd.Replace(ctx, string(user), remoteID, mime, data))
 }
 
 // pageCounter counts PDF pages for the domain over platform/convert.
@@ -267,17 +267,17 @@ func (pageCounter) PageCount(ctx context.Context, data []byte) (int, error) {
 	return convert.PageCount(ctx, data)
 }
 
-// driveErr translates gdrive and oauth errors into domain errors; others pass through.
-func driveErr(err error) error {
+// storageErr translates gdrive and oauth errors into domain errors; others pass through.
+func storageErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, gdrive.ErrAccessRevoked), errors.Is(err, oauth.ErrAccessRevoked):
-		return docsbot.ErrDriveRevoked
+		return docsbot.ErrStorageRevoked
 	case errors.Is(err, gdrive.ErrAccessDisconnected), errors.Is(err, oauth.ErrAccessDisconnected):
-		return docsbot.ErrDriveDisconnected
+		return docsbot.ErrStorageDisconnected
 	case errors.Is(err, gdrive.ErrStorageFull):
-		return docsbot.ErrDriveFull
+		return docsbot.ErrStorageFull
 	case errors.Is(err, gdrive.ErrFileNotFound):
 		return docsbot.ErrRemoteMissing
 	}
@@ -286,13 +286,13 @@ func driveErr(err error) error {
 
 // Revoke best-effort revokes the user's Drive access at Google and marks the
 // integration revoked locally even if Google is unreachable.
-func (d driveBridge) Revoke(ctx context.Context, user docsbot.UserID) error {
+func (d gdriveStorage) Revoke(ctx context.Context, user docsbot.UserID) error {
 	return d.oauth.RevokeBestEffort(ctx, string(user), docsbot.BotName)
 }
 
 // Disconnect handles the user turning Drive off: best-effort revoke at Google
 // and mark the integration disconnected (not revoked) locally.
-func (d driveBridge) Disconnect(ctx context.Context, user docsbot.UserID) error {
+func (d gdriveStorage) Disconnect(ctx context.Context, user docsbot.UserID) error {
 	return d.oauth.DisconnectBestEffort(ctx, string(user), docsbot.BotName)
 }
 

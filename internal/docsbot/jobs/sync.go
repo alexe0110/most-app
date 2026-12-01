@@ -54,13 +54,13 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	start := time.Now()
 	res, err := w.svc.SyncRemote(ctx, user, id)
 	switch {
-	case errors.Is(err, docsbot.ErrDriveRevoked):
+	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkSyncFailed(ctx, user, id, docsbot.SyncReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark sync failed", "err", err, "user_id", user, "doc_id", id)
 		}
 		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
 		notifyWarn(ctx, w.log, "Reconnect", w.notify.Reconnect(ctx, user), user)
-		w.log.WarnContext(ctx, "drive sync: access revoked", "job_id", job.ID, "attempt", job.Attempt,
+		w.log.WarnContext(ctx, "storage sync: access revoked", "job_id", job.ID, "attempt", job.Attempt,
 			"user_id", user, "doc_id", id)
 		return nil
 	case err != nil:
@@ -69,7 +69,7 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 				w.log.ErrorContext(ctx, "mark sync failed", "err", markErr, "user_id", user, "doc_id", id)
 			}
 			notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
-			w.log.ErrorContext(ctx, "drive sync failed permanently", "job_id", job.ID, "attempt", job.Attempt,
+			w.log.ErrorContext(ctx, "storage sync failed permanently", "job_id", job.ID, "attempt", job.Attempt,
 				"err", err, "user_id", user, "doc_id", id)
 		} else {
 			w.log.DebugContext(ctx, "sync retry", "attempt", job.Attempt, "err", err, "user_id", user, "doc_id", id)
@@ -79,7 +79,7 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	switch {
 	case res.Missing:
 		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
-		w.log.WarnContext(ctx, "drive sync: remote file missing", "user_id", user, "doc_id", id)
+		w.log.WarnContext(ctx, "storage sync: remote file missing", "user_id", user, "doc_id", id)
 	case res.Noop:
 		w.log.DebugContext(ctx, "sync noop", "job_id", job.ID, "user_id", user, "doc_id", id)
 	default:

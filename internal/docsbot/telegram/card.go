@@ -121,7 +121,7 @@ func cardKeyboard(doc docsbot.Document, folderID, orig string) *models.InlineKey
 	return cardKeyboardWith(doc, folderID, orig, "")
 }
 
-// revoked reports a failed sync caused by revoked Drive access: retrying cannot
+// revoked reports a failed sync caused by revoked storage access: retrying cannot
 // help until the user reconnects.
 func revoked(doc docsbot.Document) bool {
 	return doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked

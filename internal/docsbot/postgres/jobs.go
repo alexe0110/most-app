@@ -12,7 +12,7 @@ import (
 // its job commit or roll back together. Declared here, implemented by
 // docsbot/jobs (postgres must not import River's adapter).
 type JobInserter interface {
-	// InsertUpload enqueues the document's Drive upload. skipped reports that a
+	// InsertUpload enqueues the document's cloud upload. skipped reports that a
 	// live upload job already exists, so nothing was inserted.
 	InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) (skipped bool, err error)
 	// InsertSync enqueues a cloud sync of the document.

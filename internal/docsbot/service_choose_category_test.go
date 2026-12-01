@@ -17,7 +17,7 @@ func TestService_parallelChooseCategory(t *testing.T) {
 	t.Parallel()
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: "Скан"})
-	svc, uploads := edgeService(repo, docsbottest.FakeDrive{IsConnected: true})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
 	errs := runParallel(20, func(int) error {
 		_, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
@@ -51,7 +51,7 @@ func TestService_defaultTitle_usesLocation(t *testing.T) {
 			opts := append([]docsbot.Option{
 				docsbot.WithClock(func() time.Time { return now }),
 			}, tt.opts...)
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, opts...)
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, opts...)
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatMedical)
 			require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestService_ChooseCategory_lostRace(t *testing.T) {
 			d.Status, d.Category = docsbot.StatusSaved, docsbot.CatPassport
 			repo.Docs[doc.ID] = d
 		}}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, racing, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, racing, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
 
@@ -95,7 +95,7 @@ func TestService_ChooseCategory_lostRace(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "a"})
 		racing := racingUploads{FakeUploads: &docsbottest.FakeUploads{Repo: repo}, beforeSave: func() { delete(repo.Docs, doc.ID) }}
-		svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, racing, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, racing, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		_, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
 
@@ -104,7 +104,7 @@ func TestService_ChooseCategory_lostRace(t *testing.T) {
 	t.Run("fresh save is not flagged", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "a"})
-		svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+		svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 		got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
 
@@ -145,7 +145,7 @@ func TestService_ChooseCategory(t *testing.T) {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: "Паспорт", TgFileUniqueID: "u", FileSize: tt.size})
 			repo.CountSavedErr = tt.countErr
 			uploads := &docsbottest.FakeUploads{Repo: repo}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: tt.connected}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: tt.connected}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, tt.cat)
 			if tt.wantErr != nil {
@@ -203,7 +203,7 @@ func TestService_ChooseCategory_defaultTitle(t *testing.T) {
 				repo.Seed(d)
 			}
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: tt.title, TgFileUniqueID: "u"})
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatMedical)
 			require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestService_ChooseCategory_idempotent(t *testing.T) {
 	doc := repo.Seed(docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, TgFileUniqueID: "u",
 	})
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatReceipts)
 	require.NoError(t, err)
@@ -246,7 +246,7 @@ func TestService_ChooseCategory_alreadySavedQueuesNothing(t *testing.T) {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
 				BackupStatus: tt.status, Title: "Паспорт", TgFileUniqueID: "u"})
 			uploads := &docsbottest.FakeUploads{Repo: repo}
-			svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: tt.connected}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: tt.connected}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 
@@ -263,7 +263,7 @@ func TestService_ChooseCategory_enqueueFailureLeavesPendingThenRetry(t *testing.
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: "Паспорт", TgFileUniqueID: "u"})
 	uploads := &docsbottest.FakeUploads{Repo: repo, EnqueueErr: errors.New("queue down")}
-	svc := docsbottest.NewService(repo, docsbottest.FakeDrive{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 	require.Error(t, err, "the upload cannot be queued")
@@ -298,7 +298,7 @@ func TestService_ChooseCategory_firstFlag(t *testing.T) {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, TgFileUniqueID: "old" + string(rune('a'+i))})
 			}
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "new"})
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{IsConnected: tt.connected})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 			require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestService_ChooseCategory_firstFlagOtherUsersDoNotCount(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusSaved, TgFileUniqueID: "theirs"})
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "mine"})
-	svc, _ := edgeService(repo, docsbottest.FakeDrive{})
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 	got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatPassport)
 
@@ -343,7 +343,7 @@ func TestService_ChooseCategoryGroup_firstFlag(t *testing.T) {
 			for i := range tt.saved {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, TgFileUniqueID: "old" + string(rune('a'+i))})
 			}
-			svc, _ := edgeService(repo, docsbottest.FakeDrive{IsConnected: tt.connected})
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
 			var first docsbot.DocumentID
 			for _, uid := range []string{"p1", "p2", "p3"} {
 				in := intakeFile(uid)

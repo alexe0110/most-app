@@ -12,7 +12,7 @@ import (
 )
 
 func TestDisconnect_driveFailureIsShown(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
+	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallback("d:dc"))
@@ -22,7 +22,7 @@ func TestDisconnect_driveFailureIsShown(t *testing.T) {
 }
 
 func TestDisconnect_clearsKeyboardWithEmptyArray(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{})
+	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallback("d:dc"))
@@ -53,7 +53,7 @@ func TestDisconnect_confirmation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var disconnected bool
-			b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, Disconnected: &disconnected})
+			b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, Disconnected: &disconnected})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 			for _, data := range tt.taps {
@@ -72,7 +72,7 @@ func TestDisconnect_confirmationNeedsNoMessage(t *testing.T) {
 	for _, data := range []string{"d:dca", "d:dcn"} {
 		t.Run(data, func(t *testing.T) {
 			var disconnected bool
-			b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, Disconnected: &disconnected})
+			b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, Disconnected: &disconnected})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 			b.ProcessUpdate(ctx, inaccessible(dataCallback(data)))

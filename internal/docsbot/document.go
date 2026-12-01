@@ -11,7 +11,7 @@ type DocumentID string
 // StatusMessageID is a batch status message's internal (UUID) identifier.
 type StatusMessageID string
 
-// Status is the document's own lifecycle, independent of Drive.
+// Status is the document's own lifecycle, independent of cloud storage.
 type Status string
 
 // A document is pending until its category is chosen, then saved.
@@ -20,11 +20,11 @@ const (
 	StatusSaved   Status = "saved"
 )
 
-// BackupStatus tracks the Drive upload, separate from Status. It stays none
-// until Drive is connected.
+// BackupStatus tracks the cloud upload, separate from Status. It stays none
+// until cloud storage is connected.
 type BackupStatus string
 
-// Drive upload lifecycle (model.md).
+// Cloud upload lifecycle (model.md).
 const (
 	BackupNone      BackupStatus = "none"
 	BackupPending   BackupStatus = "pending"
@@ -41,20 +41,20 @@ func (b BackupStatus) Terminal() bool {
 	return b == BackupBackedUp || b == BackupFailed || b == BackupTooLarge
 }
 
-// BackupReason says why a Drive upload failed.
+// BackupReason says why a cloud upload failed.
 type BackupReason string
 
-// Reasons a Drive upload failed, stored in Document.BackupReason.
+// Reasons a cloud upload failed, stored in Document.BackupReason.
 const (
 	// BackupReasonQuota: the user's Google Drive is full.
 	BackupReasonQuota BackupReason = "quota"
-	// BackupReasonRevoked: Drive access was revoked.
+	// BackupReasonRevoked: storage access was revoked.
 	BackupReasonRevoked BackupReason = "revoked"
 	// BackupReasonUnavailable: any other failure (service down, retries exhausted, stuck).
 	BackupReasonUnavailable BackupReason = "unavailable"
 )
 
-// SyncStatus tracks whether the Drive file matches the document's title, category
+// SyncStatus tracks whether the remote file matches the document's title, category
 // and content. It only matters for a backed-up document.
 type SyncStatus string
 
@@ -63,11 +63,11 @@ const (
 	SyncOK      SyncStatus = "ok"
 	SyncPending SyncStatus = "pending"
 	SyncFailed  SyncStatus = "failed"
-	// SyncMissing means the Drive file was deleted outside the bot.
+	// SyncMissing means the remote file was deleted outside the bot.
 	SyncMissing SyncStatus = "missing"
 )
 
-// SyncReasonRevoked is the SyncReason of a sync that failed because Drive access was revoked.
+// SyncReasonRevoked is the SyncReason of a sync that failed because storage access was revoked.
 const SyncReasonRevoked = "revoked"
 
 // Kind records how the file was sent, so it can be resent with the right method.
@@ -79,7 +79,7 @@ const (
 	KindDocument Kind = "document"
 )
 
-// Document is a file the user sent, stored by its Telegram file_id. Until Drive
+// Document is a file the user sent, stored by its Telegram file_id. Until cloud storage
 // is connected it lives only in Telegram (BackupStatus none).
 type Document struct {
 	ID             DocumentID
@@ -101,13 +101,13 @@ type Document struct {
 	BackupStatus  BackupStatus
 	// BackupReason explains a failed backup (BackupReason*); "" when not failed or unknown.
 	BackupReason BackupReason
-	// SyncStatus is the state of the Drive copy relative to the row; SyncReason
+	// SyncStatus is the state of the cloud copy relative to the row; SyncReason
 	// explains a failed sync ("" or SyncReasonRevoked).
 	SyncStatus SyncStatus
 	SyncReason string
 	// MetaVersion counts title, category and content changes.
 	MetaVersion int
-	// ContentDirty means the Drive file content must be replaced.
+	// ContentDirty means the remote file content must be replaced.
 	ContentDirty bool
 	// MediaGroupID is the Telegram album the file arrived in, "" for a single file.
 	MediaGroupID string
@@ -137,7 +137,7 @@ const (
 	StatusTransfer StatusKind = "transfer" // a bulk transfer/retry, rendered like a batch
 )
 
-// InDrive reports whether the document has been backed up to the user's Drive.
+// InDrive reports whether the document has been backed up to the user's cloud storage.
 func (d Document) InDrive() bool { return d.BackupStatus == BackupBackedUp }
 
 // IncomingFile is a file just received from Telegram, before it is stored.

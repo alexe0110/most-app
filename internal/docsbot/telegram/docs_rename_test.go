@@ -21,7 +21,7 @@ import (
 func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
 	for _, finish := range []string{"cancel", "rename"} {
 		t.Run(finish, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{IsConnected: true, ExistsRes: true})
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			id := seedPending(repo, 1)[0]
 			pick(ctx, b, id, 11) // the picker message 11 becomes the live status card
@@ -50,7 +50,7 @@ func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
 // armed rename must go, or the next text would silently rename the document.
 func TestRename_statusRedrawEndsThePrompt(t *testing.T) {
 	rn := telegram.NewRenames()
-	b, _, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeDrive{}, telegram.WithRenames(rn))
+	b, _, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithRenames(rn))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	doc := seedPassport(repo, "Старое", "u1")
 

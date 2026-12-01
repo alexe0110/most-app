@@ -10,7 +10,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// onRetryAll re-queues every failed Drive upload; the /settings message turns
+// onRetryAll re-queues every failed cloud upload; the /settings message turns
 // into a transfer status message.
 func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user

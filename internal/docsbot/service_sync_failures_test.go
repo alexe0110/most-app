@@ -15,7 +15,7 @@ import (
 func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 	tests := []struct {
 		name        string
-		drive       func(calls *[]string) docsbottest.FakeDrive
+		storage     func(calls *[]string) docsbottest.FakeStorage
 		files       docsbottest.FakeFiles
 		wantErr     error
 		wantMissing bool
@@ -24,25 +24,25 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 	}{
 		{
 			name: "replace 404 marks missing",
-			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, ReplaceErr: docsbot.ErrRemoteMissing}
+			storage: func(c *[]string) docsbottest.FakeStorage {
+				return docsbottest.FakeStorage{Calls: c, ReplaceErr: docsbot.ErrRemoteMissing}
 			},
 			files:       docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			wantMissing: true, wantSync: docsbot.SyncMissing, wantCalls: []string{"replace:remote-1"},
 		},
 		{
 			name: "replace revoked is terminal for the worker",
-			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, ReplaceErr: docsbot.ErrDriveRevoked}
+			storage: func(c *[]string) docsbottest.FakeStorage {
+				return docsbottest.FakeStorage{Calls: c, ReplaceErr: docsbot.ErrStorageRevoked}
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			wantErr:  docsbot.ErrDriveRevoked,
+			wantErr:  docsbot.ErrStorageRevoked,
 			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:remote-1"},
 		},
 		{
 			name: "replace transient error is retried and nothing else runs",
-			drive: func(c *[]string) docsbottest.FakeDrive {
-				return docsbottest.FakeDrive{Calls: c, ReplaceErr: errors.New("429")}
+			storage: func(c *[]string) docsbottest.FakeStorage {
+				return docsbottest.FakeStorage{Calls: c, ReplaceErr: errors.New("429")}
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			wantErr:  errors.New("429"),
@@ -50,7 +50,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 		},
 		{
 			name:     "download error does not touch drive",
-			drive:    func(c *[]string) docsbottest.FakeDrive { return docsbottest.FakeDrive{Calls: c} },
+			storage:  func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
 			files:    docsbottest.FakeFiles{Err: errors.New("tg down")},
 			wantErr:  errors.New("tg down"),
 			wantSync: docsbot.SyncPending,
@@ -61,15 +61,15 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus, d.ContentDirty = docsbot.SyncPending, true })
 			var calls []string
-			svc, _ := syncService(repo, tt.drive(&calls), tt.files)
+			svc, _ := syncService(repo, tt.storage(&calls), tt.files)
 
 			res, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
 			switch {
 			case tt.wantErr == nil:
 				require.NoError(t, err)
-			case errors.Is(tt.wantErr, docsbot.ErrDriveRevoked):
-				require.ErrorIs(t, err, docsbot.ErrDriveRevoked)
+			case errors.Is(tt.wantErr, docsbot.ErrStorageRevoked):
+				require.ErrorIs(t, err, docsbot.ErrStorageRevoked)
 			default:
 				require.ErrorContains(t, err, tt.wantErr.Error())
 			}
@@ -84,7 +84,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 func TestService_SyncRemote_cancelledContextKeepsPending(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
-	svc, _ := syncService(repo, docsbottest.FakeDrive{MoveErr: context.Canceled}, docsbottest.FakeFiles{})
+	svc, _ := syncService(repo, docsbottest.FakeStorage{MoveErr: context.Canceled}, docsbottest.FakeFiles{})
 
 	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
@@ -97,7 +97,7 @@ func TestService_RetrySync_notFailedStates(t *testing.T) {
 		t.Run(string(st), func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = st })
-			svc, syncs := syncService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{})
+			svc, syncs := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 
 			require.ErrorIs(t, svc.RetrySync(t.Context(), user, doc.ID), docsbot.ErrNotRetryable)
 			require.Equal(t, st, repo.Docs[doc.ID].SyncStatus)
@@ -109,7 +109,7 @@ func TestService_RetrySync_notFailedStates(t *testing.T) {
 func TestService_race_doubleTapRetrySync(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed })
-	svc, syncs := syncService(repo, docsbottest.FakeDrive{}, docsbottest.FakeFiles{})
+	svc, syncs := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 
 	var ok atomic.Int32
 	parallel(6, func(int) {
@@ -127,7 +127,7 @@ func TestService_race_doubleTapRetrySync(t *testing.T) {
 
 // deletedDuringSync removes the document while the worker talks to Drive.
 type deletedDuringSync struct {
-	docsbottest.FakeDrive
+	docsbottest.FakeStorage
 	syncs *docsbottest.FakeSyncs
 	id    docsbot.DocumentID
 	svc   func() *docsbot.Service
@@ -137,7 +137,7 @@ func (d deletedDuringSync) Rename(ctx context.Context, user docsbot.UserID, remo
 	if _, err := d.svc().Delete(ctx, user, d.id); err != nil {
 		return err
 	}
-	return d.FakeDrive.Rename(ctx, user, remoteID, name)
+	return d.FakeStorage.Rename(ctx, user, remoteID, name)
 }
 
 func TestService_race_deleteDuringSync(t *testing.T) {
@@ -145,8 +145,8 @@ func TestService_race_deleteDuringSync(t *testing.T) {
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
 	syncs := &docsbottest.FakeSyncs{Repo: repo}
 	var svc *docsbot.Service
-	drive := deletedDuringSync{FakeDrive: docsbottest.FakeDrive{IsConnected: true}, syncs: syncs, id: doc.ID, svc: func() *docsbot.Service { return svc }}
-	svc = docsbottest.NewService(repo, drive, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	storage := deletedDuringSync{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, syncs: syncs, id: doc.ID, svc: func() *docsbot.Service { return svc }}
+	svc = docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 	res, err := svc.SyncRemote(t.Context(), user, doc.ID)
 

@@ -8,13 +8,13 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// FakeDrive reports a configurable connection state and upload outcome. The
+// FakeStorage reports a configurable connection state and upload outcome. The
 // zero value is "not connected", like the production stub. A pointer or slice
 // field, when set, records what the code under test did.
-type FakeDrive struct {
+type FakeStorage struct {
 	IsConnected bool // IsConnected, not Connected: that is the port method
 	Err         error
-	UploadFile  docsbot.DriveFile
+	UploadFile  docsbot.RemoteFile
 	UploadErr   error
 	Uploads     *int  // counts Upload calls when set
 	RevokeErr   error // returned by Revoke
@@ -41,28 +41,28 @@ type FakeDrive struct {
 	CheckDeadline *time.Duration
 }
 
-func (d FakeDrive) record(op string) {
+func (d FakeStorage) record(op string) {
 	if d.Calls != nil {
 		*d.Calls = append(*d.Calls, op)
 	}
 }
 
-func (d FakeDrive) Rename(_ context.Context, _ docsbot.UserID, remoteID, name string) error {
+func (d FakeStorage) Rename(_ context.Context, _ docsbot.UserID, remoteID, name string) error {
 	d.record("rename:" + remoteID + ":" + name)
 	return d.RenameErr
 }
 
-func (d FakeDrive) Move(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category) error {
+func (d FakeStorage) Move(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category) error {
 	d.record("move:" + remoteID + ":" + string(cat))
 	return d.MoveErr
 }
 
-func (d FakeDrive) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
+func (d FakeStorage) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
 	d.record("trash:" + remoteID)
 	return d.TrashErr
 }
 
-func (d FakeDrive) FileExists(ctx context.Context, _ docsbot.UserID, remoteID string) (bool, error) {
+func (d FakeStorage) FileExists(ctx context.Context, _ docsbot.UserID, remoteID string) (bool, error) {
 	d.record("exists:" + remoteID)
 	if d.ExistsCalls != nil {
 		*d.ExistsCalls++
@@ -73,16 +73,16 @@ func (d FakeDrive) FileExists(ctx context.Context, _ docsbot.UserID, remoteID st
 	return d.ExistsRes, d.ExistsErr
 }
 
-func (d FakeDrive) Replace(_ context.Context, _ docsbot.UserID, remoteID, _ string, _ []byte) error {
+func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, remoteID, _ string, _ []byte) error {
 	d.record("replace:" + remoteID)
 	return d.ReplaceErr
 }
 
-func (d FakeDrive) Connected(context.Context, docsbot.UserID) (bool, error) {
+func (d FakeStorage) Connected(context.Context, docsbot.UserID) (bool, error) {
 	return d.IsConnected, d.Err
 }
 
-func (d FakeDrive) Upload(_ context.Context, _ docsbot.UserID, in docsbot.DriveUpload) (docsbot.DriveFile, error) {
+func (d FakeStorage) Upload(_ context.Context, _ docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	if d.Uploads != nil {
 		*d.Uploads++
 	}
@@ -92,14 +92,14 @@ func (d FakeDrive) Upload(_ context.Context, _ docsbot.UserID, in docsbot.DriveU
 	return d.UploadFile, d.UploadErr
 }
 
-func (d FakeDrive) Revoke(context.Context, docsbot.UserID) error {
+func (d FakeStorage) Revoke(context.Context, docsbot.UserID) error {
 	if d.Revoked != nil {
 		*d.Revoked = true
 	}
 	return d.RevokeErr
 }
 
-func (d FakeDrive) Disconnect(context.Context, docsbot.UserID) error {
+func (d FakeStorage) Disconnect(context.Context, docsbot.UserID) error {
 	if d.Disconnected != nil {
 		*d.Disconnected = true
 	}
