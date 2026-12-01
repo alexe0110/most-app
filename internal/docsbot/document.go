@@ -45,7 +45,9 @@ func (b BackupStatus) Terminal() bool {
 // and the one the user chose.
 type Provider string
 
-// ProviderGoogle is Google Drive.
+// ProviderGoogle is Google Drive. The same value is the provider constant of
+// platform/oauth and a value of the check constraints in migrations 0015 and
+// 0018: a copy forced by layering (the domain imports neither).
 const ProviderGoogle Provider = "google"
 
 // BackedUp is the result of a finished cloud upload, as Syncs.MarkBackedUp

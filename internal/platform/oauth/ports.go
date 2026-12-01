@@ -25,6 +25,8 @@ type Integration struct {
 // Store persists OAuth states and provider integrations. The interface is
 // declared here, at the consumer; docsbot/postgres implements it. provider is
 // passed explicitly so the adapter stays generic over the integrations table.
+// An implementation may react to a saved or updated status in the same write
+// (the bot's chosen cloud follows connect and disconnect).
 type Store interface {
 	SaveState(ctx context.Context, s State) error
 	// TakeState fetches and deletes a state in one shot, returning

@@ -69,11 +69,15 @@ func TestRepo_Integration_statusRoundTrip(t *testing.T) {
 
 // The chosen cloud follows the user's own actions: connecting picks it, a
 // disconnect clears it, a revoked grant keeps it (the user is asked to reconnect
-// the same cloud). Other settings of the row are never touched.
+// the same cloud). Other bots' integrations leave it alone, and the row's other
+// settings stay.
 func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
+	const otherBot = "calendar"
 	tests := []struct {
-		name  string
-		steps []string // connect, revoke, disconnect, or yandex (the user chose Yandex meanwhile)
+		name string
+		// connect, revoke, disconnect (the docs bot), other-connect, other-disconnect
+		// (another bot of the series), or yandex (the user chose Yandex meanwhile)
+		steps []string
 		want  *string
 	}{
 		{"connect chooses the cloud", []string{"connect"}, new("google")},
@@ -81,6 +85,8 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 		{"disconnect clears the choice", []string{"connect", "disconnect"}, nil},
 		{"reconnect chooses again", []string{"connect", "disconnect", "connect"}, new("google")},
 		{"disconnect keeps another chosen cloud", []string{"connect", "yandex", "disconnect"}, new("yandex")},
+		{"another bot's connect chooses nothing", []string{"other-connect"}, nil},
+		{"another bot's disconnect keeps the choice", []string{"connect", "other-connect", "other-disconnect"}, new("google")},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -95,11 +101,15 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 				var err error
 				switch step {
 				case "connect":
-					err = repo.SaveIntegration(ctx, uid, "docs", "google", oauth.StatusActive, []byte{0x01})
+					err = repo.SaveIntegration(ctx, uid, docsbot.BotName, "google", oauth.StatusActive, []byte{0x01})
 				case "revoke":
-					err = repo.UpdateIntegrationStatus(ctx, uid, "docs", "google", oauth.StatusRevoked)
+					err = repo.UpdateIntegrationStatus(ctx, uid, docsbot.BotName, "google", oauth.StatusRevoked)
 				case "disconnect":
-					err = repo.UpdateIntegrationStatus(ctx, uid, "docs", "google", oauth.StatusDisconnected)
+					err = repo.UpdateIntegrationStatus(ctx, uid, docsbot.BotName, "google", oauth.StatusDisconnected)
+				case "other-connect":
+					err = repo.SaveIntegration(ctx, uid, otherBot, "google", oauth.StatusActive, []byte{0x01})
+				case "other-disconnect":
+					err = repo.UpdateIntegrationStatus(ctx, uid, otherBot, "google", oauth.StatusDisconnected)
 				case "yandex":
 					_, err = pool.Exec(ctx, `update docs_settings set storage_provider = 'yandex' where user_id = $1`, u.ID)
 				}
