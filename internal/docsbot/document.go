@@ -48,6 +48,20 @@ type Provider string
 // ProviderGoogle is Google Drive.
 const ProviderGoogle Provider = "google"
 
+// BackedUp is the result of a finished cloud upload, as Syncs.MarkBackedUp
+// records it.
+type BackedUp struct {
+	// Provider is the cloud the file was uploaded to.
+	Provider Provider
+	// RemoteID is the file's id in that cloud.
+	RemoteID string
+	// StartVersion is the meta_version read when the upload started; a different
+	// current version means the title or category changed meanwhile.
+	StartVersion int
+	// Pages is the PDF's page count; 0 means unknown, keep the stored one.
+	Pages int
+}
+
 // BackupReason says why a cloud upload failed.
 type BackupReason string
 

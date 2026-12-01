@@ -141,7 +141,7 @@ func (s *FakeSyncs) EnqueueSync(_ context.Context, user docsbot.UserID, id docsb
 	return nil
 }
 
-func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string, startVersion, pages int) (bool, error) {
+func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -151,16 +151,16 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
-	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, remoteID
-	if pages > 0 {
-		d.PageCount = pages
+	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, up.RemoteID
+	if up.Pages > 0 {
+		d.PageCount = up.Pages
 	}
-	queued := d.MetaVersion != startVersion
+	queued := d.MetaVersion != up.StartVersion
 	if queued {
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
 	}
 	s.Repo.Docs[id] = d
-	s.recordProvider(id, provider)
+	s.recordProvider(id, up.Provider)
 	if queued {
 		s.addJob(id)
 	}

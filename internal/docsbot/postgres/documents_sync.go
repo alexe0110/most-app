@@ -61,11 +61,11 @@ func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id doc
 	return queued && err == nil, err
 }
 
-// MarkBackedUp records a finished upload to provider and, when meta_version moved since
-// startVersion, leaves the document sync-pending and queues a sync in the same
-// transaction. pages > 0 records the PDF's page count. ErrNotFound if the
+// MarkBackedUp records a finished upload and, when meta_version moved since
+// up.StartVersion, leaves the document sync-pending and queues a sync in the same
+// transaction. up.Pages > 0 records the PDF's page count. ErrNotFound if the
 // document is gone.
-func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string, startVersion, pages int) (queued bool, err error) {
+func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
@@ -74,15 +74,15 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 		version, err := q.MarkDocumentBackedUpSync(ctx, MarkDocumentBackedUpSyncParams{
 			ID:             docID,
 			UserID:         uid,
-			RemoteID:       pgtype.Text{String: remoteID, Valid: true},
-			BackupProvider: pgtype.Text{String: string(provider), Valid: true},
-			StartVersion:   int32(startVersion),
-			PageCount:      pgtype.Int4{Int32: int32(pages), Valid: pages > 0},
+			RemoteID:       pgtype.Text{String: up.RemoteID, Valid: true},
+			BackupProvider: pgtype.Text{String: string(up.Provider), Valid: true},
+			StartVersion:   int32(up.StartVersion),
+			PageCount:      pgtype.Int4{Int32: int32(up.Pages), Valid: up.Pages > 0},
 		})
 		if err != nil {
 			return notFoundOr(err, "mark document backed up")
 		}
-		queued = int(version) != startVersion
+		queued = int(version) != up.StartVersion
 		if !queued {
 			return nil
 		}

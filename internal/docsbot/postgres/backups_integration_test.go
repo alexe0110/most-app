@@ -32,7 +32,7 @@ func TestBackups_markAndList(t *testing.T) {
 	a := savedDoc(t, repo, user, "a")
 	b := savedDoc(t, repo, user, "b")
 
-	_, err := repo.MarkBackedUp(ctx, user, a.ID, docsbot.ProviderGoogle, "drive-a", 0, 0)
+	_, err := repo.MarkBackedUp(ctx, user, a.ID, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-a"})
 	require.NoError(t, err)
 	got, err := repo.DocumentByID(ctx, user, a.ID)
 	require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestBackups_failReason(t *testing.T) {
 	require.NoError(t, repo.MarkUploading(ctx, user, late.ID))
 	require.Empty(t, reason(late.ID), "uploading clears the reason")
 	require.NoError(t, repo.FailBackup(ctx, user, late.ID, docsbot.BackupReasonUnavailable))
-	_, err = repo.MarkBackedUp(ctx, user, late.ID, docsbot.ProviderGoogle, "drive-late", 0, 0)
+	_, err = repo.MarkBackedUp(ctx, user, late.ID, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-late"})
 	require.NoError(t, err)
 	require.Empty(t, reason(late.ID), "a successful upload clears the reason")
 

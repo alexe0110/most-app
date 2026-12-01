@@ -74,7 +74,9 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	}
 
 	// TODO(#138): the active storage of the user.
-	queued, err := s.syncs.MarkBackedUp(ctx, user, id, ProviderGoogle, file.ID, startVersion, pages)
+	queued, err := s.syncs.MarkBackedUp(ctx, user, id, BackedUp{
+		Provider: ProviderGoogle, RemoteID: file.ID, StartVersion: startVersion, Pages: pages,
+	})
 	if errors.Is(err, ErrNotFound) {
 		// Deleted while the file was uploading: nobody references the file, so
 		// trash it (best effort; a failure leaves an orphan the user can delete

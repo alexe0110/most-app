@@ -239,7 +239,7 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 	require.False(t, replaced)
 	require.Equal(t, "file-a", e.row(t, id).TgFile)
 
-	_, err = e.with(m).MarkBackedUp(ctx, e.user, e.seed(t, e.user, "u", "uploading", "ok"), docsbot.ProviderGoogle, "drive-x", -1, 0)
+	_, err = e.with(m).MarkBackedUp(ctx, e.user, e.seed(t, e.user, "u", "uploading", "ok"), docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-x", StartVersion: -1})
 	require.ErrorIs(t, err, boom)
 }
 
@@ -266,7 +266,7 @@ func TestSyncs_markBackedUpComparesVersion(t *testing.T) {
 			}
 
 			m := &marker{pool: e.pool}
-			queued, err := e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.ProviderGoogle, "drive-1", start, 0)
+			queued, err := e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1", StartVersion: start})
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantQueued, queued)
@@ -286,16 +286,16 @@ func TestSyncs_markBackedUpGoneAndForeign(t *testing.T) {
 	id := e.seed(t, e.user, "a", "uploading", "ok")
 	m := &marker{pool: e.pool}
 
-	_, err := e.with(m).MarkBackedUp(ctx, e.otherUser, id, docsbot.ProviderGoogle, "drive-1", 0, 0)
+	_, err := e.with(m).MarkBackedUp(ctx, e.otherUser, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1"})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	require.Equal(t, "uploading", e.row(t, id).Backup)
 	require.Empty(t, e.row(t, id).Remote)
 
 	_, err = e.repo.DeleteDocument(ctx, e.user, id, false)
 	require.NoError(t, err)
-	_, err = e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.ProviderGoogle, "drive-1", 0, 0)
+	_, err = e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1"})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	_, err = e.repo.MarkBackedUp(ctx, e.user, id, docsbot.ProviderGoogle, "drive-1", 0, 0)
+	_, err = e.repo.MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1"})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	require.Zero(t, m.calls)
 }
@@ -743,12 +743,12 @@ func TestSyncs_pageCountOnBackedUpAndReplace(t *testing.T) {
 
 	// MarkBackedUp records pages when known and keeps the stored value otherwise.
 	id := e.seed(t, e.user, "pg1", "uploading", "ok")
-	_, err := e.repo.MarkBackedUp(ctx, e.user, id, docsbot.ProviderGoogle, "drive-1", 0, 5)
+	_, err := e.repo.MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1", Pages: 5})
 	require.NoError(t, err)
 	require.Equal(t, 5, e.pages(t, id))
 
 	id2 := e.seed(t, e.user, "pg2", "uploading", "ok")
-	_, err = e.repo.MarkBackedUp(ctx, e.user, id2, docsbot.ProviderGoogle, "drive-2", 0, 0)
+	_, err = e.repo.MarkBackedUp(ctx, e.user, id2, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-2"})
 	require.NoError(t, err)
 	require.Zero(t, e.pages(t, id2), "unknown stays unknown")
 
@@ -756,7 +756,7 @@ func TestSyncs_pageCountOnBackedUpAndReplace(t *testing.T) {
 	id3 := e.seed(t, e.user, "pg3", "uploading", "ok")
 	_, err = e.pool.Exec(ctx, `update documents set page_count = 9 where id = $1::uuid`, string(id3))
 	require.NoError(t, err)
-	_, err = e.repo.MarkBackedUp(ctx, e.user, id3, docsbot.ProviderGoogle, "drive-3", 0, 0)
+	_, err = e.repo.MarkBackedUp(ctx, e.user, id3, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-3"})
 	require.NoError(t, err)
 	require.Equal(t, 9, e.pages(t, id3))
 

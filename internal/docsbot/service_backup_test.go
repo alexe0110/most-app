@@ -69,12 +69,12 @@ type flakySyncs struct {
 	failMarks int
 }
 
-func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string, startVersion, pages int) (bool, error) {
+func (s *flakySyncs) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (bool, error) {
 	if s.failMarks > 0 {
 		s.failMarks--
 		return false, errors.New("db down")
 	}
-	return s.FakeSyncs.MarkBackedUp(ctx, user, id, provider, remoteID, startVersion, pages)
+	return s.FakeSyncs.MarkBackedUp(ctx, user, id, up)
 }
 
 // idempotentDrive emulates Drive appProperties idempotency: a repeated upload
