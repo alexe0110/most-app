@@ -1,6 +1,7 @@
 package gdrive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -96,12 +97,29 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 		existing    string // a name already taken in the category folder
 		extraParent string // a second parent of the earlier file
 		trashed     bool   // the earlier file is in the trash
+		patch404    int    // files.update calls that answer 404 first
 		wantUploads int    // 0 means 1
 		wantPatches int
 		wantQuery   []string
+		wantNoMove  bool // the update renames only
 		wantBody    string
 	}{
 		{name: "in the category folder is returned as is", first: testUpload()},
+		{
+			name:        "in the category folder under an old name is renamed",
+			first:       Upload{CacheKey: "passport", FolderName: "Паспорт и ID", Name: "old.pdf", Data: []byte("x")},
+			wantPatches: 1, wantNoMove: true,
+			wantBody: `{"name":"scan.pdf"}`,
+		},
+		{
+			// The category folder vanished between the alive-check and the move:
+			// Upload drops the cache, resolves the folder again and moves once more.
+			name:        "vanished folder on move is retried",
+			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			patch404:    1,
+			wantPatches: 2,
+			wantQuery:   []string{"addParents=folder-%D0%9F"},
+		},
 		{
 			name:        "in another folder is moved",
 			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
@@ -152,6 +170,7 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 				d.stored[0].extraParents = []string{tt.extraParent}
 			}
 			d.stored[0].trashed = tt.trashed
+			d.patch404 = tt.patch404
 
 			up := testUpload()
 			up.DocID = "doc-1"
@@ -168,12 +187,16 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 			require.Equal(t, 1, d.uploads, "no new upload")
 			require.Len(t, d.patches, tt.wantPatches)
 			if tt.wantPatches > 0 {
-				require.JSONEq(t, tt.wantBody, d.patches[0].body)
+				last := d.patches[len(d.patches)-1]
+				require.JSONEq(t, cmp.Or(tt.wantBody, `{"name":"scan.pdf"}`), last.body)
 				for _, q := range tt.wantQuery {
-					require.Contains(t, d.patches[0].query, q)
+					require.Contains(t, last.query, q)
+				}
+				if tt.wantNoMove {
+					require.NotContains(t, last.query, "Parents")
 				}
 				if tt.extraParent == "folder-Паспорт и ID" {
-					require.NotContains(t, d.patches[0].query, "removeParents=folder-%D0%9F", "the target stays a parent")
+					require.NotContains(t, last.query, "removeParents=folder-%D0%9F", "the target stays a parent")
 				}
 				require.Equal(t, "folder-Паспорт и ID", d.stored[0].parent)
 			}

@@ -69,6 +69,7 @@ type fakeDrive struct {
 	stored       []storedFile // files created by uploads
 	lastFileQ    string       // last appProperties query
 	patches      []patchCall  // files.update calls
+	patch404     int          // the next n files.update calls answer 404 (a folder vanished)
 }
 
 type storedFile struct {
@@ -130,6 +131,12 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.created = append(d.created, in.Name)
 		writeJSON(w, map[string]string{"id": "folder-" + in.Name})
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
+		if d.patch404 > 0 {
+			d.patch404--
+			d.patches = append(d.patches, patchCall{path: r.URL.Path, query: r.URL.RawQuery})
+			http.NotFound(w, r)
+			return
+		}
 		d.readPatch(r)
 		writeJSON(w, map[string]string{"id": strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")})
 	case r.Method == http.MethodPost && r.URL.Path == "/upload/drive/v3/files":

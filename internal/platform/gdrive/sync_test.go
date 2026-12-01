@@ -25,6 +25,7 @@ type syncDrive struct {
 	trashed    bool // the file sits in the Drive trash (still answers 200)
 
 	goneFolders map[string]bool // ids that answer 404 on GET (stale cache)
+	patch404    int             // the next n PATCHes answer 404 (the target folder vanished)
 
 	patches []patchCall
 	listQs  []string
@@ -65,6 +66,11 @@ func (d *syncDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPatch:
 		body, _ := io.ReadAll(r.Body)
 		d.patches = append(d.patches, patchCall{r.URL.Path, r.URL.RawQuery, string(body), r.Header.Get("Content-Type"), r.URL.EscapedPath()})
+		if d.patch404 > 0 {
+			d.patch404--
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if d.fileStatus != 0 {
 			w.WriteHeader(d.fileStatus)
 			return

@@ -181,10 +181,9 @@ func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, user
 			return File{}, fmt.Errorf("find uploaded file: %w", err)
 		}
 		if found {
-			if len(f.Parents) != 1 || f.Parents[0] != folderID {
-				if err := s.place(ctx, httpc, f.ID, f.fileMeta, folderID, up.Name); err != nil {
-					return File{}, fmt.Errorf("move uploaded file: %w", err)
-				}
+			// A 404 here is errNotFound, retried by Upload with a fresh folder.
+			if err := s.place(ctx, httpc, f.ID, f.fileMeta, folderID, up.Name); err != nil {
+				return File{}, fmt.Errorf("place uploaded file: %w", err)
 			}
 			return File{ID: f.ID}, nil
 		}

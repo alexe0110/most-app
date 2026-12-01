@@ -164,21 +164,54 @@ func TestPlace_twiceIsIdempotent(t *testing.T) {
 	require.Empty(t, d.patches)
 }
 
-func TestPlace_staleCachedFolderIsRecreated(t *testing.T) {
+func TestPlace_staleCachedFolder(t *testing.T) {
 	t.Parallel()
-	// The cache points at a folder Drive no longer has: Place drops it, resolves a
-	// fresh one and moves the file there.
-	d := &syncDrive{name: "new.pdf", parents: []string{"old"}, folderID: "fresh", goneFolders: map[string]bool{"stale": true}}
-	cache := newFakeCache()
-	cache.ids["passport"] = "stale"
-	svc := New(fakeClients{}, cache, WithBaseURL(serve(t, d)))
+	tests := []struct {
+		name        string
+		drive       *syncDrive // the cache points at "stale"; a fresh lookup finds "fresh"
+		wantErr     error
+		wantPatches int
+	}{
+		{
+			// Drive no longer has the cached folder: the alive-check drops it.
+			name:        "gone at the alive-check",
+			drive:       &syncDrive{name: "new.pdf", parents: []string{"old"}, folderID: "fresh", goneFolders: map[string]bool{"stale": true}},
+			wantPatches: 1,
+		},
+		{
+			// Alive at the check, gone at the move: the 404 resets the cache and
+			// resolve+move runs once more.
+			name:        "gone at the move",
+			drive:       &syncDrive{name: "new.pdf", parents: []string{"old"}, folderID: "fresh", patch404: 1},
+			wantPatches: 2,
+		},
+		{
+			name:        "still 404 after the retry",
+			drive:       &syncDrive{name: "new.pdf", parents: []string{"old"}, folderID: "fresh", patch404: 2},
+			wantErr:     ErrFileNotFound,
+			wantPatches: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cache := newFakeCache()
+			cache.ids["passport"] = "stale"
+			svc := New(fakeClients{}, cache, WithBaseURL(serve(t, tt.drive)))
 
-	_, err := svc.Place(context.Background(), "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
-	require.NoError(t, err)
-	require.Contains(t, cache.deleted, "passport")
-	require.Equal(t, "fresh", cache.ids["passport"])
-	require.Len(t, d.patches, 1)
-	require.Contains(t, d.patches[0].query, "addParents=fresh")
+			id, err := svc.Place(context.Background(), "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+
+			require.Contains(t, cache.deleted, "passport")
+			require.Len(t, tt.drive.patches, tt.wantPatches)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "f1", id)
+			require.Equal(t, "fresh", cache.ids["passport"])
+			require.Contains(t, tt.drive.patches[len(tt.drive.patches)-1].query, "addParents=fresh")
+		})
+	}
 }
 
 func TestPlace_serverErrorAndOAuth(t *testing.T) {
