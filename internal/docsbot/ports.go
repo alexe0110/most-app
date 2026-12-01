@@ -59,9 +59,14 @@ type Repo interface {
 	InlineEnabled(ctx context.Context, user UserID) (bool, error)
 	// SetInlineEnabled stores the user's inline-mode switch.
 	SetInlineEnabled(ctx context.Context, user UserID, on bool) error
-	// MarkSynced records a finished sync (sync_status ok, content_dirty cleared). It
-	// reports false when meta_version moved on or the sync is no longer pending.
-	MarkSynced(ctx context.Context, user UserID, id DocumentID, metaVersion int) (bool, error)
+	// MarkSynced records a finished sync (sync_status ok, content_dirty cleared) and
+	// the remote file's current id. It reports false, changing nothing, when
+	// meta_version moved on or the sync is no longer pending.
+	MarkSynced(ctx context.Context, user UserID, id DocumentID, metaVersion int, remoteID string) (bool, error)
+	// SetRemoteID stores the remote file's current id regardless of meta_version,
+	// only while the document is backed up to provider. A sync that lost MarkSynced
+	// still moved the file, so the row must not keep pointing at the old path.
+	SetRemoteID(ctx context.Context, user UserID, id DocumentID, provider Provider, remoteID string) error
 	// SetSyncStatus sets sync_status and sync_reason ("" clears it).
 	SetSyncStatus(ctx context.Context, user UserID, id DocumentID, s SyncStatus, reason string) error
 	// TransitionSyncStatus moves a backed-up document from one sync_status to
@@ -126,11 +131,16 @@ type Storage interface {
 	// Disconnect is a user-initiated disconnect: it marks the integration
 	// disconnected-by-user, so later uploads fall back to Telegram silently.
 	Disconnect(ctx context.Context, user UserID) error
-	// Rename gives the remote file a new name. ErrRemoteMissing if it is gone;
+	// Place puts the remote file into the category's folder under the name and
+	// returns its current remote id. The id is returned because on a path-based
+	// provider (Yandex Disk) it is the path and changes with a rename or move;
+	// Google Drive returns remoteID unchanged. A path-based adapter whose source
+	// path is missing must first look for the document's file (most_doc_id) at
+	// the target path and return it if found: a crash between Place and the
+	// database write leaves the row with the old path, and the retried sync must
+	// not turn that into SyncMissing. ErrRemoteMissing if the file is gone;
 	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
-	Rename(ctx context.Context, user UserID, remoteID, name string) error
-	// Move puts the remote file into the category's folder.
-	Move(ctx context.Context, user UserID, remoteID string, cat Category) error
+	Place(ctx context.Context, user UserID, remoteID string, cat Category, name string) (string, error)
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
 	Trash(ctx context.Context, user UserID, remoteID string) error
 	// FileExists reports whether the remote file is still there; a file in the

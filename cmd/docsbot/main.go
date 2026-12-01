@@ -239,12 +239,12 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (d gdriveStorage) Rename(ctx context.Context, user docsbot.UserID, remoteID, name string) error {
-	return storageErr(d.gd.Rename(ctx, string(user), remoteID, name))
-}
-
-func (d gdriveStorage) Move(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category) error {
-	return storageErr(d.gd.Move(ctx, string(user), remoteID, string(cat), cat.FolderName()))
+func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
+	id, err := d.gd.Place(ctx, string(user), remoteID, gdrive.Placement{CacheKey: string(cat), FolderName: cat.FolderName(), Name: name})
+	if err != nil {
+		return "", storageErr(err)
+	}
+	return id, nil
 }
 
 func (d gdriveStorage) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {

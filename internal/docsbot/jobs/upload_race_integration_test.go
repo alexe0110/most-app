@@ -194,9 +194,9 @@ func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot
 	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (raceStorage) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
-
-func (raceStorage) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
+func (raceStorage) Place(_ context.Context, _ docsbot.UserID, remoteID string, _ docsbot.Category, _ string) (string, error) {
+	return remoteID, nil
+}
 
 func (raceStorage) Trash(context.Context, docsbot.UserID, string) error { return nil }
 

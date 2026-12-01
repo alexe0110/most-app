@@ -14,6 +14,7 @@ type FakeRepo struct {
 	mu                sync.Mutex                  // guards every field below; fakes are used by parallel tests
 	Folders           map[docsbot.Category]string // cached Drive folder ids by category
 	Docs              map[docsbot.DocumentID]docsbot.Document
+	Providers         map[docsbot.DocumentID]docsbot.Provider // backup_provider, set and cleared with RemoteID
 	seq               int
 	lastCreated       time.Time
 	Deleted           []docsbot.UserID                 // users passed to DeleteUserData
@@ -36,7 +37,11 @@ var _ docsbot.Repo = (*FakeRepo)(nil)
 
 // NewFakeRepo returns an empty repository.
 func NewFakeRepo() *FakeRepo {
-	return &FakeRepo{Docs: map[docsbot.DocumentID]docsbot.Document{}, Started: map[docsbot.UserID]bool{}}
+	return &FakeRepo{
+		Docs:      map[docsbot.DocumentID]docsbot.Document{},
+		Providers: map[docsbot.DocumentID]docsbot.Provider{},
+		Started:   map[docsbot.UserID]bool{},
+	}
 }
 
 // Seed stores a document, assigning an id and creation time if absent.
@@ -64,6 +69,10 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 	}
 	if d.BackupStatus == "" {
 		d.BackupStatus = docsbot.BackupNone
+	}
+	if _, ok := r.Providers[d.ID]; d.RemoteID != "" && !ok {
+		// Like the check constraint: a remote id always comes with its provider.
+		r.Providers[d.ID] = docsbot.ProviderGoogle
 	}
 	r.Docs[d.ID] = d
 	return d
@@ -219,6 +228,7 @@ func (r *FakeRepo) ClaimFailed(_ context.Context, user docsbot.UserID, id docsbo
 	}
 	if missing {
 		d.RemoteID = ""
+		delete(r.Providers, id)
 	}
 	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
 	r.Docs[id] = d

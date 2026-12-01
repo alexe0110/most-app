@@ -84,7 +84,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 func TestService_SyncRemote_cancelledContextKeepsPending(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
-	svc, _ := syncService(repo, docsbottest.FakeStorage{MoveErr: context.Canceled}, docsbottest.FakeFiles{})
+	svc, _ := syncService(repo, docsbottest.FakeStorage{PlaceErr: context.Canceled}, docsbottest.FakeFiles{})
 
 	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
@@ -133,11 +133,11 @@ type deletedDuringSync struct {
 	svc   func() *docsbot.Service
 }
 
-func (d deletedDuringSync) Rename(ctx context.Context, user docsbot.UserID, remoteID, name string) error {
+func (d deletedDuringSync) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
 	if _, err := d.svc().Delete(ctx, user, d.id); err != nil {
-		return err
+		return "", err
 	}
-	return d.FakeStorage.Rename(ctx, user, remoteID, name)
+	return d.FakeStorage.Place(ctx, user, remoteID, cat, name)
 }
 
 func TestService_race_deleteDuringSync(t *testing.T) {

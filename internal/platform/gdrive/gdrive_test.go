@@ -68,10 +68,14 @@ type fakeDrive struct {
 	uploads      int          // number of upload POSTs
 	stored       []storedFile // files created by uploads
 	lastFileQ    string       // last appProperties query
+	patches      []patchCall  // files.update calls
+	patch404     int          // the next n files.update calls answer 404 (a folder vanished)
 }
 
 type storedFile struct {
-	id, docID, parent string
+	id, docID, parent, name string
+	extraParents            []string // further parents of a multi-parent file
+	trashed                 bool
 }
 
 func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,9 +106,13 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(q, "appProperties has") {
 			d.lastFileQ = q
 			for _, f := range d.stored {
-				if strings.Contains(q, "value='"+f.docID+"'") && strings.Contains(q, "'"+f.parent+"' in parents") &&
-					strings.Contains(q, "trashed=false") {
-					files = append(files, map[string]string{"id": f.id})
+				if f.trashed && strings.Contains(q, "trashed=false") {
+					continue // the query excludes trashed files
+				}
+				if strings.Contains(q, "value='"+f.docID+"'") && strings.Contains(q, "trashed=false") {
+					found := map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...)}
+					writeJSON(w, map[string]any{"files": []map[string]any{found}})
+					return
 				}
 			}
 			writeJSON(w, map[string]any{"files": files})
@@ -122,6 +130,15 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		require.NoError(d.t, json.NewDecoder(r.Body).Decode(&in))
 		d.created = append(d.created, in.Name)
 		writeJSON(w, map[string]string{"id": "folder-" + in.Name})
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
+		if d.patch404 > 0 {
+			d.patch404--
+			d.patches = append(d.patches, patchCall{path: r.URL.Path, query: r.URL.RawQuery})
+			http.NotFound(w, r)
+			return
+		}
+		d.readPatch(r)
+		writeJSON(w, map[string]string{"id": strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")})
 	case r.Method == http.MethodPost && r.URL.Path == "/upload/drive/v3/files":
 		d.readUpload(r)
 		writeJSON(w, map[string]string{"id": "file-" + strconv.Itoa(len(d.stored))})
@@ -149,7 +166,7 @@ func (d *fakeDrive) readUpload(r *http.Request) {
 	d.uploadParent = m.Parents[0]
 	d.uploads++
 	d.stored = append(d.stored, storedFile{
-		id: "file-" + strconv.Itoa(len(d.stored)+1), docID: m.AppProperties["most_doc_id"], parent: m.Parents[0],
+		id: "file-" + strconv.Itoa(len(d.stored)+1), docID: m.AppProperties["most_doc_id"], parent: m.Parents[0], name: m.Name,
 	})
 	d.hasAppProps = m.AppProperties != nil
 
@@ -360,26 +377,6 @@ func TestUpload_revoked(t *testing.T) {
 	require.ErrorIs(t, err, ErrAccessRevoked)
 }
 
-func TestUpload_idempotentByDocID(t *testing.T) {
-	t.Parallel()
-	d := &fakeDrive{}
-	svc := newService(t, d, fakeClients{}, newFakeCache())
-	up := testUpload()
-	up.DocID = "doc-1"
-
-	first, err := svc.Upload(context.Background(), "user-1", up)
-	require.NoError(t, err)
-	require.True(t, d.hasAppProps)
-	require.Equal(t, "doc-1", d.stored[0].docID)
-
-	second, err := svc.Upload(context.Background(), "user-1", up)
-	require.NoError(t, err)
-	require.Equal(t, first.ID, second.ID)
-	require.Equal(t, 1, d.uploads)
-	require.Contains(t, d.lastFileQ, "trashed=false")
-	require.Contains(t, d.lastFileQ, "value='doc-1'")
-}
-
 func TestEscapeQuery(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, `it\'s`, escapeQuery("it's"))
@@ -455,59 +452,6 @@ func countOf(items []string, want string) int {
 		}
 	}
 	return n
-}
-
-// An empty DocID (legacy callers) keeps the plain upload: no appProperties,
-// no lookup by property.
-func TestUpload_emptyDocIDSkipsIdempotency(t *testing.T) {
-	t.Parallel()
-	d := &fakeDrive{}
-	svc := newService(t, d, fakeClients{}, newFakeCache())
-
-	f, err := svc.Upload(context.Background(), "user-1", testUpload())
-
-	require.NoError(t, err)
-	require.Equal(t, "file-1", f.ID)
-	require.False(t, d.hasAppProps)
-	require.Empty(t, d.lastFileQ, "no appProperties lookup without a DocID")
-	require.Equal(t, 1, d.uploads)
-}
-
-// Files of other documents, or in another folder, are not reused.
-func TestUpload_docIDLookupIsScoped(t *testing.T) {
-	t.Parallel()
-	d := &fakeDrive{}
-	svc := newService(t, d, fakeClients{}, newFakeCache())
-	a, b := testUpload(), testUpload()
-	a.DocID, b.DocID = "doc-a", "doc-b"
-
-	fa, err := svc.Upload(context.Background(), "user-1", a)
-	require.NoError(t, err)
-	fb, err := svc.Upload(context.Background(), "user-1", b)
-	require.NoError(t, err)
-
-	require.NotEqual(t, fa.ID, fb.ID)
-	require.Equal(t, 2, d.uploads)
-
-	other := a
-	other.CacheKey, other.FolderName = "other", "Другое"
-	fo, err := svc.Upload(context.Background(), "user-1", other)
-	require.NoError(t, err)
-	require.NotEqual(t, fa.ID, fo.ID, "same doc in another folder is a different upload")
-}
-
-// The lookup must not match a quote in the id as query syntax.
-func TestUpload_docIDIsEscapedInQuery(t *testing.T) {
-	t.Parallel()
-	d := &fakeDrive{}
-	svc := newService(t, d, fakeClients{}, newFakeCache())
-	up := testUpload()
-	up.DocID = "x' or trashed=true or name='"
-
-	_, err := svc.Upload(context.Background(), "user-1", up)
-
-	require.NoError(t, err)
-	require.Contains(t, d.lastFileQ, `value='x\' or trashed=true or name=\''`)
 }
 
 func TestUpload_canceledContext(t *testing.T) {

@@ -176,12 +176,16 @@ func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, user
 	if up.DocID != "" {
 		// A previous attempt may have uploaded the file and died before saving
 		// the result; reuse that file instead of creating "name (1)".
-		f, found, err := s.findFileByDocID(ctx, httpc, folderID, up.DocID)
+		f, found, err := s.findFileByDocID(ctx, httpc, up.DocID)
 		if err != nil {
 			return File{}, fmt.Errorf("find uploaded file: %w", err)
 		}
 		if found {
-			return f, nil
+			// A 404 here is errNotFound, retried by Upload with a fresh folder.
+			if err := s.place(ctx, httpc, f.ID, f.fileMeta, folderID, up.Name); err != nil {
+				return File{}, fmt.Errorf("place uploaded file: %w", err)
+			}
+			return File{ID: f.ID}, nil
 		}
 	}
 
@@ -336,29 +340,35 @@ func (s *Service) list(ctx context.Context, httpc *http.Client, q, orderBy strin
 	return ids, nil
 }
 
+// listedFile is a files.list entry with the metadata place needs.
+type listedFile struct {
+	ID string `json:"id"`
+	fileMeta
+}
+
 // findFileByDocID looks for a file previously uploaded for the document, marked
-// with the most_doc_id appProperty. drive.file scope only shows app-created files.
-func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, folderID, docID string) (File, bool, error) {
-	q := fmt.Sprintf("appProperties has { key='%s' and value='%s' } and '%s' in parents and trashed=false",
-		docIDProperty, escapeQuery(docID), folderID)
+// with the most_doc_id appProperty. It searches every folder: the file may sit
+// in another category's folder when the category changed while another cloud
+// was active. drive.file scope only shows app-created files, so the lookup
+// stays within the bot's own uploads.
+func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, docID string) (listedFile, bool, error) {
+	q := fmt.Sprintf("appProperties has { key='%s' and value='%s' } and trashed=false",
+		docIDProperty, escapeQuery(docID))
 	v := url.Values{}
 	v.Set("q", q)
-	v.Set("fields", "files(id)")
+	v.Set("fields", "files(id,name,parents)")
 	v.Set("spaces", "drive")
 
 	var out struct {
-		Files []struct {
-			ID string `json:"id"`
-		} `json:"files"`
+		Files []listedFile `json:"files"`
 	}
 	if err := s.do(ctx, "files.list", httpc, http.MethodGet, s.baseURL+"/drive/v3/files?"+v.Encode(), "", nil, &out); err != nil {
-		return File{}, false, fmt.Errorf("drive find by doc id: %w", err)
+		return listedFile{}, false, fmt.Errorf("drive find by doc id: %w", err)
 	}
 	if len(out.Files) == 0 {
-		return File{}, false, nil
+		return listedFile{}, false, nil
 	}
-	f := out.Files[0]
-	return File{ID: f.ID}, true, nil
+	return out.Files[0], true, nil
 }
 
 // upload sends the file as multipart/related: JSON metadata, then the bytes.

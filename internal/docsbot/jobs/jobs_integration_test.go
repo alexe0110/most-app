@@ -26,9 +26,9 @@ func (fakeDrive) Connected(context.Context, docsbot.UserID) (bool, error) { retu
 func (fakeDrive) Upload(context.Context, docsbot.UserID, docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	return docsbot.RemoteFile{ID: "drive-1"}, nil
 }
-func (fakeDrive) Rename(context.Context, docsbot.UserID, string, string) error { return nil }
-
-func (fakeDrive) Move(context.Context, docsbot.UserID, string, docsbot.Category) error { return nil }
+func (fakeDrive) Place(_ context.Context, _ docsbot.UserID, remoteID string, _ docsbot.Category, _ string) (string, error) {
+	return remoteID, nil
+}
 
 func (fakeDrive) Trash(context.Context, docsbot.UserID, string) error { return nil }
 
