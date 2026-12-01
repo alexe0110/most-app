@@ -9,16 +9,29 @@ import (
 )
 
 // MarkSynced mirrors MarkSynced: only a pending sync at the same meta_version.
-func (r *FakeRepo) MarkSynced(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, version int) (bool, error) {
+func (r *FakeRepo) MarkSynced(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
 	if !ok || d.UserID != user || d.MetaVersion != version || d.SyncStatus != docsbot.SyncPending {
 		return false, nil
 	}
-	d.SyncStatus, d.SyncReason, d.ContentDirty = docsbot.SyncOK, "", false
+	d.SyncStatus, d.SyncReason, d.ContentDirty, d.RemoteID = docsbot.SyncOK, "", false, remoteID
 	r.Docs[id] = d
 	return true, nil
+}
+
+// SetRemoteID mirrors SetRemoteID: no version check, only a row backed up to provider.
+func (r *FakeRepo) SetRemoteID(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Docs[id]
+	if !ok || d.UserID != user || r.Providers[id] != provider {
+		return nil
+	}
+	d.RemoteID = remoteID
+	r.Docs[id] = d
+	return nil
 }
 
 // TransitionSyncStatus mirrors the conditional UPDATE.

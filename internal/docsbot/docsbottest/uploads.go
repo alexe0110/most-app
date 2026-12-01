@@ -81,8 +81,6 @@ type FakeSyncs struct {
 	Jobs    []docsbot.DocumentID // sync jobs enqueued
 	Trashes []string             // remote ids queued for trashing
 	Err     error                // returned by every method when set
-	// BackedUpTo is the provider MarkBackedUp recorded per document.
-	BackedUpTo map[docsbot.DocumentID]docsbot.Provider
 }
 
 var _ docsbot.Syncs = (*FakeSyncs)(nil)
@@ -152,6 +150,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 		return false, docsbot.ErrNotFound
 	}
 	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, up.RemoteID
+	s.Repo.Providers[id] = up.Provider
 	if up.Pages > 0 {
 		d.PageCount = up.Pages
 	}
@@ -160,20 +159,10 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
 	}
 	s.Repo.Docs[id] = d
-	s.recordProvider(id, up.Provider)
 	if queued {
 		s.addJob(id)
 	}
 	return queued, nil
-}
-
-func (s *FakeSyncs) recordProvider(id docsbot.DocumentID, provider docsbot.Provider) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.BackedUpTo == nil {
-		s.BackedUpTo = map[docsbot.DocumentID]docsbot.Provider{}
-	}
-	s.BackedUpTo[id] = provider
 }
 
 // ReplaceContent mirrors ReplaceDocumentContent: the guarded update, the unique

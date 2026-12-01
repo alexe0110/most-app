@@ -15,7 +15,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
-// syncDrive is a minimal Drive stub for Rename/Move/Trash/Replace.
+// syncDrive is a minimal Drive stub for Place/Trash/Replace.
 type syncDrive struct {
 	fileStatus int               // status for GET/PATCH of the file (0 = 200)
 	name       string            // current file name
@@ -97,8 +97,10 @@ type syncOp struct {
 func syncOps() []syncOp {
 	ctx := context.Background()
 	return []syncOp{
-		{"rename", func(s *Service) error { return s.Rename(ctx, "u1", "f1", "new.pdf") }},
-		{"move", func(s *Service) error { return s.Move(ctx, "u1", "f1", "passport", "Паспорт") }},
+		{"place", func(s *Service) error {
+			_, err := s.Place(ctx, "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+			return err
+		}},
 		{"trash", func(s *Service) error { return s.Trash(ctx, "u1", "f1") }},
 		{"replace", func(s *Service) error { return s.Replace(ctx, "u1", "f1", "application/pdf", []byte("x")) }},
 	}
@@ -151,7 +153,8 @@ func TestSyncOps_cancelledContext(t *testing.T) {
 	cancel()
 	d := &syncDrive{name: "old.pdf", parents: []string{"p1"}}
 	svc := newSyncSvc(t, d, fakeClients{})
-	require.Error(t, svc.Rename(ctx, "u1", "f1", "new.pdf"))
+	_, err := svc.Place(ctx, "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+	require.Error(t, err)
 	require.Error(t, svc.Trash(ctx, "u1", "f1"))
 	require.Error(t, svc.Replace(ctx, "u1", "f1", "", nil))
 	require.Empty(t, d.patches)

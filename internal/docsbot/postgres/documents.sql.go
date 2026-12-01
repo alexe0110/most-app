@@ -851,23 +851,31 @@ const markSynced = `-- name: MarkSynced :execrows
 update documents
 set sync_status   = 'ok',
     sync_reason   = null,
-    content_dirty = false
-where id = $1
-  and user_id = $2
-  and meta_version = $3
+    content_dirty = false,
+    remote_id     = $1
+where id = $2
+  and user_id = $3
+  and meta_version = $4
   and sync_status = 'pending'
 `
 
 type MarkSyncedParams struct {
+	RemoteID    pgtype.Text
 	ID          pgtype.UUID
 	UserID      pgtype.UUID
 	MetaVersion int32
 }
 
 // Succeeds only if nothing changed since the worker read the document
-// (meta_version) and the sync is still pending.
+// (meta_version) and the sync is still pending. remote_id is the file's current
+// id: on a path-based cloud a rename or move changes it.
 func (q *Queries) MarkSynced(ctx context.Context, arg MarkSyncedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markSynced, arg.ID, arg.UserID, arg.MetaVersion)
+	result, err := q.db.Exec(ctx, markSynced,
+		arg.RemoteID,
+		arg.ID,
+		arg.UserID,
+		arg.MetaVersion,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1126,6 +1134,36 @@ func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const setRemoteID = `-- name: SetRemoteID :exec
+update documents
+set remote_id = $1
+where id = $2
+  and user_id = $3
+  and backup_provider = $4
+`
+
+type SetRemoteIDParams struct {
+	RemoteID       pgtype.Text
+	ID             pgtype.UUID
+	UserID         pgtype.UUID
+	BackupProvider pgtype.Text
+}
+
+// Used when MarkSynced lost: the file was moved anyway, so the row must never
+// point at a stale path. Unconditional on meta_version on purpose: correct only
+// while the upload queue, which also runs the sync workers, has one worker
+// (MaxWorkers: 1). Guarded by the provider, so an id of one cloud never lands on
+// a row backed up to another.
+func (q *Queries) SetRemoteID(ctx context.Context, arg SetRemoteIDParams) error {
+	_, err := q.db.Exec(ctx, setRemoteID,
+		arg.RemoteID,
+		arg.ID,
+		arg.UserID,
+		arg.BackupProvider,
+	)
+	return err
 }
 
 const setSyncStatus = `-- name: SetSyncStatus :exec

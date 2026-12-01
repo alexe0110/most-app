@@ -35,10 +35,19 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 		return SyncResult{Doc: doc, Noop: true}, nil
 	}
 
-	err = s.pushToRemote(ctx, user, doc)
+	remoteID, err := s.pushToRemote(ctx, user, doc)
+	if err != nil {
+		return s.syncFailed(ctx, user, doc, err)
+	}
+	return s.finishSync(ctx, user, doc, remoteID)
+}
+
+// syncFailed records what a failed push means for the document; errors that
+// may pass are returned for retry.
+func (s *Service) syncFailed(ctx context.Context, user UserID, doc Document, err error) (SyncResult, error) {
 	switch {
 	case errors.Is(err, ErrRemoteMissing):
-		if serr := s.repo.SetSyncStatus(ctx, user, id, SyncMissing, ""); serr != nil {
+		if serr := s.repo.SetSyncStatus(ctx, user, doc.ID, SyncMissing, ""); serr != nil {
 			return SyncResult{}, fmt.Errorf("mark sync missing: %w", serr)
 		}
 		doc.SyncStatus = SyncMissing
@@ -46,26 +55,37 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 	case errors.Is(err, ErrStorageRevoked):
 		return SyncResult{}, ErrStorageRevoked
 	case errors.Is(err, ErrStorageDisconnected):
-		if serr := s.repo.SetSyncStatus(ctx, user, id, SyncFailed, ""); serr != nil {
+		if serr := s.repo.SetSyncStatus(ctx, user, doc.ID, SyncFailed, ""); serr != nil {
 			return SyncResult{}, fmt.Errorf("mark sync failed: %w", serr)
 		}
 		doc.SyncStatus = SyncFailed
 		return SyncResult{Doc: doc, Noop: true}, nil
-	case err != nil:
+	default:
 		return SyncResult{}, err
 	}
+}
 
-	won, err := s.repo.MarkSynced(ctx, user, id, doc.MetaVersion)
+// finishSync records a pushed sync with the remote file's current id. When the
+// row changed meanwhile it still stores the id, since the file has moved
+// anyway, and runs the sync again for the newer state.
+func (s *Service) finishSync(ctx context.Context, user UserID, doc Document, remoteID string) (SyncResult, error) {
+	won, err := s.repo.MarkSynced(ctx, user, doc.ID, doc.MetaVersion, remoteID)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("mark synced: %w", err)
 	}
 	if won {
-		doc.SyncStatus, doc.ContentDirty = SyncOK, false
+		doc.SyncStatus, doc.ContentDirty, doc.RemoteID = SyncOK, false, remoteID
 		return SyncResult{Doc: doc}, nil
 	}
-	// The row changed while we worked: run again for the newer state, unless the
-	// document is gone or no longer backed up.
-	cur, err := s.repo.DocumentByID(ctx, user, id)
+	if remoteID != doc.RemoteID {
+		// TODO(#138): the document's own backup provider.
+		if err := s.repo.SetRemoteID(ctx, user, doc.ID, ProviderGoogle, remoteID); err != nil {
+			return SyncResult{}, fmt.Errorf("set remote id: %w", err)
+		}
+	}
+	// Run again for the newer state, unless the document is gone or no longer
+	// backed up.
+	cur, err := s.repo.DocumentByID(ctx, user, doc.ID)
 	if errors.Is(err, ErrNotFound) {
 		return SyncResult{Doc: doc, Noop: true}, nil
 	}
@@ -73,32 +93,31 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 		return SyncResult{}, fmt.Errorf("reload document: %w", err)
 	}
 	if cur.BackupStatus == BackupBackedUp {
-		if err := s.syncs.EnqueueSync(ctx, user, id); err != nil {
+		if err := s.syncs.EnqueueSync(ctx, user, doc.ID); err != nil {
 			return SyncResult{}, fmt.Errorf("enqueue sync: %w", err)
 		}
 	}
 	return SyncResult{Doc: cur}, nil
 }
 
-// pushToRemote applies the document's content, folder and name to the remote file.
-func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) error {
+// pushToRemote applies the document's content, folder and name to the remote
+// file and returns the file's current remote id.
+func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) (string, error) {
 	if doc.ContentDirty {
 		data, mime, err := s.files.Download(ctx, doc.TgFileID)
 		if err != nil {
-			return fmt.Errorf("download file: %w", err)
+			return "", fmt.Errorf("download file: %w", err)
 		}
 		if err := s.storage.Replace(ctx, user, doc.RemoteID, mime, data); err != nil {
-			return fmt.Errorf("replace remote content: %w", err)
+			return "", fmt.Errorf("replace remote content: %w", err)
 		}
 	}
-	if err := s.storage.Move(ctx, user, doc.RemoteID, doc.Category); err != nil {
-		return fmt.Errorf("move remote file: %w", err)
-	}
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	if err := s.storage.Rename(ctx, user, doc.RemoteID, name); err != nil {
-		return fmt.Errorf("rename remote file: %w", err)
+	remoteID, err := s.storage.Place(ctx, user, doc.RemoteID, doc.Category, name)
+	if err != nil {
+		return "", fmt.Errorf("place remote file: %w", err)
 	}
-	return nil
+	return remoteID, nil
 }
 
 // MarkSyncFailed records a terminal sync failure; reason is "" or SyncReasonRevoked.

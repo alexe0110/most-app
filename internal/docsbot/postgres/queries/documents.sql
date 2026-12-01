@@ -258,15 +258,29 @@ where id = @id
 
 -- name: MarkSynced :execrows
 -- Succeeds only if nothing changed since the worker read the document
--- (meta_version) and the sync is still pending.
+-- (meta_version) and the sync is still pending. remote_id is the file's current
+-- id: on a path-based cloud a rename or move changes it.
 update documents
 set sync_status   = 'ok',
     sync_reason   = null,
-    content_dirty = false
+    content_dirty = false,
+    remote_id     = @remote_id
 where id = @id
   and user_id = @user_id
   and meta_version = @meta_version
   and sync_status = 'pending';
+
+-- name: SetRemoteID :exec
+-- Used when MarkSynced lost: the file was moved anyway, so the row must never
+-- point at a stale path. Unconditional on meta_version on purpose: correct only
+-- while the upload queue, which also runs the sync workers, has one worker
+-- (MaxWorkers: 1). Guarded by the provider, so an id of one cloud never lands on
+-- a row backed up to another.
+update documents
+set remote_id = @remote_id
+where id = @id
+  and user_id = @user_id
+  and backup_provider = @backup_provider;
 
 -- name: SetSyncStatus :exec
 -- Unconditional on purpose: correct only while the upload queue, which also runs

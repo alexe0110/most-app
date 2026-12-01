@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -18,64 +19,66 @@ type fileMeta struct {
 	Trashed bool     `json:"trashed"`
 }
 
-// Rename gives the file the name, adding " (n)" if another file in the same
-// folder already has it. Renaming to the current name is a no-op.
-func (s *Service) Rename(ctx context.Context, userID, fileID, name string) error {
-	httpc, err := s.client(ctx, userID)
-	if err != nil {
-		return err
-	}
-	meta, err := s.getMeta(ctx, httpc, fileID)
-	if err != nil {
-		return err
-	}
-	final := name
-	if len(meta.Parents) > 0 {
-		final, err = s.uniqueName(ctx, httpc, meta.Parents[0], name, fileID)
-		if err != nil {
-			return fmt.Errorf("pick file name: %w", err)
-		}
-	}
-	if final == meta.Name {
-		return nil
-	}
-	return s.patch(ctx, httpc, "files.rename", fileID, "", map[string]any{"name": final})
+// Placement is where a file belongs: "<root>/<FolderName>" under Name.
+type Placement struct {
+	CacheKey   string // stable key for FolderCache (the category slug)
+	FolderName string // human folder name under the root folder
+	Name       string // desired file name
 }
 
-// Move puts the file into "<root>/<folderName>", creating folders as needed.
-// A file that is already there is left alone.
-func (s *Service) Move(ctx context.Context, userID, fileID, cacheKey, folderName string) error {
+// Place puts the file into "<root>/<FolderName>" under the name, creating
+// folders as needed and adding " (n)" if another file there has the name. A file
+// already in place is left alone. It returns the file id, which Drive keeps
+// across a move or rename.
+func (s *Service) Place(ctx context.Context, userID, fileID string, to Placement) (string, error) {
 	httpc, err := s.client(ctx, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	meta, err := s.getMeta(ctx, httpc, fileID)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	target, err := s.resolveFolder(ctx, httpc, userID, cacheKey, folderName)
-	if errors.Is(err, errNotFound) && cacheKey != "" {
+	target, err := s.resolveFolder(ctx, httpc, userID, to.CacheKey, to.FolderName)
+	if errors.Is(err, errNotFound) && to.CacheKey != "" {
 		// A cached folder vanished between the alive-check and use: drop the
 		// cache and resolve once more (same recovery as Upload).
-		if derr := s.cache.DeleteFolderID(ctx, userID, cacheKey); derr != nil {
-			return fmt.Errorf("reset folder cache: %w", derr)
+		if derr := s.cache.DeleteFolderID(ctx, userID, to.CacheKey); derr != nil {
+			return "", fmt.Errorf("reset folder cache: %w", derr)
 		}
-		target, err = s.resolveFolder(ctx, httpc, userID, cacheKey, folderName)
+		target, err = s.resolveFolder(ctx, httpc, userID, to.CacheKey, to.FolderName)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	if len(meta.Parents) == 1 && meta.Parents[0] == target {
+	if err := s.place(ctx, httpc, fileID, meta, target, to.Name); err != nil {
+		return "", err
+	}
+	return fileID, nil
+}
+
+// place moves the file into the folder target under a unique variant of name,
+// in one update; a file already there under that name is left alone.
+func (s *Service) place(ctx context.Context, httpc *http.Client, fileID string, meta fileMeta, target, name string) error {
+	final, err := s.uniqueName(ctx, httpc, target, name, fileID)
+	if err != nil {
+		return fmt.Errorf("pick file name: %w", err)
+	}
+	inPlace := len(meta.Parents) == 1 && meta.Parents[0] == target
+	if inPlace && final == meta.Name {
 		return nil
 	}
 	v := url.Values{}
-	v.Set("addParents", target)
-	if len(meta.Parents) > 0 {
-		v.Set("removeParents", strings.Join(meta.Parents, ","))
+	if !inPlace {
+		v.Set("addParents", target)
+		old := slices.DeleteFunc(slices.Clone(meta.Parents), func(p string) bool { return p == target })
+		if len(old) > 0 {
+			v.Set("removeParents", strings.Join(old, ","))
+		}
 	}
-	return s.patch(ctx, httpc, "files.move", fileID, v.Encode(), map[string]any{})
+	return s.patch(ctx, httpc, "files.place", fileID, v.Encode(), map[string]any{"name": final})
 }
 
 // Exists reports whether the file is still in Drive: a 404 or a trashed file is

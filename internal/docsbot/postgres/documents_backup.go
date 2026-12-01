@@ -118,17 +118,38 @@ func (r *Documents) ResetPendingUploads(ctx context.Context, user docsbot.UserID
 	return nil
 }
 
-// MarkSynced records a finished sync if the document is unchanged since version.
-func (r *Documents) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int) (bool, error) {
+// MarkSynced records a finished sync and the remote file's current id if the
+// document is unchanged since version.
+func (r *Documents) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
-	n, err := r.q.MarkSynced(ctx, MarkSyncedParams{ID: docID, UserID: uid, MetaVersion: int32(version)})
+	n, err := r.q.MarkSynced(ctx, MarkSyncedParams{
+		ID: docID, UserID: uid, MetaVersion: int32(version), RemoteID: pgtype.Text{String: remoteID, Valid: true},
+	})
 	if err != nil {
 		return false, fmt.Errorf("mark synced: %w", err)
 	}
 	return n > 0, nil
+}
+
+// SetRemoteID stores the remote file's current id while the document is backed
+// up to provider.
+func (r *Documents) SetRemoteID(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string) error {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return err
+	}
+	err = r.q.SetRemoteID(ctx, SetRemoteIDParams{
+		ID: docID, UserID: uid,
+		BackupProvider: pgtype.Text{String: string(provider), Valid: true},
+		RemoteID:       pgtype.Text{String: remoteID, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("set remote id: %w", err)
+	}
+	return nil
 }
 
 // SetSyncStatus sets sync_status and sync_reason ("" clears the reason).

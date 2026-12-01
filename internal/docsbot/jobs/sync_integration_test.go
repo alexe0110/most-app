@@ -20,18 +20,18 @@ import (
 	pjobs "github.com/alexe0110/most-app/internal/platform/jobs"
 )
 
-// cloudDrive records renames and trashes; Rename can block to hold a sync "running".
+// cloudDrive records placed names and trashes; Place can block to hold a sync "running".
 type cloudDrive struct {
 	fakeDrive
 	mu      sync.Mutex
-	renames []string
+	names   []string
 	trashes []string
-	entered chan struct{} // closed-over signal: first Rename started
-	release chan struct{} // when non-nil the first Rename waits for it
+	entered chan struct{} // closed-over signal: first Place started
+	release chan struct{} // when non-nil the first Place waits for it
 	once    sync.Once
 }
 
-func (d *cloudDrive) Rename(_ context.Context, _ docsbot.UserID, _, name string) error {
+func (d *cloudDrive) Place(_ context.Context, _ docsbot.UserID, remoteID string, _ docsbot.Category, name string) (string, error) {
 	d.once.Do(func() {
 		if d.entered != nil {
 			close(d.entered)
@@ -42,8 +42,8 @@ func (d *cloudDrive) Rename(_ context.Context, _ docsbot.UserID, _, name string)
 	})
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.renames = append(d.renames, name)
-	return nil
+	d.names = append(d.names, name)
+	return remoteID, nil
 }
 
 func (d *cloudDrive) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
@@ -59,10 +59,10 @@ func (d *cloudDrive) trashed() []string {
 	return append([]string(nil), d.trashes...)
 }
 
-func (d *cloudDrive) renamed() []string {
+func (d *cloudDrive) placed() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return append([]string(nil), d.renames...)
+	return append([]string(nil), d.names...)
 }
 
 // quietSyncNotifier drops the notices: these tests check the queue, not what
@@ -135,7 +135,7 @@ func TestStorageSync_renameRunsAndMarksOK(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool { return e.syncStatus(t) == "ok" }, 10*time.Second, 100*time.Millisecond)
-	require.Equal(t, []string{"Договор.pdf"}, storage.renamed())
+	require.Equal(t, []string{"Договор.pdf"}, storage.placed())
 }
 
 // Changes made before the worker picks the jobs up queue extra jobs, but the
@@ -153,7 +153,7 @@ func TestStorageSync_queuedChangesApplyLatestOnce(t *testing.T) {
 
 	startQueue(t, e.queue)
 	require.Eventually(t, func() bool { return e.syncStatus(t) == "ok" }, 10*time.Second, 100*time.Millisecond)
-	require.Equal(t, []string{"Третье.pdf"}, storage.renamed())
+	require.Equal(t, []string{"Третье.pdf"}, storage.placed())
 }
 
 // A rename that arrives while a sync is running must queue a follow-up job
@@ -179,9 +179,9 @@ func TestStorageSync_changeDuringRunningSyncQueuesFollowUp(t *testing.T) {
 	close(storage.release)
 
 	require.Eventually(t, func() bool {
-		return e.syncStatus(t) == "ok" && len(storage.renamed()) >= 2
+		return e.syncStatus(t) == "ok" && len(storage.placed()) >= 2
 	}, 10*time.Second, 100*time.Millisecond)
-	names := storage.renamed()
+	names := storage.placed()
 	require.Equal(t, "Второе.pdf", names[len(names)-1], "the last sync applies the newest title")
 }
 

@@ -26,8 +26,8 @@ type FakeStorage struct {
 	// Cloud sync calls are appended to Calls as "op:remoteID[:arg]" when set; the
 	// matching *Err is returned by that op.
 	Calls      *[]string
-	RenameErr  error
-	MoveErr    error
+	PlaceID    string // id Place returns; empty returns the same remote id, as on Google Drive
+	PlaceErr   error
 	TrashErr   error
 	ReplaceErr error
 	UploadedAs *string // last Upload name, when set
@@ -47,14 +47,15 @@ func (d FakeStorage) record(op string) {
 	}
 }
 
-func (d FakeStorage) Rename(_ context.Context, _ docsbot.UserID, remoteID, name string) error {
-	d.record("rename:" + remoteID + ":" + name)
-	return d.RenameErr
-}
-
-func (d FakeStorage) Move(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category) error {
-	d.record("move:" + remoteID + ":" + string(cat))
-	return d.MoveErr
+func (d FakeStorage) Place(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
+	d.record("place:" + remoteID + ":" + string(cat) + ":" + name)
+	if d.PlaceErr != nil {
+		return "", d.PlaceErr
+	}
+	if d.PlaceID != "" {
+		return d.PlaceID, nil
+	}
+	return remoteID, nil
 }
 
 func (d FakeStorage) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {

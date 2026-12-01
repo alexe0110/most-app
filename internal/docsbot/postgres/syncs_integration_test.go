@@ -319,9 +319,10 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, replaced)
 	require.ErrorIs(t, m.deleteDoc(ctx, e, e.otherUser, id), docsbot.ErrNotFound)
-	ok, err := e.repo.MarkSynced(ctx, e.otherUser, id, before.Meta)
+	ok, err := e.repo.MarkSynced(ctx, e.otherUser, id, before.Meta, "foreign")
 	require.NoError(t, err)
 	require.False(t, ok)
+	require.NoError(t, e.repo.SetRemoteID(ctx, e.otherUser, id, docsbot.ProviderGoogle, "foreign"))
 	require.NoError(t, e.repo.SetSyncStatus(ctx, e.otherUser, id, docsbot.SyncOK, ""))
 	claimed, err := e.repo.ClaimFailed(ctx, e.otherUser, id)
 	require.NoError(t, err)
@@ -467,21 +468,62 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	_, err = e.pool.Exec(ctx, `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
 
-	stale, err := e.repo.MarkSynced(ctx, e.user, id, 0)
+	stale, err := e.repo.MarkSynced(ctx, e.user, id, 0, "stale")
 	require.NoError(t, err)
 	require.False(t, stale, "meta_version moved on")
-	require.Equal(t, "pending", e.row(t, id).Sync)
+	r := e.row(t, id)
+	require.Equal(t, "pending", r.Sync)
+	require.Equal(t, "remote-a", r.Remote, "a lost MarkSynced keeps the remote id")
 
-	won, err := e.repo.MarkSynced(ctx, e.user, id, 1)
+	won, err := e.repo.MarkSynced(ctx, e.user, id, 1, "remote-moved")
 	require.NoError(t, err)
 	require.True(t, won)
-	r := e.row(t, id)
+	r = e.row(t, id)
 	require.Equal(t, "ok", r.Sync)
 	require.False(t, r.Dirty)
+	require.Equal(t, "remote-moved", r.Remote, "the current remote id is stored")
+	require.Equal(t, string(docsbot.ProviderGoogle), r.Provider)
 
-	again, err := e.repo.MarkSynced(ctx, e.user, id, 1)
+	again, err := e.repo.MarkSynced(ctx, e.user, id, 1, "again")
 	require.NoError(t, err)
 	require.False(t, again, "no longer pending")
+	require.Equal(t, "remote-moved", e.row(t, id).Remote)
+}
+
+func TestSyncs_setRemoteIDOnlyOnTheSameProvider(t *testing.T) {
+	tests := []struct {
+		name         string
+		backup       string
+		provider     string // overrides the seeded backup_provider when set
+		wantRemote   string
+		wantProvider string
+	}{
+		{name: "same provider is updated", backup: "backed_up", wantRemote: "remote-new", wantProvider: "google"},
+		{name: "another provider is left", backup: "backed_up", provider: "yandex", wantRemote: "remote-a", wantProvider: "yandex"},
+		{name: "no provider is left", backup: "none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t)
+			ctx := t.Context()
+			id := e.seed(t, e.user, "a", tt.backup, "ok")
+			if tt.provider != "" {
+				_, err := e.pool.Exec(ctx, `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
+				require.NoError(t, err)
+			}
+			_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", true)
+			require.NoError(t, err)
+			before := e.row(t, id)
+
+			require.NoError(t, e.repo.SetRemoteID(ctx, e.user, id, docsbot.ProviderGoogle, "remote-new"))
+
+			r := e.row(t, id)
+			require.Equal(t, tt.wantRemote, r.Remote)
+			require.Equal(t, tt.wantProvider, r.Provider)
+			require.Equal(t, before.Meta, r.Meta, "meta_version is not checked nor bumped")
+			require.Equal(t, before.Sync, r.Sync)
+		})
+	}
 }
 
 func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
