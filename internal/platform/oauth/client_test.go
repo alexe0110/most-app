@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,4 +202,131 @@ func TestRevoke_hungEndpointTimesOut(t *testing.T) {
 	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
 	require.NoError(t, err)
 	require.Equal(t, StatusRevoked, ig.Status)
+}
+
+func TestClient_cache(t *testing.T) {
+	tests := []struct {
+		name          string
+		expiresIn     int  // seconds; 0 => the fake's default hour
+		reconnect     bool // store a new refresh-token ciphertext between the calls
+		wantRefreshes int32
+	}{
+		{name: "second call hits the cache", wantRefreshes: 1},
+		{name: "token inside the expiry leeway is not cached", expiresIn: 30, wantRefreshes: 2},
+		{name: "reconnect misses the cache", reconnect: true, wantRefreshes: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			g := &fakeGoogle{expiresIn: tt.expiresIn}
+			svc := newTestService(t, store, nil, g)
+			seedIntegration(t, svc, store, StatusActive)
+
+			_, err := svc.Client(t.Context(), "user-1", "docs")
+			require.NoError(t, err)
+			if tt.reconnect {
+				seedIntegration(t, svc, store, StatusActive)
+			}
+			_, err = svc.Client(t.Context(), "user-1", "docs")
+			require.NoError(t, err)
+
+			require.Equal(t, tt.wantRefreshes, g.refreshes.Load())
+		})
+	}
+}
+
+func TestClient_cacheStillChecksStatus(t *testing.T) {
+	store := newFakeStore()
+	svc := newTestService(t, store, nil, &fakeGoogle{})
+	seedIntegration(t, svc, store, StatusActive)
+	_, err := svc.Client(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+
+	require.NoError(t, store.UpdateIntegrationStatus(t.Context(), "user-1", "docs", "google", StatusDisconnected))
+
+	_, err = svc.Client(t.Context(), "user-1", "docs")
+	require.ErrorIs(t, err, ErrAccessDisconnected, "a cached token does not outlive a disconnect")
+}
+
+func TestClient_parallelCallsShareOneRefresh(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{}
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+
+	const n = 10
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			_, err := svc.Client(t.Context(), "user-1", "docs")
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Equal(t, int32(1), g.refreshes.Load())
+	require.Empty(t, svc.tokens.locks, "per-user locks are released")
+}
+
+// A token that expires during the client's life is refreshed through the same
+// cached path, and the request carries the fresh one.
+func TestClient_refreshesMidLife(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{expiresIn: 5} // inside oauth2's own expiry delta: stale at once
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+	var auth string
+	api := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+	}))
+	t.Cleanup(api.Close)
+
+	client, err := svc.Client(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	require.Equal(t, int32(2), g.refreshes.Load())
+	require.Equal(t, "Bearer access-xyz", auth)
+}
+
+func TestRevoke_dropsCacheAndRevokesAtProvider(t *testing.T) {
+	tests := []struct {
+		name   string
+		revoke func(*Service, context.Context, string, string) error
+	}{
+		{"revoke", (*Service).Revoke},
+		{"revoke best effort", (*Service).RevokeBestEffort},
+		{"disconnect best effort", (*Service).DisconnectBestEffort},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			g := &fakeGoogle{}
+			svc := newTestService(t, store, nil, g)
+			var revoked *oauth2.Token
+			svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
+				revoked = tok
+				return nil
+			}
+			seedIntegration(t, svc, store, StatusActive)
+			_, err := svc.Client(t.Context(), "user-1", "docs")
+			require.NoError(t, err)
+
+			require.NoError(t, tt.revoke(svc, t.Context(), "user-1", "docs"))
+
+			require.NotNil(t, revoked, "the provider's revoke runs")
+			require.Equal(t, "refresh-abc", revoked.RefreshToken)
+			require.Equal(t, "access-xyz", revoked.AccessToken, "the cached access token is passed along")
+			require.Empty(t, svc.tokens.entries, "the cache is dropped")
+		})
+	}
 }

@@ -5,24 +5,46 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"golang.org/x/oauth2"
 )
 
 // Client returns an *http.Client that authenticates as the user and refreshes
 // the access token automatically. A revoked grant surfaces as ErrAccessRevoked.
+// The first token comes from the cache or a refresh made now, so a revoked
+// grant is detected here rather than mid-request; later refreshes take the same
+// cached, per-user serialized path.
 func (s *Service) Client(ctx context.Context, userID, bot string) (*http.Client, error) {
-	src, err := s.tokenSource(ctx, userID, bot)
+	tok, err := s.token(ctx, userID, bot)
 	if err != nil {
 		return nil, err
 	}
-	return oauth2.NewClient(ctx, src), nil
+	src := userTokenSource{ctx: ctx, s: s, userID: userID, bot: bot}
+	return oauth2.NewClient(ctx, oauth2.ReuseTokenSource(tok, src)), nil
 }
 
-// tokenSource loads and decrypts the refresh token, then forces one refresh so
-// a revoked grant is detected now rather than mid-request. On invalid_grant the
-// integration is marked revoked and ErrAccessRevoked is returned.
-func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.TokenSource, error) {
+// userTokenSource adapts Service.token to oauth2.TokenSource. It keeps ctx
+// because Token takes none (the same as oauth2.Config.TokenSource does); it
+// lives only as long as the client built for that ctx.
+type userTokenSource struct {
+	ctx         context.Context // Token takes none; see the type comment
+	s           *Service
+	userID, bot string
+}
+
+func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx, u.userID, u.bot) }
+
+// token returns a live access token for the user: a cached one minted from the
+// stored refresh token, or a fresh refresh. The status is read on every call,
+// under the per-user lock so parallel callers share one refresh. On
+// invalid_grant the integration is marked revoked and ErrAccessRevoked is
+// returned.
+func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
+	key := tokenKey(userID, bot)
+	unlock := s.tokens.lock(key)
+	defer unlock()
+
 	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
 	if err != nil {
 		return nil, err
@@ -33,14 +55,17 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 	case StatusDisconnected:
 		return nil, ErrAccessDisconnected
 	}
+	if tok, ok := s.tokens.get(key, ig.RefreshTokenEnc, time.Now()); ok {
+		return tok, nil
+	}
 
 	refresh, err := s.enc.decrypt(ig.RefreshTokenEnc)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt refresh token: %w", err)
 	}
-
-	src := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)})
-	if _, err := src.Token(); err != nil {
+	tok, err := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)}).Token()
+	if err != nil {
+		s.tokens.drop(key)
 		if isInvalidGrant(err) {
 			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
 				s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
@@ -49,7 +74,8 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 		}
 		return nil, fmt.Errorf("refresh access token: %w", err)
 	}
-	return src, nil
+	s.tokens.put(key, ig.RefreshTokenEnc, tok, time.Now())
+	return tok, nil
 }
 
 // Revoke revokes the user's grant at the provider and marks the integration revoked.
@@ -59,6 +85,8 @@ func (s *Service) Revoke(ctx context.Context, userID, bot string) error {
 
 // revokeWithStatus revokes the user's grant at the provider and stores finalStatus.
 func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus string) error {
+	key := tokenKey(userID, bot)
+	defer s.tokens.drop(key)
 	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
 	if err != nil {
 		return err
@@ -67,7 +95,12 @@ func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus
 	if err != nil {
 		return fmt.Errorf("decrypt refresh token: %w", err)
 	}
-	if err := s.provider.Revoke(ctx, s.httpClient, &oauth2.Token{RefreshToken: string(refresh)}); err != nil {
+	// Some providers revoke by access token; pass the cached one when there is.
+	tok := &oauth2.Token{RefreshToken: string(refresh)}
+	if cached, ok := s.tokens.get(key, ig.RefreshTokenEnc, time.Now()); ok {
+		tok.AccessToken = cached.AccessToken
+	}
+	if err := s.provider.Revoke(ctx, s.httpClient, tok); err != nil {
 		return err
 	}
 	if err := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, finalStatus); err != nil {

@@ -59,6 +59,7 @@ type Service struct {
 	log          *slog.Logger
 	provider     Provider
 	httpClient   *http.Client
+	tokens       *tokenCache
 }
 
 // Option overrides a Service default.
@@ -85,6 +86,7 @@ func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog
 		log:          log,
 		provider:     p,
 		httpClient:   &http.Client{Timeout: requestTimeout},
+		tokens:       newTokenCache(),
 	}
 	for _, o := range opts {
 		o(s)
