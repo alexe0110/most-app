@@ -9,9 +9,10 @@ import (
 )
 
 type DocsSetting struct {
-	UserID        pgtype.UUID
-	InlineEnabled bool
-	UpdatedAt     pgtype.Timestamptz
+	UserID          pgtype.UUID
+	InlineEnabled   bool
+	UpdatedAt       pgtype.Timestamptz
+	StorageProvider pgtype.Text
 }
 
 type Document struct {
@@ -22,7 +23,7 @@ type Document struct {
 	Title           string
 	TgFileID        string
 	TgFileUniqueID  string
-	DriveFileID     pgtype.Text
+	RemoteID        pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	Kind            string
@@ -39,6 +40,7 @@ type Document struct {
 	ImageWidth      pgtype.Int4
 	ImageHeight     pgtype.Int4
 	BackupReason    pgtype.Text
+	BackupProvider  pgtype.Text
 }
 
 type DriveFolder struct {
@@ -46,6 +48,7 @@ type DriveFolder struct {
 	Category      string
 	DriveFolderID string
 	CreatedAt     pgtype.Timestamptz
+	Provider      string
 }
 
 type Event struct {
@@ -84,6 +87,7 @@ type OauthState struct {
 	Verifier  string
 	ExpiresAt pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+	Provider  string
 }
 
 type StatusMessage struct {

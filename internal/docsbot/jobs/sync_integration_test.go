@@ -96,8 +96,8 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 	var uid, did string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
 	require.NoError(t, pool.QueryRow(ctx,
-		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, drive_file_id, mime_type)
-		 values ($1::uuid, 'saved', 'document', 'other', 'Старое', 'file', 'uniq', 'backed_up', 'remote-1', 'application/pdf') returning id::text`, uid).Scan(&did))
+		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider, mime_type)
+		 values ($1::uuid, 'saved', 'document', 'other', 'Старое', 'file', 'uniq', 'backed_up', 'remote-1', 'google', 'application/pdf') returning id::text`, uid).Scan(&did))
 
 	inserter, err := pjobs.NewInserter(pool, log)
 	require.NoError(t, err)
@@ -195,6 +195,9 @@ func TestStorageTrash_deleteTrashesRemoteFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docsbot.Deleted{}, got)
 	require.Equal(t, 1, e.jobCount(t, "storage_trash", ""), "queued with the row deletion")
+	var provider string
+	require.NoError(t, e.pool.QueryRow(t.Context(), `select args->>'Provider' from river_job where kind = 'storage_trash'`).Scan(&provider))
+	require.Equal(t, "google", provider, "the cloud comes from the deleted row")
 
 	startQueue(t, e.queue)
 	require.Eventually(t, func() bool { return len(storage.trashed()) == 1 }, 10*time.Second, 100*time.Millisecond)

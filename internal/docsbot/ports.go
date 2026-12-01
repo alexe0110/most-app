@@ -223,12 +223,12 @@ type Syncs interface {
 	EnqueueSync(ctx context.Context, user UserID, id DocumentID) error
 	// RetrySync moves a failed sync back to pending and queues it; false when it was not failed.
 	RetrySync(ctx context.Context, user UserID, id DocumentID) (bool, error)
-	// MarkBackedUp records a successful cloud upload (backup_status=backed_up +
-	// drive_file_id) and, in the same transaction, marks the document sync-pending and queues a sync when
+	// MarkBackedUp records a successful upload of remoteID to provider
+	// (backup_status=backed_up) and, in the same transaction, marks the document sync-pending and queues a sync when
 	// its meta_version differs from startVersion (title or category changed during
 	// the upload). pages > 0 records the PDF's page count (0: unknown, keep the stored one).
 	// ErrNotFound if the document was deleted meanwhile.
-	MarkBackedUp(ctx context.Context, user UserID, id DocumentID, driveFileID string, startVersion, pages int) (queued bool, err error)
+	MarkBackedUp(ctx context.Context, user UserID, id DocumentID, provider Provider, remoteID string, startVersion, pages int) (queued bool, err error)
 	// ReplaceContent swaps the document's file for in (file ids, size, MIME) and
 	// bumps meta_version; a backed-up document also goes content_dirty and
 	// sync-pending with a sync queued, all in one transaction; without cloud (storage

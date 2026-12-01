@@ -50,13 +50,14 @@ func (q *Queries) ClaimFailedDocuments(ctx context.Context, userID pgtype.UUID) 
 
 const claimFailedForRetry = `-- name: ClaimFailedForRetry :execrows
 update documents
-set backup_status = 'pending',
-    backup_reason = null,
-    sync_status   = 'ok',
-    sync_reason   = null,
-    drive_file_id = case when backup_status = 'backed_up' then null else drive_file_id end,
-    content_dirty = false,
-    updated_at    = now()
+set backup_status   = 'pending',
+    backup_reason   = null,
+    sync_status     = 'ok',
+    sync_reason     = null,
+    remote_id       = case when backup_status = 'backed_up' then null else remote_id end,
+    backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
+    content_dirty   = false,
+    updated_at      = now()
 where id = $1
   and user_id = $2
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
@@ -72,6 +73,7 @@ type ClaimFailedForRetryParams struct {
 // A backed-up document whose Drive file is gone (sync_status missing) is claimed
 // too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 // the current Telegram file, so there is no pending content change any more.
+// backup_provider goes with remote_id: the fresh upload may go to another cloud.
 func (q *Queries) ClaimFailedForRetry(ctx context.Context, arg ClaimFailedForRetryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID)
 	if err != nil {
@@ -177,7 +179,7 @@ delete
 from documents
 where id = $1
   and user_id = $2
-returning backup_status, sync_status, drive_file_id
+returning backup_status, sync_status, remote_id, backup_provider
 `
 
 type DeleteDocumentReturningParams struct {
@@ -186,16 +188,22 @@ type DeleteDocumentReturningParams struct {
 }
 
 type DeleteDocumentReturningRow struct {
-	BackupStatus string
-	SyncStatus   string
-	DriveFileID  pgtype.Text
+	BackupStatus   string
+	SyncStatus     string
+	RemoteID       pgtype.Text
+	BackupProvider pgtype.Text
 }
 
-// Deletes and reports what the Drive copy was, decided under the row lock.
+// Deletes and reports what the cloud copy was and where, decided under the row lock.
 func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumentReturningParams) (DeleteDocumentReturningRow, error) {
 	row := q.db.QueryRow(ctx, deleteDocumentReturning, arg.ID, arg.UserID)
 	var i DeleteDocumentReturningRow
-	err := row.Scan(&i.BackupStatus, &i.SyncStatus, &i.DriveFileID)
+	err := row.Scan(
+		&i.BackupStatus,
+		&i.SyncStatus,
+		&i.RemoteID,
+		&i.BackupProvider,
+	)
 	return i, err
 }
 
@@ -317,7 +325,7 @@ func (q *Queries) FailDocumentBackup(ctx context.Context, arg FailDocumentBackup
 }
 
 const getDocumentByID = `-- name: GetDocumentByID :one
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where id = $1
   and user_id = $2
@@ -339,7 +347,7 @@ func (q *Queries) GetDocumentByID(ctx context.Context, arg GetDocumentByIDParams
 		&i.Title,
 		&i.TgFileID,
 		&i.TgFileUniqueID,
-		&i.DriveFileID,
+		&i.RemoteID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Kind,
@@ -356,12 +364,13 @@ func (q *Queries) GetDocumentByID(ctx context.Context, arg GetDocumentByIDParams
 		&i.ImageWidth,
 		&i.ImageHeight,
 		&i.BackupReason,
+		&i.BackupProvider,
 	)
 	return i, err
 }
 
 const getDocumentByUniqueID = `-- name: GetDocumentByUniqueID :one
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and tg_file_unique_id = $2
@@ -383,7 +392,7 @@ func (q *Queries) GetDocumentByUniqueID(ctx context.Context, arg GetDocumentByUn
 		&i.Title,
 		&i.TgFileID,
 		&i.TgFileUniqueID,
-		&i.DriveFileID,
+		&i.RemoteID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Kind,
@@ -400,12 +409,13 @@ func (q *Queries) GetDocumentByUniqueID(ctx context.Context, arg GetDocumentByUn
 		&i.ImageWidth,
 		&i.ImageHeight,
 		&i.BackupReason,
+		&i.BackupProvider,
 	)
 	return i, err
 }
 
 const inlineSearchDocuments = `-- name: InlineSearchDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and status = 'saved'
@@ -453,7 +463,7 @@ func (q *Queries) InlineSearchDocuments(ctx context.Context, arg InlineSearchDoc
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -470,6 +480,7 @@ func (q *Queries) InlineSearchDocuments(ctx context.Context, arg InlineSearchDoc
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -485,7 +496,7 @@ const insertDocument = `-- name: InsertDocument :one
 insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, file_size, mime_type, media_group_id, page_count, image_width, image_height)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11::integer, 0), nullif($12::integer, 0), nullif($13::integer, 0))
 on conflict (user_id, tg_file_unique_id) do nothing
-returning id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+returning id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 `
 
 type InsertDocumentParams struct {
@@ -533,7 +544,7 @@ func (q *Queries) InsertDocument(ctx context.Context, arg InsertDocumentParams) 
 		&i.Title,
 		&i.TgFileID,
 		&i.TgFileUniqueID,
-		&i.DriveFileID,
+		&i.RemoteID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Kind,
@@ -550,12 +561,13 @@ func (q *Queries) InsertDocument(ctx context.Context, arg InsertDocumentParams) 
 		&i.ImageWidth,
 		&i.ImageHeight,
 		&i.BackupReason,
+		&i.BackupProvider,
 	)
 	return i, err
 }
 
 const listDocumentsByCategory = `-- name: ListDocumentsByCategory :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and (category = $2 or ($2 = 'other' and category <> all($3::text[])))
@@ -595,7 +607,7 @@ func (q *Queries) ListDocumentsByCategory(ctx context.Context, arg ListDocuments
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -612,6 +624,7 @@ func (q *Queries) ListDocumentsByCategory(ctx context.Context, arg ListDocuments
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -624,7 +637,7 @@ func (q *Queries) ListDocumentsByCategory(ctx context.Context, arg ListDocuments
 }
 
 const listPendingByMediaGroup = `-- name: ListPendingByMediaGroup :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and media_group_id = $2
@@ -655,7 +668,7 @@ func (q *Queries) ListPendingByMediaGroup(ctx context.Context, arg ListPendingBy
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -672,6 +685,7 @@ func (q *Queries) ListPendingByMediaGroup(ctx context.Context, arg ListPendingBy
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +698,7 @@ func (q *Queries) ListPendingByMediaGroup(ctx context.Context, arg ListPendingBy
 }
 
 const listSavedDocumentsForExport = `-- name: ListSavedDocumentsForExport :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and status = 'saved'
@@ -714,7 +728,7 @@ func (q *Queries) ListSavedDocumentsForExport(ctx context.Context, arg ListSaved
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -731,6 +745,7 @@ func (q *Queries) ListSavedDocumentsForExport(ctx context.Context, arg ListSaved
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -744,24 +759,26 @@ func (q *Queries) ListSavedDocumentsForExport(ctx context.Context, arg ListSaved
 
 const markDocumentBackedUpSync = `-- name: MarkDocumentBackedUpSync :one
 update documents
-set backup_status = 'backed_up',
-    backup_reason = null,
-    drive_file_id = $1,
-    sync_status   = case when meta_version <> $2 then 'pending' else sync_status end,
-    sync_reason   = case when meta_version <> $2 then null else sync_reason end,
-    page_count    = coalesce($3::integer, page_count),
-    updated_at    = now()
-where id = $4
-  and user_id = $5
+set backup_status   = 'backed_up',
+    backup_reason   = null,
+    remote_id       = $1,
+    backup_provider = $2,
+    sync_status     = case when meta_version <> $3 then 'pending' else sync_status end,
+    sync_reason     = case when meta_version <> $3 then null else sync_reason end,
+    page_count      = coalesce($4::integer, page_count),
+    updated_at      = now()
+where id = $5
+  and user_id = $6
 returning meta_version
 `
 
 type MarkDocumentBackedUpSyncParams struct {
-	DriveFileID  pgtype.Text
-	StartVersion int32
-	PageCount    pgtype.Int4
-	ID           pgtype.UUID
-	UserID       pgtype.UUID
+	RemoteID       pgtype.Text
+	BackupProvider pgtype.Text
+	StartVersion   int32
+	PageCount      pgtype.Int4
+	ID             pgtype.UUID
+	UserID         pgtype.UUID
 }
 
 // Marks the document backed up and, in the same statement, queues a sync when the
@@ -770,7 +787,8 @@ type MarkDocumentBackedUpSyncParams struct {
 // (MaxWorkers: 1), so no second upload of the same document races this one.
 func (q *Queries) MarkDocumentBackedUpSync(ctx context.Context, arg MarkDocumentBackedUpSyncParams) (int32, error) {
 	row := q.db.QueryRow(ctx, markDocumentBackedUpSync,
-		arg.DriveFileID,
+		arg.RemoteID,
+		arg.BackupProvider,
 		arg.StartVersion,
 		arg.PageCount,
 		arg.ID,
@@ -883,7 +901,7 @@ func (q *Queries) NumberPendingAlbum(ctx context.Context, arg NumberPendingAlbum
 }
 
 const recentSavedDocuments = `-- name: RecentSavedDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and status = 'saved'
@@ -914,7 +932,7 @@ func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocum
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -931,6 +949,7 @@ func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocum
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1041,7 +1060,7 @@ func (q *Queries) SaveDocumentCategory(ctx context.Context, arg SaveDocumentCate
 }
 
 const searchDocuments = `-- name: SearchDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, drive_file_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider
 from documents
 where user_id = $1
   and status = 'saved'
@@ -1080,7 +1099,7 @@ func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams
 			&i.Title,
 			&i.TgFileID,
 			&i.TgFileUniqueID,
-			&i.DriveFileID,
+			&i.RemoteID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Kind,
@@ -1097,6 +1116,7 @@ func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams
 			&i.ImageWidth,
 			&i.ImageHeight,
 			&i.BackupReason,
+			&i.BackupProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1139,10 +1159,11 @@ func (q *Queries) SetSyncStatus(ctx context.Context, arg SetSyncStatusParams) er
 const stuckSyncs = `-- name: StuckSyncs :many
 select d.id, d.user_id, d.updated_at
 from documents d
+         join docs_settings s on s.user_id = d.user_id
          join integrations i
               on i.user_id = d.user_id
                   and i.bot = 'docs'
-                  and i.provider = 'google'
+                  and i.provider = s.storage_provider
                   and i.status = 'active'
 where d.status = 'saved'
   and d.backup_status = 'backed_up'
@@ -1164,7 +1185,7 @@ type StuckSyncsRow struct {
 }
 
 // Backed-up documents whose sync has been pending since before @older_than, for
-// users with an active Drive integration.
+// users whose chosen cloud has an active integration.
 func (q *Queries) StuckSyncs(ctx context.Context, arg StuckSyncsParams) ([]StuckSyncsRow, error) {
 	rows, err := q.db.Query(ctx, stuckSyncs, arg.OlderThan, arg.Lim)
 	if err != nil {
@@ -1188,10 +1209,11 @@ func (q *Queries) StuckSyncs(ctx context.Context, arg StuckSyncsParams) ([]Stuck
 const stuckUploads = `-- name: StuckUploads :many
 select d.id, d.user_id, d.updated_at
 from documents d
+         join docs_settings s on s.user_id = d.user_id
          join integrations i
               on i.user_id = d.user_id
                   and i.bot = 'docs'
-                  and i.provider = 'google'
+                  and i.provider = s.storage_provider
                   and i.status = 'active'
 where d.status = 'saved'
   and d.backup_status in ('pending', 'uploading')
@@ -1211,6 +1233,8 @@ type StuckUploadsRow struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Uploads pending since before @older_than, for users whose chosen cloud has an
+// active integration.
 func (q *Queries) StuckUploads(ctx context.Context, arg StuckUploadsParams) ([]StuckUploadsRow, error) {
 	rows, err := q.db.Query(ctx, stuckUploads, arg.OlderThan, arg.Lim)
 	if err != nil {
@@ -1263,15 +1287,15 @@ where id = $2
   and user_id = $3
   and sync_status = $4
   and backup_status = 'backed_up'
-  and drive_file_id = $5
+  and remote_id = $5
 `
 
 type TransitionSyncStatusParams struct {
-	ToStatus    string
-	ID          pgtype.UUID
-	UserID      pgtype.UUID
-	FromStatus  string
-	DriveFileID pgtype.Text
+	ToStatus   string
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	FromStatus string
+	RemoteID   pgtype.Text
 }
 
 // Conditional: a concurrent edit that queued a sync (pending), or a re-upload that
@@ -1283,7 +1307,7 @@ func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncSt
 		arg.ID,
 		arg.UserID,
 		arg.FromStatus,
-		arg.DriveFileID,
+		arg.RemoteID,
 	)
 	if err != nil {
 		return 0, err

@@ -30,9 +30,9 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 		return nil, err
 	}
 	switch ig.Status {
-	case statusRevoked:
+	case StatusRevoked:
 		return nil, ErrAccessRevoked
-	case statusDisconnected:
+	case StatusDisconnected:
 		return nil, ErrAccessDisconnected
 	}
 
@@ -44,7 +44,7 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 	src := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)})
 	if _, err := src.Token(); err != nil {
 		if isInvalidGrant(err) {
-			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, statusRevoked); uErr != nil {
+			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusRevoked); uErr != nil {
 				s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
 			}
 			return nil, ErrAccessRevoked
@@ -56,7 +56,7 @@ func (s *Service) tokenSource(ctx context.Context, userID, bot string) (oauth2.T
 
 // Revoke revokes the user's token at Google and marks the integration revoked.
 func (s *Service) Revoke(ctx context.Context, userID, bot string) error {
-	return s.revokeWithStatus(ctx, userID, bot, statusRevoked)
+	return s.revokeWithStatus(ctx, userID, bot, StatusRevoked)
 }
 
 // revokeWithStatus revokes the user's token at Google and stores finalStatus.
@@ -89,7 +89,7 @@ func (s *Service) RevokeBestEffort(ctx context.Context, userID, bot string) erro
 		return nil
 	}
 	s.log.WarnContext(ctx, "oauth revoke failed; forcing local revoke", "err", err, "user_id", userID)
-	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, statusRevoked); mErr != nil {
+	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusRevoked); mErr != nil {
 		return fmt.Errorf("mark integration revoked: %w", mErr)
 	}
 	return nil
@@ -99,12 +99,12 @@ func (s *Service) RevokeBestEffort(ctx context.Context, userID, bot string) erro
 // integration ends up marked disconnected (not revoked), so later uploads fall
 // back to Telegram silently instead of asking the user to reconnect.
 func (s *Service) DisconnectBestEffort(ctx context.Context, userID, bot string) error {
-	err := s.revokeWithStatus(ctx, userID, bot, statusDisconnected)
+	err := s.revokeWithStatus(ctx, userID, bot, StatusDisconnected)
 	if err == nil || errors.Is(err, ErrNoIntegration) {
 		return nil
 	}
 	s.log.WarnContext(ctx, "oauth disconnect failed; forcing local disconnect", "err", err, "user_id", userID)
-	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, statusDisconnected); mErr != nil {
+	if mErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, provider, StatusDisconnected); mErr != nil {
 		return fmt.Errorf("mark integration disconnected: %w", mErr)
 	}
 	return nil

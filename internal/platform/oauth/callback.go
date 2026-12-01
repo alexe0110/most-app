@@ -62,7 +62,7 @@ func (s *Service) Callback() http.HandlerFunc {
 			s.redirect(w, r)
 			return
 		}
-		if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, provider, statusActive, enc); err != nil {
+		if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, provider, StatusActive, enc); err != nil {
 			s.log.ErrorContext(ctx, "save integration", "err", err, "user_id", st.UserID)
 			s.redirect(w, r)
 			return

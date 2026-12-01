@@ -113,20 +113,29 @@ func TestRepo_integrationsAndFolders(t *testing.T) {
 	require.Equal(t, "revoked", ig2.Status)
 
 	fold, err := repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
-		UserID: u.ID, Category: "passport", DriveFolderID: "folder-1",
+		UserID: u.ID, Provider: "google", Category: "passport", DriveFolderID: "folder-1",
 	})
 	require.NoError(t, err)
 	require.Equal(t, "folder-1", fold.DriveFolderID)
 
 	fold2, err := repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
-		UserID: u.ID, Category: "passport", DriveFolderID: "folder-2",
+		UserID: u.ID, Provider: "google", Category: "passport", DriveFolderID: "folder-2",
 	})
 	require.NoError(t, err)
 	require.Equal(t, "folder-2", fold2.DriveFolderID)
 
-	require.NoError(t, repo.q.DeleteDriveFolder(ctx, postgres.DeleteDriveFolderParams{UserID: u.ID, Category: "passport"}))
-	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Category: "passport"})
+	// Each cloud keeps its own folder for the same category.
+	_, err = repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
+		UserID: u.ID, Provider: "yandex", Category: "passport", DriveFolderID: "folder-y",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, repo.q.DeleteDriveFolder(ctx, postgres.DeleteDriveFolderParams{UserID: u.ID, Provider: "google", Category: "passport"}))
+	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Provider: "google", Category: "passport"})
 	require.ErrorIs(t, err, pgx.ErrNoRows)
+	yandex, err := repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Provider: "yandex", Category: "passport"})
+	require.NoError(t, err)
+	require.Equal(t, "folder-y", yandex.DriveFolderID)
 }
 
 // mustSave saves a pending document and requires that this call did the saving.
@@ -194,7 +203,7 @@ func (noJobs) InsertSync(context.Context, pgx.Tx, docsbot.UserID, docsbot.Docume
 	return errUnexpectedJob
 }
 
-func (noJobs) InsertTrash(context.Context, pgx.Tx, docsbot.UserID, string) error {
+func (noJobs) InsertTrash(context.Context, pgx.Tx, docsbot.UserID, docsbot.Provider, string) error {
 	return errUnexpectedJob
 }
 

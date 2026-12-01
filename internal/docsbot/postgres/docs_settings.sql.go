@@ -11,6 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearStorageProvider = `-- name: ClearStorageProvider :exec
+update docs_settings
+set storage_provider = null,
+    updated_at       = now()
+where user_id = $1
+  and storage_provider = $2
+`
+
+type ClearStorageProviderParams struct {
+	UserID          pgtype.UUID
+	StorageProvider pgtype.Text
+}
+
+// Only the cloud being disconnected is cleared: if the user already chose another
+// one, that choice stays.
+func (q *Queries) ClearStorageProvider(ctx context.Context, arg ClearStorageProviderParams) error {
+	_, err := q.db.Exec(ctx, clearStorageProvider, arg.UserID, arg.StorageProvider)
+	return err
+}
+
 const deleteUserDocsSettings = `-- name: DeleteUserDocsSettings :exec
 delete from docs_settings
 where user_id = $1
@@ -51,5 +71,24 @@ type SetInlineEnabledParams struct {
 
 func (q *Queries) SetInlineEnabled(ctx context.Context, arg SetInlineEnabledParams) error {
 	_, err := q.db.Exec(ctx, setInlineEnabled, arg.UserID, arg.InlineEnabled)
+	return err
+}
+
+const setStorageProvider = `-- name: SetStorageProvider :exec
+insert into docs_settings (user_id, storage_provider)
+values ($1, $2)
+on conflict (user_id) do update
+    set storage_provider = excluded.storage_provider,
+        updated_at       = now()
+`
+
+type SetStorageProviderParams struct {
+	UserID          pgtype.UUID
+	StorageProvider pgtype.Text
+}
+
+// Records the cloud the user connected; other settings of an existing row stay.
+func (q *Queries) SetStorageProvider(ctx context.Context, arg SetStorageProviderParams) error {
+	_, err := q.db.Exec(ctx, setStorageProvider, arg.UserID, arg.StorageProvider)
 	return err
 }

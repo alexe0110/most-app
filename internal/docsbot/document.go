@@ -41,6 +41,13 @@ func (b BackupStatus) Terminal() bool {
 	return b == BackupBackedUp || b == BackupFailed || b == BackupTooLarge
 }
 
+// Provider names a cloud storage service: the one a document was backed up to,
+// and the one the user chose.
+type Provider string
+
+// ProviderGoogle is Google Drive.
+const ProviderGoogle Provider = "google"
+
 // BackupReason says why a cloud upload failed.
 type BackupReason string
 

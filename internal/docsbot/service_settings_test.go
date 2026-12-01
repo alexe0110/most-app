@@ -85,7 +85,7 @@ func TestService_Disconnect(t *testing.T) {
 		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
 	})
 	// Criterion 2: disconnect keeps stored documents — it must not delete them,
-	// clear a backed-up doc's drive_file_id or change its backup_status.
+	// clear a backed-up doc's remote_id or change its backup_status.
 	t.Run("leaves stored documents untouched", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		backed := repo.Seed(docsbot.Document{
@@ -104,7 +104,7 @@ func TestService_Disconnect(t *testing.T) {
 		require.Empty(t, repo.Deleted, "disconnect must not delete user data")
 		require.Len(t, repo.Docs, 2, "no documents removed")
 		require.Equal(t, docsbot.BackupBackedUp, repo.Docs[backed.ID].BackupStatus, "backed-up status kept")
-		require.Equal(t, "drv-1", repo.Docs[backed.ID].RemoteID, "drive_file_id kept")
+		require.Equal(t, "drv-1", repo.Docs[backed.ID].RemoteID, "remote_id kept")
 		require.Equal(t, docsbot.BackupNone, repo.Docs[onlyTg.ID].BackupStatus, "telegram-only doc unchanged")
 	})
 }

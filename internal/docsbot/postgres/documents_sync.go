@@ -61,22 +61,23 @@ func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id doc
 	return queued && err == nil, err
 }
 
-// MarkBackedUp records a finished upload and, when meta_version moved since
+// MarkBackedUp records a finished upload to provider and, when meta_version moved since
 // startVersion, leaves the document sync-pending and queues a sync in the same
 // transaction. pages > 0 records the PDF's page count. ErrNotFound if the
 // document is gone.
-func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, driveFileID string, startVersion, pages int) (queued bool, err error) {
+func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string, startVersion, pages int) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
 		version, err := q.MarkDocumentBackedUpSync(ctx, MarkDocumentBackedUpSyncParams{
-			ID:           docID,
-			UserID:       uid,
-			DriveFileID:  pgtype.Text{String: driveFileID, Valid: true},
-			StartVersion: int32(startVersion),
-			PageCount:    pgtype.Int4{Int32: int32(pages), Valid: pages > 0},
+			ID:             docID,
+			UserID:         uid,
+			RemoteID:       pgtype.Text{String: remoteID, Valid: true},
+			BackupProvider: pgtype.Text{String: string(provider), Valid: true},
+			StartVersion:   int32(startVersion),
+			PageCount:      pgtype.Int4{Int32: int32(pages), Valid: pages > 0},
 		})
 		if err != nil {
 			return notFoundOr(err, "mark document backed up")
@@ -173,8 +174,8 @@ func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsb
 }
 
 // DeleteDocument deletes the document row and reports, under the row lock, what
-// its cloud copy was. With cloud set and a live remote file, trashing it is queued
-// in the same transaction; without cloud, remoteKept tells that a live file stays
+// its cloud copy was. With cloud set and a live remote file, trashing it in the
+// cloud it was backed up to is queued in the same transaction; without cloud, remoteKept tells that a live file stays
 // in the cloud. ErrNotFound if the user has no such document.
 func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud bool) (remoteKept bool, err error) {
 	docID, uid, err := ids(id, user)
@@ -186,8 +187,8 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		if err != nil {
 			return notFoundOr(err, "delete document")
 		}
-		live := row.BackupStatus == string(docsbot.BackupBackedUp) && row.DriveFileID.Valid &&
-			row.DriveFileID.String != "" && row.SyncStatus != string(docsbot.SyncMissing)
+		live := row.BackupStatus == string(docsbot.BackupBackedUp) && row.RemoteID.Valid &&
+			row.RemoteID.String != "" && row.BackupProvider.Valid && row.SyncStatus != string(docsbot.SyncMissing)
 		if !live {
 			return nil
 		}
@@ -195,7 +196,7 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 			remoteKept = true
 			return nil
 		}
-		return r.jobs.InsertTrash(ctx, tx, user, row.DriveFileID.String)
+		return r.jobs.InsertTrash(ctx, tx, user, docsbot.Provider(row.BackupProvider.String), row.RemoteID.String)
 	})
 	return remoteKept && err == nil, err
 }

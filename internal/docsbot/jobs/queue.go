@@ -12,9 +12,6 @@ import (
 	pjobs "github.com/alexe0110/most-app/internal/platform/jobs"
 )
 
-// providerGoogle names the cloud provider a trash job targets.
-const providerGoogle = "google"
-
 // Queue puts this bot's jobs on the River queue. Its Insert* methods run inside
 // the caller's transaction (they satisfy postgres.JobInserter, checked where the
 // two are wired in cmd/docsbot); the cancel methods implement docsbot.JobCanceler.
@@ -67,9 +64,9 @@ func (q *Queue) InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, 
 	return nil
 }
 
-// InsertTrash enqueues moving the cloud file remoteID to the provider's trash in tx.
-func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, remoteID string) error {
-	args := StorageTrashArgs{UserID: string(user), RemoteID: remoteID, Provider: providerGoogle}
+// InsertTrash enqueues moving the cloud file remoteID to provider's trash in tx.
+func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, remoteID string) error {
+	args := StorageTrashArgs{UserID: string(user), RemoteID: remoteID, Provider: string(provider)}
 	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: UploadQueue}); err != nil {
 		return fmt.Errorf("insert trash job: %w", err)
 	}

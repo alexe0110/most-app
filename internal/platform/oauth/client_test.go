@@ -22,7 +22,7 @@ func seedIntegration(t *testing.T, svc *Service, store *fakeStore, status string
 func TestClient_success(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
-	seedIntegration(t, svc, store, statusActive)
+	seedIntegration(t, svc, store, StatusActive)
 
 	client, err := svc.Client(context.Background(), "user-1", "docs")
 	require.NoError(t, err)
@@ -32,20 +32,20 @@ func TestClient_success(t *testing.T) {
 func TestClient_invalidGrantRevokes(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{invalidGrant: true})
-	seedIntegration(t, svc, store, statusActive)
+	seedIntegration(t, svc, store, StatusActive)
 
 	_, err := svc.Client(context.Background(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessRevoked)
 
 	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 	require.NoError(t, err)
-	require.Equal(t, statusRevoked, ig.Status, "a rejected grant marks the integration revoked")
+	require.Equal(t, StatusRevoked, ig.Status, "a rejected grant marks the integration revoked")
 }
 
 func TestClient_alreadyRevoked(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
-	seedIntegration(t, svc, store, statusRevoked)
+	seedIntegration(t, svc, store, StatusRevoked)
 
 	_, err := svc.Client(context.Background(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessRevoked, "a revoked integration short-circuits without hitting Google")
@@ -62,26 +62,26 @@ func TestClient_noIntegration(t *testing.T) {
 func TestRevoke(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
-	seedIntegration(t, svc, store, statusActive)
+	seedIntegration(t, svc, store, StatusActive)
 
 	require.NoError(t, svc.Revoke(context.Background(), "user-1", "docs"))
 
 	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 	require.NoError(t, err)
-	require.Equal(t, statusRevoked, ig.Status)
+	require.Equal(t, StatusRevoked, ig.Status)
 }
 
 func TestRevokeBestEffort(t *testing.T) {
 	t.Run("google failure still revokes locally", func(t *testing.T) {
 		store := newFakeStore()
 		svc := newTestService(t, store, nil, &fakeGoogle{revokeStatus: http.StatusInternalServerError})
-		seedIntegration(t, svc, store, statusActive)
+		seedIntegration(t, svc, store, StatusActive)
 
 		require.NoError(t, svc.RevokeBestEffort(context.Background(), "user-1", "docs"))
 
 		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 		require.NoError(t, err)
-		require.Equal(t, statusRevoked, ig.Status, "a failed Google revoke still disables the integration locally")
+		require.Equal(t, StatusRevoked, ig.Status, "a failed Google revoke still disables the integration locally")
 	})
 	t.Run("no integration is a no-op", func(t *testing.T) {
 		store := newFakeStore()
@@ -94,7 +94,7 @@ func TestRevokeBestEffort(t *testing.T) {
 func TestClient_alreadyDisconnected(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{})
-	seedIntegration(t, svc, store, statusDisconnected)
+	seedIntegration(t, svc, store, StatusDisconnected)
 
 	_, err := svc.Client(context.Background(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessDisconnected)
@@ -105,24 +105,24 @@ func TestDisconnectBestEffort(t *testing.T) {
 	t.Run("marks disconnected", func(t *testing.T) {
 		store := newFakeStore()
 		svc := newTestService(t, store, nil, &fakeGoogle{})
-		seedIntegration(t, svc, store, statusActive)
+		seedIntegration(t, svc, store, StatusActive)
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 
 		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 		require.NoError(t, err)
-		require.Equal(t, statusDisconnected, ig.Status)
+		require.Equal(t, StatusDisconnected, ig.Status)
 	})
 	t.Run("google failure still disconnects locally", func(t *testing.T) {
 		store := newFakeStore()
 		svc := newTestService(t, store, nil, &fakeGoogle{revokeStatus: http.StatusInternalServerError})
-		seedIntegration(t, svc, store, statusActive)
+		seedIntegration(t, svc, store, StatusActive)
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 
 		ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 		require.NoError(t, err)
-		require.Equal(t, statusDisconnected, ig.Status)
+		require.Equal(t, StatusDisconnected, ig.Status)
 	})
 	t.Run("no integration is a no-op", func(t *testing.T) {
 		store := newFakeStore()
@@ -138,9 +138,9 @@ func TestConnected(t *testing.T) {
 		status string // empty means no integration
 		want   bool
 	}{
-		{name: "active", status: statusActive, want: true},
-		{name: "revoked", status: statusRevoked, want: false},
-		{name: "disconnected", status: statusDisconnected, want: false},
+		{name: "active", status: StatusActive, want: true},
+		{name: "revoked", status: StatusRevoked, want: false},
+		{name: "disconnected", status: StatusDisconnected, want: false},
 		{name: "no integration", status: "", want: false},
 	}
 	for _, tt := range tests {
@@ -178,7 +178,7 @@ func TestClient_hungTokenEndpointTimesOut(t *testing.T) {
 	ts := hangingGoogle(t)
 	svc.endpoint = oauth2.Endpoint{TokenURL: ts.URL}
 	svc.httpClient = &http.Client{Timeout: 50 * time.Millisecond}
-	seedIntegration(t, svc, store, statusActive)
+	seedIntegration(t, svc, store, StatusActive)
 
 	start := time.Now()
 	_, err := svc.Client(t.Context(), "user-1", "docs")
@@ -193,12 +193,12 @@ func TestRevoke_hungEndpointTimesOut(t *testing.T) {
 	svc := newTestService(t, store, nil, &fakeGoogle{})
 	svc.revokeURL = hangingGoogle(t).URL
 	svc.httpClient = &http.Client{Timeout: 50 * time.Millisecond}
-	seedIntegration(t, svc, store, statusActive)
+	seedIntegration(t, svc, store, StatusActive)
 
 	require.Error(t, svc.Revoke(t.Context(), "user-1", "docs"))
 	// The best-effort variant still ends up marked revoked locally.
 	require.NoError(t, svc.RevokeBestEffort(t.Context(), "user-1", "docs"))
 	ig, err := store.Integration(t.Context(), "user-1", "docs", provider)
 	require.NoError(t, err)
-	require.Equal(t, statusRevoked, ig.Status)
+	require.Equal(t, StatusRevoked, ig.Status)
 }

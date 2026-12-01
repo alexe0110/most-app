@@ -78,14 +78,16 @@ where id = @id
 -- A backed-up document whose Drive file is gone (sync_status missing) is claimed
 -- too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 -- the current Telegram file, so there is no pending content change any more.
+-- backup_provider goes with remote_id: the fresh upload may go to another cloud.
 update documents
-set backup_status = 'pending',
-    backup_reason = null,
-    sync_status   = 'ok',
-    sync_reason   = null,
-    drive_file_id = case when backup_status = 'backed_up' then null else drive_file_id end,
-    content_dirty = false,
-    updated_at    = now()
+set backup_status   = 'pending',
+    backup_reason   = null,
+    sync_status     = 'ok',
+    sync_reason     = null,
+    remote_id       = case when backup_status = 'backed_up' then null else remote_id end,
+    backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
+    content_dirty   = false,
+    updated_at      = now()
 where id = @id
   and user_id = @user_id
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'));
@@ -117,12 +119,12 @@ where id = @id
 returning backup_status, sync_status;
 
 -- name: DeleteDocumentReturning :one
--- Deletes and reports what the Drive copy was, decided under the row lock.
+-- Deletes and reports what the cloud copy was and where, decided under the row lock.
 delete
 from documents
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, drive_file_id;
+returning backup_status, sync_status, remote_id, backup_provider;
 
 -- name: CountSavedDocuments :one
 select count(*)
@@ -193,13 +195,14 @@ limit @lim offset @off;
 -- Unconditional on purpose: correct only while the upload queue runs one worker
 -- (MaxWorkers: 1), so no second upload of the same document races this one.
 update documents
-set backup_status = 'backed_up',
-    backup_reason = null,
-    drive_file_id = @drive_file_id,
-    sync_status   = case when meta_version <> @start_version then 'pending' else sync_status end,
-    sync_reason   = case when meta_version <> @start_version then null else sync_reason end,
-    page_count    = coalesce(sqlc.narg(page_count)::integer, page_count),
-    updated_at    = now()
+set backup_status   = 'backed_up',
+    backup_reason   = null,
+    remote_id       = @remote_id,
+    backup_provider = @backup_provider,
+    sync_status     = case when meta_version <> @start_version then 'pending' else sync_status end,
+    sync_reason     = case when meta_version <> @start_version then null else sync_reason end,
+    page_count      = coalesce(sqlc.narg(page_count)::integer, page_count),
+    updated_at      = now()
 where id = @id
   and user_id = @user_id
 returning meta_version;
@@ -286,7 +289,7 @@ where id = @id
   and user_id = @user_id
   and sync_status = @from_status
   and backup_status = 'backed_up'
-  and drive_file_id = @drive_file_id;
+  and remote_id = @remote_id;
 
 -- name: ClaimTransferableDocuments :many
 -- Atomically takes every saved document not yet on Drive (none, failed) for
@@ -340,12 +343,15 @@ where user_id = @user_id
   and backup_status in ('pending', 'uploading');
 
 -- name: StuckUploads :many
+-- Uploads pending since before @older_than, for users whose chosen cloud has an
+-- active integration.
 select d.id, d.user_id, d.updated_at
 from documents d
+         join docs_settings s on s.user_id = d.user_id
          join integrations i
               on i.user_id = d.user_id
                   and i.bot = 'docs'
-                  and i.provider = 'google'
+                  and i.provider = s.storage_provider
                   and i.status = 'active'
 where d.status = 'saved'
   and d.backup_status in ('pending', 'uploading')
@@ -355,13 +361,14 @@ limit @lim;
 
 -- name: StuckSyncs :many
 -- Backed-up documents whose sync has been pending since before @older_than, for
--- users with an active Drive integration.
+-- users whose chosen cloud has an active integration.
 select d.id, d.user_id, d.updated_at
 from documents d
+         join docs_settings s on s.user_id = d.user_id
          join integrations i
               on i.user_id = d.user_id
                   and i.bot = 'docs'
-                  and i.provider = 'google'
+                  and i.provider = s.storage_provider
                   and i.status = 'active'
 where d.status = 'saved'
   and d.backup_status = 'backed_up'

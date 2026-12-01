@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
@@ -64,6 +65,55 @@ func TestRepo_Integration_statusRoundTrip(t *testing.T) {
 
 	_, err = repo.Integration(ctx, u.ID.String(), "docs", "unknown")
 	require.ErrorIs(t, err, oauth.ErrNoIntegration)
+}
+
+// The chosen cloud follows the user's own actions: connecting picks it, a
+// disconnect clears it, a revoked grant keeps it (the user is asked to reconnect
+// the same cloud). Other settings of the row are never touched.
+func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
+	tests := []struct {
+		name  string
+		steps []string // connect, revoke, disconnect, or yandex (the user chose Yandex meanwhile)
+		want  *string
+	}{
+		{"connect chooses the cloud", []string{"connect"}, new("google")},
+		{"revoked keeps the choice", []string{"connect", "revoke"}, new("google")},
+		{"disconnect clears the choice", []string{"connect", "disconnect"}, nil},
+		{"reconnect chooses again", []string{"connect", "disconnect", "connect"}, new("google")},
+		{"disconnect keeps another chosen cloud", []string{"connect", "yandex", "disconnect"}, new("yandex")},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			repo := newAdapters(pool, noJobs{})
+			ctx := t.Context()
+			u := makeUser(t, repo, int64(710+i))
+			uid := u.ID.String()
+			require.NoError(t, repo.SetInlineEnabled(ctx, docsbot.UserID(uid), false))
+
+			for _, step := range tt.steps {
+				var err error
+				switch step {
+				case "connect":
+					err = repo.SaveIntegration(ctx, uid, "docs", "google", oauth.StatusActive, []byte{0x01})
+				case "revoke":
+					err = repo.UpdateIntegrationStatus(ctx, uid, "docs", "google", oauth.StatusRevoked)
+				case "disconnect":
+					err = repo.UpdateIntegrationStatus(ctx, uid, "docs", "google", oauth.StatusDisconnected)
+				case "yandex":
+					_, err = pool.Exec(ctx, `update docs_settings set storage_provider = 'yandex' where user_id = $1`, u.ID)
+				}
+				require.NoError(t, err, step)
+			}
+
+			var storage *string
+			var inline bool
+			require.NoError(t, pool.QueryRow(ctx,
+				`select storage_provider, inline_enabled from docs_settings where user_id = $1`, u.ID).Scan(&storage, &inline))
+			require.Equal(t, tt.want, storage)
+			require.False(t, inline, "other settings are kept")
+		})
+	}
 }
 
 // TestOAuthFlow_tokenEncryptedAtRest runs a full callback against a DB-backed

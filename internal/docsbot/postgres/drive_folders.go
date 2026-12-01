@@ -14,7 +14,9 @@ import (
 
 // FolderCache stores the Drive folder ids found or created per user and cache
 // key (the category slug, or another key the Drive adapter picks); it implements
-// gdrive.FolderCache and the domain's Folders port.
+// gdrive.FolderCache and the domain's Folders port. Implementing gdrive.FolderCache
+// makes it a Google Drive cache by definition, so every row it touches is
+// docsbot.ProviderGoogle.
 type FolderCache struct{ q *Queries }
 
 var (
@@ -33,7 +35,7 @@ func (r *FolderCache) FolderID(ctx context.Context, userID, cacheKey string) (st
 	if err != nil {
 		return "", false, err
 	}
-	row, err := r.q.GetDriveFolder(ctx, GetDriveFolderParams{UserID: uid, Category: cacheKey})
+	row, err := r.q.GetDriveFolder(ctx, GetDriveFolderParams{UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -49,7 +51,9 @@ func (r *FolderCache) SaveFolderID(ctx context.Context, userID, cacheKey, id str
 	if err != nil {
 		return err
 	}
-	if _, err := r.q.UpsertDriveFolder(ctx, UpsertDriveFolderParams{UserID: uid, Category: cacheKey, DriveFolderID: id}); err != nil {
+	if _, err := r.q.UpsertDriveFolder(ctx, UpsertDriveFolderParams{
+		UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey, DriveFolderID: id,
+	}); err != nil {
 		return fmt.Errorf("upsert drive folder: %w", err)
 	}
 	return nil
@@ -73,7 +77,7 @@ func (r *FolderCache) DeleteFolderID(ctx context.Context, userID, cacheKey strin
 	if err != nil {
 		return err
 	}
-	if err := r.q.DeleteDriveFolder(ctx, DeleteDriveFolderParams{UserID: uid, Category: cacheKey}); err != nil {
+	if err := r.q.DeleteDriveFolder(ctx, DeleteDriveFolderParams{UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey}); err != nil {
 		return fmt.Errorf("delete drive folder: %w", err)
 	}
 	return nil

@@ -32,7 +32,7 @@ func TestBackups_markAndList(t *testing.T) {
 	a := savedDoc(t, repo, user, "a")
 	b := savedDoc(t, repo, user, "b")
 
-	_, err := repo.MarkBackedUp(ctx, user, a.ID, "drive-a", 0, 0)
+	_, err := repo.MarkBackedUp(ctx, user, a.ID, docsbot.ProviderGoogle, "drive-a", 0, 0)
 	require.NoError(t, err)
 	got, err := repo.DocumentByID(ctx, user, a.ID)
 	require.NoError(t, err)
@@ -63,16 +63,22 @@ func TestBackups_excludesTooLarge(t *testing.T) {
 }
 
 // The sweeper only recovers uploads that are old, still in flight and belong to
-// a user whose Drive is connected; anything else it must leave alone.
+// a user whose chosen cloud is connected; anything else it must leave alone.
 func TestBackups_stuckUploadsListsOnlyOldInFlightOfActiveIntegrations(t *testing.T) {
 	pool := dbtest.New(t)
 	repo := newAdapters(pool, noJobs{})
 	ctx := t.Context()
-	seed := func(tgID int64, integration, backup, age string) docsbot.DocumentID {
+	// integration is the status of the Google integration, storage the chosen
+	// cloud; "" means none.
+	seed := func(tgID int64, integration, storage, backup, age string) docsbot.DocumentID {
 		t.Helper()
 		user := docsbot.UserID(makeUser(t, repo, tgID).ID.String())
 		if integration != "" {
 			_, err := pool.Exec(ctx, `insert into integrations (user_id, bot, provider, status) values ($1::uuid, 'docs', 'google', $2)`, string(user), integration)
+			require.NoError(t, err)
+		}
+		if storage != "" {
+			_, err := pool.Exec(ctx, `insert into docs_settings (user_id, storage_provider) values ($1::uuid, $2)`, string(user), storage)
 			require.NoError(t, err)
 		}
 		doc := savedDoc(t, repo, user, strconv.FormatInt(tgID, 10))
@@ -80,13 +86,17 @@ func TestBackups_stuckUploadsListsOnlyOldInFlightOfActiveIntegrations(t *testing
 		require.NoError(t, err)
 		return doc.ID
 	}
-	pending := seed(940, "active", "pending", "31 minutes")
-	uploading := seed(941, "active", "uploading", "2 hours")
-	seed(942, "active", "uploading", "1 minute")
-	seed(943, "active", "backed_up", "2 hours")
-	seed(944, "active", "none", "2 hours")
-	seed(945, "revoked", "uploading", "2 hours")
-	seed(946, "", "uploading", "2 hours")
+	pending := seed(940, "active", "google", "pending", "31 minutes")
+	uploading := seed(941, "active", "google", "uploading", "2 hours")
+	seed(942, "active", "google", "uploading", "1 minute")
+	seed(943, "active", "google", "backed_up", "2 hours")
+	seed(944, "active", "google", "none", "2 hours")
+	seed(945, "revoked", "google", "uploading", "2 hours")
+	seed(946, "", "", "uploading", "2 hours")
+	seed(947, "active", "", "uploading", "2 hours")
+	seed(948, "disconnected", "", "uploading", "2 hours")
+	seed(949, "active", "yandex", "uploading", "2 hours")
+	seed(950, "", "google", "uploading", "2 hours")
 	olderThan := time.Now().Add(-30 * time.Minute)
 
 	got, err := repo.StuckUploads(ctx, olderThan, 10)
@@ -176,7 +186,7 @@ func TestBackups_failReason(t *testing.T) {
 	require.NoError(t, repo.MarkUploading(ctx, user, late.ID))
 	require.Empty(t, reason(late.ID), "uploading clears the reason")
 	require.NoError(t, repo.FailBackup(ctx, user, late.ID, docsbot.BackupReasonUnavailable))
-	_, err = repo.MarkBackedUp(ctx, user, late.ID, "drive-late", 0, 0)
+	_, err = repo.MarkBackedUp(ctx, user, late.ID, docsbot.ProviderGoogle, "drive-late", 0, 0)
 	require.NoError(t, err)
 	require.Empty(t, reason(late.ID), "a successful upload clears the reason")
 

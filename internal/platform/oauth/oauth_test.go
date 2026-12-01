@@ -66,7 +66,7 @@ func TestCallback_success(t *testing.T) {
 
 	ig, err := store.Integration(context.Background(), "user-1", "docs", provider)
 	require.NoError(t, err)
-	require.Equal(t, statusActive, ig.Status)
+	require.Equal(t, StatusActive, ig.Status)
 	require.NotEmpty(t, ig.RefreshTokenEnc)
 	require.NotContains(t, string(ig.RefreshTokenEnc), refreshPlaintext, "stored token must be encrypted")
 	require.Equal(t, "user-1", connectedUser)
