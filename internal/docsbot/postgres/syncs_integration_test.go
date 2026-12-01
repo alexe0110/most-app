@@ -574,18 +574,31 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 		backup     string
 		sync       string
 		trash      bool
+		provider   string // overrides the seeded cloud; "null" clears it
 		wantKept   bool
 		wantInsert int
+		wantCloud  docsbot.Provider
 	}{
-		{"backed up, connected: trash queued", "backed_up", "ok", true, false, 1},
-		{"backed up, disconnected: file kept", "backed_up", "ok", false, true, 0},
-		{"remote file missing: nothing to trash or keep", "backed_up", "missing", true, false, 0},
-		{"not on drive: plain delete", "none", "ok", true, false, 0},
+		{"backed up, connected: trash queued", "backed_up", "ok", true, "", false, 1, docsbot.ProviderGoogle},
+		{"backed up to yandex: trashed there", "backed_up", "ok", true, "yandex", false, 1, docsbot.Provider("yandex")},
+		{"backed up, disconnected: file kept", "backed_up", "ok", false, "", true, 0, ""},
+		{"remote file missing: nothing to trash or keep", "backed_up", "missing", true, "", false, 0, ""},
+		{"not on drive: plain delete", "none", "ok", true, "", false, 0, ""},
+		{"file id without a cloud: nothing to trash", "backed_up", "ok", true, "null", false, 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
+			switch tt.provider {
+			case "":
+			case "null":
+				_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = null where id = $1::uuid`, string(id))
+				require.NoError(t, err)
+			default:
+				_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
+				require.NoError(t, err)
+			}
 			m := &marker{pool: e.pool}
 
 			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.trash)
@@ -595,7 +608,7 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 			require.False(t, e.exists(t, id))
 			if tt.wantInsert == 1 {
 				require.Equal(t, "remote-a", m.remote)
-				require.Equal(t, docsbot.ProviderGoogle, m.provider, "the cloud comes from the row")
+				require.Equal(t, tt.wantCloud, m.provider, "the cloud comes from the row")
 			} else {
 				require.Empty(t, m.remote)
 			}

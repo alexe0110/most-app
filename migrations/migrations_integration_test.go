@@ -169,3 +169,33 @@ func TestStorageMigrations_downRefusesYandexFiles(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `select drive_file_id from documents where tg_file_unique_id = 'g'`).Scan(&drive))
 	require.Equal(t, "remote-g", drive)
 }
+
+// The old key holds one folder per category, so the down keeps the Google folder
+// and drops the rest; the whole range then applies again from the old schema.
+func TestStorageMigrations_downKeepsGoogleFoldersAndUpReapplies(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	var user string
+	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&user))
+	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'google', 'passport', 'g-folder')`, user)
+	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'yandex', 'passport', 'disk:/Most/passport')`, user)
+	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'yandex', 'other', 'disk:/Most/other')`, user)
+
+	_, err := provider.DownTo(ctx, storageFirst-1)
+	require.NoError(t, err)
+
+	var folder string
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, `select count(*), min(drive_folder_id) from drive_folders`).Scan(&n, &folder))
+	require.Equal(t, 1, n)
+	require.Equal(t, "g-folder", folder)
+	_, err = pool.Exec(ctx, `insert into drive_folders (user_id, category, drive_folder_id) values ($1::uuid, 'passport', 'dup')`, user)
+	require.Error(t, err, "the old key allows one folder per category")
+
+	_, err = provider.UpTo(ctx, storageLast)
+	require.NoError(t, err)
+	var cloud string
+	require.NoError(t, pool.QueryRow(ctx, `select provider from drive_folders where user_id = $1::uuid`, user).Scan(&cloud))
+	require.Equal(t, "google", cloud)
+	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'yandex', 'passport', 'p')`, user)
+}
