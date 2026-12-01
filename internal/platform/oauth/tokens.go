@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"bytes"
+	"context"
 	"sync"
 	"time"
 
@@ -35,10 +36,11 @@ type cachedToken struct {
 	expiresAt  time.Time
 }
 
-// refLock is a per-key mutex; refs counts holders and waiters so the map entry
-// goes away with the last of them.
+// refLock is a per-key lock: a one-slot channel, so a waiter can give up when
+// its ctx ends. refs counts holders and waiters so the map entry goes away with
+// the last of them.
 type refLock struct {
-	mu   sync.Mutex
+	held chan struct{}
 	refs int
 }
 
@@ -48,27 +50,37 @@ func newTokenCache() *tokenCache {
 
 func tokenKey(userID, bot string) string { return userID + "|" + bot }
 
-// lock takes the per-key mutex and returns its unlock. The wait is bounded by
-// the holder's refresh, which runs under requestTimeout.
-func (c *tokenCache) lock(key string) (unlock func()) {
+// lock takes the per-key lock and returns its unlock, or ctx's error if ctx
+// ends first.
+func (c *tokenCache) lock(ctx context.Context, key string) (unlock func(), err error) {
 	c.mu.Lock()
 	l, ok := c.locks[key]
 	if !ok {
-		l = &refLock{}
+		l = &refLock{held: make(chan struct{}, 1)}
 		c.locks[key] = l
 	}
 	l.refs++
 	c.mu.Unlock()
 
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		c.mu.Lock()
-		l.refs--
-		if l.refs == 0 {
-			delete(c.locks, key)
-		}
-		c.mu.Unlock()
+	select {
+	case l.held <- struct{}{}:
+		return func() {
+			<-l.held
+			c.release(key, l)
+		}, nil
+	case <-ctx.Done():
+		c.release(key, l)
+		return nil, ctx.Err()
+	}
+}
+
+// release drops one reference to l and forgets it with the last one.
+func (c *tokenCache) release(key string, l *refLock) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	l.refs--
+	if l.refs == 0 {
+		delete(c.locks, key)
 	}
 }
 

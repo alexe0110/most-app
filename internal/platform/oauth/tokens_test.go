@@ -1,11 +1,13 @@
 package oauth
 
 import (
+	"context"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -93,17 +95,20 @@ func TestTokenCache_drop(t *testing.T) {
 
 func TestTokenCache_lockIsPerKeyAndReleased(t *testing.T) {
 	c := newTokenCache()
-	unlockA := c.lock("a")
+	unlockA, err := c.lock(t.Context(), "a")
+	require.NoError(t, err)
 
 	// Another key is not blocked by "a".
-	unlockB := c.lock("b")
+	unlockB, err := c.lock(t.Context(), "b")
+	require.NoError(t, err)
 	unlockB()
 
 	// A second holder of "a" waits for the first.
 	var wg sync.WaitGroup
 	acquired := make(chan struct{})
 	wg.Go(func() {
-		unlock := c.lock("a")
+		unlock, err := c.lock(t.Context(), "a")
+		assert.NoError(t, err)
 		close(acquired)
 		unlock()
 	})
@@ -116,4 +121,18 @@ func TestTokenCache_lockIsPerKeyAndReleased(t *testing.T) {
 	wg.Wait()
 
 	require.Empty(t, c.locks, "the map empties with the last unlock")
+}
+
+func TestTokenCache_lockGivesUpWithCtx(t *testing.T) {
+	c := newTokenCache()
+	unlock, err := c.lock(t.Context(), "a")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, err = c.lock(ctx, "a")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	unlock()
+	require.Empty(t, c.locks, "a waiter that gave up leaves no reference behind")
 }

@@ -42,7 +42,10 @@ func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx
 // returned.
 func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
 	key := tokenKey(userID, bot)
-	unlock := s.tokens.lock(key)
+	unlock, err := s.tokens.lock(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("wait for token refresh: %w", err)
+	}
 	defer unlock()
 
 	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
