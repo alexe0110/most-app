@@ -110,9 +110,9 @@ func run() error {
 		TokenEncKey:  cfg.TokenEncKey,
 		PublicURL:    cfg.PublicURL,
 		BotURL:       botURL(cfg.TelegramBotUsername),
-	}, oauthStore, func(ctx context.Context, userID string) error {
+	}, oauth.Google(), oauthStore, func(ctx context.Context, userID, provider string) error {
 		return telegram.NotifyConnected(tgbot, users, svc, log,
-			telegram.WithConnectSettings(settingsMsgs, svc, oauthSvc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID)
+			telegram.WithConnectSettings(settingsMsgs, svc, oauthSvc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
 	}, log)
 	if err != nil {
 		return fmt.Errorf("new oauth service: %w", err)
@@ -154,7 +154,7 @@ func run() error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("GET "+oauth.CallbackPath, oauthSvc.Callback())
+	mux.HandleFunc("GET "+oauthSvc.CallbackPath(), oauthSvc.Callback())
 	pages.RegisterRoutes(mux)
 	tgbot.RegisterRoutes(mux) // webhook route; no-op in polling mode
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}

@@ -43,7 +43,7 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
 				telegram.WithConnectSettings(msgs, e.svc, docsbottest.FakeAuth{}))
 
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID))
+			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
@@ -76,7 +76,7 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
 			telegram.WithConnectSettings(msgs, e.svc, docsbottest.FakeAuth{}))
 
-		require.NoError(t, notify(t.Context(), docsbottest.TestUserID))
+		require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
 		require.Len(t, e.api.callsOf("editMessageText"), 1)
 	})
 
@@ -86,7 +86,7 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
 			telegram.WithConnectSettings(msgs, failingSettings{}, docsbottest.FakeAuth{}))
 
-		require.NoError(t, notify(t.Context(), docsbottest.TestUserID))
+		require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
 		require.Empty(t, e.api.callsOf("editMessageText"))
 	})
 }
@@ -114,7 +114,7 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 			}
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
 
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID))
+			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
 
 			sends := e.api.callsOf("sendMessage")
 			if tt.want == "" {

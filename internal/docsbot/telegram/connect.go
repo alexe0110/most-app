@@ -59,14 +59,15 @@ func WithConnectBot(username, privacyURL, driveFolder string) ConnectOption {
 
 // NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
-// transfer any documents still only in Telegram.
+// transfer any documents still only in Telegram. The provider is not used yet:
+// Google is the only cloud, so the texts name it.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {
 		opt(&cs)
 	}
 	out := tg.NewSender(b.Client(), log)
-	return func(ctx context.Context, userID string) error {
+	return func(ctx context.Context, userID, _ string) error {
 		chatID, err := users.TgUserID(ctx, userID)
 		if err != nil {
 			return fmt.Errorf("resolve tg user: %w", err)

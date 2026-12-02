@@ -5,12 +5,13 @@ import (
 	"time"
 )
 
-// State is a one-time OAuth state with its PKCE verifier, bound to a user and a
-// bot of the series.
+// State is a one-time OAuth state with its PKCE verifier, bound to a user, a
+// bot of the series and a provider.
 type State struct {
 	Value     string
 	UserID    string // internal user id (UUID)
 	Bot       string
+	Provider  string // Provider.Name of the Service that issued it
 	Verifier  string // PKCE code verifier
 	ExpiresAt time.Time
 }
@@ -20,6 +21,12 @@ type State struct {
 type Integration struct {
 	RefreshTokenEnc []byte
 	Status          string
+}
+
+// TokenSwap is a refresh-token rotation: the ciphertext read from the store and
+// the ciphertext of the token that replaces it.
+type TokenSwap struct {
+	Old, New []byte
 }
 
 // Store persists OAuth states and provider integrations. The interface is
@@ -37,8 +44,13 @@ type Store interface {
 	// Integration returns the stored connection or ErrNoIntegration.
 	Integration(ctx context.Context, userID, bot, provider string) (Integration, error)
 	UpdateIntegrationStatus(ctx context.Context, userID, bot, provider, status string) error
+	// ReplaceRefreshToken stores a rotated refresh token only if the row still
+	// holds swap.Old; otherwise (a reconnect landed meanwhile) it does nothing
+	// and returns nil.
+	ReplaceRefreshToken(ctx context.Context, userID, bot, provider string, swap TokenSwap) error
 }
 
-// OnConnected is called after a successful Drive connection. The bot provides
-// it to notify the user in Telegram; a returned error is logged, not fatal.
-type OnConnected func(ctx context.Context, userID string) error
+// OnConnected is called after a successful connection to provider (its
+// Provider.Name). The bot provides it to notify the user in Telegram; a
+// returned error is logged, not fatal.
+type OnConnected func(ctx context.Context, userID, provider string) error
