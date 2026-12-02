@@ -51,7 +51,7 @@ const (
 // Telegram, Postgres or cloud storage SDKs.
 type Service struct {
 	repo     Repo
-	storage  Storage
+	storages Storages
 	files    FileSource
 	uploads  Uploads
 	jobs     JobCanceler
@@ -101,7 +101,7 @@ func WithLocation(loc *time.Location) Option {
 // swap two of the same shape.
 type Ports struct {
 	Repo     Repo
-	Storage  Storage
+	Storages Storages
 	Files    FileSource
 	Uploads  Uploads
 	Jobs     JobCanceler
@@ -115,7 +115,7 @@ type Ports struct {
 // NewService wires the service around its ports.
 func NewService(p Ports, opts ...Option) *Service {
 	s := &Service{
-		repo: p.Repo, storage: p.Storage, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
+		repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
 		folders: p.Folders, status: p.Status, syncs: p.Syncs, events: p.Events, feedback: p.Feedback,
 		log: slog.New(slog.DiscardHandler),
 		now: time.Now,

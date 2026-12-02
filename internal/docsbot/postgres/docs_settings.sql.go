@@ -56,6 +56,21 @@ func (q *Queries) GetInlineEnabled(ctx context.Context, userID pgtype.UUID) (boo
 	return inline_enabled, err
 }
 
+const getStorageProvider = `-- name: GetStorageProvider :one
+select coalesce(
+    (select storage_provider from docs_settings where user_id = $1),
+    ''
+)::text as storage_provider
+`
+
+// The cloud the user chose; a missing row or null means none.
+func (q *Queries) GetStorageProvider(ctx context.Context, userID pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getStorageProvider, userID)
+	var storage_provider string
+	err := row.Scan(&storage_provider)
+	return storage_provider, err
+}
+
 const setInlineEnabled = `-- name: SetInlineEnabled :exec
 insert into docs_settings (user_id, inline_enabled)
 values ($1, $2)

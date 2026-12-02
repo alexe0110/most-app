@@ -123,6 +123,9 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 			ctx := t.Context()
 			u := makeUser(t, repo, int64(710+i))
 			uid := u.ID.String()
+			chosen, err := repo.StorageProvider(ctx, docsbot.UserID(uid))
+			require.NoError(t, err)
+			require.Empty(t, chosen, "no settings row: no cloud")
 			require.NoError(t, repo.SetInlineEnabled(ctx, docsbot.UserID(uid), false))
 
 			for _, step := range tt.steps {
@@ -150,6 +153,13 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 				`select storage_provider, inline_enabled from docs_settings where user_id = $1`, u.ID).Scan(&storage, &inline))
 			require.Equal(t, tt.want, storage)
 			require.False(t, inline, "other settings are kept")
+			var want docsbot.Provider
+			if tt.want != nil {
+				want = docsbot.Provider(*tt.want)
+			}
+			chosen, err = repo.StorageProvider(ctx, docsbot.UserID(uid))
+			require.NoError(t, err)
+			require.Equal(t, want, chosen)
 		})
 	}
 }

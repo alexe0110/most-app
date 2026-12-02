@@ -38,6 +38,7 @@ func TestBackups_markAndList(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docsbot.BackupBackedUp, got.BackupStatus)
 	require.Equal(t, "drive-a", got.RemoteID)
+	require.Equal(t, docsbot.ProviderGoogle, got.BackupProvider)
 
 	ids, err := repo.ClaimTransferable(ctx, user)
 	require.NoError(t, err)

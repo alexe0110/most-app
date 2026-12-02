@@ -74,7 +74,7 @@ func TestFakeRepo_providerFollowsRemoteID(t *testing.T) {
 			if tt.act != nil {
 				tt.act(repo, doc.ID)
 			}
-			require.Equal(t, tt.wantProvider, repo.Providers[doc.ID])
+			require.Equal(t, tt.wantProvider, repo.Docs[doc.ID].BackupProvider)
 			require.Equal(t, tt.wantRemote, repo.Docs[doc.ID].RemoteID)
 		})
 	}

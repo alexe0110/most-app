@@ -280,7 +280,7 @@ func TestService_Backup(t *testing.T) {
 			}
 			require.Equal(t, tt.wantStatus, repo.Docs[doc.ID].BackupStatus)
 			require.Equal(t, tt.wantFileID, repo.Docs[doc.ID].RemoteID)
-			require.Equal(t, tt.wantProvider, repo.Providers[doc.ID])
+			require.Equal(t, tt.wantProvider, repo.Docs[doc.ID].BackupProvider)
 			require.Equal(t, tt.wantDownload, downloads)
 			require.Equal(t, tt.wantUpload, uploads)
 		})

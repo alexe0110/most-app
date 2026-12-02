@@ -95,6 +95,7 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 
 	var uid, did string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
+	chooseGoogle(t, pool, uid)
 	require.NoError(t, pool.QueryRow(ctx,
 		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider, mime_type)
 		 values ($1::uuid, 'saved', 'document', 'other', 'Старое', 'file', 'uniq', 'backed_up', 'remote-1', 'google', 'application/pdf') returning id::text`, uid).Scan(&did))

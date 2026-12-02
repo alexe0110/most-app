@@ -38,12 +38,14 @@ func newTxEnv(t *testing.T) txEnv {
 	return e
 }
 
-// newUser inserts a user with the given Telegram id and returns its id.
+// newUser inserts a user with the given Telegram id, Google as the chosen cloud,
+// and returns its id.
 func (e txEnv) newUser(t *testing.T, tgID int64) docsbot.UserID {
 	t.Helper()
 	var uid string
 	require.NoError(t, e.pool.QueryRow(t.Context(),
 		`insert into users (tg_user_id) values ($1) returning id::text`, tgID).Scan(&uid))
+	chooseGoogle(t, e.pool, uid)
 	return docsbot.UserID(uid)
 }
 

@@ -149,8 +149,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
-	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, up.RemoteID
-	s.Repo.Providers[id] = up.Provider
+	d.BackupStatus, d.RemoteID, d.BackupProvider = docsbot.BackupBackedUp, up.RemoteID, up.Provider
 	if up.Pages > 0 {
 		d.PageCount = up.Pages
 	}

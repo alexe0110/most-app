@@ -35,7 +35,14 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 		return SyncResult{Doc: doc, Noop: true}, nil
 	}
 
-	remoteID, err := s.pushToRemote(ctx, user, doc)
+	provider, storage, err := s.chosen(ctx, user)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if provider == "" {
+		return s.syncFailed(ctx, user, doc, ErrStorageDisconnected)
+	}
+	remoteID, err := s.pushToRemote(ctx, user, storage, doc)
 	if err != nil {
 		return s.syncFailed(ctx, user, doc, err)
 	}
@@ -78,8 +85,7 @@ func (s *Service) finishSync(ctx context.Context, user UserID, doc Document, rem
 		return SyncResult{Doc: doc}, nil
 	}
 	if remoteID != doc.RemoteID {
-		// TODO(#138): the document's own backup provider.
-		if err := s.repo.SetRemoteID(ctx, user, doc.ID, ProviderGoogle, remoteID); err != nil {
+		if err := s.repo.SetRemoteID(ctx, user, doc.ID, doc.BackupProvider, remoteID); err != nil {
 			return SyncResult{}, fmt.Errorf("set remote id: %w", err)
 		}
 	}
@@ -102,18 +108,18 @@ func (s *Service) finishSync(ctx context.Context, user UserID, doc Document, rem
 
 // pushToRemote applies the document's content, folder and name to the remote
 // file and returns the file's current remote id.
-func (s *Service) pushToRemote(ctx context.Context, user UserID, doc Document) (string, error) {
+func (s *Service) pushToRemote(ctx context.Context, user UserID, storage Storage, doc Document) (string, error) {
 	if doc.ContentDirty {
 		data, mime, err := s.files.Download(ctx, doc.TgFileID)
 		if err != nil {
 			return "", fmt.Errorf("download file: %w", err)
 		}
-		if err := s.storage.Replace(ctx, user, doc.RemoteID, mime, data); err != nil {
+		if err := storage.Replace(ctx, user, doc.RemoteID, mime, data); err != nil {
 			return "", fmt.Errorf("replace remote content: %w", err)
 		}
 	}
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	remoteID, err := s.storage.Place(ctx, user, doc.RemoteID, doc.Category, name)
+	remoteID, err := storage.Place(ctx, user, doc.RemoteID, doc.Category, name)
 	if err != nil {
 		return "", fmt.Errorf("place remote file: %w", err)
 	}
@@ -148,7 +154,14 @@ func (s *Service) RetrySync(ctx context.Context, user UserID, id DocumentID) err
 // TrashRemote moves a deleted document's cloud file to the trash. It is the
 // storage_trash worker's use case; a file that is already gone counts as done.
 func (s *Service) TrashRemote(ctx context.Context, user UserID, remoteID string) error {
-	err := s.storage.Trash(ctx, user, remoteID)
+	_, storage, err := s.chosen(ctx, user)
+	if err != nil {
+		return err
+	}
+	if storage == nil {
+		return ErrStorageDisconnected
+	}
+	err = storage.Trash(ctx, user, remoteID)
 	if err != nil && !errors.Is(err, ErrRemoteMissing) {
 		return err
 	}

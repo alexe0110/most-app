@@ -44,16 +44,16 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	if !s.allowRemoteCheck(doc.ID) {
 		return card, nil
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return card, fmt.Errorf("storage status: %w", err)
+		return card, err
 	}
-	if !connected {
+	if active == "" {
 		return card, nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
 	defer cancel()
-	exists, err := s.storage.FileExists(checkCtx, user, doc.RemoteID)
+	exists, err := s.storages[active].FileExists(checkCtx, user, doc.RemoteID)
 	if err != nil {
 		return card, nil
 	}
@@ -106,10 +106,11 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 	if len([]rune(title)) > MaxTitleRunes {
 		return Card{}, ErrTitleTooLong
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Card{}, fmt.Errorf("storage status: %w", err)
+		return Card{}, err
 	}
+	connected := active != ""
 	if _, err = s.syncs.SetTitle(ctx, user, id, title, connected); err != nil {
 		return Card{}, fmt.Errorf("rename document: %w", err)
 	}
@@ -127,10 +128,11 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	if err != nil {
 		return Card{}, fmt.Errorf("load document: %w", err)
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Card{}, fmt.Errorf("storage status: %w", err)
+		return Card{}, err
 	}
+	connected := active != ""
 	if _, err = s.syncs.SetCategory(ctx, user, id, cat, connected); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
 	}
@@ -151,10 +153,11 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 // is moved to the trash by a job queued with the row deletion; when Drive is not
 // connected the file stays and the result says so.
 func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Deleted, error) {
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Deleted{}, fmt.Errorf("storage status: %w", err)
+		return Deleted{}, err
 	}
+	connected := active != ""
 	// Whether the remote file is trashed is decided on the deleted row itself.
 	kept, err := s.syncs.DeleteDocument(ctx, user, id, connected)
 	if err != nil {
@@ -170,10 +173,11 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, fmt.Errorf("category counts: %w", err)
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Catalog{}, fmt.Errorf("storage status: %w", err)
+		return Catalog{}, err
 	}
+	connected := active != ""
 	var notInDrive int
 	if connected {
 		if notInDrive, err = s.repo.CountNotBackedUp(ctx, user); err != nil {
@@ -203,10 +207,11 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	if err != nil {
 		return CategoryPage{}, fmt.Errorf("list by category: %w", err)
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return CategoryPage{}, fmt.Errorf("storage status: %w", err)
+		return CategoryPage{}, err
 	}
+	connected := active != ""
 	folderID, _, err := s.folders.CategoryFolderID(ctx, user, cat)
 	if err != nil {
 		return CategoryPage{}, fmt.Errorf("category folder: %w", err)
@@ -228,10 +233,11 @@ func (s *Service) Search(ctx context.Context, user UserID, query string) (Found,
 	if err != nil {
 		return Found{}, fmt.Errorf("search documents: %w", err)
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Found{}, fmt.Errorf("storage status: %w", err)
+		return Found{}, err
 	}
+	connected := active != ""
 	return Found{Query: query, Docs: docs, DriveConnected: connected}, nil
 }
 

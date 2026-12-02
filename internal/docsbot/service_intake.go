@@ -193,10 +193,11 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 			return Saved{}, err
 		}
 	}
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return Saved{}, fmt.Errorf("storage status: %w", err)
+		return Saved{}, err
 	}
+	connected := active != ""
 	if connected {
 		choice.Backup = BackupPending
 		if doc.FileSize > MaxDriveBytes {
@@ -286,10 +287,11 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 	}
 
 	// Without cloud storage only the row changes, like a rename: the remote file stays old.
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return nil, fmt.Errorf("storage status: %w", err)
+		return nil, err
 	}
+	connected := active != ""
 	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, connected)
 	if errors.Is(err, ErrDuplicateFile) {
 		// Lost a race with a save of the same file.

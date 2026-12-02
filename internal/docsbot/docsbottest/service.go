@@ -13,17 +13,46 @@ import (
 // seed documents of one user.
 const TestUserID = "11111111-1111-1111-1111-111111111111"
 
-// NewService is the one place tests build a Service from fakes. uploads doubles
-// as the JobCanceler when it is one (FakeUploads records the cancels); repo doubles
-// as the Events and Feedback ports too (FakeRepo records the events and the feedback).
+// Yandex is a second cloud for tests of a user with documents in two clouds.
+// The domain names only the clouds it wires, so the tests name this one.
+const Yandex docsbot.Provider = "yandex"
+
+// Google wires storage as the only cloud, Google Drive, as production does.
+func Google(storage docsbot.Storage) docsbot.Storages {
+	return docsbot.Storages{docsbot.ProviderGoogle: storage}
+}
+
+// TwoClouds wires Google Drive and Yandex for tests of a user with documents in both.
+func TwoClouds(google, yandex docsbot.Storage) docsbot.Storages {
+	return docsbot.Storages{docsbot.ProviderGoogle: google, Yandex: yandex}
+}
+
+// NewService is the one place tests build a Service from fakes, with storage as
+// the only cloud (Google). uploads doubles as the JobCanceler when it is one
+// (FakeUploads records the cancels); repo doubles as the Events and Feedback ports
+// too (FakeRepo records the events and the feedback).
 func NewService(repo repoWithPorts, storage docsbot.Storage, files docsbot.FileSource, uploads docsbot.Uploads, folders docsbot.Folders, status docsbot.StatusMessages, syncs docsbot.Syncs, opts ...docsbot.Option) *docsbot.Service {
-	jobs, ok := uploads.(docsbot.JobCanceler)
+	return NewCloudsService(repo, Google(storage), Ports{Files: files, Uploads: uploads, Folders: folders, Status: status, Syncs: syncs}, opts...)
+}
+
+// Ports are the ports NewCloudsService takes besides the repository and the clouds.
+type Ports struct {
+	Files   docsbot.FileSource
+	Uploads docsbot.Uploads
+	Folders docsbot.Folders
+	Status  docsbot.StatusMessages
+	Syncs   docsbot.Syncs
+}
+
+// NewCloudsService is NewService with several clouds.
+func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, opts ...docsbot.Option) *docsbot.Service {
+	jobs, ok := p.Uploads.(docsbot.JobCanceler)
 	if !ok {
 		jobs = NoJobs{}
 	}
 	return docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storage: storage, Files: files, Uploads: uploads, Jobs: jobs,
-		Folders: folders, Status: status, Syncs: syncs, Events: repo, Feedback: repo,
+		Repo: repo, Storages: storages, Files: p.Files, Uploads: p.Uploads, Jobs: jobs,
+		Folders: p.Folders, Status: p.Status, Syncs: p.Syncs, Events: repo, Feedback: repo,
 	}, opts...)
 }
 

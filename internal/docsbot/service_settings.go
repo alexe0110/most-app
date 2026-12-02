@@ -2,6 +2,7 @@ package docsbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -18,18 +19,18 @@ func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 
 // DriveConnected reports whether the user's cloud storage is connected.
 func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error) {
-	ok, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return false, fmt.Errorf("storage status: %w", err)
+		return false, err
 	}
-	return ok, nil
+	return active != "", nil
 }
 
 // Settings reports the storage connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
-	connected, err := s.storage.Connected(ctx, user)
+	active, err := s.activeCloud(ctx, user)
 	if err != nil {
-		return SettingsView{}, fmt.Errorf("storage status: %w", err)
+		return SettingsView{}, err
 	}
 	counts, err := s.repo.BackupStatusCounts(ctx, user)
 	if err != nil {
@@ -39,7 +40,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{DriveConnected: connected, InlineEnabled: inline}
+	view := SettingsView{DriveConnected: active != "", InlineEnabled: inline}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch c.Status {
@@ -60,8 +61,14 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 // integration status was not updated (still active): it is returned before
 // anything is cancelled.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	if err := s.storage.Disconnect(ctx, user); err != nil {
-		return fmt.Errorf("disconnect storage: %w", err)
+	_, storage, err := s.chosen(ctx, user)
+	if err != nil {
+		return err
+	}
+	if storage != nil {
+		if err := storage.Disconnect(ctx, user); err != nil {
+			return fmt.Errorf("disconnect storage: %w", err)
+		}
 	}
 	if err := s.jobs.CancelUploads(ctx, user); err != nil {
 		return fmt.Errorf("cancel uploads: %w", err)
@@ -78,7 +85,10 @@ func (s *Service) Disconnect(ctx context.Context, user UserID) error {
 // the deletion: it is reported afterwards as ErrRevokeIncomplete, which callers
 // treat as success.
 func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
-	revokeErr := s.storage.Revoke(ctx, user)
+	var revokeErr error
+	for _, st := range s.storages {
+		revokeErr = errors.Join(revokeErr, st.Revoke(ctx, user))
+	}
 	if err := s.jobs.CancelUserJobs(ctx, user); err != nil {
 		return fmt.Errorf("cancel jobs: %w", err)
 	}

@@ -86,10 +86,20 @@ func enqueueUpload(ctx context.Context, pool *pgxpool.Pool, docs *postgres.Docum
 	return docs.RequeueUpload(ctx, user, id)
 }
 
+// chooseGoogle makes Google the user's chosen cloud, as OAuthStore does on
+// connect; whether it is connected is up to the test's storage.
+func chooseGoogle(t *testing.T, pool *pgxpool.Pool, user string) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(),
+		`insert into docs_settings (user_id, storage_provider) values ($1::uuid, 'google')
+		 on conflict (user_id) do update set storage_provider = excluded.storage_provider`, user)
+	require.NoError(t, err)
+}
+
 // newService wires a Service over docs and the queue that docs inserts its jobs into.
 func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, storage docsbot.Storage) *docsbot.Service {
 	return docsbot.NewService(docsbot.Ports{
-		Repo: docs, Storage: storage, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
+		Repo: docs, Storages: docsbot.Storages{docsbot.ProviderGoogle: storage}, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
 	})
 }
@@ -103,6 +113,7 @@ func setupUpload(t *testing.T, storage docsbot.Storage, log *slog.Logger) (pool 
 
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
+	chooseGoogle(t, pool, uid)
 	var did string
 	require.NoError(t, pool.QueryRow(ctx,
 		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id)

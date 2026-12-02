@@ -26,7 +26,7 @@ func (r *FakeRepo) SetRemoteID(_ context.Context, user docsbot.UserID, id docsbo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || r.Providers[id] != provider {
+	if !ok || d.UserID != user || d.BackupProvider != provider {
 		return nil
 	}
 	d.RemoteID = remoteID

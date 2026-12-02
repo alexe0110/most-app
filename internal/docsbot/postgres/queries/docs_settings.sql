@@ -12,6 +12,13 @@ on conflict (user_id) do update
     set inline_enabled = excluded.inline_enabled,
         updated_at     = now();
 
+-- name: GetStorageProvider :one
+-- The cloud the user chose; a missing row or null means none.
+select coalesce(
+    (select storage_provider from docs_settings where user_id = @user_id),
+    ''
+)::text as storage_provider;
+
 -- name: SetStorageProvider :exec
 -- Records the cloud the user connected; other settings of an existing row stay.
 insert into docs_settings (user_id, storage_provider)

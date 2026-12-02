@@ -108,3 +108,16 @@ func (r *Documents) SetInlineEnabled(ctx context.Context, user docsbot.UserID, o
 	}
 	return nil
 }
+
+// StorageProvider returns the cloud the user chose, "" when none.
+func (r *Documents) StorageProvider(ctx context.Context, user docsbot.UserID) (docsbot.Provider, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return "", err
+	}
+	p, err := r.q.GetStorageProvider(ctx, uid)
+	if err != nil {
+		return "", fmt.Errorf("get storage provider: %w", err)
+	}
+	return docsbot.Provider(p), nil
+}

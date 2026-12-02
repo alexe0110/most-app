@@ -223,6 +223,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
+	chooseGoogle(t, pool, uid)
 	user := docsbot.UserID(uid)
 
 	// 6 distinct categories, then 4 more in already used ones.

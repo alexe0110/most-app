@@ -290,15 +290,22 @@ func TestService_SyncRemote_goneDocumentIsNoop(t *testing.T) {
 }
 
 // movedDuringSync bumps the document's meta_version while the sync talks to
-// Drive, like a rename arriving mid-flight.
+// Drive, like a rename arriving mid-flight; with provider set the row also moves
+// to that cloud meanwhile.
 type movedDuringSync struct {
 	docsbottest.FakeStorage
-	repo *docsbottest.FakeRepo
-	id   docsbot.DocumentID
+	repo     *docsbottest.FakeRepo
+	id       docsbot.DocumentID
+	provider docsbot.Provider
 }
 
 func (d movedDuringSync) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
 	_ = d.repo.SetTitle(ctx, user, d.id, "changed meanwhile") // the document exists: seeded by the test
+	if d.provider != "" {
+		doc := d.repo.Docs[d.id]
+		doc.BackupProvider = d.provider
+		d.repo.Docs[d.id] = doc
+	}
 	return d.FakeStorage.Place(ctx, user, remoteID, cat, name)
 }
 
@@ -306,22 +313,19 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 	tests := []struct {
 		name       string
 		placeID    string
-		provider   docsbot.Provider // the row's backup provider; "" keeps the seeded Google
+		provider   docsbot.Provider // the cloud the row moves to during the sync; "" keeps Google
 		wantRemote string
 	}{
 		{name: "same remote id stays", wantRemote: "remote-1"},
 		{name: "new remote id is still saved", placeID: "remote-2", wantRemote: "remote-2"},
-		{name: "row on another provider keeps its id", placeID: "remote-2", provider: "yandex", wantRemote: "remote-1"},
+		{name: "row moved to another provider keeps its id", placeID: "remote-2", provider: docsbottest.Yandex, wantRemote: "remote-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
-			if tt.provider != "" {
-				repo.Providers[doc.ID] = tt.provider
-			}
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
-			storage := movedDuringSync{FakeStorage: docsbottest.FakeStorage{PlaceID: tt.placeID}, repo: repo, id: doc.ID}
+			storage := movedDuringSync{FakeStorage: docsbottest.FakeStorage{PlaceID: tt.placeID}, repo: repo, id: doc.ID, provider: tt.provider}
 			svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
 
 			res, err := svc.SyncRemote(t.Context(), user, doc.ID)

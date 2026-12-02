@@ -59,6 +59,9 @@ type Repo interface {
 	InlineEnabled(ctx context.Context, user UserID) (bool, error)
 	// SetInlineEnabled stores the user's inline-mode switch.
 	SetInlineEnabled(ctx context.Context, user UserID, on bool) error
+	// StorageProvider returns the cloud the user chose (docs_settings.storage_provider),
+	// "" when none. A revoked grant keeps the choice; a disconnect clears it.
+	StorageProvider(ctx context.Context, user UserID) (Provider, error)
 	// MarkSynced records a finished sync (sync_status ok, content_dirty cleared) and
 	// the remote file's current id. It reports false, changing nothing, when
 	// meta_version moved on or the sync is no longer pending.
@@ -118,7 +121,7 @@ type BackupStatusCount struct {
 	Count  int
 }
 
-// Storage reports a user's cloud storage connection and stores files there.
+// Storage reports a user's connection to one cloud and stores files there.
 type Storage interface {
 	Connected(ctx context.Context, user UserID) (bool, error)
 	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
