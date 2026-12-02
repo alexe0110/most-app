@@ -54,7 +54,7 @@ func TestRenderCategoryPage_driveBadge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			text, kb := renderCategoryPage(docsbot.CategoryPage{
 				Category: docsbot.CatOther, Docs: []docsbot.Document{tt.doc},
-				Page: 1, Pages: 1, Total: 1, DriveConnected: tt.connected,
+				Page: 1, Pages: 1, Total: 1, Storage: cloudIf(tt.connected),
 			})
 			require.NotContains(t, text, tt.doc.Title, "page text has no duplicated names")
 			require.Contains(t, kb.InlineKeyboard[0][0].Text, tt.want)
@@ -66,7 +66,7 @@ func TestRenderCategoryPage_driveBadge(t *testing.T) {
 func TestRenderCategoryPage_openCardData(t *testing.T) {
 	doc := docsbot.Document{ID: "x1", Title: "Doc", CreatedAt: time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)}
 	_, kb := renderCategoryPage(docsbot.CategoryPage{
-		Category: docsbot.CatAuto, Docs: []docsbot.Document{doc}, Page: 2, Pages: 3, Total: 1, DriveConnected: true,
+		Category: docsbot.CatAuto, Docs: []docsbot.Document{doc}, Page: 2, Pages: 3, Total: 1, Storage: docsbot.ProviderGoogle,
 	})
 	btn := kb.InlineKeyboard[0][0]
 	require.Equal(t, "d:oc:x1:l:auto:2", btn.CallbackData)
@@ -74,7 +74,7 @@ func TestRenderCategoryPage_openCardData(t *testing.T) {
 }
 
 func TestRenderFound_opensCards(t *testing.T) {
-	text, kb := renderFound(docsbot.Found{DriveConnected: true, Docs: []docsbot.Document{
+	text, kb := renderFound(docsbot.Found{Storage: docsbot.ProviderGoogle, Docs: []docsbot.Document{
 		{ID: "x1", Title: "Паспорт", Category: docsbot.CatPassport},
 	}})
 	require.Equal(t, fmt.Sprintf(textFoundTitle, 1, pluralDocumentOne), text)
@@ -288,9 +288,9 @@ func TestRenderCounts_plural(t *testing.T) {
 			require.Equal(t, docsbot.CatPassport.Label()+" · "+want, page)
 
 			catalog, _ := renderCatalog(docsbot.Catalog{
-				Counts:         []docsbot.CategoryCount{{Category: docsbot.CatPassport, Count: tt.n}},
-				NotInDrive:     tt.n,
-				DriveConnected: true,
+				Counts:     []docsbot.CategoryCount{{Category: docsbot.CatPassport, Count: tt.n}},
+				NotInDrive: tt.n,
+				Storage:    docsbot.ProviderGoogle,
 			})
 			require.Contains(t, catalog, strings.Replace(textNotInDrive, "%d %s", want, 1))
 		})
@@ -304,8 +304,8 @@ func TestRenderCatalog_notInDriveLine(t *testing.T) {
 		c    docsbot.Catalog
 		line bool
 	}{
-		{"drive connected, some not uploaded", docsbot.Catalog{Counts: counts, NotInDrive: 2, DriveConnected: true}, true},
-		{"drive connected, all uploaded", docsbot.Catalog{Counts: counts, DriveConnected: true}, false},
+		{"drive connected, some not uploaded", docsbot.Catalog{Counts: counts, NotInDrive: 2, Storage: docsbot.ProviderGoogle}, true},
+		{"drive connected, all uploaded", docsbot.Catalog{Counts: counts, Storage: docsbot.ProviderGoogle}, false},
 		{"drive not connected: everything is in Telegram, nothing to say", docsbot.Catalog{Counts: counts, NotInDrive: 3}, false},
 	}
 	for _, tt := range tests {
@@ -336,8 +336,8 @@ func TestRenderFound_driveIcons(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, kb := renderFound(docsbot.Found{DriveConnected: tt.connected, Docs: []docsbot.Document{telegramOnly, inDrive}})
-			page := docsbot.CategoryPage{DriveConnected: tt.connected, Docs: []docsbot.Document{telegramOnly, inDrive}, Total: 2, Page: 1, Pages: 1}
+			_, kb := renderFound(docsbot.Found{Storage: cloudIf(tt.connected), Docs: []docsbot.Document{telegramOnly, inDrive}})
+			page := docsbot.CategoryPage{Storage: cloudIf(tt.connected), Docs: []docsbot.Document{telegramOnly, inDrive}, Total: 2, Page: 1, Pages: 1}
 			_, pageKB := renderCategoryPage(page)
 			for i, want := range tt.want {
 				require.Equal(t, want, kb.InlineKeyboard[i][0].Text)
@@ -364,4 +364,12 @@ func TestRenderFound_queryIsShownAsTyped(t *testing.T) {
 			require.Nil(t, kb)
 		})
 	}
+}
+
+// cloudIf is the active cloud of a connected user (Google), "" otherwise.
+func cloudIf(connected bool) docsbot.Provider {
+	if connected {
+		return docsbot.ProviderGoogle
+	}
+	return ""
 }

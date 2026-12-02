@@ -133,19 +133,27 @@ func TestService_Search_driveStatusFailure(t *testing.T) {
 func TestService_folderLinks(t *testing.T) {
 	tests := []struct {
 		name    string
+		chosen  docsbot.Provider // "" keeps Google
 		folders map[docsbot.Category]string
 		want    string
 	}{
-		{"known folder", map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
-		{"no folder yet", nil, ""},
-		{"other category only", map[docsbot.Category]string{docsbot.CatAuto: "folder-2"}, ""},
+		{"known folder", "", map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
+		{"no folder yet", "", nil, ""},
+		{"other category only", "", map[docsbot.Category]string{docsbot.CatAuto: "folder-2"}, ""},
+		{"folder of the chosen cloud", docsbottest.Yandex, map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.Folders = tt.folders
+			if tt.chosen == docsbottest.Yandex {
+				repo.Chosen, repo.YandexFolders = tt.chosen, tt.folders
+				repo.Folders = map[docsbot.Category]string{docsbot.CatReceipts: "google-folder"}
+			}
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
-			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{}), docsbottest.Ports{
+				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
+			})
 
 			card, err := svc.Card(t.Context(), user, doc.ID)
 			require.NoError(t, err)
@@ -163,7 +171,7 @@ type failingFolders struct {
 	err error
 }
 
-func (f failingFolders) CategoryFolderID(context.Context, docsbot.UserID, docsbot.Category) (string, bool, error) {
+func (f failingFolders) CategoryFolderID(context.Context, docsbot.UserID, docsbot.Provider, docsbot.Category) (string, bool, error) {
 	return "", false, f.err
 }
 
@@ -200,16 +208,16 @@ func TestService_listsReportDriveConnection(t *testing.T) {
 
 			page, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
 			require.NoError(t, err)
-			require.Equal(t, connected, page.DriveConnected)
+			require.Equal(t, connected, page.Storage == docsbot.ProviderGoogle)
 
 			found, err := svc.Search(t.Context(), user, "чек")
 			require.NoError(t, err)
 			require.Len(t, found.Docs, 1)
-			require.Equal(t, connected, found.DriveConnected)
+			require.Equal(t, connected, found.Storage == docsbot.ProviderGoogle)
 
 			cat, err := svc.Catalog(t.Context(), user)
 			require.NoError(t, err)
-			require.Equal(t, connected, cat.DriveConnected)
+			require.Equal(t, connected, cat.Storage == docsbot.ProviderGoogle)
 		})
 	}
 }

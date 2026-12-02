@@ -12,8 +12,10 @@ import (
 
 type FakeRepo struct {
 	mu      sync.Mutex                  // guards every field below; fakes are used by parallel tests
-	Folders map[docsbot.Category]string // cached Drive folder ids by category
-	Docs    map[docsbot.DocumentID]docsbot.Document
+	Folders map[docsbot.Category]string // cached Google Drive folder ids by category
+	// YandexFolders are the cached folder ids of the second cloud, Yandex.
+	YandexFolders map[docsbot.Category]string
+	Docs          map[docsbot.DocumentID]docsbot.Document
 	// Chosen is every user's chosen cloud (StorageProvider); NewFakeRepo makes it
 	// Google, so whether a cloud is active depends on the storage fake alone.
 	Chosen            docsbot.Provider

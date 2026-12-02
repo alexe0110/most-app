@@ -6,7 +6,10 @@ import (
 	"strings"
 )
 
-// Card returns one document's detail, scoped to the user.
+// Card returns one document's detail, scoped to the user. A document not in the
+// cloud links to its category folder in the user's chosen cloud, where its upload
+// goes. Folder links follow the chosen cloud, connected or not: a revoked grant
+// leaves the folders where they are.
 func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if err != nil {
@@ -17,11 +20,28 @@ func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, e
 		// moves it, so link only to the file itself.
 		return Card{Doc: doc}, nil
 	}
-	folderID, _, err := s.folders.CategoryFolderID(ctx, user, doc.Category)
+	chosen, _, err := s.chosen(ctx, user)
 	if err != nil {
-		return Card{}, fmt.Errorf("category folder: %w", err)
+		return Card{}, err
+	}
+	folderID, err := s.categoryFolder(ctx, user, chosen, doc.Category)
+	if err != nil {
+		return Card{}, err
 	}
 	return Card{Doc: doc, CategoryFolderID: folderID}, nil
+}
+
+// categoryFolder returns the cached id of the category's folder in provider, ""
+// when it is not known or there is no cloud.
+func (s *Service) categoryFolder(ctx context.Context, user UserID, provider Provider, cat Category) (string, error) {
+	if provider == "" {
+		return "", nil
+	}
+	id, _, err := s.folders.CategoryFolderID(ctx, user, provider, cat)
+	if err != nil {
+		return "", fmt.Errorf("category folder: %w", err)
+	}
+	return id, nil
 }
 
 // OpenCard is Card for a card the user opens from a list or search: when the
@@ -48,7 +68,8 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	if err != nil {
 		return card, err
 	}
-	if active == "" {
+	if active == "" || doc.BackupProvider != active {
+		// A file outside the active cloud is not ours to check.
 		return card, nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
@@ -174,14 +195,13 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	connected := active != ""
 	var notInDrive int
-	if connected {
+	if active != "" {
 		if notInDrive, err = s.repo.CountNotBackedUp(ctx, user); err != nil {
 			return Catalog{}, fmt.Errorf("count not backed up: %w", err)
 		}
 	}
-	return Catalog{Counts: foldCategoryCounts(counts), NotInDrive: notInDrive, DriveConnected: connected}, nil
+	return Catalog{Counts: foldCategoryCounts(counts), NotInDrive: notInDrive, Storage: active}, nil
 }
 
 // CategoryPage returns one page (pageSize) of a category, newest first. page is
@@ -204,17 +224,16 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	if err != nil {
 		return CategoryPage{}, fmt.Errorf("list by category: %w", err)
 	}
-	active, err := s.activeCloud(ctx, user)
+	chosen, active, err := s.clouds(ctx, user)
 	if err != nil {
 		return CategoryPage{}, err
 	}
-	connected := active != ""
-	folderID, _, err := s.folders.CategoryFolderID(ctx, user, cat)
+	folderID, err := s.categoryFolder(ctx, user, chosen, cat)
 	if err != nil {
-		return CategoryPage{}, fmt.Errorf("category folder: %w", err)
+		return CategoryPage{}, err
 	}
 	return CategoryPage{
-		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, DriveConnected: connected,
+		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, Storage: active,
 		FolderID: folderID,
 	}, nil
 }
@@ -234,8 +253,7 @@ func (s *Service) Search(ctx context.Context, user UserID, query string) (Found,
 	if err != nil {
 		return Found{}, err
 	}
-	connected := active != ""
-	return Found{Query: query, Docs: docs, DriveConnected: connected}, nil
+	return Found{Query: query, Docs: docs, Storage: active}, nil
 }
 
 // normalizeQuery trims a search query and cuts it to maxQueryRunes.

@@ -18,7 +18,7 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	}
 	b := &strings.Builder{}
 	b.WriteString(textCatalogTitle)
-	if c.DriveConnected && c.NotInDrive > 0 {
+	if c.Storage != "" && c.NotInDrive > 0 {
 		fmt.Fprintf(b, "\n\n"+textNotInDrive, c.NotInDrive, plural(c.NotInDrive, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 	}
 	counts := make(map[docsbot.Category]int, len(c.Counts))
@@ -33,7 +33,7 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 			CallbackData: docCB(actListCat, "", string(cat), "1"),
 		}
 	})
-	if c.DriveConnected && c.NotInDrive > 0 {
+	if c.Storage != "" && c.NotInDrive > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnTransfer, CallbackData: docCB(actTransfer, "")}})
 	}
 	return b.String(), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
@@ -51,13 +51,13 @@ type screenInfo struct {
 // button; haveURL is false when it could not be built (then that button is left out).
 func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) (string, *models.InlineKeyboardMarkup) {
 	b := &strings.Builder{}
-	if v.DriveConnected {
+	if v.Storage != "" {
 		b.WriteString(textSettingsOn)
 	} else {
 		fmt.Fprintf(b, textSettingsOff, html.EscapeString(info.driveFolder))
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
-	if v.DriveConnected {
+	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
 		fmt.Fprintf(b, "\n"+textSettingsTelegram, v.OnlyTelegram)
 	}
@@ -73,18 +73,18 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 
 	var rows [][]models.InlineKeyboardButton
 	switch {
-	case !v.DriveConnected:
+	case v.Storage == "":
 		// The consent link is built when the user presses the button.
 		rows = append(rows, connectAskKeyboard().InlineKeyboard...)
 	case haveURL:
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
 	}
-	if v.DriveConnected {
+	if v.Storage != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnDisconnect, CallbackData: docCB(actDisconnectAsk, "")}})
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
-	if v.DriveConnected && v.Failed > 0 {
+	if v.Storage != "" && v.Failed > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Failed), CallbackData: docCB(actRetryAll, ""),
 		}})
@@ -144,7 +144,7 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range p.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, p.DriveConnected),
+			Text:         listLabel(doc, p.Storage != ""),
 			CallbackData: docCB(actOpenCard, doc.ID, "l", string(p.Category), strconv.Itoa(p.Page)),
 		}})
 	}
@@ -191,7 +191,7 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range f.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, f.DriveConnected),
+			Text:         listLabel(doc, f.Storage != ""),
 			CallbackData: docCB(actOpenCard, doc.ID, "s"),
 		}})
 	}

@@ -65,13 +65,18 @@ func TestFolders_categoryFolderID(t *testing.T) {
 
 	require.NoError(t, repo.SaveFolderID(ctx, string(user), "passport", "folder-x"))
 
-	id, ok, err := repo.CategoryFolderID(ctx, user, docsbot.Category("passport"))
+	id, ok, err := repo.CategoryFolderID(ctx, user, docsbot.ProviderGoogle, docsbot.Category("passport"))
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, "folder-x", id)
 
-	id, ok, err = repo.CategoryFolderID(ctx, user, docsbot.Category("medical"))
+	id, ok, err = repo.CategoryFolderID(ctx, user, docsbot.ProviderGoogle, docsbot.Category("medical"))
 	require.NoError(t, err)
 	require.False(t, ok)
+	require.Empty(t, id)
+
+	id, ok, err = repo.CategoryFolderID(ctx, user, "yandex", docsbot.Category("passport"))
+	require.NoError(t, err)
+	require.False(t, ok, "a Google folder is not the Yandex one")
 	require.Empty(t, id)
 }

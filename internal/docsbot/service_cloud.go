@@ -29,16 +29,23 @@ func (s *Service) chosen(ctx context.Context, user UserID) (Provider, Storage, e
 
 // activeCloud returns the user's chosen cloud when it is connected, else "".
 func (s *Service) activeCloud(ctx context.Context, user UserID) (Provider, error) {
+	_, active, err := s.clouds(ctx, user)
+	return active, err
+}
+
+// clouds returns the user's chosen cloud and, while it is connected, the same
+// cloud as active ("" otherwise).
+func (s *Service) clouds(ctx context.Context, user UserID) (chosen, active Provider, err error) {
 	p, st, err := s.chosen(ctx, user)
 	if err != nil || p == "" {
-		return "", err
+		return "", "", err
 	}
 	ok, err := st.Connected(ctx, user)
 	if err != nil {
-		return "", fmt.Errorf("storage status: %w", err)
+		return "", "", fmt.Errorf("storage status: %w", err)
 	}
 	if !ok {
-		return "", nil
+		return p, "", nil
 	}
-	return p, nil
+	return p, p, nil
 }

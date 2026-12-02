@@ -180,9 +180,9 @@ type FileSource interface {
 	Download(ctx context.Context, fileID string) (data []byte, mime string, err error)
 }
 
-// Folders reports the cached Drive folder id for a user's category, if known.
+// Folders reports the cached folder id of a user's category in one cloud, if known.
 type Folders interface {
-	CategoryFolderID(ctx context.Context, user UserID, cat Category) (id string, ok bool, err error)
+	CategoryFolderID(ctx context.Context, user UserID, provider Provider, cat Category) (id string, ok bool, err error)
 	// DeleteAllFolders clears the user's cached Drive folder ids.
 	DeleteAllFolders(ctx context.Context, user UserID) error
 }

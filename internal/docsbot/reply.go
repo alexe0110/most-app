@@ -69,60 +69,63 @@ type SavedGroup struct {
 }
 
 // Deleted is the outcome of deleting a document. RemoteKept is true when the
-// document had a file in the cloud that could not be trashed (storage not connected),
+// document had a file in a cloud that could not be trashed (not the active one),
 // so the user has to remove it by hand.
 type Deleted struct{ RemoteKept bool }
 
 // Card is one document's detail view.
 type Card struct {
 	Doc Document
-	// CategoryFolderID is the Drive folder id of the document's category; empty
-	// while the folder has not been created.
+	// CategoryFolderID is the id of the document's category folder in the cloud;
+	// empty while the folder has not been created.
 	CategoryFolderID string
 	// FileInOldFolder is set right after a backed-up document changed category
-	// while cloud storage is not connected: the file stays in its previous category folder,
-	// so the card links to the file.
+	// while its cloud is not the active one: the file stays in its previous
+	// category folder, so the card links to the file.
 	FileInOldFolder bool
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
-// DriveConnected drive the 📥 banner, shown only once cloud storage is connected.
+// Storage drive the 📥 banner, shown only once cloud storage is connected.
 type Catalog struct {
-	Counts         []CategoryCount
-	NotInDrive     int
-	DriveConnected bool
+	Counts     []CategoryCount
+	NotInDrive int
+	// Storage is the user's active cloud, "" when none is connected.
+	Storage Provider
 }
 
 // CategoryPage is one page of a category's documents.
 type CategoryPage struct {
-	Category       Category
-	Docs           []Document
-	Page           int // 1-based
-	Pages          int
-	Total          int
-	DriveConnected bool
-	FolderID       string // Drive folder of the category; empty if not created yet
+	Category Category
+	Docs     []Document
+	Page     int // 1-based
+	Pages    int
+	Total    int
+	// Storage is the user's active cloud, "" when none is connected.
+	Storage  Provider
+	FolderID string // the category's folder in the chosen cloud; empty if not created yet
 }
 
 // Found holds search results for a query. BlankQuery is set when the query was
 // empty after trimming: nothing was searched and the channel shows a hint.
-// DriveConnected tells whether the user's Google Drive is linked, so the channel
+// Storage is the user's active cloud ("" when none is connected), so the channel
 // marks only Telegram-only documents with a storage icon when it matters.
 type Found struct {
-	Query          string
-	Docs           []Document
-	BlankQuery     bool
-	DriveConnected bool
+	Query      string
+	Docs       []Document
+	BlankQuery bool
+	Storage    Provider
 }
 
 // SettingsView is the /settings screen: storage state and document counts.
 // OnlyTelegram is saved documents neither backed up nor failed.
 type SettingsView struct {
-	DriveConnected bool
-	Total          int
-	InDrive        int
-	OnlyTelegram   int
-	Failed         int
+	// Storage is the user's active cloud, "" when none is connected.
+	Storage      Provider
+	Total        int
+	InDrive      int
+	OnlyTelegram int
+	Failed       int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
 }

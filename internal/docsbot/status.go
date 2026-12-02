@@ -104,6 +104,12 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 	if err != nil {
 		return StatusView{}, fmt.Errorf("list status documents: %w", err)
 	}
+	// The documents of a status message go to the chosen cloud, so its folders
+	// are the ones to link.
+	chosen, _, err := s.chosen(ctx, user)
+	if err != nil {
+		return StatusView{}, err
+	}
 	folders := make(map[Category]string)
 	allTerminal := true
 	for _, l := range lines {
@@ -113,11 +119,11 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 		if _, seen := folders[l.Category]; seen || l.Category == "" {
 			continue
 		}
-		fid, ok, err := s.folders.CategoryFolderID(ctx, user, l.Category)
+		fid, err := s.categoryFolder(ctx, user, chosen, l.Category)
 		if err != nil {
-			return StatusView{}, fmt.Errorf("category folder: %w", err)
+			return StatusView{}, err
 		}
-		if ok {
+		if fid != "" {
 			folders[l.Category] = fid
 		}
 	}

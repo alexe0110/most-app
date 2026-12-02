@@ -17,13 +17,10 @@ func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
 	return nil
 }
 
-// DriveConnected reports whether the user's cloud storage is connected.
-func (s *Service) DriveConnected(ctx context.Context, user UserID) (bool, error) {
-	active, err := s.activeCloud(ctx, user)
-	if err != nil {
-		return false, err
-	}
-	return active != "", nil
+// ActiveStorage returns the user's active cloud: the chosen one while it is
+// connected, "" otherwise.
+func (s *Service) ActiveStorage(ctx context.Context, user UserID) (Provider, error) {
+	return s.activeCloud(ctx, user)
 }
 
 // Settings reports the storage connection and the user's document counts for /settings.
@@ -40,7 +37,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{DriveConnected: active != "", InlineEnabled: inline}
+	view := SettingsView{Storage: active, InlineEnabled: inline}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch c.Status {
