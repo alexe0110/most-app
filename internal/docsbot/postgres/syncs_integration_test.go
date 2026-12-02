@@ -80,16 +80,6 @@ func (e syncEnv) row(t *testing.T, id docsbot.DocumentID) row {
 	return r
 }
 
-// moveTo puts a backed-up document's file in another cloud; "" leaves it in Google.
-func (e syncEnv) moveTo(t *testing.T, id docsbot.DocumentID, provider docsbot.Provider) {
-	t.Helper()
-	if provider == "" {
-		return
-	}
-	_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = $2 where id = $1::uuid and remote_id is not null`, string(id), string(provider))
-	require.NoError(t, err)
-}
-
 func (e syncEnv) exists(t *testing.T, id docsbot.DocumentID) bool {
 	t.Helper()
 	var n int
@@ -148,20 +138,17 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 		name       string
 		backup     string
 		sync       string
-		provider   docsbot.Provider // the file's cloud when not Google, the active one
 		wantQueued bool
 		wantSync   string
 	}{
-		{"backed up ok", "backed_up", "ok", "", true, "pending"},
-		{"backed up failed", "backed_up", "failed", "", true, "pending"},
-		{"backed up already pending", "backed_up", "pending", "", true, "pending"},
-		{"backed up missing", "backed_up", "missing", "", false, "missing"},
-		{"backed up to another cloud", "backed_up", "ok", "yandex", false, "ok"},
-		{"another cloud keeps a stale pending", "backed_up", "pending", "yandex", false, "pending"},
-		{"uploading", "uploading", "ok", "", false, "ok"},
-		{"pending upload", "pending", "ok", "", false, "ok"},
-		{"not on drive", "none", "ok", "", false, "ok"},
-		{"failed upload", "failed", "ok", "", false, "ok"},
+		{"backed up ok", "backed_up", "ok", true, "pending"},
+		{"backed up failed", "backed_up", "failed", true, "pending"},
+		{"backed up already pending", "backed_up", "pending", true, "pending"},
+		{"backed up missing", "backed_up", "missing", false, "missing"},
+		{"uploading", "uploading", "ok", false, "ok"},
+		{"pending upload", "pending", "ok", false, "ok"},
+		{"not on drive", "none", "ok", false, "ok"},
+		{"failed upload", "failed", "ok", false, "ok"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -169,7 +156,6 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 			ctx := t.Context()
 
 			titleDoc := e.seed(t, e.user, "t", tt.backup, tt.sync)
-			e.moveTo(t, titleDoc, tt.provider)
 			m := &marker{pool: e.pool}
 			queued, err := e.with(m).SetTitle(ctx, e.user, titleDoc, "Новое", docsbot.ProviderGoogle)
 			require.NoError(t, err)
@@ -181,7 +167,6 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 			require.Equal(t, btoi(tt.wantQueued), m.calls, "job inserted exactly when queued")
 
 			catDoc := e.seed(t, e.user, "c", tt.backup, tt.sync)
-			e.moveTo(t, catDoc, tt.provider)
 			m2 := &marker{pool: e.pool}
 			queued, err = e.with(m2).SetCategory(ctx, e.user, catDoc, docsbot.CatPassport, docsbot.ProviderGoogle)
 			require.NoError(t, err)
@@ -506,42 +491,6 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	require.Equal(t, "remote-moved", e.row(t, id).Remote)
 }
 
-func TestSyncs_setRemoteIDOnlyOnTheSameProvider(t *testing.T) {
-	tests := []struct {
-		name         string
-		backup       string
-		provider     string // overrides the seeded backup_provider when set
-		wantRemote   string
-		wantProvider string
-	}{
-		{name: "same provider is updated", backup: "backed_up", wantRemote: "remote-new", wantProvider: "google"},
-		{name: "another provider is left", backup: "backed_up", provider: "yandex", wantRemote: "remote-a", wantProvider: "yandex"},
-		{name: "no provider is left", backup: "none"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newSyncEnv(t)
-			ctx := t.Context()
-			id := e.seed(t, e.user, "a", tt.backup, "ok")
-			if tt.provider != "" {
-				_, err := e.pool.Exec(ctx, `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
-				require.NoError(t, err)
-			}
-			_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", docsbot.ProviderGoogle)
-			require.NoError(t, err)
-			before := e.row(t, id)
-
-			require.NoError(t, e.repo.SetRemoteID(ctx, e.user, id, docsbot.ProviderGoogle, "remote-new"))
-
-			r := e.row(t, id)
-			require.Equal(t, tt.wantRemote, r.Remote)
-			require.Equal(t, tt.wantProvider, r.Provider)
-			require.Equal(t, before.Meta, r.Meta, "meta_version is not checked nor bumped")
-			require.Equal(t, before.Sync, r.Sync)
-		})
-	}
-}
-
 func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
@@ -609,59 +558,24 @@ func TestSyncs_replaceContentChangesKind(t *testing.T) {
 	require.Equal(t, "document", kind, "a photo replaced by a PDF must be sent as a document")
 }
 
-func TestSyncs_replaceContentOutsideTheActiveCloudChangesOnlyTheRow(t *testing.T) {
-	tests := []struct {
-		name     string
-		cloud    docsbot.Provider
-		provider docsbot.Provider // the file's cloud when not Google
-	}{
-		{"no active cloud", "", ""},
-		{"file in another cloud", docsbot.ProviderGoogle, "yandex"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newSyncEnv(t)
-			id := e.seed(t, e.user, "a", "backed_up", "ok")
-			e.moveTo(t, id, tt.provider)
-			m := &marker{pool: e.pool}
-
-			replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-				docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "n", FileUniqueID: "n-u"}, tt.cloud)
-
-			require.NoError(t, err)
-			require.True(t, replaced)
-			got := e.row(t, id)
-			require.Equal(t, "n", got.TgFile)
-			require.Equal(t, "ok", got.Sync)
-			require.False(t, got.Dirty)
-			require.Zero(t, m.calls)
-		})
-	}
-}
-
 func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 	tests := []struct {
 		name       string
 		backup     string
 		sync       string
 		cloud      docsbot.Provider // the active cloud
-		provider   docsbot.Provider // overrides the seeded cloud
 		wantKept   bool
 		wantInsert int
-		wantCloud  docsbot.Provider
 	}{
-		{"backed up to the active cloud: trash queued", "backed_up", "ok", docsbot.ProviderGoogle, "", false, 1, docsbot.ProviderGoogle},
-		{"backed up to yandex, yandex active: trashed there", "backed_up", "ok", "yandex", "yandex", false, 1, "yandex"},
-		{"backed up to yandex, google active: file kept", "backed_up", "ok", docsbot.ProviderGoogle, "yandex", true, 0, ""},
-		{"backed up, no active cloud: file kept", "backed_up", "ok", "", "", true, 0, ""},
-		{"remote file missing: nothing to trash or keep", "backed_up", "missing", docsbot.ProviderGoogle, "", false, 0, ""},
-		{"not on drive: plain delete", "none", "ok", docsbot.ProviderGoogle, "", false, 0, ""},
+		{"backed up to the active cloud: trash queued", "backed_up", "ok", docsbot.ProviderGoogle, false, 1},
+		{"backed up, no active cloud: file kept", "backed_up", "ok", "", true, 0},
+		{"remote file missing: nothing to trash or keep", "backed_up", "missing", docsbot.ProviderGoogle, false, 0},
+		{"not on drive: plain delete", "none", "ok", docsbot.ProviderGoogle, false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
-			e.moveTo(t, id, tt.provider)
 			m := &marker{pool: e.pool}
 
 			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
@@ -671,7 +585,7 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 			require.False(t, e.exists(t, id))
 			if tt.wantInsert == 1 {
 				require.Equal(t, "remote-a", m.remote)
-				require.Equal(t, tt.wantCloud, m.provider, "the cloud comes from the row")
+				require.Equal(t, docsbot.ProviderGoogle, m.provider, "the cloud comes from the row")
 			} else {
 				require.Empty(t, m.remote)
 			}
