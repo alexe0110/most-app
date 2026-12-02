@@ -52,8 +52,9 @@ func TestService_Settings(t *testing.T) {
 }
 
 // A connect resets the folder cache of that cloud only; while another cloud is
-// active the newcomer is disconnected again and nothing else changes.
+// the chosen one the newcomer is disconnected again and nothing else changes.
 func TestService_OnStorageConnected(t *testing.T) {
+	errPlain := errors.New("any error but busy")
 	tests := []struct {
 		name             string
 		chosen           docsbot.Provider
@@ -68,6 +69,8 @@ func TestService_OnStorageConnected(t *testing.T) {
 		{"reconnect of a revoked cloud", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, nil, 0, 1, false},
 		{"another cloud while one is active", docsbot.ProviderGoogle, true, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
 		{"another cloud replaced a revoked one", docsbottest.Yandex, true, docsbottest.Yandex, nil, 2, 0, false},
+		{"guard kept a choice revoked since", docsbot.ProviderGoogle, false, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
+		{"no storage for the provider is an error", docsbot.ProviderGoogle, true, "dropbox", errPlain, 2, 1, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,11 +87,16 @@ func TestService_OnStorageConnected(t *testing.T) {
 
 			err := svc.OnStorageConnected(t.Context(), user, tt.provider)
 
-			if tt.wantErr != nil {
+			switch {
+			case tt.wantErr == nil:
+				require.NoError(t, err)
+			case errors.Is(tt.wantErr, errPlain):
+				require.Error(t, err)
+				require.NotErrorIs(t, err, docsbot.ErrStorageBusy, "logged as an error, not as a refusal")
+				require.Empty(t, repo.Events)
+			default:
 				require.ErrorIs(t, err, tt.wantErr)
 				require.Empty(t, repo.Events, "a refused connect is no connect")
-			} else {
-				require.NoError(t, err)
 			}
 			require.Len(t, repo.Folders, tt.wantGoogle)
 			require.Len(t, repo.YandexFolders, tt.wantYandex)

@@ -7,20 +7,23 @@ import (
 )
 
 // OnStorageConnected is the use case of a finished connect of provider. A user
-// keeps one cloud at a time: while another cloud is active, the new one is
-// disconnected again and ErrStorageBusy returned. Otherwise it clears the user's
+// keeps one cloud at a time: when saving the integration did not make provider
+// the chosen cloud (another one was active, see SetStorageProvider), the new
+// one is disconnected again and ErrStorageBusy returned. The choice made under
+// that guard decides, not a fresh connection check: the old cloud may have been
+// revoked since, but the choice still names it. Otherwise it clears the user's
 // cached folder ids of provider, so folders are found or created afresh (the
 // cloud may now belong to another account); other clouds keep theirs.
 func (s *Service) OnStorageConnected(ctx context.Context, user UserID, provider Provider) error {
-	active, err := s.activeCloud(ctx, user)
-	if err != nil {
-		return err
+	st, ok := s.storages[provider]
+	if !ok {
+		return fmt.Errorf("no storage for provider %q", provider)
 	}
-	if active != "" && active != provider {
-		st, ok := s.storages[provider]
-		if !ok {
-			return fmt.Errorf("disconnect storage %q: no such storage: %w", provider, ErrStorageBusy)
-		}
+	chosen, err := s.repo.StorageProvider(ctx, user)
+	if err != nil {
+		return fmt.Errorf("storage provider: %w", err)
+	}
+	if chosen != "" && chosen != provider {
 		if err := st.Disconnect(ctx, user); err != nil {
 			return fmt.Errorf("disconnect storage %q: %w", provider, err)
 		}
