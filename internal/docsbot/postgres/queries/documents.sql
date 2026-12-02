@@ -93,30 +93,31 @@ where id = @id
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'));
 
 -- name: UpdateDocumentTitle :one
--- Renames and, in the same statement, decides whether the Drive file must follow:
--- with @cloud (Drive connected) a backed-up document with a live file goes to
--- sync_status pending. The caller enqueues the sync job in the same transaction.
+-- Renames and, in the same statement, decides whether the remote file must
+-- follow: a document backed up to @cloud (the user's active cloud, '' for none)
+-- with a live file goes to sync_status pending. A file in another cloud stays as
+-- it is. The caller enqueues the sync job in the same transaction.
 update documents
 set title        = @title,
     meta_version = meta_version + 1,
-    sync_status  = case when @cloud::bool and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when @cloud::bool and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status;
+returning backup_status, sync_status, backup_provider;
 
 -- name: UpdateDocumentCategory :one
 -- Same as UpdateDocumentTitle, for the category.
 update documents
 set category     = @category,
     meta_version = meta_version + 1,
-    sync_status  = case when @cloud::bool and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when @cloud::bool and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status;
+returning backup_status, sync_status, backup_provider;
 
 -- name: DeleteDocumentReturning :one
 -- Deletes and reports what the cloud copy was and where, decided under the row lock.
@@ -208,9 +209,9 @@ where id = @id
 returning meta_version;
 
 -- name: ReplaceDocumentContent :one
--- Swaps the file of a document (id, title, category stay). A backed-up document
--- is marked content_dirty and sync-pending for the Drive copy when @cloud (Drive
--- is connected), otherwise only the row changes. 0 rows: the
+-- Swaps the file of a document (id, title, category stay). A document backed up
+-- to @cloud (the user's active cloud, '' for none) is marked content_dirty and
+-- sync-pending for its remote copy; otherwise only the row changes. 0 rows: the
 -- document is gone, uploading, or already has a sync in flight or a missing file.
 update documents
 set kind              = @kind,
@@ -222,15 +223,15 @@ set kind              = @kind,
     image_width       = nullif(@image_width::integer, 0),
     image_height      = nullif(@image_height::integer, 0),
     meta_version      = meta_version + 1,
-    content_dirty     = (@cloud::bool and backup_status = 'backed_up'),
-    sync_status       = case when @cloud::bool and backup_status = 'backed_up' then 'pending' else sync_status end,
-    sync_reason       = case when @cloud::bool and backup_status = 'backed_up' then null else sync_reason end,
+    content_dirty     = coalesce(backup_provider = @cloud::text and backup_status = 'backed_up', false),
+    sync_status       = case when backup_provider = @cloud::text and backup_status = 'backed_up' then 'pending' else sync_status end,
+    sync_reason       = case when backup_provider = @cloud::text and backup_status = 'backed_up' then null else sync_reason end,
     updated_at        = now()
 where id = @id
   and user_id = @user_id
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
-returning backup_status;
+returning backup_status, backup_provider;
 
 -- name: MarkSyncPending :execrows
 -- 0 rows: the document is gone, not backed up, or its Drive file is missing.

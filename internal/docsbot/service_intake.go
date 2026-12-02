@@ -70,7 +70,7 @@ func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string) (
 	}
 	n := 0
 	for _, d := range pending {
-		_, err := s.syncs.DeleteDocument(ctx, user, d.ID, false)
+		_, err := s.syncs.DeleteDocument(ctx, user, d.ID, "")
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
@@ -286,13 +286,12 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 		return nil, fmt.Errorf("lookup document: %w", err)
 	}
 
-	// Without cloud storage only the row changes, like a rename: the remote file stays old.
+	// Outside the active cloud only the row changes, like a rename: the remote file stays old.
 	active, err := s.activeCloud(ctx, user)
 	if err != nil {
 		return nil, err
 	}
-	connected := active != ""
-	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, connected)
+	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, active)
 	if errors.Is(err, ErrDuplicateFile) {
 		// Lost a race with a save of the same file.
 		other, lerr := s.repo.DocumentByFileUniqueID(ctx, user, in.FileUniqueID)

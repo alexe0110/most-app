@@ -96,8 +96,8 @@ func (s *Service) allowRemoteCheck(id DocumentID) bool {
 }
 
 // Rename changes a document's title to a normalized, non-blank value of at most
-// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. When
-// cloud storage is connected a backed-up document's file is renamed by the sync worker.
+// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. The
+// file of a document backed up to the active cloud is renamed by the sync worker.
 func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title string) (Card, error) {
 	title = collapseTitle(title)
 	if title == "" {
@@ -110,16 +110,15 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 	if err != nil {
 		return Card{}, err
 	}
-	connected := active != ""
-	if _, err = s.syncs.SetTitle(ctx, user, id, title, connected); err != nil {
+	if _, err = s.syncs.SetTitle(ctx, user, id, title, active); err != nil {
 		return Card{}, fmt.Errorf("rename document: %w", err)
 	}
 	return s.Card(ctx, user, id)
 }
 
-// Recategorize moves a document to another category. When cloud storage is connected a
-// backed-up document's file is moved by the sync worker; otherwise it stays in
-// its old Drive folder and the card says so.
+// Recategorize moves a document to another category. The file of a document
+// backed up to the active cloud is moved by the sync worker; a file in no active
+// cloud or another one stays in its old folder and the card says so.
 func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, cat Category) (Card, error) {
 	if !cat.Valid() {
 		return Card{}, ErrUnknownCategory
@@ -132,34 +131,32 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	if err != nil {
 		return Card{}, err
 	}
-	connected := active != ""
-	if _, err = s.syncs.SetCategory(ctx, user, id, cat, connected); err != nil {
+	if _, err = s.syncs.SetCategory(ctx, user, id, cat, active); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
 	}
 	card, err := s.Card(ctx, user, id)
 	if err != nil {
 		return Card{}, err
 	}
-	// Without a connected cloud nothing moves the file: it stays in its old folder.
+	// Outside the active cloud nothing moves the file: it stays in its old folder.
 	// The card links to the file itself, and the new category's folder would mislead.
-	if !connected && card.Doc.InDrive() && old.Category != cat {
+	if card.Doc.InDrive() && (active == "" || card.Doc.BackupProvider != active) && old.Category != cat {
 		card.FileInOldFolder = true
 		card.CategoryFolderID = ""
 	}
 	return card, nil
 }
 
-// Delete removes a document, scoped to the user. A backed-up document's cloud file
-// is moved to the trash by a job queued with the row deletion; when Drive is not
-// connected the file stays and the result says so.
+// Delete removes a document, scoped to the user. The file of a document backed
+// up to the active cloud is moved to the trash by a job queued with the row
+// deletion; a file in no active cloud or another one stays and the result says so.
 func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Deleted, error) {
 	active, err := s.activeCloud(ctx, user)
 	if err != nil {
 		return Deleted{}, err
 	}
-	connected := active != ""
 	// Whether the remote file is trashed is decided on the deleted row itself.
-	kept, err := s.syncs.DeleteDocument(ctx, user, id, connected)
+	kept, err := s.syncs.DeleteDocument(ctx, user, id, active)
 	if err != nil {
 		return Deleted{}, fmt.Errorf("delete document: %w", err)
 	}

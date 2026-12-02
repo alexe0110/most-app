@@ -224,14 +224,15 @@ type JobCanceler interface {
 
 // Syncs applies changes that the cloud copy must follow. Every method commits
 // the database change together with its job in one transaction; whether a job is
-// needed is decided in SQL under the row lock. Methods with cloud set act on the
-// cloud copy too (cloud storage is connected); without it only the row changes.
+// needed is decided in SQL under the row lock. Methods taking cloud (the user's
+// active cloud, "" for none) act on the cloud copy too, but only on a document
+// backed up to that cloud; for any other document only the row changes.
 type Syncs interface {
-	// SetTitle renames the document; with cloud set, a backed-up document with a
-	// live file also queues a sync. ErrNotFound if the user has no such document.
-	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud bool) (queued bool, err error)
+	// SetTitle renames the document; a document backed up to cloud with a live
+	// file also queues a sync. ErrNotFound if the user has no such document.
+	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud Provider) (queued bool, err error)
 	// SetCategory recategorizes the document, queuing a sync like SetTitle.
-	SetCategory(ctx context.Context, user UserID, id DocumentID, cat Category, cloud bool) (queued bool, err error)
+	SetCategory(ctx context.Context, user UserID, id DocumentID, cat Category, cloud Provider) (queued bool, err error)
 	// EnqueueSync marks a backed-up document sync-pending and queues a sync.
 	EnqueueSync(ctx context.Context, user UserID, id DocumentID) error
 	// RetrySync moves a failed sync back to pending and queues it; false when it was not failed.
@@ -243,19 +244,19 @@ type Syncs interface {
 	// records the PDF's page count. ErrNotFound if the document was deleted meanwhile.
 	MarkBackedUp(ctx context.Context, user UserID, id DocumentID, up BackedUp) (queued bool, err error)
 	// ReplaceContent swaps the document's file for in (file ids, size, MIME) and
-	// bumps meta_version; a backed-up document also goes content_dirty and
-	// sync-pending with a sync queued, all in one transaction; without cloud (storage
-	// not connected) only the row changes. It reports false,
+	// bumps meta_version; a document backed up to cloud also goes content_dirty
+	// and sync-pending with a sync queued, all in one transaction; any other
+	// document changes in the row only. It reports false,
 	// changing nothing, when the document is gone, uploading, or has a sync in
 	// flight or a missing remote file. ErrDuplicateFile if the user already has
 	// another document with this file.
-	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud bool) (replaced bool, err error)
-	// DeleteDocument deletes the document row. When cloud is set and the deleted
-	// row had a live remote file, trashing it is queued in the same transaction;
-	// without cloud, remoteKept reports that a live remote file stays. A document
-	// whose file is missing in the cloud counts as having none. ErrNotFound if the
-	// user has no such document.
-	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud bool) (remoteKept bool, err error)
+	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud Provider) (replaced bool, err error)
+	// DeleteDocument deletes the document row. When the deleted row had a live
+	// remote file in cloud, trashing it is queued in the same transaction; a live
+	// file in no cloud or another one stays, and remoteKept reports that. A
+	// document whose file is missing in the cloud counts as having none.
+	// ErrNotFound if the user has no such document.
+	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud Provider) (remoteKept bool, err error)
 	// RequeueSync inserts the sync job only, unique, without touching the
 	// document, so a live job dedups to a no-op and the stuck clock keeps running.
 	RequeueSync(ctx context.Context, user UserID, id DocumentID) error

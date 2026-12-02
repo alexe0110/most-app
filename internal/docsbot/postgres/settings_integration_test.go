@@ -178,7 +178,7 @@ func TestRepo_SavedForExport(t *testing.T) {
 	_, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	removed := titled(t, repo, user, "removed", "d")
-	_, err = repo.DeleteDocument(ctx, user, removed.ID, false)
+	_, err = repo.DeleteDocument(ctx, user, removed.ID, "")
 	require.NoError(t, err)
 
 	ids := func(limit int) []docsbot.DocumentID {

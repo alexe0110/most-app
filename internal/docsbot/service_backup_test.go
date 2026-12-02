@@ -205,7 +205,7 @@ func TestService_Backup(t *testing.T) {
 		name         string
 		backup       docsbot.BackupStatus
 		files        docsbottest.FakeFiles
-		storage      docsbottest.FakeStorage
+		storage      docsbottest.FakeStorage // Google, the chosen cloud; Yandex is never called
 		wantErr      error
 		wantTooLarge bool
 		wantNoop     bool
@@ -266,7 +266,9 @@ func TestService_Backup(t *testing.T) {
 			var downloads, uploads int
 			tt.files.Downloads, tt.storage.Uploads = &downloads, &uploads
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
-			svc := docsbottest.NewService(repo, tt.storage, tt.files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(tt.storage, docsbottest.Untouched{}), docsbottest.Ports{
+				Files: tt.files, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: syncs,
+			})
 
 			res, err := svc.Backup(t.Context(), user, doc.ID)
 			if tt.wantErr != nil {
@@ -287,19 +289,35 @@ func TestService_Backup(t *testing.T) {
 	}
 }
 
-func TestService_Backup_userDisconnectFinishesSilently(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	doc := repo.Seed(docsbot.Document{
-		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport,
-		TgFileID: "tg-1", BackupStatus: docsbot.BackupPending,
-	})
-	storage := docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageDisconnected}
-	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+// With no cloud to upload to the document stays in Telegram, silently.
+func TestService_Backup_noCloudFinishesSilently(t *testing.T) {
+	tests := []struct {
+		name       string
+		chosen     docsbot.Provider
+		wantUpload int
+	}{
+		{"user disconnected mid-upload", docsbot.ProviderGoogle, 1},
+		{"no chosen cloud", "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen = tt.chosen
+			doc := repo.Seed(docsbot.Document{
+				UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport,
+				TgFileID: "tg-1", BackupStatus: docsbot.BackupPending,
+			})
+			var uploads int
+			storage := docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageDisconnected, Uploads: &uploads}
+			svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
-	res, err := svc.Backup(t.Context(), user, doc.ID)
-	require.NoError(t, err)
-	require.True(t, res.Noop)
-	require.Equal(t, docsbot.BackupNone, repo.Docs[doc.ID].BackupStatus)
+			res, err := svc.Backup(t.Context(), user, doc.ID)
+			require.NoError(t, err)
+			require.True(t, res.Noop)
+			require.Equal(t, docsbot.BackupNone, repo.Docs[doc.ID].BackupStatus)
+			require.Equal(t, tt.wantUpload, uploads)
+		})
+	}
 }
 
 func TestService_MarkBackupFailed(t *testing.T) {

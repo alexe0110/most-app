@@ -13,11 +13,18 @@ import (
 )
 
 // syncService builds a Service with the sync port over repo.
+// syncService wires storage as Google, the user's chosen cloud, next to a Yandex
+// that must stay untouched: a document there is never synced or trashed.
 func syncService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage, files docsbottest.FakeFiles) (*docsbot.Service, *docsbottest.FakeSyncs) {
 	syncs := &docsbottest.FakeSyncs{Repo: repo}
-	svc := docsbottest.NewService(repo, storage, files, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(storage, docsbottest.Untouched{}), docsbottest.Ports{
+		Files: files, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: syncs,
+	})
 	return svc, syncs
 }
+
+// inYandex moves a seeded document to Yandex, a cloud the user no longer uses.
+func inYandex(d *docsbot.Document) { d.BackupProvider = docsbottest.Yandex }
 
 func backedUpDoc(repo *docsbottest.FakeRepo, mod func(*docsbot.Document)) docsbot.Document {
 	d := docsbot.Document{
@@ -44,6 +51,7 @@ func TestService_Rename_sync(t *testing.T) {
 		{"not connected only renames", false, nil, docsbot.SyncOK, 0, 1},
 		{"not backed up only renames", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending; d.RemoteID = "" }, docsbot.SyncOK, 0, 1},
 		{"missing remote file is left alone", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.SyncMissing, 0, 1},
+		{"file in another cloud only renames", true, inYandex, docsbot.SyncOK, 0, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,17 +85,19 @@ func TestService_Recategorize_sync(t *testing.T) {
 	tests := []struct {
 		name         string
 		connected    bool
+		mod          func(*docsbot.Document)
 		wantSync     docsbot.SyncStatus
 		wantJobs     int
 		wantOldPlace bool
 	}{
-		{"connected queues a sync", true, docsbot.SyncPending, 1, false},
-		{"not connected leaves the file in the old folder", false, docsbot.SyncOK, 0, true},
+		{"connected queues a sync", true, nil, docsbot.SyncPending, 1, false},
+		{"not connected leaves the file in the old folder", false, nil, docsbot.SyncOK, 0, true},
+		{"file in another cloud stays in the old folder", true, inYandex, docsbot.SyncOK, 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			doc := backedUpDoc(repo, nil)
+			doc := backedUpDoc(repo, tt.mod)
 			svc, syncs := syncService(repo, docsbottest.FakeStorage{IsConnected: tt.connected}, docsbottest.FakeFiles{})
 
 			card, err := svc.Recategorize(t.Context(), user, doc.ID, docsbot.CatPassport)
@@ -119,6 +129,7 @@ func TestService_Delete_sync(t *testing.T) {
 		{"in drive but not connected keeps the file", false, nil, docsbot.Deleted{RemoteKept: true}, nil},
 		{"missing file and disconnected: nothing kept", false, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.Deleted{}, nil},
 		{"not in drive is a plain delete", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupNone; d.RemoteID = "" }, docsbot.Deleted{}, nil},
+		{"in another cloud keeps the file", true, inYandex, docsbot.Deleted{RemoteKept: true}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -236,6 +247,12 @@ func TestService_SyncRemote(t *testing.T) {
 			},
 			wantNoop: true, wantSync: docsbot.SyncFailed,
 			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+		},
+		{
+			name:     "file in another cloud is not touched and fails like a disconnect",
+			mod:      func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; inYandex(d) },
+			storage:  func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
+			wantNoop: true, wantSync: docsbot.SyncFailed,
 		},
 		{
 			name: "transient error is returned for retry",
@@ -404,23 +421,35 @@ func TestService_MarkSyncFailed(t *testing.T) {
 
 func TestService_TrashRemote(t *testing.T) {
 	tests := []struct {
-		name    string
-		err     error
-		wantErr error
+		name      string
+		provider  docsbot.Provider
+		noCloud   bool // the user chose no cloud
+		err       error
+		wantErr   error
+		wantCalls []string
 	}{
-		{"ok", nil, nil},
-		{"already gone counts as done", docsbot.ErrRemoteMissing, nil},
-		{"revoked is returned", docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked},
+		{"ok", docsbot.ProviderGoogle, false, nil, nil, []string{"trash:remote-1"}},
+		{"already gone counts as done", docsbot.ProviderGoogle, false, docsbot.ErrRemoteMissing, nil, []string{"trash:remote-1"}},
+		{"revoked is returned", docsbot.ProviderGoogle, false, docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked, []string{"trash:remote-1"}},
+		{"a job without a provider is Google", "", false, nil, nil, []string{"trash:remote-1"}},
+		{"a file in another cloud is left there", docsbottest.Yandex, false, nil, nil, nil},
+		{"no chosen cloud is a disconnect", docsbot.ProviderGoogle, true, nil, docsbot.ErrStorageDisconnected, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc, _ := syncService(docsbottest.NewFakeRepo(), docsbottest.FakeStorage{TrashErr: tt.err}, docsbottest.FakeFiles{})
-			err := svc.TrashRemote(t.Context(), user, "remote-1")
+			repo := docsbottest.NewFakeRepo()
+			if tt.noCloud {
+				repo.Chosen = ""
+			}
+			var calls []string
+			svc, _ := syncService(repo, docsbottest.FakeStorage{TrashErr: tt.err, Calls: &calls}, docsbottest.FakeFiles{})
+			err := svc.TrashRemote(t.Context(), user, tt.provider, "remote-1")
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
-				return
+			} else {
+				require.NoError(t, err)
 			}
-			require.NoError(t, err)
+			require.Equal(t, tt.wantCalls, calls)
 		})
 	}
 }

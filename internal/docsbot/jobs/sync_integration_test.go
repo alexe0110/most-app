@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -209,4 +210,20 @@ func TestStorageTrash_deleteTrashesRemoteFile(t *testing.T) {
 	awaitQueueDrained(t, e.pool)
 	require.Equal(t, 1, e.jobCount(t, "storage_trash", ""), "the double tap queued no second job")
 	require.Len(t, storage.trashed(), 1)
+}
+
+// A trash job for a file in another cloud than the user's chosen one completes
+// without touching any storage: that cloud is no longer the user's.
+func TestStorageTrash_otherCloudIsLeftAlone(t *testing.T) {
+	storage := &cloudDrive{fakeDrive: fakeDrive{}}
+	e := setupSync(t, storage)
+	jq := jobs.NewQueue(e.queue.Inserter)
+	require.NoError(t, pgx.BeginFunc(t.Context(), e.pool, func(tx pgx.Tx) error {
+		return jq.InsertTrash(t.Context(), tx, e.user, "yandex", "remote-y")
+	}))
+
+	startQueue(t, e.queue)
+	awaitQueueDrained(t, e.pool)
+	require.Equal(t, 1, e.jobCount(t, "storage_trash", "completed"))
+	require.Empty(t, storage.trashed())
 }

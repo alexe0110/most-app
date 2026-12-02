@@ -22,6 +22,10 @@ func Google(storage docsbot.Storage) docsbot.Storages {
 	return docsbot.Storages{docsbot.ProviderGoogle: storage}
 }
 
+// Untouched is a cloud the code under test must not call: its Storage is nil, so
+// any call panics and fails the test.
+type Untouched struct{ docsbot.Storage }
+
 // TwoClouds wires Google Drive and Yandex for tests of a user with documents in both.
 func TwoClouds(google, yandex docsbot.Storage) docsbot.Storages {
 	return docsbot.Storages{docsbot.ProviderGoogle: google, Yandex: yandex}

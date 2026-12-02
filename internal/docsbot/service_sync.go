@@ -21,7 +21,8 @@ type SyncResult struct {
 // SyncRemote makes the cloud file match the document row: content (when dirty),
 // category folder and name. It is the storage_sync worker's use case, idempotent
 // and safe to retry. A revoked grant returns ErrStorageRevoked; other errors are
-// returned for retry.
+// returned for retry. A document outside the user's chosen cloud is never
+// touched: its sync fails as with a disconnected cloud.
 func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (SyncResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
@@ -39,7 +40,7 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (S
 	if err != nil {
 		return SyncResult{}, err
 	}
-	if provider == "" {
+	if provider == "" || doc.BackupProvider != provider {
 		return s.syncFailed(ctx, user, doc, ErrStorageDisconnected)
 	}
 	remoteID, err := s.pushToRemote(ctx, user, storage, doc)
@@ -151,15 +152,25 @@ func (s *Service) RetrySync(ctx context.Context, user UserID, id DocumentID) err
 	return nil
 }
 
-// TrashRemote moves a deleted document's cloud file to the trash. It is the
-// storage_trash worker's use case; a file that is already gone counts as done.
-func (s *Service) TrashRemote(ctx context.Context, user UserID, remoteID string) error {
-	_, storage, err := s.chosen(ctx, user)
+// TrashRemote moves a deleted document's file in provider to the trash. It is
+// the storage_trash worker's use case; a file that is already gone counts as
+// done. A file in a cloud the user no longer chose is left there: the user has
+// moved on from that cloud, and its grant is not ours to use. An empty provider
+// (a job queued before documents had one) is Google Drive.
+func (s *Service) TrashRemote(ctx context.Context, user UserID, provider Provider, remoteID string) error {
+	if provider == "" {
+		provider = ProviderGoogle
+	}
+	chosen, storage, err := s.chosen(ctx, user)
 	if err != nil {
 		return err
 	}
 	if storage == nil {
 		return ErrStorageDisconnected
+	}
+	if provider != chosen {
+		s.log.InfoContext(ctx, "remote trash skipped: not the chosen cloud", "user_id", user, "provider", provider)
+		return nil
 	}
 	err = storage.Trash(ctx, user, remoteID)
 	if err != nil && !errors.Is(err, ErrRemoteMissing) {

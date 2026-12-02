@@ -187,7 +187,7 @@ type racingSyncs struct {
 	repo *docsbottest.FakeRepo
 }
 
-func (s racingSyncs) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud bool) (bool, error) {
+func (s racingSyncs) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Provider) (bool, error) {
 	s.repo.Seed(docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Title: "Параллельный", TgFileID: "r", TgFileUniqueID: in.FileUniqueID,
 	})

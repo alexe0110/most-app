@@ -25,7 +25,7 @@ func (StorageTrashArgs) Kind() string { return "storage_trash" }
 
 // Trasher is the subset of docsbot.Service the trash worker needs.
 type Trasher interface {
-	TrashRemote(ctx context.Context, user docsbot.UserID, remoteID string) error
+	TrashRemote(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, remoteID string) error
 }
 
 // TrashNotifier tells the user the cloud file was left behind. Implemented by
@@ -46,7 +46,7 @@ type trashWorker struct {
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
 	user := docsbot.UserID(job.Args.UserID)
 
-	err := w.svc.TrashRemote(ctx, user, job.Args.RemoteID)
+	err := w.svc.TrashRemote(ctx, user, docsbot.Provider(job.Args.Provider), job.Args.RemoteID)
 	switch {
 	case err == nil:
 		w.log.InfoContext(ctx, "remote file trashed", "user_id", user, "provider", job.Args.Provider)

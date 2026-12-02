@@ -14,25 +14,28 @@ import (
 // This file holds the Documents methods that change a row and queue a job in one
 // transaction (the docsbot Syncs and Uploads ports).
 
-// needsSync reports whether the update left a backed-up document sync-pending.
-func needsSync(backup, sync string) bool {
-	return backup == string(docsbot.BackupBackedUp) && sync == string(docsbot.SyncPending)
+// needsSync reports whether the update left a document backed up to cloud
+// sync-pending. A document in another cloud is never synced.
+func needsSync(cloud docsbot.Provider, backup, sync string, provider pgtype.Text) bool {
+	return cloud != "" && provider.String == string(cloud) &&
+		backup == string(docsbot.BackupBackedUp) && sync == string(docsbot.SyncPending)
 }
 
-// SetTitle renames the document. With cloud set, a backed-up document whose
-// remote file is live also goes sync-pending and a sync job is queued in the same
-// transaction; queued reports that. ErrNotFound if the user has no such document.
-func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud bool) (queued bool, err error) {
+// SetTitle renames the document. A document backed up to cloud (the active
+// cloud, "" for none) whose remote file is live also goes sync-pending and a sync
+// job is queued in the same transaction; queued reports that. ErrNotFound if the
+// user has no such document.
+func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Provider) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		row, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: title, Cloud: cloud})
+		row, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: title, Cloud: string(cloud)})
 		if err != nil {
 			return notFoundOr(err, "update document title")
 		}
-		queued = cloud && needsSync(row.BackupStatus, row.SyncStatus)
+		queued = needsSync(cloud, row.BackupStatus, row.SyncStatus, row.BackupProvider)
 		if !queued {
 			return nil
 		}
@@ -42,17 +45,17 @@ func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbo
 }
 
 // SetCategory recategorizes the document, queuing a sync like SetTitle.
-func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud bool) (queued bool, err error) {
+func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Provider) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		row, err := q.UpdateDocumentCategory(ctx, UpdateDocumentCategoryParams{ID: docID, UserID: uid, Category: string(cat), Cloud: cloud})
+		row, err := q.UpdateDocumentCategory(ctx, UpdateDocumentCategoryParams{ID: docID, UserID: uid, Category: string(cat), Cloud: string(cloud)})
 		if err != nil {
 			return notFoundOr(err, "update document category")
 		}
-		queued = cloud && needsSync(row.BackupStatus, row.SyncStatus)
+		queued = needsSync(cloud, row.BackupStatus, row.SyncStatus, row.BackupProvider)
 		if !queued {
 			return nil
 		}
@@ -91,18 +94,18 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 	return queued && err == nil, err
 }
 
-// ReplaceContent swaps the document's file and, for a backed-up document when
-// cloud is set (storage connected), queues a sync in the same transaction. replaced
-// is false when the update touched no row (gone, uploading, sync in flight or
-// file missing).
-func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud bool) (replaced bool, err error) {
+// ReplaceContent swaps the document's file and, for a document backed up to
+// cloud (the active cloud, "" for none), queues a sync in the same transaction.
+// replaced is false when the update touched no row (gone, uploading, sync in
+// flight or file missing).
+func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Provider) (replaced bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		backup, err := q.ReplaceDocumentContent(ctx, ReplaceDocumentContentParams{
-			Cloud:          cloud,
+		row, err := q.ReplaceDocumentContent(ctx, ReplaceDocumentContentParams{
+			Cloud:          string(cloud),
 			Kind:           string(in.Kind),
 			ID:             docID,
 			UserID:         uid,
@@ -124,7 +127,7 @@ func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id 
 			return fmt.Errorf("replace document content: %w", err)
 		}
 		replaced = true
-		if !cloud || backup != string(docsbot.BackupBackedUp) {
+		if cloud == "" || row.BackupProvider.String != string(cloud) || row.BackupStatus != string(docsbot.BackupBackedUp) {
 			return nil
 		}
 		return r.jobs.InsertSync(ctx, tx, user, id)
@@ -174,10 +177,10 @@ func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsb
 }
 
 // DeleteDocument deletes the document row and reports, under the row lock, what
-// its cloud copy was. With cloud set and a live remote file, trashing it in the
-// cloud it was backed up to is queued in the same transaction; without cloud, remoteKept tells that a live file stays
-// in the cloud. ErrNotFound if the user has no such document.
-func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud bool) (remoteKept bool, err error) {
+// its cloud copy was. A live remote file in cloud (the active cloud, "" for
+// none) is trashed by a job queued in the same transaction; a live file anywhere
+// else stays, and remoteKept tells that. ErrNotFound if the user has no such document.
+func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (remoteKept bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
@@ -194,11 +197,12 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		if !live {
 			return nil
 		}
-		if !cloud {
+		provider := docsbot.Provider(row.BackupProvider.String)
+		if cloud == "" || provider != cloud {
 			remoteKept = true
 			return nil
 		}
-		return r.jobs.InsertTrash(ctx, tx, user, docsbot.Provider(row.BackupProvider.String), row.RemoteID.String)
+		return r.jobs.InsertTrash(ctx, tx, user, provider, row.RemoteID.String)
 	})
 	return remoteKept && err == nil, err
 }
@@ -230,9 +234,9 @@ func (r *Documents) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (saved
 		}
 		saved = true
 		if c.Title != "" {
-			// Cloud stays false: a document saved a moment ago cannot be backed up yet,
-			// so there is no remote file for a sync to rename.
-			if _, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: c.Title, Cloud: false}); err != nil {
+			// No cloud: a document saved a moment ago cannot be backed up yet, so
+			// there is no remote file for a sync to rename.
+			if _, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: c.Title, Cloud: ""}); err != nil {
 				return notFoundOr(err, "set default title")
 			}
 		}
