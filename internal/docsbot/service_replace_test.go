@@ -62,6 +62,11 @@ func TestService_ReplaceContent(t *testing.T) {
 			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
 		},
 		{
+			name: "backed up to another cloud: row only, the remote file stays", in: newFile,
+			mod:       inYandex,
+			wantReply: wantReplaced, wantFile: "tg-new", wantSync: docsbot.SyncOK, wantMetaUp: true,
+		},
+		{
 			name: "photo replaced by a pdf changes the kind", in: docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "tg-new", FileUniqueID: "uniq-new", MIME: "application/pdf"},
 			mod:       func(d *docsbot.Document) { d.Kind, d.MIME = docsbot.KindPhoto, "image/jpeg" },
 			wantReply: wantReplaced, wantFile: "tg-new", wantJobs: 1, wantDirty: true, wantSync: docsbot.SyncPending, wantMetaUp: true,

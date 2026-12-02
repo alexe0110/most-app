@@ -130,6 +130,19 @@ func TestService_Disconnect(t *testing.T) {
 		require.Empty(t, uploads.Cancels, "the integration is still active")
 		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
 	})
+	t.Run("without a chosen cloud no cloud is touched", func(t *testing.T) {
+		repo := docsbottest.NewFakeRepo()
+		repo.Chosen = ""
+		var googleOff, yandexOff bool
+		uploads := &docsbottest.FakeUploads{Repo: repo}
+		svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(
+			docsbottest.FakeStorage{Disconnected: &googleOff}, docsbottest.FakeStorage{Disconnected: &yandexOff},
+		), docsbottest.Ports{Files: docsbottest.FakeFiles{}, Uploads: uploads, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo}})
+
+		require.NoError(t, svc.Disconnect(t.Context(), user))
+		require.False(t, googleOff)
+		require.False(t, yandexOff)
+	})
 	// Criterion 2: disconnect keeps stored documents — it must not delete them,
 	// clear a backed-up doc's remote_id or change its backup_status.
 	t.Run("leaves stored documents untouched", func(t *testing.T) {
