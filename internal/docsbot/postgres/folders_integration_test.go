@@ -5,9 +5,11 @@ package postgres_test
 import (
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 )
 
 func TestBackups_folderCache(t *testing.T) {
@@ -36,7 +38,7 @@ func TestBackups_folderCache(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestBackups_deleteAllFolders(t *testing.T) {
+func TestFolders_deleteFoldersOfOneCloud(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 	other := makeUser(t, repo, 701).ID.String()
@@ -45,15 +47,25 @@ func TestBackups_deleteAllFolders(t *testing.T) {
 		require.NoError(t, repo.SaveFolderID(ctx, string(user), key, "f-"+key))
 	}
 	require.NoError(t, repo.SaveFolderID(ctx, other, "passport", "other-f"))
+	var uid pgtype.UUID
+	require.NoError(t, uid.Scan(string(user)))
+	_, err := repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
+		UserID: uid, Provider: "yandex", Category: "passport", DriveFolderID: "y-passport",
+	})
+	require.NoError(t, err)
 
-	require.NoError(t, repo.DeleteAllFolders(ctx, user))
+	require.NoError(t, repo.DeleteFolders(ctx, user, docsbot.ProviderGoogle))
 
 	for _, key := range []string{"passport", "insurance"} {
 		_, ok, err := repo.FolderID(ctx, string(user), key)
 		require.NoError(t, err)
 		require.False(t, ok, key)
 	}
-	id, ok, err := repo.FolderID(ctx, other, "passport")
+	id, ok, err := repo.CategoryFolderID(ctx, user, "yandex", docsbot.Category("passport"))
+	require.NoError(t, err)
+	require.True(t, ok, "another cloud's cache is untouched")
+	require.Equal(t, "y-passport", id)
+	id, ok, err = repo.FolderID(ctx, other, "passport")
 	require.NoError(t, err)
 	require.True(t, ok, "other user's cache is untouched")
 	require.Equal(t, "other-f", id)

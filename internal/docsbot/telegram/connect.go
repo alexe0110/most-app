@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -17,10 +18,10 @@ type userLookup interface {
 }
 
 // driveCounter is the part of docsbot.Service the connect callback needs: it
-// records the connect (resetting the user's cached Drive folders) and counts
-// documents not yet in the cloud.
+// records the connect (resetting the user's cached folders of that cloud, or
+// refusing a second cloud) and counts documents not yet in the cloud.
 type driveCounter interface {
-	OnDriveConnected(ctx context.Context, user docsbot.UserID) error
+	OnStorageConnected(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error
 	NotBackedUpCount(ctx context.Context, user docsbot.UserID) (int, error)
 }
 
@@ -59,23 +60,29 @@ func WithConnectBot(username, privacyURL, driveFolder string) ConnectOption {
 
 // NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
-// transfer any documents still only in Telegram. The provider is not used yet:
-// Google is the only cloud, so the texts name it.
+// transfer any documents still only in Telegram. A cloud refused because another
+// one is active is only logged: no cloud but Google can be connected yet, so the
+// user cannot get there. The texts name Google: it is the only cloud.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {
 		opt(&cs)
 	}
 	out := tg.NewSender(b.Client(), log)
-	return func(ctx context.Context, userID, _ string) error {
+	return func(ctx context.Context, userID, provider string) error {
 		chatID, err := users.TgUserID(ctx, userID)
 		if err != nil {
 			return fmt.Errorf("resolve tg user: %w", err)
 		}
-		if err := counter.OnDriveConnected(ctx, docsbot.UserID(userID)); err != nil {
-			return fmt.Errorf("reset drive folders: %w", err)
+		err = counter.OnStorageConnected(ctx, docsbot.UserID(userID), docsbot.Provider(provider))
+		if errors.Is(err, docsbot.ErrStorageBusy) {
+			log.InfoContext(ctx, "storage connect refused: another cloud is active", "user_id", userID, "provider", provider)
+			return nil
 		}
-		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "reason", "reconnect")
+		if err != nil {
+			return fmt.Errorf("storage connected: %w", err)
+		}
+		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "provider", provider, "reason", "reconnect")
 		if _, err := out.TrySend(ctx, chatID, textDriveConnected); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}

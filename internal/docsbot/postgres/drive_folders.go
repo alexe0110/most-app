@@ -64,14 +64,14 @@ func (r *FolderCache) SaveFolderID(ctx context.Context, userID, cacheKey, id str
 	return nil
 }
 
-// DeleteAllFolders clears the user's cached Drive folder ids.
-func (r *FolderCache) DeleteAllFolders(ctx context.Context, user docsbot.UserID) error {
+// DeleteFolders clears the user's cached folder ids in provider.
+func (r *FolderCache) DeleteFolders(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return err
 	}
-	if err := r.q.DeleteUserDriveFolders(ctx, uid); err != nil {
-		return fmt.Errorf("delete user drive folders: %w", err)
+	if err := r.q.DeleteUserProviderFolders(ctx, DeleteUserProviderFoldersParams{UserID: uid, Provider: string(provider)}); err != nil {
+		return fmt.Errorf("delete user provider folders: %w", err)
 	}
 	return nil
 }

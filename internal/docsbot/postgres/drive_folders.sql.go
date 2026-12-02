@@ -41,6 +41,23 @@ func (q *Queries) DeleteUserDriveFolders(ctx context.Context, userID pgtype.UUID
 	return err
 }
 
+const deleteUserProviderFolders = `-- name: DeleteUserProviderFolders :exec
+delete
+from drive_folders
+where user_id = $1
+  and provider = $2
+`
+
+type DeleteUserProviderFoldersParams struct {
+	UserID   pgtype.UUID
+	Provider string
+}
+
+func (q *Queries) DeleteUserProviderFolders(ctx context.Context, arg DeleteUserProviderFoldersParams) error {
+	_, err := q.db.Exec(ctx, deleteUserProviderFolders, arg.UserID, arg.Provider)
+	return err
+}
+
 const getDriveFolder = `-- name: GetDriveFolder :one
 select user_id, category, drive_folder_id, created_at, provider
 from drive_folders

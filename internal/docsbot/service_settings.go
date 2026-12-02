@@ -6,14 +6,30 @@ import (
 	"fmt"
 )
 
-// OnDriveConnected is the use case of a finished storage connect. It clears the
-// user's cached Drive folder ids, so folders are found or created afresh (the
-// storage may now belong to another account).
-func (s *Service) OnDriveConnected(ctx context.Context, user UserID) error {
-	if err := s.folders.DeleteAllFolders(ctx, user); err != nil {
-		return fmt.Errorf("delete all folders: %w", err)
+// OnStorageConnected is the use case of a finished connect of provider. A user
+// keeps one cloud at a time: while another cloud is active, the new one is
+// disconnected again and ErrStorageBusy returned. Otherwise it clears the user's
+// cached folder ids of provider, so folders are found or created afresh (the
+// cloud may now belong to another account); other clouds keep theirs.
+func (s *Service) OnStorageConnected(ctx context.Context, user UserID, provider Provider) error {
+	active, err := s.activeCloud(ctx, user)
+	if err != nil {
+		return err
 	}
-	s.track(ctx, Event{User: user, Name: EventDriveConnected})
+	if active != "" && active != provider {
+		st, ok := s.storages[provider]
+		if !ok {
+			return fmt.Errorf("disconnect storage %q: no such storage: %w", provider, ErrStorageBusy)
+		}
+		if err := st.Disconnect(ctx, user); err != nil {
+			return fmt.Errorf("disconnect storage %q: %w", provider, err)
+		}
+		return ErrStorageBusy
+	}
+	if err := s.folders.DeleteFolders(ctx, user, provider); err != nil {
+		return fmt.Errorf("delete folders: %w", err)
+	}
+	s.track(ctx, Event{User: user, Name: EventDriveConnected, Props: EventProps{Provider: provider}})
 	return nil
 }
 
@@ -51,14 +67,14 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	return view, nil
 }
 
-// Disconnect turns cloud storage off at the user's request, cancels the user's pending
+// Disconnect turns the user's chosen cloud off at their request, cancels the user's pending
 // uploads (sync and trash jobs stay: their workers see the disconnect and settle
-// the document) and resets stuck documents back to Telegram-only. Google failures are
+// the document) and resets stuck documents back to Telegram-only. Provider failures are
 // already swallowed below this layer, so a storage error means the local
 // integration status was not updated (still active): it is returned before
-// anything is cancelled.
+// anything is cancelled. Without a chosen cloud no cloud is touched.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	_, storage, err := s.chosen(ctx, user)
+	provider, storage, err := s.chosen(ctx, user)
 	if err != nil {
 		return err
 	}
@@ -73,14 +89,14 @@ func (s *Service) Disconnect(ctx context.Context, user UserID) error {
 	if err := s.repo.ResetPendingUploads(ctx, user); err != nil {
 		return fmt.Errorf("reset pending uploads: %w", err)
 	}
-	s.track(ctx, Event{User: user, Name: EventDriveDisconnected})
+	s.track(ctx, Event{User: user, Name: EventDriveDisconnected, Props: EventProps{Provider: provider}})
 	return nil
 }
 
-// DeleteAllData revokes storage access, cancels all pending jobs and deletes all of
-// the user's data, then soft-deletes the user. A failing revoke does not block
-// the deletion: it is reported afterwards as ErrRevokeIncomplete, which callers
-// treat as success.
+// DeleteAllData revokes access to every cloud (a storage without an integration
+// does nothing), cancels all pending jobs and deletes all of the user's data,
+// then soft-deletes the user. A failing revoke does not block the deletion: it is
+// reported afterwards as ErrRevokeIncomplete, which callers treat as success.
 func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
 	var revokeErr error
 	for _, st := range s.storages {

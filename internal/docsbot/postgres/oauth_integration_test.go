@@ -97,14 +97,16 @@ func TestOAuthStore_ReplaceRefreshToken(t *testing.T) {
 
 // The chosen cloud follows the user's own actions: connecting picks it, a
 // disconnect clears it, a revoked grant keeps it (the user is asked to reconnect
-// the same cloud). Other bots' integrations leave it alone, and the row's other
+// the same cloud). A second cloud takes over only from one whose integration is
+// no longer active. Other bots' integrations leave it alone, and the row's other
 // settings stay.
 func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 	const otherBot = "calendar"
 	tests := []struct {
 		name string
 		// connect, revoke, disconnect (the docs bot), other-connect, other-disconnect
-		// (another bot of the series), or yandex (the user chose Yandex meanwhile)
+		// (another bot of the series), yandex (the user chose Yandex meanwhile), or
+		// yandex-connect (the docs bot connects Yandex)
 		steps []string
 		want  *string
 	}{
@@ -115,6 +117,10 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 		{"disconnect keeps another chosen cloud", []string{"connect", "yandex", "disconnect"}, new("yandex")},
 		{"another bot's connect chooses nothing", []string{"other-connect"}, nil},
 		{"another bot's disconnect keeps the choice", []string{"connect", "other-connect", "other-disconnect"}, new("google")},
+		{"a second cloud does not replace an active one", []string{"connect", "yandex-connect"}, new("google")},
+		{"a second cloud replaces a revoked one", []string{"connect", "revoke", "yandex-connect"}, new("yandex")},
+		{"a second cloud after a disconnect is chosen", []string{"connect", "disconnect", "yandex-connect"}, new("yandex")},
+		{"the active cloud is chosen again on reconnect", []string{"connect", "yandex-connect", "connect"}, new("google")},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,6 +149,8 @@ func TestOAuthStore_storageProviderFollowsIntegration(t *testing.T) {
 					err = repo.UpdateIntegrationStatus(ctx, uid, otherBot, "google", oauth.StatusDisconnected)
 				case "yandex":
 					_, err = pool.Exec(ctx, `update docs_settings set storage_provider = 'yandex' where user_id = $1`, u.ID)
+				case "yandex-connect":
+					err = repo.SaveIntegration(ctx, uid, docsbot.BotName, "yandex", oauth.StatusActive, []byte{0x02})
 				}
 				require.NoError(t, err, step)
 			}

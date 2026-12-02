@@ -183,8 +183,8 @@ type FileSource interface {
 // Folders reports the cached folder id of a user's category in one cloud, if known.
 type Folders interface {
 	CategoryFolderID(ctx context.Context, user UserID, provider Provider, cat Category) (id string, ok bool, err error)
-	// DeleteAllFolders clears the user's cached Drive folder ids.
-	DeleteAllFolders(ctx context.Context, user UserID) error
+	// DeleteFolders clears the user's cached folder ids in provider; other clouds keep theirs.
+	DeleteFolders(ctx context.Context, user UserID, provider Provider) error
 }
 
 // Uploads writes a document's upload state together with its cloud upload job.

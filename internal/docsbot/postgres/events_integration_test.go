@@ -40,6 +40,7 @@ func TestEvents_Record(t *testing.T) {
 		Props: docsbot.EventProps{Category: docsbot.CatPassport, Kind: docsbot.KindPhoto},
 	}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventFileInfo, Props: docsbot.EventProps{Format: docsbot.FormatHEIC}}))
+	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventDriveConnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{Name: docsbot.EventDataDeleted}))
 
 	var bot, name, props string
@@ -52,6 +53,10 @@ func TestEvents_Record(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx,
 		"select props::text from events where user_id = $1 and name = 'file_info'", string(user)).Scan(&props))
 	require.JSONEq(t, `{"format":"heic"}`, props)
+
+	require.NoError(t, pool.QueryRow(ctx,
+		"select props::text from events where user_id = $1 and name = 'drive_connected'", string(user)).Scan(&props))
+	require.JSONEq(t, `{"provider":"google"}`, props)
 
 	var anonymous int
 	require.NoError(t, pool.QueryRow(ctx,

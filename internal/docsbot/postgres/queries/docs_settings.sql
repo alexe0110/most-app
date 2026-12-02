@@ -21,11 +21,22 @@ select coalesce(
 
 -- name: SetStorageProvider :exec
 -- Records the cloud the user connected; other settings of an existing row stay.
-insert into docs_settings (user_id, storage_provider)
+-- Another chosen cloud is kept while its integration is active: one cloud at a
+-- time, and the domain disconnects the newcomer. A revoked or disconnected one
+-- gives way.
+insert into docs_settings as s (user_id, storage_provider)
 values (@user_id, @storage_provider)
 on conflict (user_id) do update
     set storage_provider = excluded.storage_provider,
-        updated_at       = now();
+        updated_at       = now()
+    where s.storage_provider is null
+       or s.storage_provider = excluded.storage_provider
+       or not exists (select 1
+                      from integrations i
+                      where i.user_id = s.user_id
+                        and i.bot = 'docs'
+                        and i.provider = s.storage_provider
+                        and i.status = 'active');
 
 -- name: ClearStorageProvider :exec
 -- Only the cloud being disconnected is cleared: if the user already chose another

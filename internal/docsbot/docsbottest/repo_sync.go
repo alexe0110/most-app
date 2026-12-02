@@ -139,9 +139,9 @@ func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, provide
 	return id, ok, nil
 }
 
-func (r *FakeRepo) DeleteAllFolders(_ context.Context, _ docsbot.UserID) error {
+func (r *FakeRepo) DeleteFolders(_ context.Context, _ docsbot.UserID, provider docsbot.Provider) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	clear(r.Folders)
+	clear(r.folders(provider))
 	return nil
 }
