@@ -43,7 +43,7 @@ func TestTrashWorker_work(t *testing.T) {
 		wantKept int
 		wantLog  string
 	}{
-		{"trashed", nil, 1, nil, 0, "remote trash done"},
+		{"trashed", nil, 1, nil, 0, "remote file trashed"},
 		{"revoked access: file stays, not retried", docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"disconnected by user: file stays, not retried", docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"early failure is retried silently", boom, 1, boom, 0, "trash retry"},

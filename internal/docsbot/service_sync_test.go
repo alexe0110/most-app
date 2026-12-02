@@ -433,7 +433,7 @@ func TestService_TrashRemote(t *testing.T) {
 		{"already gone counts as done", docsbot.ProviderGoogle, false, docsbot.ErrRemoteMissing, nil, []string{"trash:remote-1"}},
 		{"revoked is returned", docsbot.ProviderGoogle, false, docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked, []string{"trash:remote-1"}},
 		{"a job without a provider is Google", "", false, nil, nil, []string{"trash:remote-1"}},
-		{"a file in another cloud is left there", docsbottest.Yandex, false, nil, nil, nil},
+		{"a file in another cloud is left there, like a disconnect", docsbottest.Yandex, false, nil, docsbot.ErrStorageDisconnected, nil},
 		{"no chosen cloud is a disconnect", docsbot.ProviderGoogle, true, nil, docsbot.ErrStorageDisconnected, nil},
 	}
 	for _, tt := range tests {

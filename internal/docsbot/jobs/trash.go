@@ -49,7 +49,7 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 	err := w.svc.TrashRemote(ctx, user, docsbot.Provider(job.Args.Provider), job.Args.RemoteID)
 	switch {
 	case err == nil:
-		w.log.InfoContext(ctx, "remote trash done", "user_id", user, "provider", job.Args.Provider)
+		w.log.InfoContext(ctx, "remote file trashed", "user_id", user, "provider", job.Args.Provider)
 		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked), errors.Is(err, docsbot.ErrStorageDisconnected):
 		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user), user)

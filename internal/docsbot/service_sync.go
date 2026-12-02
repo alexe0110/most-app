@@ -154,9 +154,10 @@ func (s *Service) RetrySync(ctx context.Context, user UserID, id DocumentID) err
 
 // TrashRemote moves a deleted document's file in provider to the trash. It is
 // the storage_trash worker's use case; a file that is already gone counts as
-// done. A file in a cloud the user no longer chose is left there: the user has
-// moved on from that cloud, and its grant is not ours to use. An empty provider
-// (a job queued before documents had one) is Google Drive.
+// done. A file in a cloud the user no longer chose is left there, as with no
+// cloud at all: ErrStorageDisconnected, so the user is told the file stays. The
+// user has moved on from that cloud, and its grant is not ours to use. An empty
+// provider (a job queued before documents had one) is Google Drive.
 func (s *Service) TrashRemote(ctx context.Context, user UserID, provider Provider, remoteID string) error {
 	if provider == "" {
 		provider = ProviderGoogle
@@ -165,12 +166,8 @@ func (s *Service) TrashRemote(ctx context.Context, user UserID, provider Provide
 	if err != nil {
 		return err
 	}
-	if storage == nil {
+	if storage == nil || provider != chosen {
 		return ErrStorageDisconnected
-	}
-	if provider != chosen {
-		s.log.InfoContext(ctx, "remote trash skipped: not the chosen cloud", "user_id", user, "provider", provider)
-		return nil
 	}
 	err = storage.Trash(ctx, user, remoteID)
 	if err != nil && !errors.Is(err, ErrRemoteMissing) {
