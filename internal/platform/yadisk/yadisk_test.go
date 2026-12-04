@@ -1,0 +1,187 @@
+package yadisk
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/oauth"
+)
+
+func TestEnsureFolder(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		exists  bool
+		fail    int
+		wantErr error
+		plain   bool
+	}{
+		{name: "created 201", exists: false},
+		{name: "exists 409", exists: true},
+		{name: "403 on create is storage full", fail: http.StatusForbidden, wantErr: ErrStorageFull},
+		{name: "507 is storage full", fail: http.StatusInsufficientStorage, wantErr: ErrStorageFull},
+		{name: "401 is revoked", fail: http.StatusUnauthorized, wantErr: ErrAccessRevoked},
+		{name: "423 is plain", fail: http.StatusLocked, plain: true},
+		{name: "429 is plain", fail: http.StatusTooManyRequests, plain: true},
+		{name: "503 is plain", fail: http.StatusServiceUnavailable, plain: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newFakeDisk(t)
+			if tt.exists {
+				d.folders["app:/Паспорт/"] = true
+			}
+			if tt.fail != 0 {
+				d.fail["PUT /v1/disk/resources"] = tt.fail
+			}
+
+			err := d.svc().ensureFolder(context.Background(), testToken, "Паспорт")
+
+			switch {
+			case tt.wantErr != nil:
+				require.ErrorIs(t, err, tt.wantErr)
+			case tt.plain:
+				require.ErrorContains(t, err, "status "+strconv.Itoa(tt.fail))
+				for _, e := range []error{ErrStorageFull, ErrAccessRevoked, ErrFileNotFound} {
+					require.NotErrorIs(t, err, e)
+				}
+			default:
+				require.NoError(t, err)
+				require.True(t, d.folders["app:/Паспорт/"])
+			}
+			calls := d.callsTo("PUT /v1/disk/resources")
+			require.Len(t, calls, 1)
+			require.Equal(t, "app:/Паспорт", calls[0].diskPath)
+			require.Equal(t, "OAuth "+testToken, calls[0].auth)
+		})
+	}
+}
+
+func TestStatusErr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		code int
+		want error
+	}{
+		{http.StatusOK, nil},
+		{http.StatusCreated, nil},
+		{http.StatusAccepted, nil},
+		{http.StatusNoContent, nil},
+		{http.StatusUnauthorized, ErrAccessRevoked},
+		{http.StatusForbidden, errForbidden},
+		{http.StatusNotFound, errNotFound},
+		{http.StatusConflict, errConflict},
+		{http.StatusInsufficientStorage, ErrStorageFull},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.code), func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, statusErr(tt.code), tt.want)
+		})
+	}
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusLocked,
+		http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable} {
+		require.EqualError(t, statusErr(code), "status "+strconv.Itoa(code))
+	}
+}
+
+func TestToken_translatesOAuthErrors(t *testing.T) {
+	t.Parallel()
+	other := errors.New("db down")
+	tests := []struct {
+		name string
+		in   error
+		want error
+	}{
+		{"revoked", oauth.ErrAccessRevoked, ErrAccessRevoked},
+		{"disconnected", oauth.ErrAccessDisconnected, ErrAccessDisconnected},
+		{"other is wrapped", other, other},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := New(fakeTokens{err: tt.in}, WithBaseURL("http://127.0.0.1:1"))
+
+			_, err := s.token(context.Background(), "u1")
+
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
+}
+
+func debugLog(buf *bytes.Buffer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
+// Neither errors nor the Debug trace carry the path (file names), the URL,
+// the token or the response body.
+func TestDo_noLeaks(t *testing.T) {
+	t.Parallel()
+	leaks := []string{"Паспорт", "%D0", "scan.pdf", "SECRETBODY", "path=", testToken, "OAuth"}
+	tests := []struct {
+		name string
+		url  func(d *fakeDisk) string
+	}{
+		// Port 1 is never listened on: the dial fails and *url.Error carries the URL.
+		{"transport error", func(*fakeDisk) string { return "http://127.0.0.1:1" }},
+		{"non-2xx with body", func(d *fakeDisk) string {
+			d.fail["PUT /v1/disk/resources"] = http.StatusInternalServerError
+			return d.url
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newFakeDisk(t)
+			base := tt.url(d)
+			var buf bytes.Buffer
+			s := New(fakeTokens{}, WithBaseURL(base), WithLogger(debugLog(&buf)))
+
+			err := s.ensureFolder(context.Background(), testToken, "Паспорт/scan.pdf")
+
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), base)
+			out := buf.String()
+			require.Contains(t, out, `"op":"folder.create"`)
+			require.Contains(t, out, `"duration_ms"`)
+			require.NotContains(t, out, base)
+			for _, leak := range leaks {
+				require.NotContains(t, err.Error(), leak)
+				require.NotContains(t, out, leak)
+			}
+		})
+	}
+}
+
+func TestNameVariant(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		n    int
+		want string
+	}{
+		{"scan.pdf", 0, "scan.pdf"},
+		{"scan.pdf", 1, "scan (1).pdf"},
+		{"scan", 2, "scan (2)"},
+		{"a.b.pdf", 3, "a.b (3).pdf"},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.want, nameVariant(tt.name, tt.n))
+	}
+}
+
+func TestNew_defaultHTTPClientHasTimeout(t *testing.T) {
+	t.Parallel()
+	s := New(fakeTokens{})
+	require.NotSame(t, http.DefaultClient, s.httpc)
+	require.Equal(t, defaultTimeout, s.httpc.Timeout)
+	require.Equal(t, defaultBaseURL, s.baseURL)
+}
