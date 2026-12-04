@@ -25,7 +25,7 @@ const (
 	resourcesPath  = "/v1/disk/resources"
 	maxNameTries   = 50
 	docIDProperty  = "most_doc_id" // custom_properties key marking the source document
-	maxErrBody     = 2 << 10
+	maxDrain       = 2 << 10       // bytes of a response body read before Close
 )
 
 // Tokens hands out a fresh access token for a user. Token refresh and revoke
@@ -128,8 +128,9 @@ func folderPath(folder string) string { return appRoot + folder }
 
 func filePath(folder, name string) string { return appRoot + folder + "/" + name }
 
-// nameVariant returns name for n == 0, else "name (n).ext". Same naming as
-// gdrive.uniqueName; a platform package must not import another for one rule.
+// nameVariant returns name for n == 0, else "name (n).ext". A copy of the
+// naming in gdrive.uniqueName: importing platform/gdrive for one function would
+// pull the Google API client into this package.
 func nameVariant(name string, n int) string {
 	if n == 0 {
 		return name
@@ -201,9 +202,10 @@ type request struct {
 }
 
 // do performs one request and returns the HTTP status. 401 maps to
-// ErrAccessRevoked, 507 to ErrStorageFull, 403/404/409 to internal signals;
-// other non-2xx carry only the status. Each call is traced at Debug with op,
-// status and duration (never URL or body: paths are file names).
+// ErrAccessRevoked (a plain error if no token was sent), 507 to ErrStorageFull,
+// 403/404/409 to internal signals; other non-2xx carry only the status. Each
+// call is traced at Debug with op, status and duration (never URL or body:
+// paths are file names).
 func (s *Service) do(ctx context.Context, r request) (int, error) {
 	start := time.Now()
 	status, err := s.roundTrip(ctx, r)
@@ -219,7 +221,7 @@ func (s *Service) do(ctx context.Context, r request) (int, error) {
 func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, r.method, r.url, r.body)
 	if err != nil {
-		return 0, fmt.Errorf("build request: %w", err)
+		return 0, fmt.Errorf("build request: %w", redactURL(err))
 	}
 	if r.token != "" {
 		req.Header.Set("Authorization", "OAuth "+r.token)
@@ -229,22 +231,21 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 	}
 	resp, err := s.httpc.Do(req)
 	if err != nil {
-		// The URL carries the file path (or a signed upload link); redact it
-		// before the error travels up to a logger.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			ue.URL = "<redacted>"
-		}
-		return 0, fmt.Errorf("send request: %w", err)
+		return 0, fmt.Errorf("send request: %w", redactURL(err))
 	}
 	defer func() {
 		// Drain a bounded part so the connection can be reused; best effort,
 		// the status is what matters.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrBody))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
 		_ = resp.Body.Close()
 	}()
 
 	// The body is never put into an error: it may name the file.
+	if resp.StatusCode == http.StatusUnauthorized && r.token == "" {
+		// Sent without a token (the signed upload link): a 401 says nothing
+		// about the user's grant, so it stays a plain error.
+		return resp.StatusCode, fmt.Errorf("status %d", resp.StatusCode)
+	}
 	if err := statusErr(resp.StatusCode); err != nil {
 		return resp.StatusCode, err
 	}
@@ -255,6 +256,16 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 		return resp.StatusCode, fmt.Errorf("decode response: %w", err)
 	}
 	return resp.StatusCode, nil
+}
+
+// redactURL hides the URL inside a *url.Error: it carries the file path (or a
+// signed upload link) and the error travels up to a logger.
+func redactURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		ue.URL = "<redacted>"
+	}
+	return err
 }
 
 // statusErr maps a non-2xx status; 413, 423, 429 and 5xx stay plain errors so

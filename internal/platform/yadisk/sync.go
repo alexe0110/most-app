@@ -33,8 +33,10 @@ func (s *Service) Place(ctx context.Context, userID, path string, to Placement) 
 		}
 		return path, nil
 	}
-	// A 404 on move is the source or the target folder; the folder is
-	// recreated and the move tried once more before the source counts as gone.
+	// A 404 on move is taken as the source or the target folder missing; the
+	// folder is recreated and the move tried once more before the source counts
+	// as gone. TODO(#73): the API may answer 409 for a missing target folder as
+	// well; unconfirmed, so a 409 is still read as a taken name.
 	for range 2 {
 		if err := s.ensureFolder(ctx, token, to.FolderName); err != nil {
 			return "", err
@@ -136,28 +138,45 @@ func (s *Service) Trash(ctx context.Context, userID, path string) error {
 	return nil
 }
 
-// Replace overwrites the content of the file at path, keeping its path. The
-// most_doc_id mark is written again afterwards: the API docs do not say whether
-// an overwrite keeps custom_properties. A 404 on that write (the new content
-// accepted with 202 and not on the Disk yet) is a plain error for a retry.
-func (s *Service) Replace(ctx context.Context, userID, path, mime string, data []byte) error {
+// Replacement is the new content for a file Replace overwrites.
+type Replacement struct {
+	MIME string // content type of Data (may be "")
+	Data []byte
+	// DocID is written to the file's most_doc_id mark after the overwrite (the
+	// API docs do not say whether an overwrite keeps custom_properties). It
+	// comes from the caller, not the file: a retry after an overwrite that lost
+	// the mark must still restore it. Empty leaves the file unmarked.
+	DocID string
+}
+
+// Replace overwrites the content of the file at path, keeping its path. Only
+// the first read can report ErrFileNotFound (the user deleted the file): after
+// the upload a 404 or other content means a 202 not on the Disk yet, a plain
+// error for a retry. The overwrite is checked before the mark is written.
+//
+// TODO(#73): a retry inside the 202 window (old file removed, new one not
+// landed yet) gets 404 on the first read and reports the file missing. Whether
+// the Disk removes the old file before the new one lands is unconfirmed.
+func (s *Service) Replace(ctx context.Context, userID, path string, r Replacement) error {
 	token, err := s.token(ctx, userID)
 	if err != nil {
 		return err
 	}
-	r, err := s.meta(ctx, token, path, "name,custom_properties")
-	if err != nil {
+	if _, err := s.meta(ctx, token, path, "name"); err != nil {
 		return fileErr("yadisk get file", err)
 	}
 	href, err := s.uploadLink(ctx, token, path, true)
 	if err != nil {
-		return fileErr("yadisk replace", writeErr(err))
-	}
-	if err := s.put(ctx, href, mime, data); err != nil {
 		return fmt.Errorf("yadisk replace: %w", writeErr(err))
 	}
-	if id := r.docID(); id != "" {
-		if err := s.label(ctx, token, path, id); err != nil {
+	if err := s.put(ctx, href, r.MIME, r.Data); err != nil {
+		return fmt.Errorf("yadisk replace: %w", writeErr(err))
+	}
+	if err := s.verify(ctx, token, path, contentOf(r.Data)); err != nil {
+		return err
+	}
+	if r.DocID != "" {
+		if err := s.label(ctx, token, path, r.DocID); err != nil {
 			return notYetErr("yadisk mark file", err)
 		}
 	}

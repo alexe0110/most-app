@@ -18,7 +18,7 @@ const (
 	// maxListPages caps the folder scan so a misbehaving offset cannot loop forever.
 	maxListPages = 100
 	listFields   = "_embedded.items.name,_embedded.items.md5,_embedded.items.size," +
-		"_embedded.items.custom_properties,_embedded.total"
+		"_embedded.items.custom_properties"
 	verifyFields = "name,md5,size"
 )
 
@@ -39,8 +39,10 @@ type File struct {
 // Upload stores the file in the user's category folder and returns its path. A
 // file a previous attempt left there (marked with DocID, or unmarked with the
 // same content) is reused instead of uploading "name (1)". The upload is checked
-// against the Disk before it counts: a 202 ("accepted, not yet on the Disk")
-// that is not there yet comes back as a plain error for the queue to retry.
+// against the Disk before it counts and before it is marked: a 202 ("accepted,
+// not yet on the Disk") that is not there yet, or other content, comes back as
+// a plain error for the queue to retry, and a file with other content is never
+// marked as the document's.
 func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, error) {
 	token, err := s.token(ctx, userID)
 	if err != nil {
@@ -49,9 +51,7 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 	if err := s.ensureFolder(ctx, token, up.FolderName); err != nil {
 		return File{}, err
 	}
-	// md5 because that is what the Disk reports; it matches content, not secrets.
-	sum := md5.Sum(up.Data)
-	want := content{md5: hex.EncodeToString(sum[:]), size: int64(len(up.Data))}
+	want := contentOf(up.Data)
 
 	if up.DocID != "" {
 		p, found, err := s.findPrevious(ctx, token, up, want)
@@ -67,13 +67,13 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 	if err != nil {
 		return File{}, err
 	}
+	if err := s.verify(ctx, token, p, want); err != nil {
+		return File{}, err
+	}
 	if up.DocID != "" {
 		if err := s.label(ctx, token, p, up.DocID); err != nil {
 			return File{}, notYetErr("yadisk mark file", err)
 		}
-	}
-	if err := s.verify(ctx, token, p, want); err != nil {
-		return File{}, err
 	}
 	return File{ID: p}, nil
 }
@@ -84,13 +84,26 @@ type content struct {
 	size int64
 }
 
+// contentOf computes what the Disk reports for data. md5 because that is what
+// the Disk gives; it matches content, not secrets.
+func contentOf(data []byte) content {
+	sum := md5.Sum(data)
+	return content{md5: hex.EncodeToString(sum[:]), size: int64(len(data))}
+}
+
+func (r resource) content() content { return content{md5: r.MD5, size: r.Size} }
+
 // findPrevious scans the category folder for the document's file: marked with
 // DocID, or else unmarked with the same content (an attempt that died before
 // the mark), which it marks now. A file marked for another document is never
-// taken.
+// taken. A file marked with DocID but holding other content is a plain error
+// for a retry: uploading again would leave two files for one document.
 func (s *Service) findPrevious(ctx context.Context, token string, up Upload, want content) (string, bool, error) {
 	var unmarked string
-	for page := range maxListPages {
+	for page := 0; ; page++ {
+		if page == maxListPages {
+			return "", false, errors.New("yadisk list folder: too many pages")
+		}
 		items, last, err := s.listPage(ctx, token, up.FolderName, page*listLimit)
 		if err != nil {
 			return "", false, err
@@ -98,9 +111,12 @@ func (s *Service) findPrevious(ctx context.Context, token string, up Upload, wan
 		for _, it := range items {
 			switch it.docID() {
 			case up.DocID:
+				if it.content() != want {
+					return "", false, errors.New("yadisk marked file: content mismatch")
+				}
 				return filePath(up.FolderName, it.Name), true, nil
 			case "":
-				if unmarked == "" && it.MD5 == want.md5 && it.Size == want.size {
+				if unmarked == "" && it.content() == want {
 					unmarked = filePath(up.FolderName, it.Name)
 				}
 			}
@@ -118,12 +134,12 @@ func (s *Service) findPrevious(ctx context.Context, token string, up Upload, wan
 	return unmarked, true, nil
 }
 
-// listPage reads one page of the folder listing; last reports the final page.
+// listPage reads one page of the folder listing; last reports the final page:
+// only a page shorter than the limit proves it, the reported total is not trusted.
 func (s *Service) listPage(ctx context.Context, token, folder string, offset int) ([]resource, bool, error) {
 	var out struct {
 		Embedded struct {
 			Items []resource `json:"items"`
-			Total int        `json:"total"`
 		} `json:"_embedded"`
 	}
 	v := url.Values{
@@ -137,12 +153,13 @@ func (s *Service) listPage(ctx context.Context, token, folder string, offset int
 		return nil, false, fmt.Errorf("yadisk list folder: %w", err)
 	}
 	items := out.Embedded.Items
-	last := len(items) < listLimit || offset+len(items) >= out.Embedded.Total
-	return items, last, nil
+	return items, len(items) < listLimit, nil
 }
 
 // uploadNew picks a free name and uploads the bytes under it. A 404 on the
-// upload link means the folder vanished after ensureFolder: recreate it once.
+// upload link is taken as the folder vanishing after ensureFolder: recreate it
+// once. TODO(#73): the API may answer 409 for a missing parent folder as well;
+// unconfirmed, so a 409 is still read as a taken name.
 func (s *Service) uploadNew(ctx context.Context, token string, up Upload) (string, error) {
 	p, err := s.uploadFree(ctx, token, up)
 	if errors.Is(err, errNotFound) {

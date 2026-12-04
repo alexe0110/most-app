@@ -135,6 +135,8 @@ func TestDo_noLeaks(t *testing.T) {
 	}{
 		// Port 1 is never listened on: the dial fails and *url.Error carries the URL.
 		{"transport error", func(*fakeDisk) string { return "http://127.0.0.1:1" }},
+		// A control character fails the URL parse before anything is sent.
+		{"invalid URL", func(*fakeDisk) string { return "http://127.0.0.1:1/\x7f" }},
 		{"non-2xx with body", func(d *fakeDisk) string {
 			d.fail["PUT /v1/disk/resources"] = http.StatusInternalServerError
 			return d.url

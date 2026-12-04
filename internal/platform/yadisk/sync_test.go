@@ -219,37 +219,73 @@ func TestExists(t *testing.T) {
 func TestReplace(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		exists  bool
-		docID   string
-		put202  bool
-		wantErr error
-		plain   bool
+		name     string
+		exists   bool
+		oldDocID string // mark on the file before Replace
+		docID    string // DocID passed by the caller
+		setup    func(d *fakeDisk)
+		wantErr  error
+		plain    bool              // the first call fails with a plain, retryable error
+		retry    func(d *fakeDisk) // after a plain failure: change the disk, call again, expect success
 	}{
-		{name: "overwrites and marks again", exists: true, docID: "doc-1"},
-		{name: "unmarked file stays unmarked", exists: true},
-		{name: "404 is file not found", exists: false, wantErr: ErrFileNotFound},
-		{name: "202 not on the disk yet is a plain error", exists: true, docID: "doc-1", put202: true, plain: true},
+		{name: "overwrites and marks again", exists: true, oldDocID: "doc-1", docID: "doc-1"},
+		{name: "no DocID leaves the file unmarked", exists: true},
+		{name: "mark lost by an overwrite is restored from the caller", exists: true, docID: "doc-1"},
+		{name: "404 is file not found", exists: false, docID: "doc-1", wantErr: ErrFileNotFound},
+		{
+			name: "202 not on the disk yet is a plain error", exists: true, oldDocID: "doc-1", docID: "doc-1",
+			setup: func(d *fakeDisk) { d.put202 = true }, plain: true,
+		},
+		{
+			name: "retry after 202 keeps the mark", exists: true, oldDocID: "doc-1", docID: "doc-1",
+			setup: func(d *fakeDisk) { d.put202 = true }, plain: true, retry: (*fakeDisk).land,
+		},
+		{
+			name: "old file visible until the new one lands is no success", exists: true, oldDocID: "doc-1", docID: "doc-1",
+			setup: func(d *fakeDisk) { d.put202, d.keepOld = true, true }, plain: true, retry: (*fakeDisk).land,
+		},
+		{
+			name: "other content after the upload is a plain error", exists: true, oldDocID: "doc-1", docID: "doc-1",
+			setup: func(d *fakeDisk) { d.putData = []byte("damaged") }, plain: true,
+		},
+		{
+			name: "404 on the upload link is a plain error", exists: true, docID: "doc-1",
+			setup: func(d *fakeDisk) { d.fail["GET /v1/disk/resources/upload"] = http.StatusNotFound }, plain: true,
+		},
+		{
+			name: "404 on the mark is a plain error", exists: true, docID: "doc-1",
+			setup: func(d *fakeDisk) { d.fail["PATCH /v1/disk/resources"] = http.StatusNotFound }, plain: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d := newFakeDisk(t)
 			if tt.exists {
-				d.addFile(srcPath, []byte("old"), tt.docID)
+				d.addFile(srcPath, []byte("old"), tt.oldDocID)
 			}
-			d.put202 = tt.put202
+			if tt.setup != nil {
+				tt.setup(d)
+			}
+			s := d.svc()
+			r := Replacement{MIME: "application/pdf", Data: pdf, DocID: tt.docID}
 
-			err := d.svc().Replace(context.Background(), "u1", srcPath, "application/pdf", pdf)
+			err := s.Replace(context.Background(), "u1", srcPath, r)
 
 			switch {
 			case tt.wantErr != nil:
 				require.ErrorIs(t, err, tt.wantErr)
 				return
 			case tt.plain:
-				require.ErrorContains(t, err, "not on the disk yet")
-				require.NotErrorIs(t, err, ErrFileNotFound)
-				return
+				require.Error(t, err)
+				for _, e := range []error{ErrFileNotFound, ErrStorageFull, ErrAccessRevoked} {
+					require.NotErrorIs(t, err, e)
+				}
+				if tt.retry == nil {
+					return
+				}
+				tt.retry(d)
+				err = s.Replace(context.Background(), "u1", srcPath, r)
 			}
 			require.NoError(t, err)
 			f := d.file(srcPath)
@@ -259,10 +295,10 @@ func TestReplace(t *testing.T) {
 			} else {
 				require.Empty(t, f.props)
 			}
-			links := d.callsTo("GET /v1/disk/resources/upload")
-			require.Len(t, links, 1)
-			require.Equal(t, []string{"true"}, links[0].query["overwrite"])
-			require.Equal(t, srcPath, links[0].diskPath)
+			for _, l := range d.callsTo("GET /v1/disk/resources/upload") {
+				require.Equal(t, []string{"true"}, l.query["overwrite"])
+				require.Equal(t, srcPath, l.diskPath)
+			}
 		})
 	}
 }
@@ -284,7 +320,9 @@ func syncOps() []syncOp {
 			_, err := s.Exists(ctx, "u1", srcPath)
 			return err
 		}},
-		{"replace", func(s *Service) error { return s.Replace(ctx, "u1", srcPath, "application/pdf", pdf) }},
+		{"replace", func(s *Service) error {
+			return s.Replace(ctx, "u1", srcPath, Replacement{MIME: "application/pdf", Data: pdf, DocID: "doc-1"})
+		}},
 	}
 }
 

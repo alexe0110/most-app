@@ -17,7 +17,7 @@ func testUpload() Upload {
 
 func fillFolder(d *fakeDisk, n int) {
 	for i := range n {
-		d.addFile(fmt.Sprintf("app:/Паспорт/a%03d.pdf", i), []byte("other"), "")
+		d.addFile(fmt.Sprintf("app:/Паспорт/a%05d.pdf", i), []byte("other"), "")
 	}
 }
 
@@ -49,7 +49,7 @@ func TestUpload(t *testing.T) {
 		},
 		{
 			name:    "own marked file is reused",
-			setup:   func(d *fakeDisk) { d.addFile("app:/Паспорт/old.pdf", []byte("older"), "doc-1") },
+			setup:   func(d *fakeDisk) { d.addFile("app:/Паспорт/old.pdf", pdf, "doc-1") },
 			want:    "app:/Паспорт/old.pdf",
 			wantPut: 0,
 		},
@@ -167,8 +167,7 @@ func TestUpload_accepted202NotYetOnDisk(t *testing.T) {
 	require.Equal(t, "doc-1", d.file(f.ID).props[docIDProperty])
 }
 
-// Without a DocID nothing marks the file, so the check after a 202 is what
-// reports it is not there yet.
+// Without a DocID a 202 that has not landed is still caught by the check.
 func TestUpload_accepted202VerifyFails(t *testing.T) {
 	t.Parallel()
 	d := newFakeDisk(t)
@@ -188,7 +187,7 @@ func TestUpload_findsMarkOnSecondPage(t *testing.T) {
 	t.Parallel()
 	d := newFakeDisk(t)
 	fillFolder(d, listLimit+20)
-	d.addFile("app:/Паспорт/z.pdf", []byte("older"), "doc-1")
+	d.addFile("app:/Паспорт/z.pdf", pdf, "doc-1")
 
 	f, err := d.svc().Upload(context.Background(), "u1", testUpload())
 
@@ -201,18 +200,20 @@ func TestUpload_findsMarkOnSecondPage(t *testing.T) {
 	require.Equal(t, []string{"100"}, lists[1].query["offset"])
 }
 
-// The scan stops on the last page: an empty folder and a folder of exactly one
-// full page each cost one listing request, 101 items cost two.
+// The scan stops only on a short page: an exactly full page needs one more
+// request. Running out of pages is an error, never "not found".
 func TestUpload_listingStopsOnLastPage(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name  string
-		items int
-		lists int
+		name    string
+		items   int
+		lists   int
+		wantErr bool
 	}{
-		{"empty folder", 0, 1},
-		{"exactly one full page", listLimit, 1},
-		{"one item over a page", listLimit + 1, 2},
+		{name: "empty folder", items: 0, lists: 1},
+		{name: "exactly one full page", items: listLimit, lists: 2},
+		{name: "one item over a page", items: listLimit + 1, lists: 2},
+		{name: "no short page within the cap", items: maxListPages * listLimit, lists: maxListPages, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -222,6 +223,12 @@ func TestUpload_listingStopsOnLastPage(t *testing.T) {
 
 			_, err := d.svc().Upload(context.Background(), "u1", testUpload())
 
+			if tt.wantErr {
+				require.Error(t, err)
+				require.Equal(t, tt.lists, d.count("GET /v1/disk/resources"))
+				require.Zero(t, d.count("PUT /href"))
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, tt.lists, d.count("GET /v1/disk/resources")-1, "minus the final check of the upload")
 		})
@@ -279,33 +286,58 @@ func TestUpload_folderGoneBeforeLink(t *testing.T) {
 	}
 }
 
+// A failed upload is a typed error only where retrying cannot help, and it never
+// leaves an uploaded file marked as the document's.
 func TestUpload_errors(t *testing.T) {
 	t.Parallel()
+	const (
+		link = "GET /v1/disk/resources/upload"
+		put  = "PUT /href"
+	)
 	tests := []struct {
 		name    string
 		key     string
 		status  int
+		setup   func(d *fakeDisk)
 		wantErr error
+		wantPut int
 	}{
-		{"403 on link is storage full", "GET /v1/disk/resources/upload", http.StatusForbidden, ErrStorageFull},
-		{"507 on link is storage full", "GET /v1/disk/resources/upload", http.StatusInsufficientStorage, ErrStorageFull},
-		{"403 on PUT is storage full", "PUT /href", http.StatusForbidden, ErrStorageFull},
-		{"507 on PUT is storage full", "PUT /href", http.StatusInsufficientStorage, ErrStorageFull},
-		{"401 on list is revoked", "GET /v1/disk/resources", http.StatusUnauthorized, ErrAccessRevoked},
-		{"413 on PUT is plain", "PUT /href", http.StatusRequestEntityTooLarge, nil},
-		{"423 on PUT is plain", "PUT /href", http.StatusLocked, nil},
-		{"429 on link is plain", "GET /v1/disk/resources/upload", http.StatusTooManyRequests, nil},
-		{"500 on mark is plain", "PATCH /v1/disk/resources", http.StatusInternalServerError, nil},
+		{name: "403 on link is storage full", key: link, status: http.StatusForbidden, wantErr: ErrStorageFull},
+		{name: "507 on link is storage full", key: link, status: http.StatusInsufficientStorage, wantErr: ErrStorageFull},
+		{name: "403 on PUT is storage full", key: put, status: http.StatusForbidden, wantErr: ErrStorageFull, wantPut: 1},
+		{name: "507 on PUT is storage full", key: put, status: http.StatusInsufficientStorage, wantErr: ErrStorageFull, wantPut: 1},
+		{name: "401 on list is revoked", key: "GET /v1/disk/resources", status: http.StatusUnauthorized, wantErr: ErrAccessRevoked},
+		{name: "401 on PUT without a token is plain", key: put, status: http.StatusUnauthorized, wantPut: 1},
+		{name: "413 on PUT is plain", key: put, status: http.StatusRequestEntityTooLarge, wantPut: 1},
+		{name: "423 on PUT is plain", key: put, status: http.StatusLocked, wantPut: 1},
+		{name: "429 on link is plain", key: link, status: http.StatusTooManyRequests},
+		{name: "500 on mark is plain", key: "PATCH /v1/disk/resources", status: http.StatusInternalServerError, wantPut: 1},
+		{
+			name:    "other content after the upload is plain and not marked",
+			setup:   func(d *fakeDisk) { d.putData = []byte("damaged") },
+			wantPut: 1,
+		},
+		{
+			name:  "own marked file with other content is plain, no duplicate upload",
+			setup: func(d *fakeDisk) { d.addFile("app:/Паспорт/old.pdf", []byte("older"), "doc-1") },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d := newFakeDisk(t)
-			d.fail[tt.key] = tt.status
+			if tt.key != "" {
+				d.fail[tt.key] = tt.status
+			}
+			if tt.setup != nil {
+				tt.setup(d)
+			}
 
 			_, err := d.svc().Upload(context.Background(), "u1", testUpload())
 
 			require.Error(t, err)
+			require.Equal(t, tt.wantPut, d.count(put))
+			require.Empty(t, d.putMarked())
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				return
