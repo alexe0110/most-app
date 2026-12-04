@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -172,9 +175,87 @@ func TestNameVariant(t *testing.T) {
 		{"scan.pdf", 1, "scan (1).pdf"},
 		{"scan", 2, "scan (2)"},
 		{"a.b.pdf", 3, "a.b (3).pdf"},
+		{".bashrc", 1, ".bashrc (1)"},
+		{".hidden.txt", 1, ".hidden (1).txt"},
+		{"Отчёт.pdf", 1, "Отчёт (1).pdf"},
 	}
 	for _, tt := range tests {
 		require.Equal(t, tt.want, nameVariant(tt.name, tt.n))
+	}
+}
+
+func TestDo_contextCanceled(t *testing.T) {
+	t.Parallel()
+	d := newFakeDisk(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := d.svc().Upload(ctx, "u1", testUpload())
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotContains(t, err.Error(), "Паспорт")
+	require.NotContains(t, err.Error(), "scan.pdf")
+	require.Zero(t, d.count("PUT /href"))
+}
+
+// bodyProbe records whether the response body was read to its end before Close:
+// an unread body keeps the connection from going back to the pool.
+type bodyProbe struct {
+	io.ReadCloser
+	eof, closed bool
+}
+
+func (b *bodyProbe) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.eof = true
+	}
+	return n, err
+}
+
+func (b *bodyProbe) Close() error {
+	b.closed = true
+	return b.ReadCloser.Close()
+}
+
+type probeTransport struct{ last *bodyProbe }
+
+func (p *probeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		p.last = &bodyProbe{ReadCloser: resp.Body}
+		resp.Body = p.last
+	}
+	return resp, err
+}
+
+func TestDo_drainsAndClosesBody(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"201 with a body that is discarded", http.StatusCreated, `{"href":"x","method":"GET"}`},
+		{"409 with an error body", http.StatusConflict, `{"message":"exists"}`},
+		{"204 without a body", http.StatusNoContent, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(srv.Close)
+			probe := &probeTransport{}
+			s := New(fakeTokens{}, WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: probe, Timeout: time.Second}))
+
+			_, _ = s.do(context.Background(), request{op: "t", method: http.MethodPut, url: srv.URL, token: testToken})
+
+			require.True(t, probe.last.closed)
+			require.True(t, probe.last.eof)
+		})
 	}
 }
 

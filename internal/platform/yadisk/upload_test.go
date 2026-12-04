@@ -15,6 +15,12 @@ func testUpload() Upload {
 	return Upload{FolderName: "Паспорт", Name: "scan.pdf", MIME: "application/pdf", Data: pdf, DocID: "doc-1"}
 }
 
+func fillFolder(d *fakeDisk, n int) {
+	for i := range n {
+		d.addFile(fmt.Sprintf("app:/Паспорт/a%03d.pdf", i), []byte("other"), "")
+	}
+}
+
 func TestUpload(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -73,6 +79,18 @@ func TestUpload(t *testing.T) {
 			},
 			want:    "app:/Паспорт/b.pdf",
 			wantPut: 0,
+		},
+		{
+			name:    "reserved URL characters in folder and file name",
+			up:      func(u *Upload) { u.FolderName, u.Name = "Фото & сканы #1+", "a&b #c+d=e%20 ж.pdf" },
+			want:    "app:/Фото & сканы #1+/a&b #c+d=e%20 ж.pdf",
+			wantPut: 1,
+		},
+		{
+			name:    "exactly one full page without the document",
+			setup:   func(d *fakeDisk) { fillFolder(d, listLimit) },
+			want:    "app:/Паспорт/scan.pdf",
+			wantPut: 1,
 		},
 		{
 			name:    "no DocID skips the lookup",
@@ -169,9 +187,7 @@ func TestUpload_accepted202VerifyFails(t *testing.T) {
 func TestUpload_findsMarkOnSecondPage(t *testing.T) {
 	t.Parallel()
 	d := newFakeDisk(t)
-	for i := range listLimit + 20 {
-		d.addFile(fmt.Sprintf("app:/Паспорт/a%03d.pdf", i), []byte("other"), "")
-	}
+	fillFolder(d, listLimit+20)
 	d.addFile("app:/Паспорт/z.pdf", []byte("older"), "doc-1")
 
 	f, err := d.svc().Upload(context.Background(), "u1", testUpload())
@@ -183,6 +199,47 @@ func TestUpload_findsMarkOnSecondPage(t *testing.T) {
 	require.Len(t, lists, 2)
 	require.Equal(t, []string{"0"}, lists[0].query["offset"])
 	require.Equal(t, []string{"100"}, lists[1].query["offset"])
+}
+
+// The scan stops on the last page: an empty folder and a folder of exactly one
+// full page each cost one listing request, 101 items cost two.
+func TestUpload_listingStopsOnLastPage(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		items int
+		lists int
+	}{
+		{"empty folder", 0, 1},
+		{"exactly one full page", listLimit, 1},
+		{"one item over a page", listLimit + 1, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newFakeDisk(t)
+			fillFolder(d, tt.items)
+
+			_, err := d.svc().Upload(context.Background(), "u1", testUpload())
+
+			require.NoError(t, err)
+			require.Equal(t, tt.lists, d.count("GET /v1/disk/resources")-1, "minus the final check of the upload")
+		})
+	}
+}
+
+// A 404 while listing (the folder vanished after it was created) is a plain
+// error for the queue, not a missing file.
+func TestUpload_listing404IsPlain(t *testing.T) {
+	t.Parallel()
+	d := newFakeDisk(t)
+	d.fail["GET /v1/disk/resources"] = http.StatusNotFound
+
+	_, err := d.svc().Upload(context.Background(), "u1", testUpload())
+
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrFileNotFound)
+	require.Zero(t, d.count("PUT /href"))
 }
 
 // The folder vanished between creating it and asking for the upload link:

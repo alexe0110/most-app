@@ -135,6 +135,9 @@ func nameVariant(name string, n int) string {
 		return name
 	}
 	ext := path.Ext(name)
+	if ext == name { // a dotfile such as ".bashrc" has no extension
+		ext = ""
+	}
 	return strings.TrimSuffix(name, ext) + " (" + strconv.Itoa(n) + ")" + ext
 }
 
@@ -234,12 +237,15 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 		}
 		return 0, fmt.Errorf("send request: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		// Drain a bounded part so the connection can be reused; best effort,
+		// the status is what matters.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrBody))
+		_ = resp.Body.Close()
+	}()
 
+	// The body is never put into an error: it may name the file.
 	if err := statusErr(resp.StatusCode); err != nil {
-		// Drain a bounded part so the connection can be reused; the body is not
-		// put into the error because it may name the file.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrBody)) // best effort, the error below is what matters
 		return resp.StatusCode, err
 	}
 	if r.out == nil || resp.StatusCode == http.StatusNoContent {
