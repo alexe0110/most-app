@@ -128,3 +128,14 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 		})
 	}
 }
+
+// A second cloud connected while Google is active is refused in the domain; the
+// callback only logs it and tells the user nothing.
+func TestNotifyConnected_busyCloudSendsNothing(t *testing.T) {
+	e := newNotifierEnv(t)
+	notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
+
+	require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(docsbottest.Yandex)))
+	require.Empty(t, e.api.callsOf("sendMessage"))
+	require.Empty(t, e.api.callsOf("editMessageText"))
+}

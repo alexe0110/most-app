@@ -38,12 +38,14 @@ func newTxEnv(t *testing.T) txEnv {
 	return e
 }
 
-// newUser inserts a user with the given Telegram id and returns its id.
+// newUser inserts a user with the given Telegram id, Google as the chosen cloud,
+// and returns its id.
 func (e txEnv) newUser(t *testing.T, tgID int64) docsbot.UserID {
 	t.Helper()
 	var uid string
 	require.NoError(t, e.pool.QueryRow(t.Context(),
 		`insert into users (tg_user_id) values ($1) returning id::text`, tgID).Scan(&uid))
+	chooseGoogle(t, e.pool, uid)
 	return docsbot.UserID(uid)
 }
 
@@ -168,11 +170,11 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 		run                       op
 	}{
 		{"set title", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.SetTitle(ctx, u, id, "Новое", true)
+			_, err := d.SetTitle(ctx, u, id, "Новое", docsbot.ProviderGoogle)
 			return err
 		}},
 		{"set category", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.SetCategory(ctx, u, id, docsbot.CatPassport, true)
+			_, err := d.SetCategory(ctx, u, id, docsbot.CatPassport, docsbot.ProviderGoogle)
 			return err
 		}},
 		{"mark backed up after a rename", "saved", "uploading", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -180,7 +182,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return err
 		}},
 		{"replace content", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.ReplaceContent(ctx, u, id, in, true)
+			_, err := d.ReplaceContent(ctx, u, id, in, docsbot.ProviderGoogle)
 			return err
 		}},
 		{"enqueue sync", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -191,7 +193,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return err
 		}},
 		{"delete with trash", "saved", "backed_up", "ok", trashKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.DeleteDocument(ctx, u, id, true)
+			_, err := d.DeleteDocument(ctx, u, id, docsbot.ProviderGoogle)
 			return err
 		}},
 		{"requeue upload", "saved", "none", "ok", upKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {

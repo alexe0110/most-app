@@ -45,9 +45,9 @@ func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
 
 // setupSweep is setupUpload plus a service to sweep with. It puts the seeded
 // document into the given backup_status and age, and creates the user's Drive
-// integration with integrationStatus ("" means no integration row) and, unless
-// disconnected, Google as the chosen cloud, like OAuthStore does. start runs the
-// upload queue.
+// integration with integrationStatus ("" means no integration row); Google stays
+// the chosen cloud unless there is no integration or it is disconnected, like
+// OAuthStore does. start runs the upload queue.
 func setupSweep(t *testing.T, storage docsbot.Storage, backup, age, integrationStatus string) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, svc *docsbot.Service, spy *spyNotifier, enq *postgres.Documents, start func()) {
 	t.Helper()
 	pool, user, id, spy, enq, queue := setupUpload(t, storage, slog.New(slog.DiscardHandler))
@@ -62,8 +62,8 @@ func setupSweep(t *testing.T, storage docsbot.Storage, backup, age, integrationS
 			string(user), integrationStatus)
 		require.NoError(t, err)
 	}
-	if integrationStatus != "" && integrationStatus != "disconnected" {
-		_, err = pool.Exec(ctx, `insert into docs_settings (user_id, storage_provider) values ($1::uuid, 'google')`, string(user))
+	if integrationStatus == "" || integrationStatus == "disconnected" {
+		_, err = pool.Exec(ctx, `delete from docs_settings where user_id = $1::uuid`, string(user))
 		require.NoError(t, err)
 	}
 	return pool, user, id, svc, spy, enq, func() { startQueue(t, queue) }

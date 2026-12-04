@@ -10,16 +10,25 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 )
 
+// Every cloud is revoked, the user's chosen one or not, and a failing revoke
+// does not stop the others or the deletion.
 func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
 	boom := errors.New("google unreachable")
-	svc, uploads := edgeService(repo, docsbottest.FakeStorage{RevokeErr: boom})
+	var googleRevoked, yandexRevoked bool
+	uploads := &docsbottest.FakeUploads{Repo: repo}
+	svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(
+		docsbottest.FakeStorage{RevokeErr: boom, Revoked: &googleRevoked},
+		docsbottest.FakeStorage{Revoked: &yandexRevoked},
+	), docsbottest.Ports{Files: docsbottest.FakeFiles{}, Uploads: uploads, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo}})
 
 	err := svc.DeleteAllData(t.Context(), user)
 
 	require.ErrorIs(t, err, docsbot.ErrRevokeIncomplete)
 	require.ErrorIs(t, err, boom)
+	require.True(t, googleRevoked)
+	require.True(t, yandexRevoked, "a cloud other than the chosen one is revoked too")
 	require.Equal(t, []docsbot.UserID{user}, uploads.AllJobs)
 	require.Equal(t, []docsbot.UserID{user}, repo.Deleted, "data must be deleted despite the revoke failure")
 	require.Empty(t, repo.Docs)
@@ -38,17 +47,62 @@ func TestService_Settings(t *testing.T) {
 	view, err := svc.Settings(t.Context(), user)
 	require.NoError(t, err)
 	require.Equal(t, docsbot.SettingsView{
-		DriveConnected: true, Total: 6, InDrive: 2, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
+		Storage: docsbot.ProviderGoogle, Total: 6, InDrive: 2, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
 	}, view)
 }
 
-func TestService_OnDriveConnected_resetsFolders(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	repo.Folders = map[docsbot.Category]string{"passport": "f1", "insurance": "f2"}
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+// A connect resets the folder cache of that cloud only; while another cloud is
+// the chosen one the newcomer is disconnected again and nothing else changes.
+func TestService_OnStorageConnected(t *testing.T) {
+	errPlain := errors.New("any error but busy")
+	tests := []struct {
+		name             string
+		chosen           docsbot.Provider
+		connected        bool // the chosen cloud
+		provider         docsbot.Provider
+		wantErr          error
+		wantGoogle       int // cached Google folders left
+		wantYandex       int // cached Yandex folders left
+		wantDisconnected bool
+	}{
+		{"reconnect of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, nil, 0, 1, false},
+		{"reconnect of a revoked cloud", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, nil, 0, 1, false},
+		{"another cloud while one is active", docsbot.ProviderGoogle, true, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
+		{"another cloud replaced a revoked one", docsbottest.Yandex, true, docsbottest.Yandex, nil, 2, 0, false},
+		{"guard kept a choice revoked since", docsbot.ProviderGoogle, false, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
+		{"no storage for the provider is an error", docsbot.ProviderGoogle, true, "dropbox", errPlain, 2, 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen = tt.chosen
+			repo.Folders = map[docsbot.Category]string{"passport": "f1", "insurance": "f2"}
+			repo.YandexFolders = map[docsbot.Category]string{"passport": "y1"}
+			var disconnected bool
+			google := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbot.ProviderGoogle}
+			yandex := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbottest.Yandex, Disconnected: &disconnected}
+			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(google, yandex), docsbottest.Ports{
+				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
+			})
 
-	require.NoError(t, svc.OnDriveConnected(t.Context(), user))
-	require.Empty(t, repo.Folders)
+			err := svc.OnStorageConnected(t.Context(), user, tt.provider)
+
+			switch {
+			case tt.wantErr == nil:
+				require.NoError(t, err)
+			case errors.Is(tt.wantErr, errPlain):
+				require.Error(t, err)
+				require.NotErrorIs(t, err, docsbot.ErrStorageBusy, "logged as an error, not as a refusal")
+				require.Empty(t, repo.Events)
+			default:
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Empty(t, repo.Events, "a refused connect is no connect")
+			}
+			require.Len(t, repo.Folders, tt.wantGoogle)
+			require.Len(t, repo.YandexFolders, tt.wantYandex)
+			require.Equal(t, tt.wantDisconnected, disconnected)
+		})
+	}
 }
 
 func TestService_Disconnect(t *testing.T) {
@@ -83,6 +137,19 @@ func TestService_Disconnect(t *testing.T) {
 		require.NotErrorIs(t, err, docsbot.ErrRevokeIncomplete)
 		require.Empty(t, uploads.Cancels, "the integration is still active")
 		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
+	})
+	t.Run("without a chosen cloud no cloud is touched", func(t *testing.T) {
+		repo := docsbottest.NewFakeRepo()
+		repo.Chosen = ""
+		var googleOff, yandexOff bool
+		uploads := &docsbottest.FakeUploads{Repo: repo}
+		svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(
+			docsbottest.FakeStorage{Disconnected: &googleOff}, docsbottest.FakeStorage{Disconnected: &yandexOff},
+		), docsbottest.Ports{Files: docsbottest.FakeFiles{}, Uploads: uploads, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo}})
+
+		require.NoError(t, svc.Disconnect(t.Context(), user))
+		require.False(t, googleOff)
+		require.False(t, yandexOff)
 	})
 	// Criterion 2: disconnect keeps stored documents — it must not delete them,
 	// clear a backed-up doc's remote_id or change its backup_status.

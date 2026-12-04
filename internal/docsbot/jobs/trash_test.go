@@ -15,11 +15,12 @@ import (
 type fakeTrasher struct {
 	err      error
 	user     docsbot.UserID
+	provider docsbot.Provider
 	remoteID string
 }
 
-func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, remoteID string) error {
-	t.user, t.remoteID = user, remoteID
+func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, provider docsbot.Provider, remoteID string) error {
+	t.user, t.provider, t.remoteID = user, provider, remoteID
 	return t.err
 }
 
@@ -64,6 +65,7 @@ func TestTrashWorker_work(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Equal(t, docsbot.UserID("u1"), svc.user)
+			require.Equal(t, docsbot.ProviderGoogle, svc.provider)
 			require.Equal(t, "remote-1", svc.remoteID)
 			require.Equal(t, tt.wantKept, notify.kept)
 			require.Zero(t, notify.outcome+notify.syncOutcome+notify.reconnect, "only the kept-file notice")

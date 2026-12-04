@@ -12,7 +12,7 @@ import (
 
 func TestRenderSettings_noExportButton(t *testing.T) {
 	for _, connected := range []bool{false, true} {
-		_, kb := renderSettings(docsbot.SettingsView{DriveConnected: connected, Total: 5}, "https://x", true, screenInfo{})
+		_, kb := renderSettings(docsbot.SettingsView{Storage: cloudIf(connected), Total: 5}, "https://x", true, screenInfo{})
 		for _, row := range kb.InlineKeyboard {
 			for _, btn := range row {
 				require.NotEqual(t, "d:exp", btn.CallbackData)
@@ -37,7 +37,7 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 			[]string{"Отправка из любого чата", "Как я обращаюсь"},
 		},
 		{
-			"connected does not repeat the folder", docsbot.SettingsView{DriveConnected: true, Total: 3, InDrive: 2, OnlyTelegram: 1},
+			"connected does not repeat the folder", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 3, InDrive: 2, OnlyTelegram: 1},
 			screenInfo{driveFolder: "Most Docs"},
 			[]string{"Google Диск: подключён ✅", "Документов: 3", "☁️ На Google Диске: 2", "📥 Только в Telegram: 1"},
 			[]string{"Most Docs"},
@@ -49,7 +49,7 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 			nil,
 		},
 		{
-			"failed uploads are counted", docsbot.SettingsView{DriveConnected: true, Failed: 4},
+			"failed uploads are counted", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 4},
 			screenInfo{},
 			[]string{"⚠️ Не загрузились: 4"},
 			nil,

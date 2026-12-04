@@ -18,10 +18,12 @@ type BackupResult struct {
 	OrphanTrashErr error
 }
 
-// Backup uploads a saved document to the user's cloud storage. It is the upload_document
+// Backup uploads a saved document to the user's chosen cloud. It is the upload_document
 // worker's use case and is idempotent: an already backed-up document is a no-op.
 // A file above the download limit is marked too_large and left in Telegram; a
 // revoked grant returns ErrStorageRevoked and full cloud storage ErrStorageFull; transient errors are returned for retry.
+// Without a chosen cloud, or once it is disconnected, the document drops back to
+// Telegram-only silently.
 func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (BackupResult, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
@@ -33,6 +35,13 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	}
 	if doc.BackupStatus == BackupBackedUp {
 		return BackupResult{Doc: doc, Noop: true}, nil
+	}
+	provider, storage, err := s.chosen(ctx, user)
+	if err != nil {
+		return BackupResult{}, err
+	}
+	if provider == "" {
+		return s.backupDropped(ctx, user, id)
 	}
 	startVersion := doc.MetaVersion
 	// Do not bump updated_at here: a poisoned document that crashes every
@@ -55,13 +64,10 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	file, err := s.storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
+	file, err := storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id)})
 	if errors.Is(err, ErrStorageDisconnected) {
-		// User disconnected cloud storage mid-upload: drop back to Telegram-only, finish silently.
-		if serr := s.repo.SetBackupStatus(ctx, user, id, BackupNone); serr != nil {
-			return BackupResult{}, fmt.Errorf("reset backup status: %w", serr)
-		}
-		return BackupResult{Noop: true}, nil
+		// User disconnected cloud storage mid-upload.
+		return s.backupDropped(ctx, user, id)
 	}
 	if errors.Is(err, ErrStorageRevoked) {
 		return BackupResult{}, ErrStorageRevoked
@@ -73,21 +79,20 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 		return BackupResult{}, fmt.Errorf("upload to storage: %w", err)
 	}
 
-	// TODO(#138): the active storage of the user.
 	queued, err := s.syncs.MarkBackedUp(ctx, user, id, BackedUp{
-		Provider: ProviderGoogle, RemoteID: file.ID, StartVersion: startVersion, Pages: pages,
+		Provider: provider, RemoteID: file.ID, StartVersion: startVersion, Pages: pages,
 	})
 	if errors.Is(err, ErrNotFound) {
 		// Deleted while the file was uploading: nobody references the file, so
 		// trash it (best effort; a failure leaves an orphan the user can delete
 		// and is reported to the worker to log).
-		return BackupResult{Noop: true, OrphanTrashErr: s.storage.Trash(ctx, user, file.ID)}, nil
+		return BackupResult{Noop: true, OrphanTrashErr: storage.Trash(ctx, user, file.ID)}, nil
 	}
 	if err != nil {
 		return BackupResult{}, fmt.Errorf("mark backed up: %w", err)
 	}
 	doc.BackupStatus = BackupBackedUp
-	doc.RemoteID = file.ID
+	doc.RemoteID, doc.BackupProvider = file.ID, provider
 	if pages > 0 {
 		doc.PageCount = pages
 	}
@@ -95,6 +100,15 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 		doc.SyncStatus = SyncPending
 	}
 	return BackupResult{Doc: doc}, nil
+}
+
+// backupDropped leaves the document in Telegram only, for an upload with no
+// cloud to go to; the worker finishes silently.
+func (s *Service) backupDropped(ctx context.Context, user UserID, id DocumentID) (BackupResult, error) {
+	if err := s.repo.SetBackupStatus(ctx, user, id, BackupNone); err != nil {
+		return BackupResult{}, fmt.Errorf("reset backup status: %w", err)
+	}
+	return BackupResult{Noop: true}, nil
 }
 
 // countPages counts a PDF's pages for the card; 0 means unknown (not a PDF, no

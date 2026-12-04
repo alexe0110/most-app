@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -101,4 +102,35 @@ func TestDeleteYes_forgetsTheOriginOfTheMessage(t *testing.T) {
 	last := sent.editMarkups[len(sent.editMarkups)-1]
 	require.Contains(t, last, "d:snd:"+string(kept.ID), "the card is drawn")
 	require.NotContains(t, last, telegram.BtnBack, "no way back to a list the deleted card came from")
+}
+
+// The confirmation warns that the remote file goes to the trash only when it will:
+// the document is in the active cloud.
+func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
+	tests := []struct {
+		name      string
+		connected bool
+		provider  docsbot.Provider
+		wantTrash bool
+	}{
+		{"in the active cloud", true, docsbot.ProviderGoogle, true},
+		{"cloud not connected", false, docsbot.ProviderGoogle, false},
+		{"in another cloud", true, docsbottest.Yandex, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected})
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+				Category: docsbot.CatPassport, Title: "Паспорт", TgFileID: "u1", TgFileUniqueID: "u1",
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "r1", BackupProvider: tt.provider, SyncStatus: docsbot.SyncOK,
+			})
+
+			b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))
+
+			require.True(t, has(sent.edits, "Удалить «Паспорт»?"), "edits %q", sent.edits)
+			require.Equal(t, tt.wantTrash, has(sent.edits, "попадёт в корзину"), "edits %q", sent.edits)
+		})
+	}
 }

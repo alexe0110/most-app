@@ -66,10 +66,10 @@ func builtButtons() []string {
 	add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
 
 	addRender(renderCatalog(docsbot.Catalog{
-		DriveConnected: true, NotInDrive: 1,
+		Storage: docsbot.ProviderGoogle, NotInDrive: 1,
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
-	addRender(renderSettings(docsbot.SettingsView{DriveConnected: true, Failed: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
+	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
 	addRender(renderCategoryPage(docsbot.CategoryPage{
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))

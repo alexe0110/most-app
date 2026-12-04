@@ -225,12 +225,12 @@ func (d *docs) offerDrive(ctx context.Context, b *bot.Bot, chatID int64) {
 // or just confirms the connection when Drive is already linked.
 func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	// A stale button of an old offer: Drive is already linked, nothing to explain.
-	connected, err := d.svc.DriveConnected(ctx, p.user)
+	active, err := d.svc.ActiveStorage(ctx, p.user)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "storage status", err)
 		return
 	}
-	if connected {
+	if active != "" {
 		d.out(b).Send(ctx, p.chatID, textDriveConnected)
 		return
 	}

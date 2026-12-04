@@ -164,7 +164,7 @@ func TestDocuments_duplicateAfterDeleteCreatesNewDocument(t *testing.T) {
 	_, err = repo.CreateDocument(ctx, in)
 	require.ErrorIs(t, err, docsbot.ErrDuplicateFile, "unique(user_id, tg_file_unique_id) rejects a live duplicate")
 
-	_, err = repo.DeleteDocument(ctx, user, first.ID, false)
+	_, err = repo.DeleteDocument(ctx, user, first.ID, "")
 	require.NoError(t, err)
 	again, err := repo.CreateDocument(ctx, in)
 	require.NoError(t, err, "deletion is hard, so the same file can be stored again")

@@ -35,14 +35,14 @@ func (d *docs) onDeleteAsk(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, chatID, msgID, d.deleteConfirmText(ctx, user, card.Doc), tg.WithKeyboard(kb))
 }
 
-// deleteConfirmText names the document and, when it is in a connected Drive,
+// deleteConfirmText names the document and, when it is in the active cloud,
 // warns that the remote file goes to the trash. A failed storage status falls back
 // to the plain text.
 func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc docsbot.Document) string {
 	if !doc.InDrive() {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
-	if connected, err := d.svc.DriveConnected(ctx, user); err != nil || !connected {
+	if active, err := d.svc.ActiveStorage(ctx, user); err != nil || active == "" || active != doc.BackupProvider {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
 	return fmt.Sprintf(textDeleteConfirmDrive, doc.Title)

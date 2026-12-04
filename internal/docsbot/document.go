@@ -113,7 +113,10 @@ type Document struct {
 	Kind           Kind
 	TgFileID       string
 	TgFileUniqueID string
+	// RemoteID is the file's id in BackupProvider; both are set together, and
+	// only once the document has been uploaded.
 	RemoteID       string
+	BackupProvider Provider
 	// FileSize is the size in bytes, 0 if unknown.
 	FileSize int64
 	// PageCount is the number of pages of a PDF, 0 if unknown.

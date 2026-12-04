@@ -66,6 +66,7 @@ type EventProps struct {
 	Kind      Kind
 	Operation ConvertOp
 	Format    FileFormat
+	Provider  Provider // drive_connected, drive_disconnected: which cloud
 }
 
 // Event is one product event of a user. An empty User is an anonymous event, kept

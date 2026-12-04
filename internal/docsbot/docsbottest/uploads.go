@@ -74,7 +74,8 @@ func (u *FakeUploads) CancelUploads(_ context.Context, user docsbot.UserID) erro
 }
 
 // FakeSyncs is a docsbot.Syncs over FakeRepo that mirrors the SQL decisions:
-// a backed-up document with a live file goes sync-pending and a job is recorded.
+// a document backed up to the given cloud with a live file goes sync-pending and
+// a job is recorded.
 type FakeSyncs struct {
 	mu      sync.Mutex
 	Repo    *FakeRepo
@@ -85,7 +86,12 @@ type FakeSyncs struct {
 
 var _ docsbot.Syncs = (*FakeSyncs)(nil)
 
-func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud bool, fn func(*docsbot.Document)) (bool, error) {
+// inCloud reports whether d is backed up to cloud, the active cloud ("" for none).
+func inCloud(d docsbot.Document, cloud docsbot.Provider) bool {
+	return cloud != "" && d.BackupProvider == cloud && d.BackupStatus == docsbot.BackupBackedUp
+}
+
+func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider, fn func(*docsbot.Document)) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -97,7 +103,7 @@ func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud boo
 	}
 	fn(&d)
 	d.MetaVersion++
-	queued := cloud && d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus != docsbot.SyncMissing
+	queued := inCloud(d, cloud) && d.SyncStatus != docsbot.SyncMissing
 	if queued {
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
 	}
@@ -114,11 +120,11 @@ func (s *FakeSyncs) addJob(id docsbot.DocumentID) {
 	s.Jobs = append(s.Jobs, id)
 }
 
-func (s *FakeSyncs) SetTitle(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud bool) (bool, error) {
+func (s *FakeSyncs) SetTitle(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Provider) (bool, error) {
 	return s.change(user, id, cloud, func(d *docsbot.Document) { d.Title = title })
 }
 
-func (s *FakeSyncs) SetCategory(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud bool) (bool, error) {
+func (s *FakeSyncs) SetCategory(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Provider) (bool, error) {
 	return s.change(user, id, cloud, func(d *docsbot.Document) { d.Category = cat })
 }
 
@@ -149,8 +155,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
-	d.BackupStatus, d.RemoteID = docsbot.BackupBackedUp, up.RemoteID
-	s.Repo.Providers[id] = up.Provider
+	d.BackupStatus, d.RemoteID, d.BackupProvider = docsbot.BackupBackedUp, up.RemoteID, up.Provider
 	if up.Pages > 0 {
 		d.PageCount = up.Pages
 	}
@@ -167,7 +172,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 
 // ReplaceContent mirrors ReplaceDocumentContent: the guarded update, the unique
 // (user, file) constraint, and the sync job for a backed-up document.
-func (s *FakeSyncs) ReplaceContent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud bool) (bool, error) {
+func (s *FakeSyncs) ReplaceContent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Provider) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -187,7 +192,7 @@ func (s *FakeSyncs) ReplaceContent(_ context.Context, user docsbot.UserID, id do
 	d.Kind, d.TgFileID, d.TgFileUniqueID, d.FileSize, d.MIME, d.PageCount = in.Kind, in.FileID, in.FileUniqueID, in.FileSize, in.MIME, in.PageCount
 	d.Width, d.Height = in.Width, in.Height
 	d.MetaVersion++
-	backedUp := cloud && d.BackupStatus == docsbot.BackupBackedUp
+	backedUp := inCloud(d, cloud)
 	d.ContentDirty = backedUp
 	if backedUp {
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
@@ -215,7 +220,7 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	return true, nil
 }
 
-func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud bool) (bool, error) {
+func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -229,7 +234,7 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 	if d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID == "" || d.SyncStatus == docsbot.SyncMissing {
 		return false, nil
 	}
-	if !cloud {
+	if !inCloud(d, cloud) {
 		return true, nil
 	}
 	s.mu.Lock()

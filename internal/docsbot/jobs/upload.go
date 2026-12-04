@@ -13,9 +13,12 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// UploadQueue is the River queue for cloud uploads. It runs one worker so
-// parallel uploads cannot race on creating the same Drive folders. Sync
-// correctness does not depend on it: meta_version guards stale syncs.
+// UploadQueue is the one River queue for the cloud jobs of every cloud: uploads,
+// syncs and trashes. It runs one worker, so parallel uploads cannot race on
+// creating the same remote folders, and the unconditional writes of a job
+// (SetSyncStatus, SetRemoteID) never race another job on the same document, even
+// one for another cloud. meta_version still guards stale syncs. The name predates
+// the second cloud; renaming it would mean moving queued River jobs in a migration.
 const UploadQueue = "drive_upload"
 
 // UploadDocumentArgs is the River job that backs a saved document up to the cloud.

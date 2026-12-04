@@ -31,6 +31,9 @@ var (
 	// Telegram file (unique file id), e.g. a replacement raced with a save or two
 	// sends of the same file raced.
 	ErrDuplicateFile = errors.New("duplicate file")
+	// ErrStorageBusy means a cloud was connected while another one is the user's
+	// active cloud; the new one is disconnected again.
+	ErrStorageBusy = errors.New("another storage is active")
 	// ErrRevokeIncomplete means the user's data was removed locally but revoking
 	// cloud storage access failed; callers treat it as success and only log it.
 	ErrRevokeIncomplete = errors.New("storage revoke incomplete")

@@ -26,7 +26,7 @@ func (r *FakeRepo) SetRemoteID(_ context.Context, user docsbot.UserID, id docsbo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || r.Providers[id] != provider {
+	if !ok || d.UserID != user || d.BackupProvider != provider {
 		return nil
 	}
 	d.RemoteID = remoteID
@@ -121,16 +121,27 @@ func (r *FakeRepo) DeleteUserData(_ context.Context, user docsbot.UserID) error 
 
 var _ docsbot.Folders = (*FakeRepo)(nil)
 
-func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, cat docsbot.Category) (string, bool, error) {
+// folders returns the folder cache of provider; nil for an unknown one.
+func (r *FakeRepo) folders(provider docsbot.Provider) map[docsbot.Category]string {
+	switch provider {
+	case docsbot.ProviderGoogle:
+		return r.Folders
+	case Yandex:
+		return r.YandexFolders
+	}
+	return nil
+}
+
+func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, provider docsbot.Provider, cat docsbot.Category) (string, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	id, ok := r.Folders[cat]
+	id, ok := r.folders(provider)[cat]
 	return id, ok, nil
 }
 
-func (r *FakeRepo) DeleteAllFolders(_ context.Context, _ docsbot.UserID) error {
+func (r *FakeRepo) DeleteFolders(_ context.Context, _ docsbot.UserID, provider docsbot.Provider) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	clear(r.Folders)
+	clear(r.folders(provider))
 	return nil
 }

@@ -122,7 +122,7 @@ func (m *marker) InsertTrash(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, p
 
 // deleteDoc deletes the document with trash wanted, the marker as the trash insert.
 func (m *marker) deleteDoc(ctx context.Context, e syncEnv, user docsbot.UserID, id docsbot.DocumentID) error {
-	_, err := e.with(m).DeleteDocument(ctx, user, id, true)
+	_, err := e.with(m).DeleteDocument(ctx, user, id, docsbot.ProviderGoogle)
 	return err
 }
 
@@ -157,7 +157,7 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 
 			titleDoc := e.seed(t, e.user, "t", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
-			queued, err := e.with(m).SetTitle(ctx, e.user, titleDoc, "Новое", true)
+			queued, err := e.with(m).SetTitle(ctx, e.user, titleDoc, "Новое", docsbot.ProviderGoogle)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantQueued, queued)
 			r := e.row(t, titleDoc)
@@ -168,22 +168,23 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 
 			catDoc := e.seed(t, e.user, "c", tt.backup, tt.sync)
 			m2 := &marker{pool: e.pool}
-			queued, err = e.with(m2).SetCategory(ctx, e.user, catDoc, docsbot.CatPassport, true)
+			queued, err = e.with(m2).SetCategory(ctx, e.user, catDoc, docsbot.CatPassport, docsbot.ProviderGoogle)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantQueued, queued)
 			r = e.row(t, catDoc)
 			require.Equal(t, string(docsbot.CatPassport), r.Category)
 			require.Equal(t, tt.wantSync, r.Sync)
 			require.Equal(t, 1, r.Meta)
+			require.Equal(t, btoi(tt.wantQueued), m2.calls, "job inserted exactly when queued")
 
-			// Without Drive only the row changes: no sync state, no job.
+			// Without an active cloud only the row changes: no sync state, no job.
 			plain := &marker{pool: e.pool}
 			plainTitle := e.seed(t, e.user, "pt", tt.backup, tt.sync)
-			queued, err = e.with(plain).SetTitle(ctx, e.user, plainTitle, "Новое", false)
+			queued, err = e.with(plain).SetTitle(ctx, e.user, plainTitle, "Новое", "")
 			require.NoError(t, err)
 			require.False(t, queued)
 			plainCat := e.seed(t, e.user, "pc", tt.backup, tt.sync)
-			queued, err = e.with(plain).SetCategory(ctx, e.user, plainCat, docsbot.CatPassport, false)
+			queued, err = e.with(plain).SetCategory(ctx, e.user, plainCat, docsbot.CatPassport, "")
 			require.NoError(t, err)
 			require.False(t, queued)
 			require.Zero(t, plain.calls)
@@ -213,12 +214,12 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 
 	id := e.seed(t, e.user, "a", "backed_up", "ok")
 	m := &marker{pool: e.pool, fail: boom}
-	_, err := e.with(m).SetTitle(ctx, e.user, id, "Новое", true)
+	_, err := e.with(m).SetTitle(ctx, e.user, id, "Новое", docsbot.ProviderGoogle)
 	require.ErrorIs(t, err, boom)
 	require.Equal(t, row{Title: "Старое", Category: "other", Backup: "backed_up", Sync: "ok", TgFile: "file-a", Remote: "remote-a", Provider: "google"}, e.row(t, id))
 	require.Zero(t, m.committed(t))
 
-	_, err = e.with(m).SetCategory(ctx, e.user, id, docsbot.CatPassport, true)
+	_, err = e.with(m).SetCategory(ctx, e.user, id, docsbot.CatPassport, docsbot.ProviderGoogle)
 	require.ErrorIs(t, err, boom)
 	require.Equal(t, "other", e.row(t, id).Category)
 
@@ -234,7 +235,7 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 	require.Equal(t, "failed", e.row(t, failed).Sync)
 
 	in := docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "new", FileUniqueID: "new-u", FileSize: 5, MIME: "application/pdf"}
-	replaced, err := e.with(m).ReplaceContent(ctx, e.user, id, in, true)
+	replaced, err := e.with(m).ReplaceContent(ctx, e.user, id, in, docsbot.ProviderGoogle)
 	require.ErrorIs(t, err, boom)
 	require.False(t, replaced)
 	require.Equal(t, "file-a", e.row(t, id).TgFile)
@@ -261,7 +262,7 @@ func TestSyncs_markBackedUpComparesVersion(t *testing.T) {
 			id := e.seed(t, e.user, "a", "uploading", "ok")
 			start := e.row(t, id).Meta
 			for range tt.bump {
-				_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Имя", true)
+				_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Имя", docsbot.ProviderGoogle)
 				require.NoError(t, err)
 			}
 
@@ -291,7 +292,7 @@ func TestSyncs_markBackedUpGoneAndForeign(t *testing.T) {
 	require.Equal(t, "uploading", e.row(t, id).Backup)
 	require.Empty(t, e.row(t, id).Remote)
 
-	_, err = e.repo.DeleteDocument(ctx, e.user, id, false)
+	_, err = e.repo.DeleteDocument(ctx, e.user, id, "")
 	require.NoError(t, err)
 	_, err = e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1"})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
@@ -307,15 +308,15 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	before := e.row(t, id)
 	m := &marker{pool: e.pool}
 
-	_, err := e.with(m).SetTitle(ctx, e.otherUser, id, "Чужое", true)
+	_, err := e.with(m).SetTitle(ctx, e.otherUser, id, "Чужое", docsbot.ProviderGoogle)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	_, err = e.with(m).SetCategory(ctx, e.otherUser, id, docsbot.CatPassport, true)
+	_, err = e.with(m).SetCategory(ctx, e.otherUser, id, docsbot.CatPassport, docsbot.ProviderGoogle)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	require.NoError(t, e.with(m).EnqueueSync(ctx, e.otherUser, id))
 	queued, err := e.with(m).RetrySync(ctx, e.otherUser, id)
 	require.NoError(t, err)
 	require.False(t, queued)
-	replaced, err := e.with(m).ReplaceContent(ctx, e.otherUser, id, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "xu"}, true)
+	replaced, err := e.with(m).ReplaceContent(ctx, e.otherUser, id, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "xu"}, docsbot.ProviderGoogle)
 	require.NoError(t, err)
 	require.False(t, replaced)
 	require.ErrorIs(t, m.deleteDoc(ctx, e, e.otherUser, id), docsbot.ErrNotFound)
@@ -416,7 +417,7 @@ func TestSyncs_replaceContentGuards(t *testing.T) {
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
 
-			replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id, in, true)
+			replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id, in, docsbot.ProviderGoogle)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantReplaced, replaced)
@@ -444,7 +445,7 @@ func TestSyncs_replaceContentDuplicateFile(t *testing.T) {
 	m := &marker{pool: e.pool}
 
 	replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "taken"}, true)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "taken"}, docsbot.ProviderGoogle)
 
 	require.ErrorIs(t, err, docsbot.ErrDuplicateFile)
 	require.False(t, replaced)
@@ -454,7 +455,7 @@ func TestSyncs_replaceContentDuplicateFile(t *testing.T) {
 	// The same file id under another user is not a duplicate.
 	e.seed(t, e.otherUser, "other-user-file", "none", "ok")
 	replaced, err = e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "y", FileUniqueID: "other-user-file"}, true)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "y", FileUniqueID: "other-user-file"}, docsbot.ProviderGoogle)
 	require.NoError(t, err)
 	require.True(t, replaced)
 }
@@ -463,7 +464,7 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
 	id := e.seed(t, e.user, "a", "backed_up", "ok")
-	_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", true)
+	_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", docsbot.ProviderGoogle)
 	require.NoError(t, err)
 	_, err = e.pool.Exec(ctx, `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
@@ -488,42 +489,6 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, again, "no longer pending")
 	require.Equal(t, "remote-moved", e.row(t, id).Remote)
-}
-
-func TestSyncs_setRemoteIDOnlyOnTheSameProvider(t *testing.T) {
-	tests := []struct {
-		name         string
-		backup       string
-		provider     string // overrides the seeded backup_provider when set
-		wantRemote   string
-		wantProvider string
-	}{
-		{name: "same provider is updated", backup: "backed_up", wantRemote: "remote-new", wantProvider: "google"},
-		{name: "another provider is left", backup: "backed_up", provider: "yandex", wantRemote: "remote-a", wantProvider: "yandex"},
-		{name: "no provider is left", backup: "none"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newSyncEnv(t)
-			ctx := t.Context()
-			id := e.seed(t, e.user, "a", tt.backup, "ok")
-			if tt.provider != "" {
-				_, err := e.pool.Exec(ctx, `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
-				require.NoError(t, err)
-			}
-			_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", true)
-			require.NoError(t, err)
-			before := e.row(t, id)
-
-			require.NoError(t, e.repo.SetRemoteID(ctx, e.user, id, docsbot.ProviderGoogle, "remote-new"))
-
-			r := e.row(t, id)
-			require.Equal(t, tt.wantRemote, r.Remote)
-			require.Equal(t, tt.wantProvider, r.Provider)
-			require.Equal(t, before.Meta, r.Meta, "meta_version is not checked nor bumped")
-			require.Equal(t, before.Sync, r.Sync)
-		})
-	}
 }
 
 func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
@@ -584,7 +549,7 @@ func TestSyncs_replaceContentChangesKind(t *testing.T) {
 	m := &marker{pool: e.pool}
 
 	replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "pdf", FileUniqueID: "pdf-u", MIME: "application/pdf"}, true)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "pdf", FileUniqueID: "pdf-u", MIME: "application/pdf"}, docsbot.ProviderGoogle)
 
 	require.NoError(t, err)
 	require.True(t, replaced)
@@ -593,58 +558,34 @@ func TestSyncs_replaceContentChangesKind(t *testing.T) {
 	require.Equal(t, "document", kind, "a photo replaced by a PDF must be sent as a document")
 }
 
-func TestSyncs_replaceContentWithoutCloudChangesOnlyTheRow(t *testing.T) {
-	e := newSyncEnv(t)
-	id := e.seed(t, e.user, "a", "backed_up", "ok")
-	m := &marker{pool: e.pool}
-
-	replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "n", FileUniqueID: "n-u"}, false)
-
-	require.NoError(t, err)
-	require.True(t, replaced)
-	got := e.row(t, id)
-	require.Equal(t, "n", got.TgFile)
-	require.Equal(t, "ok", got.Sync)
-	require.False(t, got.Dirty)
-	require.Zero(t, m.calls)
-}
-
 func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 	tests := []struct {
 		name       string
 		backup     string
 		sync       string
-		trash      bool
-		provider   string // overrides the seeded cloud
+		cloud      docsbot.Provider // the active cloud
 		wantKept   bool
 		wantInsert int
-		wantCloud  docsbot.Provider
 	}{
-		{"backed up, connected: trash queued", "backed_up", "ok", true, "", false, 1, docsbot.ProviderGoogle},
-		{"backed up to yandex: trashed there", "backed_up", "ok", true, "yandex", false, 1, docsbot.Provider("yandex")},
-		{"backed up, disconnected: file kept", "backed_up", "ok", false, "", true, 0, ""},
-		{"remote file missing: nothing to trash or keep", "backed_up", "missing", true, "", false, 0, ""},
-		{"not on drive: plain delete", "none", "ok", true, "", false, 0, ""},
+		{"backed up to the active cloud: trash queued", "backed_up", "ok", docsbot.ProviderGoogle, false, 1},
+		{"backed up, no active cloud: file kept", "backed_up", "ok", "", true, 0},
+		{"remote file missing: nothing to trash or keep", "backed_up", "missing", docsbot.ProviderGoogle, false, 0},
+		{"not on drive: plain delete", "none", "ok", docsbot.ProviderGoogle, false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
-			if tt.provider != "" {
-				_, err := e.pool.Exec(t.Context(), `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
-				require.NoError(t, err)
-			}
 			m := &marker{pool: e.pool}
 
-			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.trash)
+			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantKept, kept)
 			require.False(t, e.exists(t, id))
 			if tt.wantInsert == 1 {
 				require.Equal(t, "remote-a", m.remote)
-				require.Equal(t, tt.wantCloud, m.provider, "the cloud comes from the row")
+				require.Equal(t, docsbot.ProviderGoogle, m.provider, "the cloud comes from the row")
 			} else {
 				require.Empty(t, m.remote)
 			}
@@ -801,14 +742,14 @@ func TestSyncs_pageCountOnBackedUpAndReplace(t *testing.T) {
 	_, err = e.pool.Exec(ctx, `update documents set page_count = 9 where id = $1::uuid`, string(id4))
 	require.NoError(t, err)
 	in := docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "n1", FileUniqueID: "n1u", MIME: "application/pdf", PageCount: 2}
-	replaced, err := e.repo.ReplaceContent(ctx, e.user, id4, in, false)
+	replaced, err := e.repo.ReplaceContent(ctx, e.user, id4, in, "")
 	require.NoError(t, err)
 	require.True(t, replaced)
 	require.Equal(t, 2, e.pages(t, id4))
 	_, err = e.pool.Exec(ctx, `update documents set image_width = 800, image_height = 600 where id = $1::uuid`, string(id4))
 	require.NoError(t, err)
 	in = docsbot.IncomingFile{Kind: docsbot.KindPhoto, FileID: "n2", FileUniqueID: "n2u"}
-	replaced, err = e.repo.ReplaceContent(ctx, e.user, id4, in, false)
+	replaced, err = e.repo.ReplaceContent(ctx, e.user, id4, in, "")
 	require.NoError(t, err)
 	require.True(t, replaced)
 	require.Zero(t, e.pages(t, id4), "a file of unknown length does not keep the old file's pages")

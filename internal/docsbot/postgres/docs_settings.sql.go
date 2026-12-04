@@ -56,6 +56,21 @@ func (q *Queries) GetInlineEnabled(ctx context.Context, userID pgtype.UUID) (boo
 	return inline_enabled, err
 }
 
+const getStorageProvider = `-- name: GetStorageProvider :one
+select coalesce(
+    (select storage_provider from docs_settings where user_id = $1),
+    ''
+)::text as storage_provider
+`
+
+// The cloud the user chose; a missing row or null means none.
+func (q *Queries) GetStorageProvider(ctx context.Context, userID pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getStorageProvider, userID)
+	var storage_provider string
+	err := row.Scan(&storage_provider)
+	return storage_provider, err
+}
+
 const setInlineEnabled = `-- name: SetInlineEnabled :exec
 insert into docs_settings (user_id, inline_enabled)
 values ($1, $2)
@@ -75,11 +90,19 @@ func (q *Queries) SetInlineEnabled(ctx context.Context, arg SetInlineEnabledPara
 }
 
 const setStorageProvider = `-- name: SetStorageProvider :exec
-insert into docs_settings (user_id, storage_provider)
+insert into docs_settings as s (user_id, storage_provider)
 values ($1, $2)
 on conflict (user_id) do update
     set storage_provider = excluded.storage_provider,
         updated_at       = now()
+    where s.storage_provider is null
+       or s.storage_provider = excluded.storage_provider
+       or not exists (select 1
+                      from integrations i
+                      where i.user_id = s.user_id
+                        and i.bot = 'docs'
+                        and i.provider = s.storage_provider
+                        and i.status = 'active')
 `
 
 type SetStorageProviderParams struct {
@@ -88,6 +111,9 @@ type SetStorageProviderParams struct {
 }
 
 // Records the cloud the user connected; other settings of an existing row stay.
+// Another chosen cloud is kept while its integration is active: one cloud at a
+// time, and the domain disconnects the newcomer. A revoked or disconnected one
+// gives way.
 func (q *Queries) SetStorageProvider(ctx context.Context, arg SetStorageProviderParams) error {
 	_, err := q.db.Exec(ctx, setStorageProvider, arg.UserID, arg.StorageProvider)
 	return err

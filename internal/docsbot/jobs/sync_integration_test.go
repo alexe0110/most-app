@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -77,12 +78,33 @@ func (quietSyncNotifier) Reconnect(context.Context, docsbot.UserID) error { retu
 
 func (quietSyncNotifier) RemoteKept(context.Context, docsbot.UserID) error { return nil }
 
+// keptNotifier counts the "file stays in the cloud" notices of the trash worker.
+type keptNotifier struct {
+	quietSyncNotifier
+	mu   sync.Mutex
+	kept int
+}
+
+func (n *keptNotifier) RemoteKept(context.Context, docsbot.UserID) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.kept++
+	return nil
+}
+
+func (n *keptNotifier) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.kept
+}
+
 type syncEnv struct {
 	pool  *pgxpool.Pool
 	svc   *docsbot.Service
 	queue *pjobs.Client
 	user  docsbot.UserID
 	id    docsbot.DocumentID
+	kept  *keptNotifier // trash worker notices
 }
 
 // setupSync seeds a backed-up document and wires the sync and trash workers
@@ -95,6 +117,7 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 
 	var uid, did string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
+	chooseGoogle(t, pool, uid)
 	require.NoError(t, pool.QueryRow(ctx,
 		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider, mime_type)
 		 values ($1::uuid, 'saved', 'document', 'other', 'Старое', 'file', 'uniq', 'backed_up', 'remote-1', 'google', 'application/pdf') returning id::text`, uid).Scan(&did))
@@ -105,10 +128,11 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 	svc := newService(pool, postgres.NewDocuments(pool, jq), jq, storage)
 	workers := river.NewWorkers()
 	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{})
-	jobs.RegisterStorageTrash(workers, log, svc, quietSyncNotifier{})
+	kept := &keptNotifier{}
+	jobs.RegisterStorageTrash(workers, log, svc, kept)
 	queue, err := pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})
 	require.NoError(t, err)
-	return syncEnv{pool: pool, svc: svc, queue: queue, user: docsbot.UserID(uid), id: docsbot.DocumentID(did)}
+	return syncEnv{pool: pool, svc: svc, queue: queue, user: docsbot.UserID(uid), id: docsbot.DocumentID(did), kept: kept}
 }
 
 func (e syncEnv) syncStatus(t *testing.T) string {
@@ -208,4 +232,22 @@ func TestStorageTrash_deleteTrashesRemoteFile(t *testing.T) {
 	awaitQueueDrained(t, e.pool)
 	require.Equal(t, 1, e.jobCount(t, "storage_trash", ""), "the double tap queued no second job")
 	require.Len(t, storage.trashed(), 1)
+}
+
+// A trash job for a file in another cloud than the user's chosen one touches no
+// storage, as with no cloud at all: the job finishes and the user is told the
+// file stays.
+func TestStorageTrash_otherCloudIsLeftAlone(t *testing.T) {
+	storage := &cloudDrive{fakeDrive: fakeDrive{}}
+	e := setupSync(t, storage)
+	jq := jobs.NewQueue(e.queue.Inserter)
+	require.NoError(t, pgx.BeginFunc(t.Context(), e.pool, func(tx pgx.Tx) error {
+		return jq.InsertTrash(t.Context(), tx, e.user, "yandex", "remote-y")
+	}))
+
+	startQueue(t, e.queue)
+	awaitQueueDrained(t, e.pool)
+	require.Equal(t, 1, e.jobCount(t, "storage_trash", "completed"))
+	require.Empty(t, storage.trashed())
+	require.Equal(t, 1, e.kept.count(), "the user is told the file stays")
 }

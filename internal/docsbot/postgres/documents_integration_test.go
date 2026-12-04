@@ -73,9 +73,9 @@ func TestDocuments_lifecycle(t *testing.T) {
 	require.Equal(t, []docsbot.CategoryCount{{Category: docsbot.CatPassport, Count: 1}}, counts)
 
 	// Rename and recategorize.
-	_, err = repo.SetTitle(ctx, user, doc.ID, "Паспорт РК", false)
+	_, err = repo.SetTitle(ctx, user, doc.ID, "Паспорт РК", "")
 	require.NoError(t, err)
-	_, err = repo.SetCategory(ctx, user, doc.ID, docsbot.CatOther, false)
+	_, err = repo.SetCategory(ctx, user, doc.ID, docsbot.CatOther, "")
 	require.NoError(t, err)
 	moved, err := repo.DocumentByID(ctx, user, doc.ID)
 	require.NoError(t, err)
@@ -88,7 +88,7 @@ func TestDocuments_lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, notBacked)
 
-	_, err = repo.DeleteDocument(ctx, user, doc.ID, false)
+	_, err = repo.DeleteDocument(ctx, user, doc.ID, "")
 	require.NoError(t, err)
 	_, err = repo.DocumentByID(ctx, user, doc.ID)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
@@ -388,17 +388,17 @@ func TestSetTitleCategoryDelete_missingDocumentIsNotFound(t *testing.T) {
 	ctx := t.Context()
 	const missing docsbot.DocumentID = "00000000-0000-7000-8000-000000000000"
 
-	_, err := repo.SetTitle(ctx, a, missing, "x", false)
+	_, err := repo.SetTitle(ctx, a, missing, "x", "")
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	_, err = repo.SetCategory(ctx, a, missing, docsbot.CatOther, false)
+	_, err = repo.SetCategory(ctx, a, missing, docsbot.CatOther, "")
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	_, err = repo.DeleteDocument(ctx, a, missing, false)
+	_, err = repo.DeleteDocument(ctx, a, missing, "")
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 
 	// Double delete: the second sees it gone.
 	doc := titled(t, repo, a, "dd", "d")
-	_, err = repo.DeleteDocument(ctx, a, doc.ID, false)
+	_, err = repo.DeleteDocument(ctx, a, doc.ID, "")
 	require.NoError(t, err)
-	_, err = repo.DeleteDocument(ctx, a, doc.ID, false)
+	_, err = repo.DeleteDocument(ctx, a, doc.ID, "")
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 }

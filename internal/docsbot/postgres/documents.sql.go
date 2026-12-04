@@ -980,15 +980,15 @@ set kind              = $1,
     image_width       = nullif($7::integer, 0),
     image_height      = nullif($8::integer, 0),
     meta_version      = meta_version + 1,
-    content_dirty     = ($9::bool and backup_status = 'backed_up'),
-    sync_status       = case when $9::bool and backup_status = 'backed_up' then 'pending' else sync_status end,
-    sync_reason       = case when $9::bool and backup_status = 'backed_up' then null else sync_reason end,
+    content_dirty     = coalesce(backup_provider = $9::text and backup_status = 'backed_up', false),
+    sync_status       = case when backup_provider = $9::text and backup_status = 'backed_up' then 'pending' else sync_status end,
+    sync_reason       = case when backup_provider = $9::text and backup_status = 'backed_up' then null else sync_reason end,
     updated_at        = now()
 where id = $10
   and user_id = $11
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
-returning backup_status
+returning backup_status, backup_provider
 `
 
 type ReplaceDocumentContentParams struct {
@@ -1000,16 +1000,21 @@ type ReplaceDocumentContentParams struct {
 	PageCount      int32
 	ImageWidth     int32
 	ImageHeight    int32
-	Cloud          bool
+	Cloud          string
 	ID             pgtype.UUID
 	UserID         pgtype.UUID
 }
 
-// Swaps the file of a document (id, title, category stay). A backed-up document
-// is marked content_dirty and sync-pending for the Drive copy when @cloud (Drive
-// is connected), otherwise only the row changes. 0 rows: the
+type ReplaceDocumentContentRow struct {
+	BackupStatus   string
+	BackupProvider pgtype.Text
+}
+
+// Swaps the file of a document (id, title, category stay). A document backed up
+// to @cloud (the user's active cloud, ” for none) is marked content_dirty and
+// sync-pending for its remote copy; otherwise only the row changes. 0 rows: the
 // document is gone, uploading, or already has a sync in flight or a missing file.
-func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumentContentParams) (string, error) {
+func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumentContentParams) (ReplaceDocumentContentRow, error) {
 	row := q.db.QueryRow(ctx, replaceDocumentContent,
 		arg.Kind,
 		arg.TgFileID,
@@ -1023,9 +1028,9 @@ func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumen
 		arg.ID,
 		arg.UserID,
 	)
-	var backup_status string
-	err := row.Scan(&backup_status)
-	return backup_status, err
+	var i ReplaceDocumentContentRow
+	err := row.Scan(&i.BackupStatus, &i.BackupProvider)
+	return i, err
 }
 
 const resetPendingUploads = `-- name: ResetPendingUploads :exec
@@ -1380,24 +1385,25 @@ const updateDocumentCategory = `-- name: UpdateDocumentCategory :one
 update documents
 set category     = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when $2::bool and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when $2::bool and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
     updated_at   = now()
 where id = $3
   and user_id = $4
-returning backup_status, sync_status
+returning backup_status, sync_status, backup_provider
 `
 
 type UpdateDocumentCategoryParams struct {
 	Category string
-	Cloud    bool
+	Cloud    string
 	ID       pgtype.UUID
 	UserID   pgtype.UUID
 }
 
 type UpdateDocumentCategoryRow struct {
-	BackupStatus string
-	SyncStatus   string
+	BackupStatus   string
+	SyncStatus     string
+	BackupProvider pgtype.Text
 }
 
 // Same as UpdateDocumentTitle, for the category.
@@ -1409,7 +1415,7 @@ func (q *Queries) UpdateDocumentCategory(ctx context.Context, arg UpdateDocument
 		arg.UserID,
 	)
 	var i UpdateDocumentCategoryRow
-	err := row.Scan(&i.BackupStatus, &i.SyncStatus)
+	err := row.Scan(&i.BackupStatus, &i.SyncStatus, &i.BackupProvider)
 	return i, err
 }
 
@@ -1417,29 +1423,31 @@ const updateDocumentTitle = `-- name: UpdateDocumentTitle :one
 update documents
 set title        = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when $2::bool and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when $2::bool and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
     updated_at   = now()
 where id = $3
   and user_id = $4
-returning backup_status, sync_status
+returning backup_status, sync_status, backup_provider
 `
 
 type UpdateDocumentTitleParams struct {
 	Title  string
-	Cloud  bool
+	Cloud  string
 	ID     pgtype.UUID
 	UserID pgtype.UUID
 }
 
 type UpdateDocumentTitleRow struct {
-	BackupStatus string
-	SyncStatus   string
+	BackupStatus   string
+	SyncStatus     string
+	BackupProvider pgtype.Text
 }
 
-// Renames and, in the same statement, decides whether the Drive file must follow:
-// with @cloud (Drive connected) a backed-up document with a live file goes to
-// sync_status pending. The caller enqueues the sync job in the same transaction.
+// Renames and, in the same statement, decides whether the remote file must
+// follow: a document backed up to @cloud (the user's active cloud, ” for none)
+// with a live file goes to sync_status pending. A file in another cloud stays as
+// it is. The caller enqueues the sync job in the same transaction.
 func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTitleParams) (UpdateDocumentTitleRow, error) {
 	row := q.db.QueryRow(ctx, updateDocumentTitle,
 		arg.Title,
@@ -1448,7 +1456,7 @@ func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTit
 		arg.UserID,
 	)
 	var i UpdateDocumentTitleRow
-	err := row.Scan(&i.BackupStatus, &i.SyncStatus)
+	err := row.Scan(&i.BackupStatus, &i.SyncStatus, &i.BackupProvider)
 	return i, err
 }
 

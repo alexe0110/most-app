@@ -119,9 +119,9 @@ func run() error {
 	}
 
 	gdriveSvc := gdrive.New(gdriveClients{oauth: oauthSvc}, folders, gdrive.WithLogger(log), gdrive.WithRootFolder(cfg.DriveRootFolder))
-	storage := gdriveStorage{oauth: oauthSvc, gd: gdriveSvc}
+	storages := docsbot.Storages{docsbot.ProviderGoogle: gdriveStorage{oauth: oauthSvc, gd: gdriveSvc}}
 	svc = docsbot.NewService(docsbot.Ports{
-		Repo: documents, Storage: storage, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
+		Repo: documents, Storages: storages, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
 		Folders: folders, Status: statusMessages, Syncs: documents, Events: events, Feedback: postgres.NewFeedback(pool),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
 
