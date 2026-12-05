@@ -32,6 +32,20 @@ func TestClient_success(t *testing.T) {
 	require.NotNil(t, client)
 }
 
+func TestAccessToken(t *testing.T) {
+	store := newFakeStore()
+	svc := newTestService(t, store, nil, &fakeGoogle{})
+	seedIntegration(t, svc, store, StatusActive)
+
+	tok, err := svc.AccessToken(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+	require.Equal(t, "access-xyz", tok)
+
+	seedIntegration(t, svc, store, StatusRevoked)
+	_, err = svc.AccessToken(t.Context(), "user-1", "docs")
+	require.ErrorIs(t, err, ErrAccessRevoked)
+}
+
 func TestClient_invalidGrantRevokes(t *testing.T) {
 	store := newFakeStore()
 	svc := newTestService(t, store, nil, &fakeGoogle{invalidGrant: true})

@@ -55,6 +55,39 @@ func TestAuthURL_providerParams(t *testing.T) {
 	require.Equal(t, "S256", q.Get("code_challenge_method"))
 }
 
+func TestAuthURL_yandex(t *testing.T) {
+	svc, err := New(Config{ClientID: "ya-id", ClientSecret: "ya-secret", TokenEncKey: keyB64(t, 0x09), PublicURL: "https://most.example"},
+		Yandex("ya-id", "ya-secret"), newFakeStore(), nil, discardLog())
+	require.NoError(t, err)
+	const userID = "3f2b8c1e-0000-4000-8000-000000000001"
+
+	consent := func(userID string) url.Values {
+		t.Helper()
+		raw, err := svc.AuthURL(t.Context(), userID, "docs")
+		require.NoError(t, err)
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		require.Equal(t, "oauth.yandex.ru", u.Host)
+		require.Equal(t, "/authorize", u.Path)
+		return u.Query()
+	}
+	q := consent(userID)
+
+	require.Equal(t, "ya-id", q.Get("client_id"))
+	require.Equal(t, "https://most.example/oauth/yandex/callback", q.Get("redirect_uri"))
+	require.Equal(t, "cloud_api:disk.app_folder", q.Get("scope"))
+	require.Equal(t, "yes", q.Get("force_confirm"))
+	require.Equal(t, "Most Docs", q.Get("device_name"))
+	require.Equal(t, "S256", q.Get("code_challenge_method"))
+	require.NotEmpty(t, q.Get("code_challenge"))
+
+	device := q.Get("device_id")
+	require.Regexp(t, `^[0-9a-f]{32}$`, device, "6-50 ASCII characters")
+	require.NotContains(t, device, userID)
+	require.Equal(t, device, consent(userID).Get("device_id"), "stable for one user")
+	require.NotEqual(t, device, consent("another-user").Get("device_id"))
+}
+
 func TestService_CallbackPath(t *testing.T) {
 	svc := newTestService(t, newFakeStore(), nil, &fakeGoogle{})
 	require.Equal(t, "/oauth/google/callback", svc.CallbackPath())
@@ -99,15 +132,17 @@ func TestCallback_success(t *testing.T) {
 
 func TestCallback_rejected(t *testing.T) {
 	tests := []struct {
-		name  string
-		seed  *State // state to seed before the call, if any
-		query string
+		name     string
+		seed     *State // state to seed before the call, if any
+		query    string
+		provider string // the Service's provider name; "" keeps google
 	}{
-		{"user denied", nil, "?error=access_denied"},
-		{"missing code", ptr(validState("st")), "?state=st"},
-		{"unknown state", nil, "?code=auth-code&state=nope"},
-		{"expired state", ptr(expiredState("old")), "?code=auth-code&state=old"},
-		{"another provider's state", ptr(foreignState("ya")), "?code=auth-code&state=ya"},
+		{"user denied", nil, "?error=access_denied", ""},
+		{"missing code", ptr(validState("st")), "?state=st", ""},
+		{"unknown state", nil, "?code=auth-code&state=nope", ""},
+		{"expired state", ptr(expiredState("old")), "?code=auth-code&state=old", ""},
+		{"another provider's state", ptr(foreignState("ya")), "?code=auth-code&state=ya", ""},
+		{"google state on the yandex callback", ptr(validState("g")), "?code=auth-code&state=g", "yandex"},
 	}
 
 	for _, tt := range tests {
@@ -115,6 +150,9 @@ func TestCallback_rejected(t *testing.T) {
 			store := newFakeStore()
 			g := &fakeGoogle{}
 			svc := newTestService(t, store, failConnect(t), g)
+			if tt.provider != "" {
+				svc.provider.Name = tt.provider
+			}
 			if tt.seed != nil {
 				store.states[tt.seed.Value] = *tt.seed
 			}
@@ -185,6 +223,7 @@ func TestNew_validatesProvider(t *testing.T) {
 		wantErr string
 	}{
 		{"google is valid", func(*Provider) {}, ""},
+		{"yandex is valid", func(p *Provider) { *p = Yandex("id", "secret") }, ""},
 		{"empty name", func(p *Provider) { p.Name = "" }, "empty name"},
 		{"empty callback path", func(p *Provider) { p.CallbackPath = "" }, "empty callback path"},
 		{"empty token url", func(p *Provider) { p.Endpoint.TokenURL = "" }, "empty token url"},
