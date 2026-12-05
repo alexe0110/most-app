@@ -239,8 +239,9 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
-	id, err := d.gd.Place(ctx, string(user), remoteID, gdrive.Placement{CacheKey: string(cat), FolderName: cat.FolderName(), Name: name})
+func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
+	to := gdrive.Placement{CacheKey: string(p.Category), FolderName: p.Category.FolderName(), Name: p.Name}
+	id, err := d.gd.Place(ctx, string(user), p.RemoteID, to)
 	if err != nil {
 		return "", storageErr(err)
 	}
@@ -256,8 +257,8 @@ func (d gdriveStorage) FileExists(ctx context.Context, user docsbot.UserID, remo
 	return ok, storageErr(err)
 }
 
-func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, remoteID, mime string, data []byte) error {
-	return storageErr(d.gd.Replace(ctx, string(user), remoteID, mime, data))
+func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) error {
+	return storageErr(d.gd.Replace(ctx, string(user), r.RemoteID, r.MIME, r.Data))
 }
 
 // pageCounter counts PDF pages for the domain over platform/convert.

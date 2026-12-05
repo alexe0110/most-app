@@ -143,7 +143,7 @@ type Storage interface {
 	// database write leaves the row with the old path, and the retried sync must
 	// not turn that into SyncMissing. ErrRemoteMissing if the file is gone;
 	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
-	Place(ctx context.Context, user UserID, remoteID string, cat Category, name string) (string, error)
+	Place(ctx context.Context, user UserID, p Placement) (string, error)
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
 	Trash(ctx context.Context, user UserID, remoteID string) error
 	// FileExists reports whether the remote file is still there; a file in the
@@ -151,7 +151,26 @@ type Storage interface {
 	// a disconnect ErrStorageDisconnected.
 	FileExists(ctx context.Context, user UserID, remoteID string) (bool, error)
 	// Replace overwrites the remote file's content, keeping its id, name and folder.
-	Replace(ctx context.Context, user UserID, remoteID, mime string, data []byte) error
+	Replace(ctx context.Context, user UserID, r Replacement) error
+}
+
+// Placement is where Storage.Place puts a remote file. DocID is the document's
+// id: a path-based cloud (Yandex Disk) uses it to find a file a crash left at
+// the target path and to verify the file it overwrites; Google Drive ignores it.
+type Placement struct {
+	DocID    string
+	RemoteID string
+	Category Category
+	Name     string
+}
+
+// Replacement is new content for an existing remote file. DocID is the
+// document's id, used like Placement.DocID.
+type Replacement struct {
+	DocID    string
+	RemoteID string
+	MIME     string
+	Data     []byte
 }
 
 // StorageUpload is a file to copy to the user's cloud storage.

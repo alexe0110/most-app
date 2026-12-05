@@ -28,7 +28,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, ReplaceErr: docsbot.ErrRemoteMissing}
 			},
 			files:       docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			wantMissing: true, wantSync: docsbot.SyncMissing, wantCalls: []string{"replace:remote-1"},
+			wantMissing: true, wantSync: docsbot.SyncMissing, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
 			name: "replace revoked is terminal for the worker",
@@ -37,7 +37,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			wantErr:  docsbot.ErrStorageRevoked,
-			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:remote-1"},
+			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
 			name: "replace transient error is retried and nothing else runs",
@@ -46,7 +46,7 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			wantErr:  errors.New("429"),
-			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:remote-1"},
+			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
 			name:     "download error does not touch drive",
@@ -133,11 +133,11 @@ type deletedDuringSync struct {
 	svc   func() *docsbot.Service
 }
 
-func (d deletedDuringSync) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
+func (d deletedDuringSync) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
 	if _, err := d.svc().Delete(ctx, user, d.id); err != nil {
 		return "", err
 	}
-	return d.FakeStorage.Place(ctx, user, remoteID, cat, name)
+	return d.FakeStorage.Place(ctx, user, p)
 }
 
 func TestService_race_deleteDuringSync(t *testing.T) {
