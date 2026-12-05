@@ -2,7 +2,7 @@
 
 Most is a series of Telegram bots built on a shared Go core. The first bot, Most Docs (`docsbot`), saves documents to the user's own Google Drive; until Drive is connected, documents are kept in Telegram.
 
-Docs (read only what the task needs, not everything): `docs/code_conventions.md` (read before writing code; skim the relevant sections), `docs/product.md`, `docs/architecture.md`, `docs/model.md`, `docs/texts.md` (user-facing texts), `docs/security.md` (privacy, what is stored). Tasks: GitHub Issues (milestone MVP).
+Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `product.md`, `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `generated/` (`make docs`, never edit by hand), `reviews/` (archive). Tasks: GitHub Issues (milestone MVP).
 
 ## Architecture
 
@@ -37,7 +37,7 @@ Docs (read only what the task needs, not everything): `docs/code_conventions.md`
 7. Every external call has a timeout; `http.DefaultClient` is forbidden; heavy CPU or memory work goes under a semaphore.
 8. Never drop an error silently: `_ = f()` only with a log next to it or a comment saying why it cannot fail.
 9. No cleverness: generics only for containers, no `init()`, no package-level mutable variables, no callbacks in port signatures. An exception needs a comment saying why.
-10. When you replace something, delete the old query, constant, text or error. One value, one constant (bot name, folder name, 20 MB); a copy forced by layering says so in a comment. Update `docs/` in the same PR when packages, tables or flow change.
+10. When you replace something, delete the old query, constant, text or error. One value, one constant (bot name, folder name, 20 MB); a copy forced by layering says so in a comment. Update docs in the same PR: new or changed screens, buttons, texts → `docs/product.md`; ports, queues, flows → `docs/architecture.md` / `docs/flows.md`; statuses and tables → `docs/model.md`; migrations, env (`config.go`), bot commands, packages → `make docs` (`docs/generated`, never by hand).
 
 ## Adding a feature
 
@@ -61,10 +61,11 @@ make lint         # golangci-lint + depguard
 make db-up        # start postgres (docker compose)
 make migrate      # goose up ($DATABASE_URL)
 make sqlc         # regenerate queries
+make docs         # regenerate docs/generated (schema, env, commands, packages)
 make run          # go run ./cmd/docsbot
 ```
 
-Before "done": `make lint && make test` pass. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
+Before "done": `make lint && make test` pass; `make docs` leaves no diff. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
 
 ## Working style
 
