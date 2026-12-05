@@ -13,10 +13,6 @@ import (
 // seed documents of one user.
 const TestUserID = "11111111-1111-1111-1111-111111111111"
 
-// Yandex is a second cloud for tests of a user with documents in two clouds.
-// The domain names only the clouds it wires, so the tests name this one.
-const Yandex docsbot.Provider = "yandex"
-
 // Google wires storage as the only cloud, Google Drive, as production does.
 func Google(storage docsbot.Storage) docsbot.Storages {
 	return docsbot.Storages{docsbot.ProviderGoogle: storage}
@@ -28,7 +24,7 @@ type Untouched struct{ docsbot.Storage }
 
 // TwoClouds wires Google Drive and Yandex for tests of a user with documents in both.
 func TwoClouds(google, yandex docsbot.Storage) docsbot.Storages {
-	return docsbot.Storages{docsbot.ProviderGoogle: google, Yandex: yandex}
+	return docsbot.Storages{docsbot.ProviderGoogle: google, docsbot.ProviderYandex: yandex}
 }
 
 // NewService is the one place tests build a Service from fakes, with storage as

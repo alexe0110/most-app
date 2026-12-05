@@ -1,5 +1,5 @@
-// Package oauth runs an OAuth flow for one provider per Service (Google, see
-// Provider): build the consent URL (one-time state + PKCE), handle the
+// Package oauth runs an OAuth flow for one provider per Service (Google or
+// Yandex, see Provider): build the consent URL (one-time state + PKCE), handle the
 // callback, store an encrypted refresh token, and hand out authenticated HTTP
 // clients. Storage is via the Store port, which a
 // bot's postgres adapter implements, so platform never imports a bot.
@@ -120,7 +120,7 @@ func (s *Service) config() *oauth2.Config {
 }
 
 // AuthURL stores a one-time state with PKCE and returns the provider's consent
-// URL, with the provider's extra parameters.
+// URL, with the provider's extra and per-user parameters.
 func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, error) {
 	state, err := randomToken(stateBytes)
 	if err != nil {
@@ -139,9 +139,14 @@ func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, erro
 		return "", fmt.Errorf("save state: %w", err)
 	}
 
-	opts := make([]oauth2.AuthCodeOption, 0, len(s.provider.AuthParams)+1)
+	opts := make([]oauth2.AuthCodeOption, 0, len(s.provider.AuthParams)+2)
 	for k, v := range s.provider.AuthParams {
 		opts = append(opts, oauth2.SetAuthURLParam(k, v))
+	}
+	if s.provider.UserAuthParams != nil {
+		for k, v := range s.provider.UserAuthParams(userID) {
+			opts = append(opts, oauth2.SetAuthURLParam(k, v))
+		}
 	}
 	opts = append(opts, oauth2.S256ChallengeOption(verifier))
 	return s.config().AuthCodeURL(state, opts...), nil

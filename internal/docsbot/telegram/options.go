@@ -47,6 +47,20 @@ func WithFeedbackChat(chatID int64) Option {
 	return func(d *docs) { d.feedbackChat = chatID }
 }
 
+// WithConnectAuth sets the authorizer of the explicit Google Drive connect
+// button. It differs from the reconnect authorizer when that one follows the
+// user's chosen cloud: a revoked Yandex choice must not turn the Google button
+// into a Yandex link.
+func WithConnectAuth(a Authorizer) Option {
+	return func(d *docs) { d.connectAuth = a }
+}
+
+// WithYandexAuth enables the Yandex Disk connect button of /settings, shown
+// while no cloud is chosen; without it (Yandex not configured) there is none.
+func WithYandexAuth(a Authorizer) Option {
+	return func(d *docs) { d.yandexAuth = a }
+}
+
 // WithDriveFolder sets the Drive root folder name shown in /start and /settings;
 // an empty name keeps the default.
 func WithDriveFolder(name string) Option {

@@ -32,7 +32,7 @@ type cloudDrive struct {
 	once    sync.Once
 }
 
-func (d *cloudDrive) Place(_ context.Context, _ docsbot.UserID, remoteID string, _ docsbot.Category, name string) (string, error) {
+func (d *cloudDrive) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placement) (string, error) {
 	d.once.Do(func() {
 		if d.entered != nil {
 			close(d.entered)
@@ -43,8 +43,8 @@ func (d *cloudDrive) Place(_ context.Context, _ docsbot.UserID, remoteID string,
 	})
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.names = append(d.names, name)
-	return remoteID, nil
+	d.names = append(d.names, p.Name)
+	return p.RemoteID, nil
 }
 
 func (d *cloudDrive) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {

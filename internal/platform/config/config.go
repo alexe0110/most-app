@@ -33,6 +33,10 @@ type Config struct {
 
 	DriveRootFolder string // Drive root folder name, default gdrive.DefaultRootFolder
 
+	// Yandex OAuth: both empty turns Yandex Disk off, see YandexEnabled.
+	YandexClientID     string
+	YandexClientSecret string
+
 	// FeedbackChatID is the chat that receives user feedback and where replies are
 	// written: a private chat or a group. Zero disables feedback.
 	FeedbackChatID int64
@@ -70,6 +74,9 @@ func Load() (Config, error) {
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		TokenEncKey:        os.Getenv("TOKEN_ENC_KEY"),
+
+		YandexClientID:     os.Getenv("YANDEX_CLIENT_ID"),
+		YandexClientSecret: os.Getenv("YANDEX_CLIENT_SECRET"),
 
 		FeedbackChatID: feedbackChatID,
 	}
@@ -125,9 +132,16 @@ func (c Config) validate() error {
 	if c.TokenEncKey == "" {
 		return fmt.Errorf("TOKEN_ENC_KEY: must not be empty")
 	}
+	if (c.YandexClientID == "") != (c.YandexClientSecret == "") {
+		return fmt.Errorf("YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET: set both or neither")
+	}
 
 	return nil
 }
+
+// YandexEnabled reports whether Yandex Disk is configured; without it the bot
+// offers Google Drive only.
+func (c Config) YandexEnabled() bool { return c.YandexClientID != "" }
 
 // parseFeedbackChatID reads FEEDBACK_CHAT_ID; empty means feedback is off.
 func parseFeedbackChatID(raw string) (int64, error) {

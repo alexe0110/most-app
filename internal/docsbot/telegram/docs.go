@@ -22,7 +22,12 @@ import (
 type docs struct {
 	svc  *docsbot.Service
 	auth Authorizer
-	log  *slog.Logger
+	// connectAuth builds the consent URL of the explicit "Подключить Google Диск"
+	// button; nil: auth does.
+	connectAuth Authorizer
+	// yandexAuth builds the Yandex Disk consent URL; nil: Yandex is off.
+	yandexAuth Authorizer
+	log        *slog.Logger
 	// renames: the document a user is renaming and the message showing the prompt.
 	renames *tg.TTLMap[int64, renameEntry]
 	// confirms: users asked to confirm data deletion; a stale arm just means the

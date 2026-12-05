@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -49,6 +50,39 @@ func TestConnect_screenBeforeGoogleDefaultFolder(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:cna"))
 
 	require.Contains(t, sent.texts[0], "папке «Most Docs»", "the default folder name is used when none is configured")
+}
+
+// googleAuth is the authorizer of the explicit Google connect button; the
+// harness default (docsbottest.FakeAuth) stands for the one that follows the
+// chosen cloud.
+type googleAuth struct{}
+
+func (googleAuth) AuthURL(context.Context, string, string) (string, error) {
+	return "https://accounts.google.test/consent", nil
+}
+
+func TestConnect_googleButtonUsesConnectAuth(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    []telegram.Option
+		want    string
+		notWant string
+	}{
+		{"connect authorizer set", []telegram.Option{telegram.WithConnectAuth(googleAuth{})}, "accounts.google.test", "auth.example"},
+		{"falls back to the default authorizer", nil, "auth.example", "accounts.google.test"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+			b.ProcessUpdate(ctx, dataCallback("d:cna"))
+
+			last := sent.markups[len(sent.markups)-1]
+			require.Contains(t, last, tt.want)
+			require.NotContains(t, last, tt.notWant)
+		})
+	}
 }
 
 func TestConnect_staleCancelOnMessageTelegramNoLongerGives(t *testing.T) {

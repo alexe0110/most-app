@@ -115,7 +115,7 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 	}{
 		{"in the active cloud", true, docsbot.ProviderGoogle, true},
 		{"cloud not connected", false, docsbot.ProviderGoogle, false},
-		{"in another cloud", true, docsbottest.Yandex, false},
+		{"in another cloud", true, docsbot.ProviderYandex, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

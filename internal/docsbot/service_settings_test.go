@@ -67,9 +67,9 @@ func TestService_OnStorageConnected(t *testing.T) {
 	}{
 		{"reconnect of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, nil, 0, 1, false},
 		{"reconnect of a revoked cloud", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, nil, 0, 1, false},
-		{"another cloud while one is active", docsbot.ProviderGoogle, true, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
-		{"another cloud replaced a revoked one", docsbottest.Yandex, true, docsbottest.Yandex, nil, 2, 0, false},
-		{"guard kept a choice revoked since", docsbot.ProviderGoogle, false, docsbottest.Yandex, docsbot.ErrStorageBusy, 2, 1, true},
+		{"another cloud while one is active", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, docsbot.ErrStorageBusy, 2, 1, true},
+		{"another cloud replaced a revoked one", docsbot.ProviderYandex, true, docsbot.ProviderYandex, nil, 2, 0, false},
+		{"guard kept a choice revoked since", docsbot.ProviderGoogle, false, docsbot.ProviderYandex, docsbot.ErrStorageBusy, 2, 1, true},
 		{"no storage for the provider is an error", docsbot.ProviderGoogle, true, "dropbox", errPlain, 2, 1, false},
 	}
 	for _, tt := range tests {
@@ -80,7 +80,7 @@ func TestService_OnStorageConnected(t *testing.T) {
 			repo.YandexFolders = map[docsbot.Category]string{"passport": "y1"}
 			var disconnected bool
 			google := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbot.ProviderGoogle}
-			yandex := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbottest.Yandex, Disconnected: &disconnected}
+			yandex := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbot.ProviderYandex, Disconnected: &disconnected}
 			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(google, yandex), docsbottest.Ports{
 				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
 			})

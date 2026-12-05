@@ -23,7 +23,7 @@ type FakeStorage struct {
 	DisconnectErr error // returned by Disconnect
 	Disconnected  *bool // set to true on Disconnect when provided
 
-	// Cloud sync calls are appended to Calls as "op:remoteID[:arg]" when set; the
+	// Cloud sync calls are appended to Calls as "op:[docID:]remoteID[:arg]" when set; the
 	// matching *Err is returned by that op.
 	Calls      *[]string
 	PlaceID    string // id Place returns; empty returns the same remote id, as on Google Drive
@@ -48,15 +48,15 @@ func (d FakeStorage) record(op string) {
 	}
 }
 
-func (d FakeStorage) Place(_ context.Context, _ docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
-	d.record("place:" + remoteID + ":" + string(cat) + ":" + name)
+func (d FakeStorage) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placement) (string, error) {
+	d.record("place:" + p.DocID + ":" + p.RemoteID + ":" + string(p.Category) + ":" + p.Name)
 	if d.PlaceErr != nil || d.PlaceNoID {
 		return "", d.PlaceErr
 	}
 	if d.PlaceID != "" {
 		return d.PlaceID, nil
 	}
-	return remoteID, nil
+	return p.RemoteID, nil
 }
 
 func (d FakeStorage) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
@@ -75,8 +75,8 @@ func (d FakeStorage) FileExists(ctx context.Context, _ docsbot.UserID, remoteID 
 	return d.ExistsRes, d.ExistsErr
 }
 
-func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, remoteID, _ string, _ []byte) error {
-	d.record("replace:" + remoteID)
+func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, r docsbot.Replacement) error {
+	d.record("replace:" + r.DocID + ":" + r.RemoteID)
 	return d.ReplaceErr
 }
 

@@ -172,6 +172,10 @@ const (
 		"Новые документы будут храниться в Telegram."
 )
 
+// btnConnectYandex opens Yandex Disk's consent page from /settings.
+// TODO(#141): a temporary entry point; the Yandex connect screens replace it.
+const btnConnectYandex = "☁️ Подключить Яндекс Диск"
+
 // Inline button labels for the core flow.
 const (
 	btnConnectDrive       = "☁️ Подключить Google Диск"

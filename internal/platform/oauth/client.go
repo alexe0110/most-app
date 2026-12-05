@@ -62,6 +62,33 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		return tok, nil
 	}
 
+	tok, err := s.refreshLocked(ctx, userID, bot, ig)
+	if isInvalidGrant(err) {
+		if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
+			s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
+		}
+		return nil, ErrAccessRevoked
+	}
+	return tok, err
+}
+
+// AccessToken returns a live access token for the user, for a client that
+// sets the Authorization header itself (Yandex Disk's "OAuth <token>"). Errors
+// are as for Client.
+func (s *Service) AccessToken(ctx context.Context, userID, bot string) (string, error) {
+	tok, err := s.token(ctx, userID, bot)
+	if err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
+}
+
+// refreshLocked mints an access token from ig's refresh token, stores a
+// rotated refresh token and caches the result. The caller holds the per-user
+// lock. On invalid_grant it drops the cache and returns the oauth2 error
+// (isInvalidGrant); what that means is the caller's call.
+func (s *Service) refreshLocked(ctx context.Context, userID, bot string, ig Integration) (*oauth2.Token, error) {
+	key := tokenKey(userID, bot)
 	refresh, err := s.enc.decrypt(ig.RefreshTokenEnc)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt refresh token: %w", err)
@@ -70,10 +97,6 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 	if err != nil {
 		if isInvalidGrant(err) {
 			s.tokens.drop(key)
-			if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
-				s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
-			}
-			return nil, ErrAccessRevoked
 		}
 		return nil, fmt.Errorf("refresh access token: %w", err)
 	}

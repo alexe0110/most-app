@@ -24,7 +24,7 @@ func syncService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage, fi
 }
 
 // inYandex moves a seeded document to Yandex, a cloud the user no longer uses.
-func inYandex(d *docsbot.Document) { d.BackupProvider = docsbottest.Yandex }
+func inYandex(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }
 
 func backedUpDoc(repo *docsbottest.FakeRepo, mod func(*docsbot.Document)) docsbot.Document {
 	d := docsbot.Document{
@@ -166,7 +166,7 @@ func TestService_SyncRemote(t *testing.T) {
 			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.Title = "a/b" },
 			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
 			wantSync:  docsbot.SyncOK,
-			wantCalls: []string{"place:remote-1:other:a_b.pdf"},
+			wantCalls: []string{"place:doc-1:remote-1:other:a_b.pdf"},
 		},
 		{
 			name: "new remote id from place is saved",
@@ -175,7 +175,7 @@ func TestService_SyncRemote(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, PlaceID: "remote-2"}
 			},
 			wantSync:   docsbot.SyncOK,
-			wantCalls:  []string{"place:remote-1:other:Договор.pdf"},
+			wantCalls:  []string{"place:doc-1:remote-1:other:Договор.pdf"},
 			wantRemote: "remote-2",
 		},
 		{
@@ -185,7 +185,7 @@ func TestService_SyncRemote(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, PlaceID: "remote-2"}
 			},
 			wantSync:   docsbot.SyncOK,
-			wantCalls:  []string{"replace:remote-1", "place:remote-1:other:Договор.pdf"},
+			wantCalls:  []string{"replace:doc-1:remote-1", "place:doc-1:remote-1:other:Договор.pdf"},
 			wantRemote: "remote-2",
 		},
 		{
@@ -196,14 +196,14 @@ func TestService_SyncRemote(t *testing.T) {
 			},
 			wantErr:   errors.New("place remote file: empty remote id"),
 			wantSync:  docsbot.SyncPending,
-			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name:      "dirty content is replaced first",
 			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.ContentDirty = true },
 			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
 			wantSync:  docsbot.SyncOK,
-			wantCalls: []string{"replace:remote-1", "place:remote-1:other:Договор.pdf"},
+			wantCalls: []string{"replace:doc-1:remote-1", "place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name:     "already in sync is a no-op",
@@ -229,7 +229,7 @@ func TestService_SyncRemote(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, PlaceErr: docsbot.ErrRemoteMissing}
 			},
 			wantMissing: true, wantSync: docsbot.SyncMissing,
-			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name: "revoked is returned for the worker",
@@ -238,7 +238,7 @@ func TestService_SyncRemote(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, PlaceErr: docsbot.ErrStorageRevoked}
 			},
 			wantErr:  docsbot.ErrStorageRevoked,
-			wantSync: docsbot.SyncPending, wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+			wantSync: docsbot.SyncPending, wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name: "disconnected marks failed without a reason",
@@ -247,7 +247,7 @@ func TestService_SyncRemote(t *testing.T) {
 				return docsbottest.FakeStorage{Calls: c, PlaceErr: docsbot.ErrStorageDisconnected}
 			},
 			wantNoop: true, wantSync: docsbot.SyncFailed,
-			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name:     "file in another cloud is not touched and fails like a disconnect",
@@ -263,7 +263,7 @@ func TestService_SyncRemote(t *testing.T) {
 			},
 			wantErr:   errors.New("503"),
 			wantSync:  docsbot.SyncPending,
-			wantCalls: []string{"place:remote-1:other:Договор.pdf"},
+			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 	}
 	for _, tt := range tests {
@@ -317,14 +317,14 @@ type movedDuringSync struct {
 	provider docsbot.Provider
 }
 
-func (d movedDuringSync) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
+func (d movedDuringSync) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
 	_ = d.repo.SetTitle(ctx, user, d.id, "changed meanwhile") // the document exists: seeded by the test
 	if d.provider != "" {
 		doc := d.repo.Docs[d.id]
 		doc.BackupProvider = d.provider
 		d.repo.Docs[d.id] = doc
 	}
-	return d.FakeStorage.Place(ctx, user, remoteID, cat, name)
+	return d.FakeStorage.Place(ctx, user, p)
 }
 
 func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
@@ -336,7 +336,7 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 	}{
 		{name: "same remote id stays", wantRemote: "remote-1"},
 		{name: "new remote id is still saved", placeID: "remote-2", wantRemote: "remote-2"},
-		{name: "row moved to another provider keeps its id", placeID: "remote-2", provider: docsbottest.Yandex, wantRemote: "remote-1"},
+		{name: "row moved to another provider keeps its id", placeID: "remote-2", provider: docsbot.ProviderYandex, wantRemote: "remote-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -433,7 +433,7 @@ func TestService_TrashRemote(t *testing.T) {
 		{"already gone counts as done", docsbot.ProviderGoogle, false, docsbot.ErrRemoteMissing, nil, []string{"trash:remote-1"}},
 		{"revoked is returned", docsbot.ProviderGoogle, false, docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked, []string{"trash:remote-1"}},
 		{"a job without a provider is Google", "", false, nil, nil, []string{"trash:remote-1"}},
-		{"a file in another cloud is left there, like a disconnect", docsbottest.Yandex, false, nil, docsbot.ErrStorageDisconnected, nil},
+		{"a file in another cloud is left there, like a disconnect", docsbot.ProviderYandex, false, nil, docsbot.ErrStorageDisconnected, nil},
 		{"no chosen cloud is a disconnect", docsbot.ProviderGoogle, true, nil, docsbot.ErrStorageDisconnected, nil},
 	}
 	for _, tt := range tests {

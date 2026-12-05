@@ -32,22 +32,45 @@ func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus
 	if err != nil {
 		return err
 	}
-	refresh, err := s.enc.decrypt(ig.RefreshTokenEnc)
+	tok, err := s.revokeToken(ctx, userID, bot, ig)
 	if err != nil {
-		return fmt.Errorf("decrypt refresh token: %w", err)
-	}
-	// Some providers revoke by access token; pass the cached one when there is.
-	tok := &oauth2.Token{RefreshToken: string(refresh)}
-	if cached, ok := s.tokens.get(key, ig.RefreshTokenEnc, time.Now()); ok {
-		tok.AccessToken = cached.AccessToken
-	}
-	if err := s.provider.Revoke(ctx, s.httpClient, tok); err != nil {
 		return err
+	}
+	if tok != nil {
+		if err := s.provider.Revoke(ctx, s.httpClient, tok); err != nil {
+			return err
+		}
 	}
 	if err := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, finalStatus); err != nil {
 		return fmt.Errorf("mark integration %s: %w", finalStatus, err)
 	}
 	return nil
+}
+
+// revokeToken returns the token to revoke at the provider, or nil when the
+// grant is already dead and there is nothing to revoke. The caller holds the
+// per-user lock. A provider that revokes by access token gets the cached one,
+// or one refreshed now (under the same lock, not taking it again).
+func (s *Service) revokeToken(ctx context.Context, userID, bot string, ig Integration) (*oauth2.Token, error) {
+	refresh, err := s.enc.decrypt(ig.RefreshTokenEnc)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt refresh token: %w", err)
+	}
+	tok := &oauth2.Token{RefreshToken: string(refresh)}
+	if cached, ok := s.tokens.get(tokenKey(userID, bot), ig.RefreshTokenEnc, time.Now()); ok {
+		tok.AccessToken = cached.AccessToken
+	}
+	if tok.AccessToken != "" || !s.provider.RevokeNeedsAccess {
+		return tok, nil
+	}
+	fresh, err := s.refreshLocked(ctx, userID, bot, ig)
+	if isInvalidGrant(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 // RevokeBestEffort revokes the user's grant at the provider and guarantees the

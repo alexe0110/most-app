@@ -44,6 +44,9 @@ type screenInfo struct {
 	driveFolder string // Drive root folder
 	botUsername string // without @; empty leaves the inline hint out
 	privacyURL  string // empty leaves the privacy line out
+	// yandexURL is the user's Yandex Disk consent link, built per screen; empty
+	// leaves the Yandex button out.
+	yandexURL string
 }
 
 // renderSettings draws the /settings screen: storage state, document counts, and
@@ -76,6 +79,9 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 	case v.Storage == "":
 		// The consent link is built when the user presses the button.
 		rows = append(rows, connectAskKeyboard().InlineKeyboard...)
+		if info.yandexURL != "" {
+			rows = append(rows, []models.InlineKeyboardButton{{Text: btnConnectYandex, URL: info.yandexURL}})
+		}
 	case haveURL:
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
 	}

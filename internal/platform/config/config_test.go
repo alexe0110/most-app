@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,6 +15,11 @@ func TestLoad(t *testing.T) {
 		"GOOGLE_CLIENT_ID":     "gid",
 		"GOOGLE_CLIENT_SECRET": "gsecret",
 		"TOKEN_ENC_KEY":        "key",
+	}
+	with := func(extra map[string]string) map[string]string {
+		env := maps.Clone(valid)
+		maps.Copy(env, extra)
+		return env
 	}
 
 	tests := []struct {
@@ -78,6 +84,32 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "yandex enabled",
+			env:  with(map[string]string{"YANDEX_CLIENT_ID": "yid", "YANDEX_CLIENT_SECRET": "ysecret"}),
+			want: Config{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling",
+				PublicURL:          "http://localhost:8080",
+				GoogleClientID:     "gid",
+				GoogleClientSecret: "gsecret",
+				TokenEncKey:        "key",
+				DriveRootFolder:    "Most Docs",
+				YandexClientID:     "yid",
+				YandexClientSecret: "ysecret",
+			},
+		},
+		{
+			name:    "yandex client id without secret",
+			env:     with(map[string]string{"YANDEX_CLIENT_ID": "yid"}),
+			wantErr: "YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET",
+		},
+		{
+			name:    "yandex client secret without id",
+			env:     with(map[string]string{"YANDEX_CLIENT_SECRET": "ysecret"}),
+			wantErr: "YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET",
+		},
+		{
 			name:    "feedback chat id is not a number",
 			env:     map[string]string{"FEEDBACK_CHAT_ID": "me"},
 			wantErr: "FEEDBACK_CHAT_ID: not a number",
@@ -137,7 +169,7 @@ func TestLoad(t *testing.T) {
 				"APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
 				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
-				"DRIVE_ROOT_FOLDER",
+				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",
 			} {
 				t.Setenv(k, "")
 			}
@@ -153,6 +185,7 @@ func TestLoad(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got)
+			require.Equal(t, tt.want.YandexClientID != "", got.YandexEnabled(), "Yandex is on only with its credentials")
 		})
 	}
 }

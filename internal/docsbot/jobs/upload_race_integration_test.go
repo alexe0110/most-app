@@ -194,8 +194,8 @@ func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot
 	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
-func (raceStorage) Place(_ context.Context, _ docsbot.UserID, remoteID string, _ docsbot.Category, _ string) (string, error) {
-	return remoteID, nil
+func (raceStorage) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placement) (string, error) {
+	return p.RemoteID, nil
 }
 
 func (raceStorage) Trash(context.Context, docsbot.UserID, string) error { return nil }
@@ -204,7 +204,7 @@ func (raceStorage) FileExists(context.Context, docsbot.UserID, string) (bool, er
 	return true, nil
 }
 
-func (raceStorage) Replace(context.Context, docsbot.UserID, string, string, []byte) error { return nil }
+func (raceStorage) Replace(context.Context, docsbot.UserID, docsbot.Replacement) error { return nil }
 
 func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }
 

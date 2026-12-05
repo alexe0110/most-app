@@ -23,10 +23,8 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/db"
-	"github.com/alexe0110/most-app/internal/platform/gdrive"
 	"github.com/alexe0110/most-app/internal/platform/jobs"
 	"github.com/alexe0110/most-app/internal/platform/logging"
-	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -96,38 +94,38 @@ func run() error {
 
 	renames := telegram.NewRenames()               // shared by the bot handlers and the notifier
 	settingsMsgs := telegram.NewSettingsMessages() // shared by the /settings handlers and the connect callback
-	// oauth.Service and docsbot.Service need each other: the service checks the
-	// storage connection through oauth, and oauth notifies the user through the
-	// service when storage connects. The closure reads svc and oauthSvc only when a
-	// user connects cloud storage, which cannot happen before startup finishes.
+	// The OAuth services and docsbot.Service need each other: the service checks
+	// the storage connection through oauth, and oauth notifies the user through
+	// the service when storage connects. The closure reads svc and auth only when
+	// a user connects cloud storage, which cannot happen before startup finishes.
 	var (
-		svc      *docsbot.Service
-		oauthSvc *oauth.Service
+		svc  *docsbot.Service
+		auth chosenAuth
 	)
-	oauthSvc, err = oauth.New(oauth.Config{
-		ClientID:     cfg.GoogleClientID,
-		ClientSecret: cfg.GoogleClientSecret,
-		TokenEncKey:  cfg.TokenEncKey,
-		PublicURL:    cfg.PublicURL,
-		BotURL:       botURL(cfg.TelegramBotUsername),
-	}, oauth.Google(), oauthStore, func(ctx context.Context, userID, provider string) error {
-		return telegram.NotifyConnected(tgbot, users, svc, log,
-			telegram.WithConnectSettings(settingsMsgs, svc, oauthSvc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
-	}, log)
+	cl, err := newClouds(cfg, cloudDeps{
+		store:   oauthStore,
+		folders: folders,
+		onConnected: func(ctx context.Context, userID, provider string) error {
+			return telegram.NotifyConnected(tgbot, users, svc, log,
+				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
+		},
+		log: log,
+	})
 	if err != nil {
-		return fmt.Errorf("new oauth service: %w", err)
+		return err
 	}
-
-	gdriveSvc := gdrive.New(gdriveClients{oauth: oauthSvc}, folders, gdrive.WithLogger(log), gdrive.WithRootFolder(cfg.DriveRootFolder))
-	storages := docsbot.Storages{docsbot.ProviderGoogle: gdriveStorage{oauth: oauthSvc, gd: gdriveSvc}}
+	auth = cl.auth(documents)
 	svc = docsbot.NewService(docsbot.Ports{
-		Repo: documents, Storages: storages, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
+		Repo: documents, Storages: cl.storages, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
 		Folders: folders, Status: statusMessages, Syncs: documents, Events: events, Feedback: postgres.NewFeedback(pool),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
 
-	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: oauthSvc, Files: tgbot},
-		telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID))
-	notifier := telegram.NewNotifier(tgbot, users, oauthSvc, svc, log, telegram.WithNotifierRenames(renames))
+	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
+	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
+		tgOpts = append(tgOpts, telegram.WithYandexAuth(cl.yandex))
+	}
+	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot}, tgOpts...)
+	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, telegram.WithNotifierRenames(renames))
 
 	workers := river.NewWorkers()
 	purge := jobs.RegisterPurgeUsers(workers, pool, log)
@@ -154,7 +152,7 @@ func run() error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("GET "+oauthSvc.CallbackPath(), oauthSvc.Callback())
+	cl.registerCallbacks(mux)
 	pages.RegisterRoutes(mux)
 	tgbot.RegisterRoutes(mux) // webhook route; no-op in polling mode
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
@@ -207,93 +205,11 @@ func botURL(username string) string {
 	return "https://t.me/" + username
 }
 
-// gdriveClients adapts oauth.Service to gdrive.Clients, fixing the bot to docsbot.BotName.
-type gdriveClients struct{ oauth *oauth.Service }
-
-func (c gdriveClients) Client(ctx context.Context, userID string) (*http.Client, error) {
-	return c.oauth.Client(ctx, userID, docsbot.BotName)
-}
-
-// gdriveStorage implements docsbot.Storage over oauth (connection) and gdrive (upload).
-type gdriveStorage struct {
-	oauth *oauth.Service
-	gd    *gdrive.Service
-}
-
-func (d gdriveStorage) Connected(ctx context.Context, user docsbot.UserID) (bool, error) {
-	return d.oauth.Connected(ctx, string(user), docsbot.BotName)
-}
-
-func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
-	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
-		CacheKey:   string(in.Category),
-		FolderName: in.Category.FolderName(),
-		Name:       in.Name,
-		MIME:       in.MIME,
-		Data:       in.Data,
-		DocID:      in.DocID,
-	})
-	if err != nil {
-		return docsbot.RemoteFile{}, storageErr(err)
-	}
-	return docsbot.RemoteFile{ID: f.ID}, nil
-}
-
-func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, remoteID string, cat docsbot.Category, name string) (string, error) {
-	id, err := d.gd.Place(ctx, string(user), remoteID, gdrive.Placement{CacheKey: string(cat), FolderName: cat.FolderName(), Name: name})
-	if err != nil {
-		return "", storageErr(err)
-	}
-	return id, nil
-}
-
-func (d gdriveStorage) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {
-	return storageErr(d.gd.Trash(ctx, string(user), remoteID))
-}
-
-func (d gdriveStorage) FileExists(ctx context.Context, user docsbot.UserID, remoteID string) (bool, error) {
-	ok, err := d.gd.Exists(ctx, string(user), remoteID)
-	return ok, storageErr(err)
-}
-
-func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, remoteID, mime string, data []byte) error {
-	return storageErr(d.gd.Replace(ctx, string(user), remoteID, mime, data))
-}
-
 // pageCounter counts PDF pages for the domain over platform/convert.
 type pageCounter struct{}
 
 func (pageCounter) PageCount(ctx context.Context, data []byte) (int, error) {
 	return convert.PageCount(ctx, data)
-}
-
-// storageErr translates gdrive and oauth errors into domain errors; others pass through.
-func storageErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, gdrive.ErrAccessRevoked), errors.Is(err, oauth.ErrAccessRevoked):
-		return docsbot.ErrStorageRevoked
-	case errors.Is(err, gdrive.ErrAccessDisconnected), errors.Is(err, oauth.ErrAccessDisconnected):
-		return docsbot.ErrStorageDisconnected
-	case errors.Is(err, gdrive.ErrStorageFull):
-		return docsbot.ErrStorageFull
-	case errors.Is(err, gdrive.ErrFileNotFound):
-		return docsbot.ErrRemoteMissing
-	}
-	return err
-}
-
-// Revoke best-effort revokes the user's Drive access at Google and marks the
-// integration revoked locally even if Google is unreachable.
-func (d gdriveStorage) Revoke(ctx context.Context, user docsbot.UserID) error {
-	return d.oauth.RevokeBestEffort(ctx, string(user), docsbot.BotName)
-}
-
-// Disconnect handles the user turning Drive off: best-effort revoke at Google
-// and mark the integration disconnected (not revoked) locally.
-func (d gdriveStorage) Disconnect(ctx context.Context, user docsbot.UserID) error {
-	return d.oauth.DisconnectBestEffort(ctx, string(user), docsbot.BotName)
 }
 
 // tgFiles implements docsbot.FileSource over the Telegram bot.

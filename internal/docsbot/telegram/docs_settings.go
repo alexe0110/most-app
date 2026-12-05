@@ -66,7 +66,7 @@ func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 // sendSettings sends the /settings screen for view.
 func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, view docsbot.SettingsView) {
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
+	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
 	if id := d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(kb)); id != 0 {
 		d.settingsMsgs.Set(chatID, id)
 	}
@@ -94,6 +94,23 @@ func (d *docs) screenInfo() screenInfo {
 	return screenInfo{driveFolder: d.driveFolder, botUsername: d.botUsername, privacyURL: d.privacyURL}
 }
 
+// settingsInfo is screenInfo with the user's Yandex Disk consent link, built
+// only while no cloud is chosen (the only time the button shows). A failure
+// leaves the button out and is logged.
+func (d *docs) settingsInfo(ctx context.Context, user docsbot.UserID, view docsbot.SettingsView) screenInfo {
+	info := d.screenInfo()
+	if d.yandexAuth == nil || view.Storage != "" {
+		return info
+	}
+	url, err := d.yandexAuth.AuthURL(ctx, string(user), docsbot.BotName)
+	if err != nil {
+		d.log.ErrorContext(ctx, "build yandex auth url", "user_id", user, "err", err)
+		return info
+	}
+	info.yandexURL = url
+	return info
+}
+
 // onDisconnectAsk turns the settings message into the confirmation of a disconnect.
 func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
@@ -118,7 +135,7 @@ func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID
 		return
 	}
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
+	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
 	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	d.settingsMsgs.Set(chatID, msgID)
 }
@@ -234,7 +251,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).Send(ctx, p.chatID, textDriveConnected)
 		return
 	}
-	url, ok := d.connectURL(ctx, p.user)
+	url, ok := d.authURL(ctx, d.connectAuth, p.user)
 	if !ok {
 		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
 		return
@@ -251,12 +268,21 @@ func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, p.chatID, p.msgID, textConnectLater, tg.WithKeyboard(nil))
 }
 
-// connectURL builds the Google consent URL for the user, false if unavailable.
+// connectURL builds the reconnect consent URL (the user's chosen cloud, Google
+// when none), false if unavailable.
 func (d *docs) connectURL(ctx context.Context, user docsbot.UserID) (string, bool) {
+	return d.authURL(ctx, nil, user)
+}
+
+// authURL builds a consent URL with a, or with the default authorizer when a is nil.
+func (d *docs) authURL(ctx context.Context, a Authorizer, user docsbot.UserID) (string, bool) {
 	if user == "" {
 		return "", false
 	}
-	url, err := d.auth.AuthURL(ctx, string(user), docsbot.BotName)
+	if a == nil {
+		a = d.auth
+	}
+	url, err := a.AuthURL(ctx, string(user), docsbot.BotName)
 	if err != nil {
 		d.log.ErrorContext(ctx, "build auth url", "err", err)
 		return "", false

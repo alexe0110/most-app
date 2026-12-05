@@ -115,12 +115,12 @@ func (s *Service) pushToRemote(ctx context.Context, user UserID, storage Storage
 		if err != nil {
 			return "", fmt.Errorf("download file: %w", err)
 		}
-		if err := storage.Replace(ctx, user, doc.RemoteID, mime, data); err != nil {
+		if err := storage.Replace(ctx, user, Replacement{DocID: string(doc.ID), RemoteID: doc.RemoteID, MIME: mime, Data: data}); err != nil {
 			return "", fmt.Errorf("replace remote content: %w", err)
 		}
 	}
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	remoteID, err := storage.Place(ctx, user, doc.RemoteID, doc.Category, name)
+	remoteID, err := storage.Place(ctx, user, Placement{DocID: string(doc.ID), RemoteID: doc.RemoteID, Category: doc.Category, Name: name})
 	if err != nil {
 		return "", fmt.Errorf("place remote file: %w", err)
 	}
