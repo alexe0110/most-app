@@ -165,7 +165,7 @@ func TestCardKeyboard_folderButton(t *testing.T) {
 }
 
 func TestFolderURL(t *testing.T) {
-	require.Equal(t, "https://drive.google.com/drive/folders/abc_-1", folderURL("abc_-1"))
+	require.Equal(t, "https://drive.google.com/drive/folders/abc_-1", folderURL(docsbot.ProviderGoogle, "abc_-1"))
 }
 
 func TestCardKeyboard_folderWithoutDrive(t *testing.T) {
@@ -250,13 +250,12 @@ func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 }
 
 func TestCardKeyboard_backedUpWithoutFolder(t *testing.T) {
-	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}
+	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1", BackupProvider: docsbot.ProviderGoogle}
 	var urls []string
 	for _, btn := range cardKeyboard(googleCard(doc, ""), "").InlineKeyboard[0] {
 		urls = append(urls, btn.URL)
 	}
-	require.Contains(t, urls, driveURL("file-1"))
-	require.NotContains(t, urls, folderURL(""))
+	require.Contains(t, urls, fileURL(docsbot.ProviderGoogle, "file-1"))
 	for _, u := range urls {
 		require.NotContains(t, u, "/folders/")
 	}
@@ -314,35 +313,50 @@ func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 }
 
 func TestCardKeyboard_layout(t *testing.T) {
-	drive := docsbot.Document{ID: "d1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1", SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
+	drive := docsbot.Document{ID: "d1", BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1", BackupProvider: docsbot.ProviderGoogle,
+		SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
 	with := func(mod func(*docsbot.Document)) docsbot.Document { d := drive; mod(&d); return d }
 	tests := []struct {
 		name   string
 		doc    docsbot.Document
 		folder string
 		orig   string
-		want   [][]string // button labels per row
+		want   [][]string       // button labels per row
+		chosen docsbot.Provider // "" keeps Google
 	}{
 		{"telegram only, not convertible",
 			docsbot.Document{ID: "d1", MIME: "text/plain"}, "", "",
-			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}},
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, ""},
 		{"in drive, convertible, with folder and back",
 			drive, "fld", "s",
-			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}},
+			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, ""},
 		{"sync failed",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
 		{"file deleted in drive",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }), "", "",
-			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}},
+			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
 		{"revoked without link has no retry",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed; d.SyncReason = docsbot.SyncReasonRevoked }), "", "l:auto:2",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, ""},
+		{"in yandex: no links to open",
+			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex},
+		{"google file after switching to yandex keeps its link",
+			drive, "fld", "",
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex},
+		{"yandex file while google is chosen: the google folder only",
+			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
+			[][]string{{btnCardSend}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got [][]string
-			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folder), tt.orig).InlineKeyboard {
+			card := googleCard(tt.doc, tt.folder)
+			if tt.chosen != "" {
+				card.Chosen = tt.chosen
+			}
+			for _, row := range cardKeyboard(card, tt.orig).InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 				var labels []string
 				for _, btn := range row {

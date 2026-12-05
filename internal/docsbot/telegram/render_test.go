@@ -92,15 +92,17 @@ func TestRenderCategoryPage_folderButton(t *testing.T) {
 	tests := []struct {
 		name     string
 		folderID string
+		chosen   docsbot.Provider
 		want     bool
 	}{
-		{"with folder", "fld", true},
-		{"without folder", "", false},
+		{"with folder", "fld", docsbot.ProviderGoogle, true},
+		{"without folder", "", docsbot.ProviderGoogle, false},
+		{"yandex: no folder links", "fld", docsbot.ProviderYandex, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, kb := renderCategoryPage(docsbot.CategoryPage{
-				Category: docsbot.CatOther, Page: 1, Pages: 1, FolderID: tt.folderID,
+				Category: docsbot.CatOther, Page: 1, Pages: 1, FolderID: tt.folderID, Chosen: tt.chosen,
 			})
 			var found bool
 			for _, row := range kb.InlineKeyboard {
@@ -117,7 +119,7 @@ func TestRenderCategoryPage_folderButton(t *testing.T) {
 }
 
 func TestRenderCategoryPage_folderRowAboveBack(t *testing.T) {
-	_, kb := renderCategoryPage(docsbot.CategoryPage{Category: docsbot.CatOther, Page: 1, Pages: 1, FolderID: "fld"})
+	_, kb := renderCategoryPage(docsbot.CategoryPage{Category: docsbot.CatOther, Page: 1, Pages: 1, FolderID: "fld", Chosen: docsbot.ProviderGoogle})
 	rows := kb.InlineKeyboard
 	require.GreaterOrEqual(t, len(rows), 2)
 	require.Equal(t, btnOpenCategoryFolder, rows[len(rows)-2][0].Text)

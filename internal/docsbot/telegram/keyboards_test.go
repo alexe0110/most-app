@@ -34,7 +34,11 @@ func builtButtons() []string {
 	statusID := docsbot.StatusMessageID(uuidDoc)
 
 	var kbs []*models.InlineKeyboardMarkup
-	add := func(kb *models.InlineKeyboardMarkup) { kbs = append(kbs, kb) }
+	add := func(kb *models.InlineKeyboardMarkup) {
+		if kb != nil { // a keyboard with nothing to offer here, like a file link the cloud cannot give
+			kbs = append(kbs, kb)
+		}
+	}
 	addRender := func(_ string, kb *models.InlineKeyboardMarkup) { add(kb) }
 
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {

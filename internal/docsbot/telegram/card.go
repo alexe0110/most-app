@@ -116,11 +116,9 @@ func humanSize(n int64) string {
 	return strings.ReplaceAll(fmt.Sprintf("%.1f", float64(n)/(1<<20)), ".", ",") + textSizeMBSuffix
 }
 
-// folderURL is the Drive web link to a folder.
-func folderURL(id string) string { return "https://drive.google.com/drive/folders/" + id }
-
 // cardKeyboard renders a document's actions. "Открыть" appears only once the
-// file is backed up, the folder button only when the category folder exists.
+// file is backed up, the folder button only when the category folder exists;
+// both only for a cloud the bot can link to (cloudLinks).
 func cardKeyboard(card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
 	return cardKeyboardWith(card, orig, "")
 }
@@ -138,8 +136,8 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL string) *models.Inli
 	doc := card.Doc
 	// At most two buttons per row, short labels: more are cut off on narrow screens.
 	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
-	if doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing {
-		top = append(top, models.InlineKeyboardButton{Text: btnCardOpen, URL: driveURL(doc.RemoteID)})
+	if url := fileURL(doc.BackupProvider, doc.RemoteID); doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing && url != "" {
+		top = append(top, models.InlineKeyboardButton{Text: btnCardOpen, URL: url})
 	}
 	rows := [][]models.InlineKeyboardButton{top}
 	if doc.InDrive() {
@@ -155,10 +153,8 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL string) *models.Inli
 			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}})
 		}
 	}
-	if card.CategoryFolderID != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{
-			Text: fmt.Sprintf(btnOpenFolder, cloudOf(card.Chosen).Loc), URL: folderURL(card.CategoryFolderID),
-		}})
+	if url := folderURL(card.Chosen, card.CategoryFolderID); url != "" {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnOpenFolder, cloudOf(card.Chosen).Loc), URL: url}})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{
 		{Text: btnRename, CallbackData: docCB(actRename, doc.ID)},
@@ -174,10 +170,6 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL string) *models.Inli
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnBack, CallbackData: back}})
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
-}
-
-func driveURL(fileID string) string {
-	return "https://drive.google.com/file/d/" + fileID + "/view"
 }
 
 func formatDate(t time.Time) string {

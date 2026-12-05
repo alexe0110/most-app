@@ -27,6 +27,27 @@ func cloudOf(p docsbot.Provider) cloudName {
 	return cloudName{Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
 }
 
+// cloudLinks reports whether the bot can link to a file or a folder in p: the
+// web link of each is built from its id. TODO(#73): Yandex Disk has no confirmed
+// owner-only link format yet, so its files and folders get no "Открыть" buttons.
+func cloudLinks(p docsbot.Provider) bool { return p == docsbot.ProviderGoogle }
+
+// fileURL is the web link to the file id in p, "" when there is none to give.
+func fileURL(p docsbot.Provider, id string) string {
+	if id == "" || !cloudLinks(p) {
+		return ""
+	}
+	return "https://drive.google.com/file/d/" + id + "/view"
+}
+
+// folderURL is the web link to the folder id in p, "" when there is none to give.
+func folderURL(p docsbot.Provider, id string) string {
+	if id == "" || !cloudLinks(p) {
+		return ""
+	}
+	return "https://drive.google.com/drive/folders/" + id
+}
+
 // trashKeeps30Days reports whether a file the bot trashes in provider can be
 // restored for 30 days. TODO(#73): Yandex Disk's trash period is not confirmed.
 func trashKeeps30Days(p docsbot.Provider) bool { return p == docsbot.ProviderGoogle }

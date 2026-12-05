@@ -45,7 +45,8 @@ func renderStatusMessage(v docsbot.StatusView) (string, *models.InlineKeyboardMa
 
 // statusTally is what a batch status message is drawn from.
 type statusTally struct {
-	// cloud names the chosen cloud, where the uploads go.
+	// chosen is the cloud the uploads go to and the category folders are in; cloud names it.
+	chosen                        docsbot.Provider
 	cloud                         cloudName
 	total, done, backedUp, failed int
 	// notDone counts documents that did not reach the cloud (failed or too large).
@@ -58,7 +59,7 @@ type statusTally struct {
 }
 
 func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
-	st := statusTally{cloud: cloudOf(chosen), total: len(docs), lines: map[docsbot.Category][]string{}}
+	st := statusTally{chosen: chosen, cloud: cloudOf(chosen), total: len(docs), lines: map[docsbot.Category][]string{}}
 	for _, d := range docs {
 		if d.BackupStatus.Terminal() {
 			st.done++
@@ -128,7 +129,7 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, lineCap
 	}
 	for _, cat := range docsbot.AllCategories {
 		if lines := st.lines[cat]; len(lines) > 0 {
-			parts = append(parts, categoryBlock(cat, lines, folderByCat[cat], lineCap))
+			parts = append(parts, categoryBlock(cat, lines, folderURL(st.chosen, folderByCat[cat]), lineCap))
 		}
 	}
 	return strings.Join(parts, "\n\n")
@@ -156,12 +157,12 @@ func progressBar(done, total int) string {
 	return strings.Repeat("▰", filled) + strings.Repeat("▱", statusBarSegments-filled)
 }
 
-// categoryBlock is «📁 Label · K» (the label links to the Drive folder when it
-// is known) over the document lines, cut to lineCap with «и ещё N документов».
-func categoryBlock(cat docsbot.Category, lines []string, folderID string, lineCap int) string {
+// categoryBlock is «📁 Label · K» (the label links to the cloud folder when
+// its URL is known) over the document lines, cut to lineCap with «и ещё N документов».
+func categoryBlock(cat docsbot.Category, lines []string, folderURL string, lineCap int) string {
 	label := html.EscapeString(cat.Label())
-	if folderID != "" {
-		label = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(folderURL(folderID)), label)
+	if folderURL != "" {
+		label = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(folderURL), label)
 	}
 	shown := lines
 	if len(shown) > lineCap {

@@ -139,10 +139,14 @@ func retryKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 }
 
 // openFileKeyboard opens a backed-up document's file in its cloud; the notice
-// above it names the cloud.
+// above it names the cloud. Nil when the bot cannot link to the file there.
 func openFileKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
+	url := fileURL(doc.BackupProvider, doc.RemoteID)
+	if url == "" {
+		return nil
+	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnCardOpen, URL: driveURL(doc.RemoteID)},
+		{Text: btnCardOpen, URL: url},
 	}}}
 }
 

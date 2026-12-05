@@ -175,8 +175,8 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 	if nav := paginationRow(p); nav != nil {
 		rows = append(rows, nav)
 	}
-	if p.FolderID != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnOpenCategoryFolder, URL: folderURL(p.FolderID)}})
+	if url := folderURL(p.Chosen, p.FolderID); url != "" {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnOpenCategoryFolder, URL: url}})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnBackToCats, CallbackData: docCB(actListBack, "")}})
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}

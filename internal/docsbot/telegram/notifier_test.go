@@ -321,6 +321,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			}
 			require.Len(t, sends, 1)
 			require.Contains(t, sends[0].text, tt.wantText)
+			require.Equal(t, tt.status == docsbot.BackupBackedUp && tt.uploaded == docsbot.ProviderGoogle,
+				strings.Contains(sends[0].markup, "drive.google.com/file/d/F1"), "a link only where the cloud gives one: %s", sends[0].markup)
 		})
 	}
 }

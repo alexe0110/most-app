@@ -219,6 +219,19 @@ func TestSettings_switchCloud(t *testing.T) {
 		Title: "Чек", TgFileID: "f2", TgFileUniqueID: "u2",
 	})
 
+	repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatOther,
+		Title: "Полис", TgFileID: "f3", TgFileUniqueID: "u3",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "app:/Другое/Полис.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK,
+	})
+
+	// One list holds documents of both clouds: each in a cloud is ☁️, the rest 📥.
+	b.ProcessUpdate(ctx, dataCallback("d:lc:other:1"))
+	list := sent.editMarkups[len(sent.editMarkups)-1]
+	require.Contains(t, list, "☁️ 📄 Договор")
+	require.Contains(t, list, "☁️ 📄 Полис")
+	require.Contains(t, list, "📥 📄 Чек")
+
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(inGoogle.ID)+":s"))
 	require.Contains(t, sent.edits[len(sent.edits)-1], "☁️ Google Диск · копия в Telegram")
 
