@@ -1,6 +1,8 @@
 package telegram
 
 import (
+	"fmt"
+
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -88,15 +90,19 @@ func renameCancelKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	}}}
 }
 
-// connectAskKeyboard opens the screen before Google's consent page; the consent
-// URL is built only when the user asks for it.
-func connectAskKeyboard() *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnConnectDrive, CallbackData: docCB(actConnectAsk, "")},
-	}}}
+// connectAskKeyboard has a button per cloud, in one row, that opens the screen
+// before its consent page; the consent URL is built only when the user asks for it.
+func connectAskKeyboard(clouds []docsbot.Provider) *models.InlineKeyboardMarkup {
+	row := make([]models.InlineKeyboardButton, 0, len(clouds))
+	for _, p := range clouds {
+		row = append(row, models.InlineKeyboardButton{
+			Text: fmt.Sprintf(btnConnectCloud, cloudOf(p).Nom), CallbackData: docCB(actConnectAsk, "", string(p)),
+		})
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
 }
 
-// connectIntroKeyboard is the screen before Google's consent page: go on or step back.
+// connectIntroKeyboard is the screen before a cloud's consent page: go on or step back.
 func connectIntroKeyboard(url string) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 		{Text: btnContinue, URL: url},
@@ -104,7 +110,7 @@ func connectIntroKeyboard(url string) *models.InlineKeyboardMarkup {
 	}}}
 }
 
-// disconnectConfirmKeyboard confirms disconnecting Google Drive.
+// disconnectConfirmKeyboard confirms disconnecting the chosen cloud.
 func disconnectConfirmKeyboard() *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 		{Text: btnDisconnectYes, CallbackData: docCB(actDisconnect, "")},
@@ -132,9 +138,15 @@ func retryKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	}}}
 }
 
-func openDriveKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
+// openFileKeyboard opens a backed-up document's file in its cloud; the notice
+// above it names the cloud. Nil when the bot cannot link to the file there.
+func openFileKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
+	url := fileURL(doc.BackupProvider, doc.RemoteID)
+	if url == "" {
+		return nil
+	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnOpenDrive, URL: driveURL(doc.RemoteID)},
+		{Text: btnCardOpen, URL: url},
 	}}}
 }
 

@@ -107,7 +107,7 @@ func (d *docs) SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, u
 		d.fail(ctx, b, chatID, "load card", err)
 		return
 	}
-	d.sendCard(ctx, b, chatID, card.Doc, textAlreadySaved, card.CategoryFolderID)
+	d.sendCard(ctx, b, chatID, card, textAlreadySaved)
 }
 
 // SendReplaced shows the card of a document whose file the converter replaced.
@@ -118,7 +118,7 @@ func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user 
 		return
 	}
 	d.log.InfoContext(ctx, "original replaced", "user_id", user, "doc_id", id)
-	d.sendCard(ctx, b, chatID, card.Doc, textReplacedDone, card.CategoryFolderID)
+	d.sendCard(ctx, b, chatID, card, textReplacedDone)
 }
 
 // SendNotice answers a reply the converter does not own: the category picker of a
@@ -184,7 +184,7 @@ func (d *docs) RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID 
 		}
 		return
 	}
-	d.editCard(ctx, b, chatID, msgID, saved.Doc, "", "")
+	d.editCard(ctx, b, chatID, msgID, docsbot.Card{Doc: saved.Doc}, "")
 	if saved.First {
 		d.hintFirstDoc(ctx, b, chatID)
 	}
@@ -245,7 +245,7 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 		}
 		d.trackGroupUpload(ctx, b, chatID, user, tracked, msgID)
 	case len(group.Docs) == 1:
-		d.editCard(ctx, b, chatID, msgID, group.Docs[0], "", "")
+		d.editCard(ctx, b, chatID, msgID, docsbot.Card{Doc: group.Docs[0]}, "")
 	default:
 		text := fmt.Sprintf(textGroupSaved, len(group.Docs), plural(len(group.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), cat.Label())
 		if tooLarge > 0 {
@@ -268,7 +268,7 @@ func (d *docs) trackGroupUpload(ctx context.Context, b *bot.Bot, chatID int64, u
 	if len(docs) > 1 {
 		kind = docsbot.StatusBatch
 	}
-	text, kb := renderStatusMessage(docsbot.StatusMessage{Kind: kind}, docs, nil)
+	text, kb := renderStatusMessage(docsbot.StatusView{Message: docsbot.StatusMessage{Kind: kind}, Lines: docs, Chosen: d.chosenCloud(ctx, user)})
 	d.out(b).Edit(ctx, chatID, pickerMsgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	sm, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, docs[0].ID, kind)
 	if err != nil {
@@ -309,7 +309,9 @@ func (d *docs) trackUpload(ctx context.Context, b *bot.Bot, chatID int64, user d
 		// An open transfer is intentionally not grouped with: this picker becomes
 		// its own single card (the default below).
 	}
-	text, kb := renderStatusMessage(docsbot.StatusMessage{Kind: kind}, []docsbot.Document{doc}, nil)
+	text, kb := renderStatusMessage(docsbot.StatusView{
+		Message: docsbot.StatusMessage{Kind: kind}, Lines: []docsbot.Document{doc}, Chosen: d.chosenCloud(ctx, user),
+	})
 	d.out(b).Edit(ctx, chatID, pickerMsgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	if _, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, doc.ID, kind); err != nil {
 		d.fail(ctx, b, chatID, "open status", err)

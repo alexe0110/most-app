@@ -19,6 +19,7 @@ type FakeRepo struct {
 	// Chosen is every user's chosen cloud (StorageProvider); NewFakeRepo makes it
 	// Google, so whether a cloud is active depends on the storage fake alone.
 	Chosen            docsbot.Provider
+	ChosenErr         error // returned by StorageProvider when set
 	seq               int
 	lastCreated       time.Time
 	Deleted           []docsbot.UserID                 // users passed to DeleteUserData

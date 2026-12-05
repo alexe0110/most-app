@@ -27,14 +27,15 @@ var statusLineCaps = []int{10, 5, 3, 1, 0}
 // header (with a progress bar while uploads run) and, per category, a line for
 // each document with its own state. The lines are shown while the batch is still
 // running, too.
-func renderStatusMessage(sm docsbot.StatusMessage, lines []docsbot.Document, folderByCat map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
+func renderStatusMessage(v docsbot.StatusView) (string, *models.InlineKeyboardMarkup) {
+	sm, lines := v.Message, v.Lines
 	if sm.Kind == docsbot.StatusSingle && len(lines) == 1 {
-		return renderSingleStatus(sm, lines[0], folderByCat)
+		return renderSingleStatus(v)
 	}
-	st := tallyStatus(lines)
+	st := tallyStatus(lines, v.Chosen)
 	var text string
 	for _, limit := range statusLineCaps {
-		text = statusText(st, folderByCat, limit)
+		text = statusText(st, v.FolderByCat, limit)
 		if utf16Len(text) <= statusTextLimit {
 			break
 		}
@@ -44,6 +45,9 @@ func renderStatusMessage(sm docsbot.StatusMessage, lines []docsbot.Document, fol
 
 // statusTally is what a batch status message is drawn from.
 type statusTally struct {
+	// chosen is the cloud the uploads go to and the category folders are in; cloud names it.
+	chosen                        docsbot.Provider
+	cloud                         cloudName
 	total, done, backedUp, failed int
 	// notDone counts documents that did not reach the cloud (failed or too large).
 	notDone int
@@ -54,8 +58,8 @@ type statusTally struct {
 	lines map[docsbot.Category][]string
 }
 
-func tallyStatus(docs []docsbot.Document) statusTally {
-	st := statusTally{total: len(docs), lines: map[docsbot.Category][]string{}}
+func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
+	st := statusTally{chosen: chosen, cloud: cloudOf(chosen), total: len(docs), lines: map[docsbot.Category][]string{}}
 	for _, d := range docs {
 		if d.BackupStatus.Terminal() {
 			st.done++
@@ -74,37 +78,37 @@ func tallyStatus(docs []docsbot.Document) statusTally {
 		if !cat.Valid() {
 			cat = docsbot.CatOther
 		}
-		st.lines[cat] = append(st.lines[cat], statusLine(d))
+		st.lines[cat] = append(st.lines[cat], statusLine(d, chosen))
 	}
 	return st
 }
 
 // statusLine is «• <state> <title>» of one document; a document that did not
 // reach the cloud says why.
-func statusLine(d docsbot.Document) string {
+func statusLine(d docsbot.Document, chosen docsbot.Provider) string {
 	title := html.EscapeString(truncateMiddle(d.Title, listTitleRunes))
 	switch d.BackupStatus {
 	case docsbot.BackupBackedUp:
 		return fmt.Sprintf(textStatusLineDone, title)
 	case docsbot.BackupFailed, docsbot.BackupTooLarge:
-		return fmt.Sprintf(textStatusLineFailed, title, failureText(d))
+		return fmt.Sprintf(textStatusLineFailed, title, failureText(d, cloudOf(docCloud(d, chosen))))
 	default:
 		return fmt.Sprintf(textStatusLinePending, title)
 	}
 }
 
-// failureText is the reason a document did not reach the cloud.
-func failureText(d docsbot.Document) string {
+// failureText is the reason a document did not reach cloud.
+func failureText(d docsbot.Document, cloud cloudName) string {
 	if d.BackupStatus == docsbot.BackupTooLarge {
 		return fmt.Sprintf(textReasonTooLarge, docsbot.MaxDriveBytes>>20)
 	}
 	switch failReason(d.BackupReason) {
 	case docsbot.BackupReasonQuota:
-		return textReasonQuota
+		return fmt.Sprintf(textReasonQuota, cloud.Loc)
 	case docsbot.BackupReasonRevoked:
 		return textReasonRevoked
 	default:
-		return textReasonUnavailable
+		return fmt.Sprintf(textReasonUnavailable, cloud.Nom)
 	}
 }
 
@@ -121,11 +125,11 @@ func failReason(r docsbot.BackupReason) docsbot.BackupReason {
 func statusText(st statusTally, folderByCat map[docsbot.Category]string, lineCap int) string {
 	parts := []string{statusHeader(st)}
 	if st.quota {
-		parts = append(parts, textStatusQuotaHint)
+		parts = append(parts, fmt.Sprintf(textStatusQuotaHint, st.cloud.Loc))
 	}
 	for _, cat := range docsbot.AllCategories {
 		if lines := st.lines[cat]; len(lines) > 0 {
-			parts = append(parts, categoryBlock(cat, lines, folderByCat[cat], lineCap))
+			parts = append(parts, categoryBlock(cat, lines, folderURL(st.chosen, folderByCat[cat]), lineCap))
 		}
 	}
 	return strings.Join(parts, "\n\n")
@@ -136,11 +140,11 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, lineCap
 func statusHeader(st statusTally) string {
 	switch {
 	case st.done < st.total || st.total == 0:
-		return fmt.Sprintf(textStatusProgress, st.done, st.total) + "\n" + progressBar(st.done, st.total)
+		return fmt.Sprintf(textStatusProgress, st.cloud.Acc, st.done, st.total) + "\n" + progressBar(st.done, st.total)
 	case st.notDone > 0:
 		return fmt.Sprintf(textStatusPartial, st.backedUp, st.total)
 	default:
-		return fmt.Sprintf(textStatusDone, st.backedUp, plural(st.backedUp, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
+		return fmt.Sprintf(textStatusDone, st.cloud.Acc, st.backedUp, plural(st.backedUp, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 	}
 }
 
@@ -153,12 +157,12 @@ func progressBar(done, total int) string {
 	return strings.Repeat("▰", filled) + strings.Repeat("▱", statusBarSegments-filled)
 }
 
-// categoryBlock is «📁 Label · K» (the label links to the Drive folder when it
-// is known) over the document lines, cut to lineCap with «и ещё N документов».
-func categoryBlock(cat docsbot.Category, lines []string, folderID string, lineCap int) string {
+// categoryBlock is «📁 Label · K» (the label links to the cloud folder when
+// its URL is known) over the document lines, cut to lineCap with «и ещё N документов».
+func categoryBlock(cat docsbot.Category, lines []string, folderURL string, lineCap int) string {
 	label := html.EscapeString(cat.Label())
-	if folderID != "" {
-		label = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(folderURL(folderID)), label)
+	if folderURL != "" {
+		label = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(folderURL), label)
 	}
 	shown := lines
 	if len(shown) > lineCap {
@@ -193,13 +197,14 @@ func statusKeyboard(id docsbot.StatusMessageID, st statusTally) *models.InlineKe
 // utf16Len is the length of s in UTF-16 code units, the way Telegram counts text.
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
-// renderSingleStatus draws one uploading document as a card with a live storage line.
-func renderSingleStatus(sm docsbot.StatusMessage, doc docsbot.Document, folderByCat map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
-	kb := cardKeyboard(doc, folderByCat[doc.Category], "")
+// renderSingleStatus draws the one uploading document of v as a card with a live storage line.
+func renderSingleStatus(v docsbot.StatusView) (string, *models.InlineKeyboardMarkup) {
+	doc := v.Lines[0]
+	kb := cardKeyboard(docsbot.Card{Doc: doc, CategoryFolderID: v.FolderByCat[doc.Category], Chosen: v.Chosen}, "")
 	if doc.BackupStatus == docsbot.BackupFailed {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(sm.ID).InlineKeyboard...)
+		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(v.Message.ID).InlineKeyboard...)
 	}
-	return cardText(doc), kb
+	return cardText(doc, v.Chosen), kb
 }
 
 func retryBatchKeyboard(id docsbot.StatusMessageID) *models.InlineKeyboardMarkup {

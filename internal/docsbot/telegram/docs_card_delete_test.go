@@ -105,21 +105,29 @@ func TestDeleteYes_forgetsTheOriginOfTheMessage(t *testing.T) {
 }
 
 // The confirmation warns that the remote file goes to the trash only when it will:
-// the document is in the active cloud.
+// the document is in the active cloud; the 30 days are promised only where the
+// trash keeps files that long. A file left in a cloud is named after the deletion.
 func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 	tests := []struct {
 		name      string
+		chosen    docsbot.Provider
 		connected bool
 		provider  docsbot.Provider
 		wantTrash bool
+		want30    bool
+		wantKept  string // the note after the deletion; empty: back to the card's origin
 	}{
-		{"in the active cloud", true, docsbot.ProviderGoogle, true},
-		{"cloud not connected", false, docsbot.ProviderGoogle, false},
-		{"in another cloud", true, docsbot.ProviderYandex, false},
+		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, ""},
+		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
+		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл остался на Яндекс Диске"},
+		{"in active yandex: trash period unknown", docsbot.ProviderYandex, true, docsbot.ProviderYandex, true, false, ""},
+		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected})
+			cloud := docsbottest.FakeStorage{IsConnected: tt.connected}
+			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud))
+			repo.Chosen = tt.chosen
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
@@ -131,6 +139,14 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 
 			require.True(t, has(sent.edits, "Удалить «Паспорт»?"), "edits %q", sent.edits)
 			require.Equal(t, tt.wantTrash, has(sent.edits, "попадёт в корзину"), "edits %q", sent.edits)
+			require.Equal(t, tt.want30, has(sent.edits, "30 дней"), "edits %q", sent.edits)
+
+			b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
+
+			require.Equal(t, tt.wantKept != "", has(sent.edits, "удали его вручную"), "edits %q", sent.edits)
+			if tt.wantKept != "" {
+				require.True(t, has(sent.edits, tt.wantKept), "edits %q", sent.edits)
+			}
 		})
 	}
 }

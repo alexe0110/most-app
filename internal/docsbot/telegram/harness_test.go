@@ -140,6 +140,12 @@ func newBotWith(t *testing.T, log *slog.Logger, storage docsbottest.FakeStorage)
 // newBotOpts is newBotWith with adapter options.
 func newBotOpts(t *testing.T, log *slog.Logger, storage docsbottest.FakeStorage, opts ...telegram.Option) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 	t.Helper()
+	return newBotClouds(t, log, docsbottest.Google(storage), opts...)
+}
+
+// newBotClouds is newBotOpts with several clouds.
+func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opts ...telegram.Option) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
+	t.Helper()
 	sent := &capture{}
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +245,7 @@ func newBotOpts(t *testing.T, log *slog.Logger, storage docsbottest.FakeStorage,
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
 
-	svc, repo := docsbottest.NewDeps(storage)
+	svc, repo := docsbottest.NewCloudsDeps(storages)
 	telegram.Register(b, telegram.Deps{Log: log, Svc: svc, Auth: docsbottest.FakeAuth{}, Files: docsbottest.NoFiles{}}, opts...)
 	return b, sent, repo
 }

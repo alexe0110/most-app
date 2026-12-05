@@ -272,10 +272,10 @@ type Syncs interface {
 	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud Provider) (replaced bool, err error)
 	// DeleteDocument deletes the document row. When the deleted row had a live
 	// remote file in cloud, trashing it is queued in the same transaction; a live
-	// file in no cloud or another one stays, and remoteKept reports that. A
-	// document whose file is missing in the cloud counts as having none.
-	// ErrNotFound if the user has no such document.
-	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud Provider) (remoteKept bool, err error)
+	// file in no cloud or another one stays, and the result reports that with the
+	// file's cloud, read from the deleted row. A document whose file is missing in
+	// the cloud counts as having none. ErrNotFound if the user has no such document.
+	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud Provider) (Deleted, error)
 	// RequeueSync inserts the sync job only, unique, without touching the
 	// document, so a live job dedups to a no-op and the stuck clock keeps running.
 	RequeueSync(ctx context.Context, user UserID, id DocumentID) error

@@ -83,7 +83,11 @@ func (s *Service) StatusView(ctx context.Context, user UserID, doc DocumentID) (
 		return StatusView{}, fmt.Errorf("load document: %w", err)
 	}
 	if d.StatusMessageID == "" {
-		return StatusView{Doc: d}, nil
+		chosen, _, err := s.chosen(ctx, user)
+		if err != nil {
+			return StatusView{}, err
+		}
+		return StatusView{Doc: d, Chosen: chosen}, nil
 	}
 	v, err := s.StatusViewByID(ctx, user, d.StatusMessageID)
 	if err != nil {
@@ -127,7 +131,7 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 			folders[l.Category] = fid
 		}
 	}
-	return StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal}, nil
+	return StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: chosen}, nil
 }
 
 // SetStatusMessageID records the new Telegram message id after the status

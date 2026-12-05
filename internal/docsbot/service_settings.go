@@ -42,9 +42,16 @@ func (s *Service) ActiveStorage(ctx context.Context, user UserID) (Provider, err
 	return s.activeCloud(ctx, user)
 }
 
+// ChosenStorage returns the user's chosen cloud without checking that it is
+// connected ("" for none): the one a reconnect or a disconnect is about.
+func (s *Service) ChosenStorage(ctx context.Context, user UserID) (Provider, error) {
+	p, _, err := s.chosen(ctx, user)
+	return p, err
+}
+
 // Settings reports the storage connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
-	active, err := s.activeCloud(ctx, user)
+	chosen, active, err := s.clouds(ctx, user)
 	if err != nil {
 		return SettingsView{}, err
 	}
@@ -56,7 +63,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{Storage: active, InlineEnabled: inline}
+	view := SettingsView{Storage: active, Chosen: chosen, InlineEnabled: inline}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch c.Status {

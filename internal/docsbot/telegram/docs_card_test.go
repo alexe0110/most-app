@@ -21,7 +21,7 @@ func TestSetCategory_backedUpCard(t *testing.T) {
 		want      string
 	}{
 		{"connected: file follows via sync", true, "Обновляю на Google Диске"},
-		{"not connected: file stays in the old folder", false, "На Google Диске файл остался в прежней папке"},
+		{"not connected: file stays in the old folder", false, "Файл остался на Google Диске в прежней папке"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,7 +134,7 @@ func TestOpenCard_detectsFileDeletedInDrive(t *testing.T) {
 		wantRetry bool
 		wantOpen  bool
 	}{
-		{"file deleted", true, "На Google Диске файла нет, копия осталась в Telegram", true, false},
+		{"file deleted", true, "Файла нет на Google Диске, копия осталась в Telegram", true, false},
 		{"file there", false, "Google Диск · копия в Telegram", false, true},
 	}
 	for _, tt := range tests {

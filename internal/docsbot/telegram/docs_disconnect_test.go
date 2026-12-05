@@ -17,7 +17,7 @@ func TestDisconnect_driveFailureIsShown(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:dc"))
 
-	require.False(t, has(sent.edits, "Google Диск отключён"), "the integration is still active: %q", sent.edits)
+	require.False(t, has(sent.edits, "Отключил Google Диск."), "the integration is still active: %q", sent.edits)
 	require.True(t, has(sent.texts, "Что-то пошло не так"), "texts %q", sent.texts)
 }
 
@@ -27,7 +27,7 @@ func TestDisconnect_clearsKeyboardWithEmptyArray(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:dc"))
 
-	require.True(t, has(sent.edits, "Google Диск отключён"), "edits %q", sent.edits)
+	require.True(t, has(sent.edits, "Отключил Google Диск."), "edits %q", sent.edits)
 	markups := sent.snapshot(&sent.editMarkups)
 	require.NotEmpty(t, markups)
 	last := markups[len(markups)-1]
@@ -45,7 +45,7 @@ func TestDisconnect_confirmation(t *testing.T) {
 	}{
 		{"ask shows the question with both answers", []string{"d:dca"}, false, "Отключить Google Диск? Файлы, которые уже там, останутся.", "d:dcn"},
 		{"ask offers the confirming button", []string{"d:dca"}, false, "Новые документы будут храниться в Telegram.", `"callback_data":"d:dc"`},
-		{"yes disconnects", []string{"d:dca", "d:dc"}, true, "Google Диск отключён", `"inline_keyboard":[]`},
+		{"yes disconnects", []string{"d:dca", "d:dc"}, true, "Отключил Google Диск.", `"inline_keyboard":[]`},
 		{"cancel brings the settings back and keeps the connection", []string{"d:dca", "d:dcn"}, false, "Google Диск: подключён ✅", "d:dca"},
 		{"cancel twice is harmless", []string{"d:dca", "d:dcn", "d:dcn"}, false, "Google Диск: подключён ✅", "d:dca"},
 		{"cancel on a stale button just redraws the settings", []string{"d:dcn"}, false, "Google Диск: подключён ✅", "d:dca"},

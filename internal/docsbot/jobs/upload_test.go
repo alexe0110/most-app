@@ -36,6 +36,7 @@ func (b *revokedBackuper) MarkBackupFailed(_ context.Context, _ docsbot.UserID, 
 type spyReconnect struct {
 	outcome, reconnect, syncOutcome, kept int
 	outcomeIDs                            []docsbot.DocumentID
+	keptIn                                docsbot.Provider // the cloud of the last kept-file notice
 }
 
 func (s *spyReconnect) UploadOutcome(_ context.Context, _ docsbot.UserID, id docsbot.DocumentID) error {
@@ -54,8 +55,9 @@ func (s *spyReconnect) SyncOutcome(context.Context, docsbot.UserID, docsbot.Docu
 	return nil
 }
 
-func (s *spyReconnect) RemoteKept(context.Context, docsbot.UserID) error {
+func (s *spyReconnect) RemoteKept(_ context.Context, _ docsbot.UserID, p docsbot.Provider) error {
 	s.kept++
+	s.keptIn = p
 	return nil
 }
 
@@ -130,7 +132,7 @@ func (failingNotifier) SyncOutcome(context.Context, docsbot.UserID, docsbot.Docu
 	return errors.New("telegram is down")
 }
 
-func (failingNotifier) RemoteKept(context.Context, docsbot.UserID) error {
+func (failingNotifier) RemoteKept(context.Context, docsbot.UserID, docsbot.Provider) error {
 	return errors.New("telegram is down")
 }
 

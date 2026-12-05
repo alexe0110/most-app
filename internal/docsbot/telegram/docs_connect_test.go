@@ -16,21 +16,22 @@ import (
 )
 
 func TestConnect_screenBeforeGoogle(t *testing.T) {
-	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Мои Доки"))
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Мои Доки"))
+	repo.Chosen = ""
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	// Settings: the button explains first, it is not the consent link itself.
 	b.ProcessUpdate(ctx, commandUpdate("settings"))
-	require.Contains(t, sent.markups[0], `"callback_data":"d:cna"`)
+	require.Contains(t, sent.markups[0], `"callback_data":"d:cna:google"`)
 	require.NotContains(t, sent.markups[0], "auth.example", "the consent link is built after the user asks")
 
-	b.ProcessUpdate(ctx, dataCallback("d:cna"))
+	b.ProcessUpdate(ctx, dataCallback("d:cna:google"))
 
 	intro := sent.texts[len(sent.texts)-1]
 	require.Equal(t, fmt.Sprintf(telegram.TextConnectIntro, "Мои Доки"), intro)
 	kb := sent.markups[len(sent.markups)-1]
 	require.Contains(t, kb, `"text":"☁️ Продолжить","url":"https://auth.example/consent"`, "continue is a link button")
-	require.NotContains(t, kb, `"callback_data":"d:cna"`)
+	require.NotContains(t, kb, `"callback_data":"d:cna`)
 	require.Contains(t, kb, `"callback_data":"d:cnc"`)
 	require.Contains(t, kb, telegram.BtnCancel)
 	require.Equal(t, 2, strings.Count(kb, `"text"`), "continue and cancel only")
@@ -61,26 +62,45 @@ func (googleAuth) AuthURL(context.Context, string, string) (string, error) {
 	return "https://accounts.google.test/consent", nil
 }
 
-func TestConnect_googleButtonUsesConnectAuth(t *testing.T) {
+// Each cloud's button opens its own screen with its own consent link; an old
+// button without a cloud is Google's, and Yandex's does nothing once Yandex is off.
+func TestConnect_screenPerCloud(t *testing.T) {
+	yandexOn := []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")}
 	tests := []struct {
-		name    string
-		opts    []telegram.Option
-		want    string
-		notWant string
+		name     string
+		opts     []telegram.Option
+		data     string
+		want     string // in the consent link; empty: nothing is sent
+		wantText string
+		notWant  string
 	}{
-		{"connect authorizer set", []telegram.Option{telegram.WithConnectAuth(googleAuth{})}, "accounts.google.test", "auth.example"},
-		{"falls back to the default authorizer", nil, "auth.example", "accounts.google.test"},
+		{"connect authorizer set", []telegram.Option{telegram.WithConnectAuth(googleAuth{})}, "d:cna:google", "accounts.google.test", "папке «Most Docs»", "auth.example"},
+		{"falls back to the default authorizer", nil, "d:cna:google", "auth.example", "появится вторая", "accounts.google.test"},
+		{"an old button is google's", []telegram.Option{telegram.WithConnectAuth(googleAuth{})}, "d:cna", "accounts.google.test", "Сейчас откроется Google.", "yandex"},
+		{"yandex names its app folder", yandexOn, "d:cna:yandex", "oauth.yandex.ru",
+			"Сейчас откроется Яндекс. Я попрошу доступ только к своей папке «Приложения/Most Files» — другие файлы на твоём Яндекс Диске я не вижу.", "auth.example"},
+		{"yandex turned off", nil, "d:cna:yandex", "", "", ""},
+		{"unknown cloud", yandexOn, "d:cna:dropbox", "", "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			repo.Chosen = ""
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-			b.ProcessUpdate(ctx, dataCallback("d:cna"))
+			b.ProcessUpdate(ctx, dataCallback(tt.data))
 
+			if tt.want == "" {
+				require.Empty(t, sent.snapshot(&sent.texts))
+				return
+			}
 			last := sent.markups[len(sent.markups)-1]
 			require.Contains(t, last, tt.want)
 			require.NotContains(t, last, tt.notWant)
+			require.Contains(t, sent.texts[len(sent.texts)-1], tt.wantText)
+			if tt.data == "d:cna:yandex" {
+				require.NotContains(t, sent.texts[len(sent.texts)-1], "появится вторая", "Yandex makes the folder itself")
+			}
 		})
 	}
 }
@@ -96,15 +116,29 @@ func TestConnect_staleCancelOnMessageTelegramNoLongerGives(t *testing.T) {
 }
 
 func TestConnect_offerAfterFirstDocumentOpensTheScreen(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	id := seedPending(repo, 1)[0]
+	tests := []struct {
+		name string
+		opts []telegram.Option
+		want string // the buttons' row
+	}{
+		{"google only", nil, `[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"}]]`},
+		{"google and yandex", []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")},
+			`[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"},{"text":"☁️ Яндекс Диск","callback_data":"d:cna:yandex"}]]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			id := seedPending(repo, 1)[0]
 
-	b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:cat:"+string(id)+":"+string(docsbot.CatOther)))
+			b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:cat:"+string(id)+":"+string(docsbot.CatOther)))
 
-	last := sent.markups[len(sent.markups)-1]
-	require.Contains(t, last, `"callback_data":"d:cna"`)
-	require.NotContains(t, last, "auth.example")
+			require.True(t, has(sent.texts, "Куда сохранять копии документов?"), "sent %q", sent.texts)
+			last := sent.markups[len(sent.markups)-1]
+			require.Contains(t, last, tt.want)
+			require.NotContains(t, last, "auth.example")
+		})
+	}
 }
 
 func TestConnect_reconnectStaysADirectLink(t *testing.T) {
@@ -125,6 +159,6 @@ func TestConnect_pressWhenAlreadyConnected(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:cna"))
 
-	require.Equal(t, []string{telegram.TextDriveConnected}, sent.snapshot(&sent.texts))
+	require.Equal(t, []string{fmt.Sprintf(telegram.TextDriveConnected, telegram.CloudGoogleNom)}, sent.snapshot(&sent.texts))
 	require.NotContains(t, strings.Join(sent.snapshot(&sent.markups), ""), "auth.example", "no consent link")
 }

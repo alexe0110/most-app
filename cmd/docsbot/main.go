@@ -107,7 +107,7 @@ func run() error {
 		folders: folders,
 		onConnected: func(ctx context.Context, userID, provider string) error {
 			return telegram.NotifyConnected(tgbot, users, svc, log,
-				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
+				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())))(ctx, userID, provider)
 		},
 		log: log,
 	})
@@ -122,7 +122,7 @@ func run() error {
 
 	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
-		tgOpts = append(tgOpts, telegram.WithYandexAuth(cl.yandex))
+		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 	}
 	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot}, tgOpts...)
 	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, telegram.WithNotifierRenames(renames))

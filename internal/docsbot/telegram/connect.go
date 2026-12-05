@@ -49,21 +49,21 @@ func WithConnectSettings(msgs *SettingsMessages, svc settingsReader, auth Author
 	return func(c *connectSettings) { c.msgs, c.svc, c.auth = msgs, svc, auth }
 }
 
-// WithConnectBot sets what the redrawn settings screen names: the bot's @username,
-// the privacy page URL and the Drive root folder. An empty username or URL leaves
-// its line out.
-func WithConnectBot(username, privacyURL, driveFolder string) ConnectOption {
+// WithConnectBot sets what the redrawn settings screen names: the bot's
+// @username, the privacy page URL and the clouds a user can connect
+// (ConnectClouds, as WithYandex sets them for the docs handlers). An empty username or URL
+// leaves its line out.
+func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) ConnectOption {
 	return func(c *connectSettings) {
-		c.info = screenInfo{botUsername: username, privacyURL: privacyURL, driveFolder: driveFolder}
+		c.info = screenInfo{botUsername: username, privacyURL: privacyURL, clouds: clouds}
 	}
 }
 
 // NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
-// transfer any documents still only in Telegram. A cloud refused because another
-// one is active is only logged: the temporary Yandex button in /settings shows
-// only without an active cloud, so a refusal is a race. The texts still name
-// Google. TODO(#141): name the connected cloud.
+// transfer any documents still only in Telegram, naming the connected cloud. A
+// cloud refused because another one is active is only logged: /settings offers
+// to connect a cloud only while none is chosen, so a refusal is a race.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {
@@ -84,7 +84,8 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 			return fmt.Errorf("storage connected: %w", err)
 		}
 		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "provider", provider, "reason", "reconnect")
-		if _, err := out.TrySend(ctx, chatID, textDriveConnected); err != nil {
+		cloud := cloudOf(docsbot.Provider(provider))
+		if _, err := out.TrySend(ctx, chatID, fmt.Sprintf(textDriveConnected, cloud.Title)); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", userID)
@@ -96,7 +97,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		if n == 0 {
 			return nil
 		}
-		_, err = out.TrySend(ctx, chatID, fmt.Sprintf(textTransferOffer, n, plural(n, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), tg.WithKeyboard(transferOfferKeyboard()))
+		_, err = out.TrySend(ctx, chatID, fmt.Sprintf(textTransferOffer, cloud.Acc, n, plural(n, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), tg.WithKeyboard(transferOfferKeyboard()))
 		return out.IgnoreBlocked(ctx, err)
 	}
 }

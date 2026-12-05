@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,8 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
 // userTextFiles hold every text the bot shows (docs/texts.md).
@@ -172,4 +176,93 @@ func TestTexts_folderNameIsNotHardcoded(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+// Every button label fits its row (docs/texts.md): one button per row up to 24
+// characters, two per row up to 15. A label naming a cloud is checked with every
+// cloud's name.
+func TestTexts_buttonsFitTheirRow(t *testing.T) {
+	// The case a cloud-naming label takes, and its row limit.
+	named := map[string]struct {
+		phrase func(cloudName) string
+		limit  int
+	}{
+		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 24},
+		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 24},
+		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 15}, // two clouds share a row
+	}
+	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
+	for name, text := range constStrings(t, "texts.go") {
+		if !strings.HasPrefix(name, "btn") {
+			continue
+		}
+		if !strings.Contains(text, "%s") {
+			require.LessOrEqual(t, utf8.RuneCountInString(text), 24, "%s: %q", name, text)
+			continue
+		}
+		n, ok := named[name]
+		require.True(t, ok, "%s names something: add its case and row limit here", name)
+		for _, p := range clouds {
+			label := fmt.Sprintf(text, n.phrase(cloudOf(p)))
+			require.LessOrEqual(t, utf8.RuneCountInString(label), n.limit, "%s: %q", name, label)
+		}
+	}
+}
+
+// Every text that names a cloud reads right with each cloud's phrase: the
+// preposition and the case fit the sentence, also for the plain «облако».
+func TestTexts_cloudPhrasesReadRight(t *testing.T) {
+	loc := func(c cloudName) string { return c.Loc }
+	acc := func(c cloudName) string { return c.Acc }
+	dat := func(c cloudName) string { return c.Dat }
+	nom := func(c cloudName) string { return c.Nom }
+	title := func(c cloudName) string { return c.Title }
+	tests := []struct {
+		name     string
+		template string
+		phrase   func(cloudName) string
+		want     [3]string // google, yandex, no cloud
+	}{
+		{"storage pending", textStoragePending, acc, [3]string{"⏳ Загружаю на Google Диск…", "⏳ Загружаю на Яндекс Диск…", "⏳ Загружаю в облако…"}},
+		{"storage in cloud", textStorageInDrive, title, [3]string{"☁️ Google Диск · копия в Telegram", "☁️ Яндекс Диск · копия в Telegram", "☁️ Облако · копия в Telegram"}},
+		{"storage failed", textStorageFailed, acc, [3]string{"⚠️ Не удалось загрузить на Google Диск", "⚠️ Не удалось загрузить на Яндекс Диск", "⚠️ Не удалось загрузить в облако"}},
+		{"storage missing", textStorageMissing, loc, [3]string{"📥 Файла нет на Google Диске, копия осталась в Telegram", "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", "📥 Файла нет в облаке, копия осталась в Telegram"}},
+		{"file stayed", textDriveFileStayed, loc, [3]string{"Файл остался на Google Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался на Яндекс Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался в облаке в прежней папке — перенеси его вручную, если нужно."}},
+		{"delete kept", textDeletedRemoteKept, loc, [3]string{"Документ удалён. Файл остался на Google Диске — удали его вручную.", "Документ удалён. Файл остался на Яндекс Диске — удали его вручную.", "Документ удалён. Файл остался в облаке — удали его вручную."}},
+		{"nothing to transfer", textNothingToTransfer, loc, [3]string{"Всё уже на Google Диске.", "Всё уже на Яндекс Диске.", "Всё уже в облаке."}},
+		{"retry queued", textRetryQueued, acc, [3]string{"Повторяю загрузку на Google Диск.", "Повторяю загрузку на Яндекс Диск.", "Повторяю загрузку в облако."}},
+		{"quota reason", textReasonQuota, loc, [3]string{"нет места на Google Диске", "нет места на Яндекс Диске", "нет места в облаке"}},
+		{"unavailable reason", textReasonUnavailable, nom, [3]string{"Google Диск не отвечает", "Яндекс Диск не отвечает", "облако не отвечает"}},
+		{"quota hint", textStatusQuotaHint, loc, [3]string{"Освободи место на Google Диске и нажми «Повторить».", "Освободи место на Яндекс Диске и нажми «Повторить».", "Освободи место в облаке и нажми «Повторить»."}},
+		{"disconnected", textDisconnected, nom, [3]string{"Отключил Google Диск.", "Отключил Яндекс Диск.", "Отключил облако."}},
+		{"disconnect confirm", textDisconnectConfirm, nom, [3]string{"Отключить Google Диск?", "Отключить Яндекс Диск?", "Отключить облако?"}},
+		{"transfer offer", textTransferOffer, acc, [3]string{"Загрузить на Google Диск 2 документа из Telegram?", "Загрузить на Яндекс Диск 2 документа из Telegram?", "Загрузить в облако 2 документа из Telegram?"}},
+		{"reconnect", textReconnect, dat, [3]string{"потерял доступ к Google Диску", "потерял доступ к Яндекс Диску", "потерял доступ к облаку"}},
+		{"delete confirm trash", textDeleteConfirmTrash, loc, [3]string{"Файл на Google Диске попадёт в корзину.", "Файл на Яндекс Диске попадёт в корзину.", "Файл в облаке попадёт в корзину."}},
+	}
+	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i, p := range clouds {
+				got := strings.Replace(tt.template, "%s", tt.phrase(cloudOf(p)), 1)
+				if strings.Contains(tt.template, "%d") {
+					got = strings.Replace(got, "%d", "2", 1)
+					got = strings.Replace(got, "%s", "документа", 1)
+				}
+				if strings.Count(tt.template, "%s") > 1 {
+					got = strings.ReplaceAll(got, "%s", tt.phrase(cloudOf(p)))
+				}
+				require.Contains(t, got, tt.want[i], tt.template)
+			}
+		})
+	}
+}
+
+// The converter keeps its own copy of the cloud phrase (it cannot import this
+// package's texts); the copy must not drift from cloudName.Loc.
+func TestTexts_converterCloudPhraseMatches(t *testing.T) {
+	conv := constStrings(t, "converter/texts.go")
+	require.Equal(t, cloudOf(docsbot.ProviderGoogle).Loc, conv["cloudGoogleLoc"])
+	require.Equal(t, cloudOf(docsbot.ProviderYandex).Loc, conv["cloudYandexLoc"])
+	require.Equal(t, cloudOf("").Loc, conv["cloudAnyLoc"])
 }

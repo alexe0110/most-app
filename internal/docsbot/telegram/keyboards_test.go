@@ -34,7 +34,11 @@ func builtButtons() []string {
 	statusID := docsbot.StatusMessageID(uuidDoc)
 
 	var kbs []*models.InlineKeyboardMarkup
-	add := func(kb *models.InlineKeyboardMarkup) { kbs = append(kbs, kb) }
+	add := func(kb *models.InlineKeyboardMarkup) {
+		if kb != nil { // a keyboard with nothing to offer here, like a file link the cloud cannot give
+			kbs = append(kbs, kb)
+		}
+	}
 	addRender := func(_ string, kb *models.InlineKeyboardMarkup) { add(kb) }
 
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
@@ -48,11 +52,12 @@ func builtButtons() []string {
 	} {
 		add(pickerKeyboard(doc))
 		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999"} {
-			add(cardKeyboard(doc, "folder", orig))
-			add(cardKeyboardWith(doc, "folder", orig, "https://example.com/connect"))
+			add(cardKeyboard(googleCard(doc, "folder"), orig))
+			add(cardKeyboardWith(googleCard(doc, "folder"), orig, "https://example.com/connect"))
 		}
-		add(openDriveKeyboard(doc))
+		add(openFileKeyboard(doc))
 	}
+	add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
 	add(albumChoiceKeyboard(token, uuidDoc))
 	add(renameCancelKeyboard(uuidDoc))
 	add(transferOfferKeyboard())
@@ -70,6 +75,8 @@ func builtButtons() []string {
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
 	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
+	addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
+	addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
 	addRender(renderCategoryPage(docsbot.CategoryPage{
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))

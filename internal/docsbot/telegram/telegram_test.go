@@ -17,7 +17,7 @@ func TestRegister_routing(t *testing.T) {
 		update   *models.Update
 		wantText string
 	}{
-		{"start", commandUpdate("start"), "«Most Docs»"},
+		{"start", commandUpdate("start"), "Привет! Я Most Files"},
 		{"help", commandUpdate("help"), "умею"},
 		{"unknown command", commandUpdate("foo"), "Такой команды нет"},
 	}

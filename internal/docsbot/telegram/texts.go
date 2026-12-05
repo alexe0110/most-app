@@ -2,16 +2,34 @@ package telegram
 
 // User-facing texts. Russian, kept in one place per project convention. Tone
 // (product.md): documents are "хранятся в Telegram" / "ещё не на Google Диске", the
-// goal is the user's Google Drive; never "временно".
+// goal is the user's own cloud; never "временно". A text about one cloud names it
+// through %s with a cloudName phrase (cloud.go), preposition included.
+
+// Cloud names by case, preposition included (cloudName). The plain «облако» is
+// for a text that cannot tell which cloud it is about.
+const (
+	cloudGoogleNom = "Google Диск"
+	cloudGoogleAcc = "на Google Диск"
+	cloudGoogleLoc = "на Google Диске"
+	cloudGoogleDat = "к Google Диску"
+	cloudYandexNom = "Яндекс Диск"
+	cloudYandexAcc = "на Яндекс Диск"
+	cloudYandexLoc = "на Яндекс Диске"
+	cloudYandexDat = "к Яндекс Диску"
+	cloudAnyTitle  = "Облако"
+	cloudAnyNom    = "облако"
+	cloudAnyAcc    = "в облако"
+	cloudAnyLoc    = "в облаке"
+	cloudAnyDat    = "к облаку"
+)
 
 // Core flow texts.
 const (
-	// textStart is a format string: %s = Drive root folder name.
 	textStart = "Привет! Я Most Files — храню документы и быстро нахожу нужный.\n\n" +
 		"Пришли фото, PDF или файл: паспорт, полис, справку. Выбери категорию — и готово. " +
 		"Потом напиши слово из названия, и я пришлю документ.\n\n" +
-		"Документы хранятся в Telegram. Хочешь копию на своём Google Диске — подключи его в /settings: " +
-		"я создам там папку «%s» и буду видеть только то, что положу в неё сам."
+		"Документы хранятся в Telegram. Хочешь копию в своём облаке — подключи его в /settings: " +
+		"я создам там свою папку и буду видеть только то, что положу в неё сам."
 
 	// textHelp* are joined by helpText: the inline line needs the bot username.
 	textHelp = "Что я умею:\n" +
@@ -21,19 +39,23 @@ const (
 		"• /convert — фото в PDF, сжатие, страницы и склейка PDF.\n"
 	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда.\n" // %s = bot username
 	textHelpFeedback = "• /feedback — написать разработчикам.\n"
-	textHelpTail     = "• /settings — Google Диск, отправка из чатов, удаление данных.\n\n" +
-		"Документы хранятся в Telegram, а после подключения Google Диска — ещё и на твоём Google Диске."
+	textHelpTail     = "• /settings — облако, отправка из чатов, удаление данных.\n\n" +
+		"Документы хранятся в Telegram, а после подключения облака — ещё и там."
 
 	// textStartInline answers ?start=inline when inline mode is already on: %s = bot username.
 	textStartInline = "Набери @%s и слово из названия в любом чате — я покажу документы, выбери нужный, и он отправится в этот чат."
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
 	textPrivacy = "Как я обращаюсь с данными: %s"
 
-	textDriveConnected = "Google Диск подключён ✅"
+	textDriveConnected = "%s подключён ✅" // cloudName.Title of a known cloud
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
 		"Если у тебя уже есть папка с таким названием, появится вторая — это нормально."
+	// textConnectIntroYandex is the screen before Yandex's consent page: %s = the
+	// app folder name; Yandex makes the folder itself, so there is no second one.
+	textConnectIntroYandex = "Сейчас откроется Яндекс. Я попрошу доступ только к своей папке «Приложения/%s» — " +
+		"другие файлы на твоём Яндекс Диске я не вижу."
 	textConnectLater = "Хорошо, подключить можно позже в /settings."
 
 	// textFirstDoc follows the first saved document.
@@ -56,10 +78,14 @@ const (
 	textRenameTooLong  = "Название слишком длинное, максимум %d символов. Пришли покороче или нажми «Отмена»." // docsbot.MaxTitleRunes
 
 	textDeleteConfirm = "Удалить «%s»? Вернуть его будет нельзя." // %s = title
-	// textDeleteConfirmDrive is shown for a document in a connected Drive.
-	textDeleteConfirmDrive = "Удалить «%s»? Файл на Google Диске попадёт в корзину — оттуда его можно восстановить в течение 30 дней." // %s = title
-	// textDeletedRemoteKept: the Drive file could not be trashed and stays.
-	textDeletedRemoteKept = "Документ удалён. На Google Диске файл остался — удали его вручную."
+	// textDeleteConfirmDrive is shown for a document in the active cloud whose
+	// trash keeps files for 30 days: title, cloudName.Loc.
+	textDeleteConfirmDrive = "Удалить «%s»? Файл %s попадёт в корзину — оттуда его можно восстановить в течение 30 дней."
+	// textDeleteConfirmTrash is textDeleteConfirmDrive for a cloud whose trash
+	// period is not known: title, cloudName.Loc.
+	textDeleteConfirmTrash = "Удалить «%s»? Файл %s попадёт в корзину."
+	// textDeletedRemoteKept: the cloud file could not be trashed and stays: cloudName.Loc.
+	textDeletedRemoteKept = "Документ удалён. Файл остался %s — удали его вручную."
 	textDeleted           = "Документ удалён 🗑"
 	textGone              = "Этого документа уже нет."
 
@@ -73,28 +99,31 @@ const (
 	textNothingFound = "По запросу «%s» ничего нет. Я ищу по названиям документов — попробуй другое слово или открой /list." // %s = query
 	textSearchHint   = "Напиши, что искать: часть названия документа."
 
-	textOfferDrive = "Хочешь, чтобы документы лежали на твоём Google Диске? Подключи — " +
-		"новые файлы будут попадать туда автоматически, а бот увидит только то, что сам создал."
+	// textOfferDrive comes with a button per cloud the user can connect.
+	textOfferDrive = "Куда сохранять копии документов? Подключи облако — " +
+		"новые файлы будут попадать туда автоматически, а я увижу только то, что создам сам."
 
-	textTransferOffer     = "Загрузить на Google Диск %d %s из Telegram?" // count, plural("документ")
-	textNothingToTransfer = "Всё уже на Google Диске."
+	textTransferOffer     = "Загрузить %s %d %s из Telegram?" // cloudName.Acc, count, plural("документ")
+	textNothingToTransfer = "Всё уже %s."                     // cloudName.Loc
 	textTransferDeclined  = "Хорошо. Загрузить можно позже — в /list или /settings."
-	textBackedUp          = "☁️ «%s» теперь на Google Диске."                                // %s = title
-	textBackupFailed      = "Не удалось загрузить «%s» на Google Диск. Попробовать ещё раз?" // %s = title
-	textReconnect         = "Я потерял доступ к твоему Google Диску — возможно, его отключили в настройках Google. " +
-		"Документы в Telegram на месте. Подключи Google Диск заново — кнопкой ниже или в /settings."
-	textRetryQueued = "Повторяю загрузку на Google Диск."
-	textStatusMore  = "и ещё %d %s" // hidden documents, plural("документ")
+	textBackedUp          = "☁️ «%s» теперь %s."                                 // title, cloudName.Loc
+	textBackupFailed      = "Не удалось загрузить «%s» %s. Попробовать ещё раз?" // title, cloudName.Acc
+	// textReconnect: cloudName.Dat, cloudName.Nom.
+	textReconnect = "Я потерял доступ %s — возможно, его отключили в настройках аккаунта. " +
+		"Документы в Telegram на месте. Подключи %s заново — кнопкой ниже или в /settings."
+	textRetryQueued = "Повторяю загрузку %s." // cloudName.Acc
+	textStatusMore  = "и ещё %d %s"           // hidden documents, plural("документ")
 
-	textStoragePending      = "⏳ Загружаю на Google Диск…"
-	textStorageInDrive      = "☁️ Google Диск · копия в Telegram"
-	textStorageFailed       = "⚠️ Не удалось загрузить на Google Диск"
-	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ" // docsbot.MaxDriveBytes in MB
-	textStorageSyncing      = "⏳ Обновляю на Google Диске…"
-	textStorageSyncFailed   = "⚠️ Не удалось обновить на Google Диске"
-	textStorageSyncRevoked  = "⚠️ Не удалось обновить на Google Диске: нет доступа"
-	textStorageMissing      = "📥 На Google Диске файла нет, копия осталась в Telegram"
-	textDriveFileStayed     = "На Google Диске файл остался в прежней папке — перенеси его вручную, если нужно."
+	// Storage lines of a card: %s is a cloudName phrase, the case is in the comment.
+	textStoragePending      = "⏳ Загружаю %s…"                                                      // Acc
+	textStorageInDrive      = "☁️ %s · копия в Telegram"                                            // Title
+	textStorageFailed       = "⚠️ Не удалось загрузить %s"                                          // Acc
+	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ"                              // docsbot.MaxDriveBytes in MB
+	textStorageSyncing      = "⏳ Обновляю %s…"                                                      // Loc
+	textStorageSyncFailed   = "⚠️ Не удалось обновить %s"                                           // Loc
+	textStorageSyncRevoked  = "⚠️ Не удалось обновить %s: нет доступа"                              // Loc
+	textStorageMissing      = "📥 Файла нет %s, копия осталась в Telegram"                           // Loc
+	textDriveFileStayed     = "Файл остался %s в прежней папке — перенеси его вручную, если нужно." // Loc
 	textStorageTelegramOnly = "📥 Только в Telegram"
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
@@ -143,14 +172,15 @@ const (
 	cmdDescStart    = "Как начать"
 	cmdDescList     = "Мои документы по категориям"
 	cmdDescConvert  = "Фото в PDF, сжатие, работа с PDF"
-	cmdDescSettings = "Google Диск и мои данные"
+	cmdDescSettings = "Облако и мои данные"
 	cmdDescHelp     = "Что умеет бот"
 	cmdDescFeedback = "Написать разработчикам"
 )
 
 // Settings, disconnect, export and delete texts.
 const (
-	textDisconnected = "Google Диск отключён. Файлы, которые уже там, остались на месте. " +
+	// textDisconnected: cloudName.Nom; the verb comes first, so «облако» fits too.
+	textDisconnected = "Отключил %s. Файлы, которые уже там, остались на месте. " +
 		"Новые документы будут храниться в Telegram. Подключить снова можно в /settings."
 	textNoFailed = "Документов с ошибкой загрузки нет."
 
@@ -160,36 +190,32 @@ const (
 	textExportDone      = "Готово — прислал %d %s."                                              // count, plural("документ")
 	textExportTruncated = "Прислал %d из %d. Отправь /export ещё раз, чтобы получить остальные." // sent, total
 
-	textDeleteDataPrompt = "Это удалит все твои данные у бота: документы, категории и подключение к Google Диску.\n\n" +
-		"Файлы, уже загруженные на твой Google Диск, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
+	textDeleteDataPrompt = "Это удалит все твои данные у бота: документы, категории и подключение к облаку.\n\n" +
+		"Файлы, уже загруженные в твоё облако, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
 		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n" +
 		"Чтобы подтвердить, пришли слово %s. Любое другое сообщение отменит удаление."
-	textDataDeleted = "Данные удалены. Файлы на Google Диске остались у тебя; сообщения в этом чате можно удалить вручную.\n\n" +
+	textDataDeleted = "Данные удалены. Файлы в облаке остались у тебя; сообщения в этом чате можно удалить вручную.\n\n" +
 		"Напиши /start, чтобы начать заново."
-	textDeleteWrongWord   = "Удаление отменено, твои данные на месте."
-	textDeleteExpired     = "Время на подтверждение вышло — открой /settings ещё раз."
-	textDisconnectConfirm = "Отключить Google Диск? Файлы, которые уже там, останутся. " +
+	textDeleteWrongWord = "Удаление отменено, твои данные на месте."
+	textDeleteExpired   = "Время на подтверждение вышло — открой /settings ещё раз."
+	// textDisconnectConfirm: cloudName.Nom.
+	textDisconnectConfirm = "Отключить %s? Файлы, которые уже там, останутся. " +
 		"Новые документы будут храниться в Telegram."
 )
 
-// btnConnectYandex opens Yandex Disk's consent page from /settings.
-// TODO(#141): a temporary entry point; the Yandex connect screens replace it.
-const btnConnectYandex = "☁️ Подключить Яндекс Диск"
-
 // Inline button labels for the core flow.
 const (
-	btnConnectDrive       = "☁️ Подключить Google Диск"
+	btnConnectCloud       = "☁️ %s" // cloudName.Nom; two clouds share a row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
-	btnOpenDrive          = "☁️ Открыть на Google Диске"
-	btnOpenFolder         = "📁 Папка на Google Диске"
+	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
 	btnOpenCategoryFolder = "📁 Папка категории"
 	btnRename             = "✏️ Название"
 	btnChangeCat          = "🗂 Категория"
 	btnDelete             = "🗑 Удалить"
 	btnDeleteYes          = "Да, удалить"
 	btnCancel             = "Отмена"
-	btnTransfer           = "☁️ Загрузить на Google Диск"
+	btnTransfer           = "☁️ Загрузить в облако"
 	btnBack               = "⬅️ Назад"
 	btnMyDocs             = "📂 Мои документы"
 	btnBackToCats         = "⬅️ Категории"
@@ -198,7 +224,7 @@ const (
 	btnRetryBackup        = "🔁 Повторить"
 	btnReupload           = "☁️ Загрузить заново"
 	btnReconnect          = "☁️ Подключить заново"
-	btnDisconnect         = "🔌 Отключить Google Диск"
+	btnDisconnect         = "🔌 Отключить %s" // cloudName.Nom
 	btnDisconnectYes      = "Да, отключить"
 	btnContinue           = "☁️ Продолжить"
 	btnRetryAll           = "🔁 Повторить загрузку"
@@ -261,28 +287,32 @@ const (
 
 // Batch status message and /settings.
 const (
-	textStatusProgress    = "⏳ Загружаю на Google Диск · %d из %d" // done, total
-	textStatusDone        = "✅ Загрузил на Google Диск %d %s"      // backed up, plural("документ")
-	textStatusPartial     = "⚠️ Загрузил %d из %d"                 // backed up, total
-	textStatusLineDone    = "• ✅ %s"                               // title
-	textStatusLinePending = "• ⏳ %s"                               // title
-	textStatusLineFailed  = "• ⚠️ %s — %s"                         // title, reason
-	textStatusCategory    = "📁 %s · %d"                            // category label (maybe a link), count
-	textReasonQuota       = "нет места на Google Диске"
+	textStatusProgress    = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
+	textStatusDone        = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
+	textStatusPartial     = "⚠️ Загрузил %d из %d"     // backed up, total
+	textStatusLineDone    = "• ✅ %s"                   // title
+	textStatusLinePending = "• ⏳ %s"                   // title
+	textStatusLineFailed  = "• ⚠️ %s — %s"             // title, reason
+	textStatusCategory    = "📁 %s · %d"                // category label (maybe a link), count
+	textReasonQuota       = "нет места %s"             // cloudName.Loc
 	textReasonRevoked     = "доступ отозван"
-	textReasonUnavailable = "Google Диск не отвечает"
+	textReasonUnavailable = "%s не отвечает" // cloudName.Nom
 	textReasonTooLarge    = "больше %d\u00A0МБ"
 	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.
-	textStatusQuotaHint = "Освободи место на Google Диске и нажми «Повторить»."
+	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
 
-	textNotInDrive = "📥 %d %s ещё не на Google Диске" // count, plural("документ")
-	textSettingsOn = "Google Диск: подключён ✅"
-	// textSettingsOff is a format string: %s = Drive root folder name.
-	textSettingsOff = "Google Диск: не подключён\n" +
-		"Подключи — документы будут копироваться в папку «%s» на твоём Google Диске. Я буду видеть только эту папку."
+	textNotInDrive  = "📥 %d %s ещё не %s" // count, plural("документ"), cloudName.Loc
+	textSettingsOn  = "%s: подключён ✅"   // cloudName.Title
+	textSettingsOff = "Облако: не подключено\n" +
+		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
+	// textSettingsRevoked: the chosen cloud lost access, cloudName.Nom.
+	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
+		"Подключи его заново — документы в Telegram на месте."
+	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
+	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
 	textSettingsInline   = "💬 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
 	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive  = "☁️ На Google Диске: %d"                              // %d = backed up
+	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up, any cloud
 	textSettingsTelegram = "📥 Только в Telegram: %d"                             // %d = documents
 	textSettingsFailed   = "⚠️ Не загрузились: %d"                               // %d = documents
 )

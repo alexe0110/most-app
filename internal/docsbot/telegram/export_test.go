@@ -5,7 +5,7 @@ package telegram
 const (
 	BtnBack                  = btnBack
 	BtnCancel                = btnCancel
-	BtnConnectYandex         = btnConnectYandex
+	BtnConnectCloud          = btnConnectCloud
 	BtnDisconnect            = btnDisconnect
 	BtnExportAll             = btnExportAll
 	BtnInlineOff             = btnInlineOff
@@ -61,6 +61,16 @@ const (
 	TextStorageTooLarge      = textStorageTooLarge
 	TextUnsupported          = textUnsupported
 	ToastNotRetryable        = toastNotRetryable
+)
+
+// Cloud names by case, for the texts that take one through %s.
+const (
+	CloudGoogleNom = cloudGoogleNom
+	CloudGoogleAcc = cloudGoogleAcc
+	CloudGoogleLoc = cloudGoogleLoc
+	CloudYandexNom = cloudYandexNom
+	CloudYandexAcc = cloudYandexAcc
+	CloudYandexLoc = cloudYandexLoc
 )
 
 // TextError is the generic error text.

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"cmp"
 	"fmt"
 	"html"
 	"strconv"
@@ -19,7 +20,7 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	b := &strings.Builder{}
 	b.WriteString(textCatalogTitle)
 	if c.Storage != "" && c.NotInDrive > 0 {
-		fmt.Fprintf(b, "\n\n"+textNotInDrive, c.NotInDrive, plural(c.NotInDrive, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
+		fmt.Fprintf(b, "\n\n"+textNotInDrive, c.NotInDrive, plural(c.NotInDrive, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), cloudOf(c.Storage).Loc)
 	}
 	counts := make(map[docsbot.Category]int, len(c.Counts))
 	cats := make([]docsbot.Category, 0, len(c.Counts))
@@ -41,23 +42,35 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 
 // screenInfo is what the settings texts name that depends on the deployment.
 type screenInfo struct {
-	driveFolder string // Drive root folder
 	botUsername string // without @; empty leaves the inline hint out
 	privacyURL  string // empty leaves the privacy line out
-	// yandexURL is the user's Yandex Disk consent link, built per screen; empty
-	// leaves the Yandex button out.
-	yandexURL string
+	// clouds are the clouds the user can connect, one button each; more than one
+	// adds the hint on how to switch.
+	clouds []docsbot.Provider
 }
 
 // renderSettings draws the /settings screen: storage state, document counts, and
-// the available actions. connectURL is the Google consent link of the reconnect
-// button; haveURL is false when it could not be built (then that button is left out).
+// the available actions. connectURL is the consent link of the chosen cloud for
+// the reconnect button; haveURL is false when it could not be built (then that
+// button is left out).
 func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) (string, *models.InlineKeyboardMarkup) {
+	return settingsText(v, info), settingsKeyboard(v, connectURL, haveURL, info)
+}
+
+// settingsText is the /settings text for the three states: no cloud chosen,
+// the chosen cloud connected, or the chosen cloud without access.
+func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	b := &strings.Builder{}
-	if v.Storage != "" {
-		b.WriteString(textSettingsOn)
-	} else {
-		fmt.Fprintf(b, textSettingsOff, html.EscapeString(info.driveFolder))
+	switch {
+	case v.Storage != "":
+		fmt.Fprintf(b, textSettingsOn, cloudOf(v.Storage).Title)
+	case v.Chosen != "":
+		fmt.Fprintf(b, textSettingsRevoked, cloudOf(v.Chosen).Nom)
+	default:
+		b.WriteString(textSettingsOff)
+	}
+	if v.Chosen != "" && len(info.clouds) > 1 {
+		b.WriteString("\n" + textSettingsSwitch)
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
@@ -73,20 +86,25 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 	if info.privacyURL != "" {
 		fmt.Fprintf(b, "\n\n"+textPrivacy, html.EscapeString(info.privacyURL))
 	}
+	return b.String()
+}
 
+// settingsKeyboard offers a cloud to connect while none is chosen; otherwise
+// reconnecting and disconnecting the chosen one, connected or not: another
+// cloud is connected after a disconnect.
+func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	switch {
-	case v.Storage == "":
-		// The consent link is built when the user presses the button.
-		rows = append(rows, connectAskKeyboard().InlineKeyboard...)
-		if info.yandexURL != "" {
-			rows = append(rows, []models.InlineKeyboardButton{{Text: btnConnectYandex, URL: info.yandexURL}})
-		}
+	case v.Chosen == "" && v.Storage == "":
+		// The consent link is built when the user presses a cloud's button.
+		rows = append(rows, connectAskKeyboard(info.clouds).InlineKeyboard...)
 	case haveURL:
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
 	}
-	if v.Storage != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnDisconnect, CallbackData: docCB(actDisconnectAsk, "")}})
+	if chosen := cmp.Or(v.Storage, v.Chosen); chosen != "" {
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text: fmt.Sprintf(btnDisconnect, cloudOf(chosen).Nom), CallbackData: docCB(actDisconnectAsk, ""),
+		}})
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
@@ -98,7 +116,7 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 	rows = append(rows, inlineToggleRow(v.InlineEnabled))
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnFeedback, CallbackData: docCB(actFeedback, "", fbSettings)}})
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")}})
-	return b.String(), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 // renderInline turns an inline answer into Telegram results and, for the states
@@ -157,8 +175,8 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 	if nav := paginationRow(p); nav != nil {
 		rows = append(rows, nav)
 	}
-	if p.FolderID != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnOpenCategoryFolder, URL: folderURL(p.FolderID)}})
+	if url := folderURL(p.Chosen, p.FolderID); url != "" {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnOpenCategoryFolder, URL: url}})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnBackToCats, CallbackData: docCB(actListBack, "")}})
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}

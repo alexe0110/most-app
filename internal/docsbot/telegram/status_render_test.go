@@ -12,36 +12,43 @@ import (
 )
 
 func statusDoc(title string, st docsbot.BackupStatus) docsbot.Document {
-	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1"}
+	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1", BackupProvider: docsbot.ProviderGoogle}
 }
 
 func TestRenderStatusMessage_single(t *testing.T) {
 	sm := docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
 
-	text, kb := renderStatusMessage(sm, []docsbot.Document{statusDoc("<a>.pdf", docsbot.BackupPending)}, nil)
+	text, kb := renderGoogleStatus(sm, []docsbot.Document{statusDoc("<a>.pdf", docsbot.BackupPending)}, nil)
 	require.Contains(t, text, "📄 <b>&lt;a&gt;.pdf</b>")
 	require.Contains(t, text, "🗂 Паспорт и ID")
-	require.Contains(t, text, textStoragePending)
+	require.Contains(t, text, fmt.Sprintf(textStoragePending, cloudGoogleAcc))
 	require.Equal(t, docCB(actSend, "d"), kb.InlineKeyboard[0][0].CallbackData)
 	require.Len(t, kb.InlineKeyboard, 3, "card buttons only")
 
-	text, kb = renderStatusMessage(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)},
+	text, kb = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)},
 		map[docsbot.Category]string{docsbot.CatPassport: "FOLD"})
-	require.Contains(t, text, textStorageInDrive)
+	require.Contains(t, text, fmt.Sprintf(textStorageInDrive, cloudGoogleNom))
 	require.Equal(t, btnCardOpen, kb.InlineKeyboard[0][1].Text)
-	require.Equal(t, btnOpenFolder, kb.InlineKeyboard[1][0].Text)
+	require.Equal(t, googleFolderBtn(), kb.InlineKeyboard[1][0].Text)
 
-	_, kb = renderStatusMessage(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupFailed)}, nil)
+	_, kb = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupFailed)}, nil)
 	last := kb.InlineKeyboard[len(kb.InlineKeyboard)-1]
 	require.Equal(t, btnRetryBackup, last[0].Text)
 	require.Equal(t, "d:rsm:sm", last[0].CallbackData)
 
-	text, _ = renderStatusMessage(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
-	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, 0, 2)), "more than one line falls back to a batch")
+	yandexDoc := statusDoc("a.pdf", docsbot.BackupBackedUp)
+	yandexDoc.BackupProvider = docsbot.ProviderYandex
+	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
+		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex})
+	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
+	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk")
+
+	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
+	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 2)), "more than one line falls back to a batch")
 }
 
 func TestRenderStatusMessage_tooLargeOnly(t *testing.T) {
-	text, kb := renderStatusMessage(batchMsg, []docsbot.Document{
+	text, kb := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc("a", docsbot.CatWork, docsbot.BackupTooLarge, ""),
 		batchDoc("b", docsbot.CatWork, docsbot.BackupTooLarge, ""),
 	}, nil)
@@ -51,7 +58,7 @@ func TestRenderStatusMessage_tooLargeOnly(t *testing.T) {
 }
 
 func TestRenderStatusMessage_folderIDIsEscapedInLink(t *testing.T) {
-	text, _ := renderStatusMessage(batchMsg, []docsbot.Document{
+	text, _ := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc("a", docsbot.CatWork, docsbot.BackupBackedUp, ""),
 	}, map[docsbot.Category]string{docsbot.CatWork: `x"><b>`})
 	require.NotContains(t, text, `"><b>`)
@@ -73,8 +80,8 @@ func TestStatusDonePlural(t *testing.T) {
 			for i := range lines {
 				lines[i] = batchDoc("d", docsbot.CatWork, docsbot.BackupBackedUp, "")
 			}
-			text, _ := renderStatusMessage(batchMsg, lines, nil)
-			require.True(t, strings.HasPrefix(text, strings.Replace(textStatusDone, "%d %s", tt.want, 1)+"\n"), text)
+			text, _ := renderGoogleStatus(batchMsg, lines, nil)
+			require.True(t, strings.HasPrefix(text, strings.Replace(textStatusDone, "%s %d %s", cloudGoogleAcc+" "+tt.want, 1)+"\n"), text)
 		})
 	}
 }
@@ -95,15 +102,23 @@ func TestRenderStatusMessage_worstCaseKeepsEssentials(t *testing.T) {
 	}
 	lines = append(lines, batchDoc("big", docsbot.CatWork, docsbot.BackupTooLarge, ""), batchDoc("p", docsbot.CatWork, docsbot.BackupPending, ""))
 
-	text, kb := renderStatusMessage(batchMsg, lines, folders)
+	text, kb := renderGoogleStatus(batchMsg, lines, folders)
 
 	require.LessOrEqual(t, utf16Len(text), statusTextLimit)
-	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress+"\n", len(lines)-1, len(lines))))
-	require.Contains(t, text, textStatusQuotaHint)
+	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress+"\n", cloudGoogleAcc, len(lines)-1, len(lines))))
+	require.Contains(t, text, googleQuotaHint())
 	require.Contains(t, text, "и ещё")
 	require.NotNil(t, kb)
 	require.Equal(t, [][]string{{"🔁 Повторить (3)"}}, buttonTexts(kb.InlineKeyboard))
 }
+
+// renderGoogleStatus renders a status message of a user whose chosen cloud is Google Drive.
+func renderGoogleStatus(sm docsbot.StatusMessage, lines []docsbot.Document, folders map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
+	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle})
+}
+
+// googleQuotaHint is the quota hint of a batch uploading to Google Drive.
+func googleQuotaHint() string { return fmt.Sprintf(textStatusQuotaHint, cloudGoogleLoc) }
 
 func batchDoc(title string, cat docsbot.Category, st docsbot.BackupStatus, reason docsbot.BackupReason) docsbot.Document {
 	return docsbot.Document{ID: "d", Title: title, Category: cat, BackupStatus: st, BackupReason: reason}
@@ -134,8 +149,8 @@ func TestRenderStatusMessage_progressBar(t *testing.T) {
 				}
 				lines = append(lines, batchDoc("d", docsbot.CatPassport, st, ""))
 			}
-			text, kb := renderStatusMessage(batchMsg, lines, nil)
-			require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress+"\n%s", tt.done, tt.all, tt.wantBar)), text)
+			text, kb := renderGoogleStatus(batchMsg, lines, nil)
+			require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress+"\n%s", cloudGoogleAcc, tt.done, tt.all, tt.wantBar)), text)
 			require.Nil(t, kb, "nothing to press while uploads run")
 		})
 	}
@@ -187,7 +202,7 @@ func TestRenderStatusMessage_done(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, kb := renderStatusMessage(docsbot.StatusMessage{ID: "sm", Kind: tt.kind}, tt.lines, tt.folders)
+			text, kb := renderGoogleStatus(docsbot.StatusMessage{ID: "sm", Kind: tt.kind}, tt.lines, tt.folders)
 			require.Equal(t, tt.want, text)
 			require.NotNil(t, kb)
 			require.Equal(t, [][]string{{btnMyDocs}}, buttonTexts(kb.InlineKeyboard))
@@ -204,11 +219,12 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 		want      string
 		wantRows  [][]string
 		wantRetry bool
+		chosen    docsbot.Provider // "" keeps Google
 	}{
 		{
 			name:     "partial failure: counted in the header, the line says why",
 			lines:    []docsbot.Document{ok, batchDoc("bad", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota)},
-			want:     fmt.Sprintf(textStatusPartial, 1, 2) + "\n\n" + textStatusQuotaHint + "\n\n📁 Работа · 2\n• ✅ ok\n• ⚠️ bad — нет места на Google Диске",
+			want:     fmt.Sprintf(textStatusPartial, 1, 2) + "\n\n" + googleQuotaHint() + "\n\n📁 Работа · 2\n• ✅ ok\n• ⚠️ bad — нет места на Google Диске",
 			wantRows: [][]string{{"🔁 Повторить (1)", btnMyDocs}},
 		},
 		{
@@ -237,7 +253,7 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 				batchDoc("c", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota),
 				batchDoc("d", docsbot.CatWork, docsbot.BackupTooLarge, ""),
 			},
-			want: fmt.Sprintf(textStatusPartial, 0, 4) + "\n\n" + textStatusQuotaHint + "\n\n📁 Работа · 4\n" +
+			want: fmt.Sprintf(textStatusPartial, 0, 4) + "\n\n" + googleQuotaHint() + "\n\n📁 Работа · 4\n" +
 				"• ⚠️ a — Google Диск не отвечает\n• ⚠️ b — нет места на Google Диске\n• ⚠️ c — нет места на Google Диске\n• ⚠️ d — больше 20\u00a0МБ",
 			wantRows: [][]string{{"🔁 Повторить (3)", btnMyDocs}},
 		},
@@ -250,8 +266,20 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 		{
 			name:     "failures while others still run: progress header, retry only",
 			lines:    []docsbot.Document{batchDoc("bad", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota), batchDoc("x", docsbot.CatWork, docsbot.BackupPending, "")},
-			want:     fmt.Sprintf(textStatusProgress, 1, 2) + "\n▰▰▰▱▱▱▱\n\n" + textStatusQuotaHint + "\n\n📁 Работа · 2\n• ⚠️ bad — нет места на Google Диске\n• ⏳ x",
+			want:     fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 1, 2) + "\n▰▰▰▱▱▱▱\n\n" + googleQuotaHint() + "\n\n📁 Работа · 2\n• ⚠️ bad — нет места на Google Диске\n• ⏳ x",
 			wantRows: [][]string{{"🔁 Повторить (1)"}},
+		},
+		{
+			name:   "yandex: the header, the hint and the reasons name it",
+			chosen: docsbot.ProviderYandex,
+			lines: []docsbot.Document{
+				batchDoc("a", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota),
+				batchDoc("b", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonUnavailable),
+				batchDoc("x", docsbot.CatWork, docsbot.BackupPending, ""),
+			},
+			want: "⏳ Загружаю на Яндекс Диск · 2 из 3\n▰▰▰▰▱▱▱\n\nОсвободи место на Яндекс Диске и нажми «Повторить».\n\n📁 Работа · 3\n" +
+				"• ⚠️ a — нет места на Яндекс Диске\n• ⚠️ b — Яндекс Диск не отвечает\n• ⏳ x",
+			wantRows: [][]string{{"🔁 Повторить (2)"}},
 		},
 		{
 			name:     "no quota failure, no hint",
@@ -262,7 +290,11 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, kb := renderStatusMessage(batchMsg, tt.lines, nil)
+			chosen := tt.chosen
+			if chosen == "" {
+				chosen = docsbot.ProviderGoogle
+			}
+			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: chosen})
 			require.Equal(t, tt.want, text)
 			require.NotNil(t, kb)
 			require.Equal(t, tt.wantRows, buttonTexts(kb.InlineKeyboard))
@@ -274,15 +306,15 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 }
 
 func TestRenderStatusMessage_mixedStatesPerDocument(t *testing.T) {
-	text, _ := renderStatusMessage(batchMsg, []docsbot.Document{
+	text, _ := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc("Анализ крови", docsbot.CatMedical, docsbot.BackupBackedUp, ""),
 		batchDoc("Снимок", docsbot.CatMedical, docsbot.BackupUploading, ""),
 		batchDoc("Рецепт", docsbot.CatMedical, docsbot.BackupPending, ""),
 		batchDoc("Выписка", docsbot.CatMedical, docsbot.BackupFailed, docsbot.BackupReasonQuota),
 	}, nil)
 
-	require.Equal(t, fmt.Sprintf(textStatusProgress, 2, 4)+"\n▰▰▰▱▱▱▱\n\n"+
-		textStatusQuotaHint+"\n\n"+
+	require.Equal(t, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 2, 4)+"\n▰▰▰▱▱▱▱\n\n"+
+		googleQuotaHint()+"\n\n"+
 		"📁 Медицина · 4\n• ✅ Анализ крови\n• ⏳ Снимок\n• ⏳ Рецепт\n• ⚠️ Выписка — нет места на Google Диске", text)
 }
 
@@ -290,7 +322,7 @@ func TestRenderStatusMessage_mixedStatesPerDocument(t *testing.T) {
 // requeued documents are pending again, so the keyboard comes back nil, which
 // the send paths turn into an explicit "clear keyboard".
 func TestRenderStatusMessage_afterRetryNoStaleButton(t *testing.T) {
-	_, kb := renderStatusMessage(batchMsg, []docsbot.Document{
+	_, kb := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc("a", docsbot.CatWork, docsbot.BackupPending, ""),
 		batchDoc("b", docsbot.CatWork, docsbot.BackupBackedUp, ""),
 	}, nil)
@@ -315,7 +347,7 @@ func TestRenderStatusMessage_manyLinesAreCut(t *testing.T) {
 				lines = append(lines, batchDoc(fmt.Sprintf("n%d", i), docsbot.CatWork, docsbot.BackupBackedUp, ""))
 			}
 
-			text, _ := renderStatusMessage(batchMsg, lines, nil)
+			text, _ := renderGoogleStatus(batchMsg, lines, nil)
 
 			block := strings.Split(strings.SplitN(text, "\n\n", 2)[1], "\n")
 			require.Equal(t, fmt.Sprintf("📁 Работа · %d", tt.n), block[0])
@@ -333,7 +365,7 @@ func TestRenderStatusMessage_manyLinesAreCut(t *testing.T) {
 
 func TestRenderStatusMessage_escapesAndTruncatesTitles(t *testing.T) {
 	long := strings.Repeat("я", 100)
-	text, _ := renderStatusMessage(batchMsg, []docsbot.Document{
+	text, _ := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc(`<b>x</b> & "q"`, docsbot.CatWork, docsbot.BackupBackedUp, ""),
 		batchDoc(long, docsbot.CatWork, docsbot.BackupBackedUp, ""),
 	}, nil)
@@ -356,26 +388,26 @@ func TestRenderStatusMessage_fitsTelegramLimit(t *testing.T) {
 	}
 	lines = append(lines, batchDoc("bad", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota))
 
-	text, kb := renderStatusMessage(batchMsg, lines, folders)
+	text, kb := renderGoogleStatus(batchMsg, lines, folders)
 
 	require.LessOrEqual(t, utf16Len(text), statusTextLimit)
 	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusPartial, 440, 441)+"\n"), text[:60])
-	require.Contains(t, text, textStatusQuotaHint)
+	require.Contains(t, text, googleQuotaHint())
 	require.Contains(t, text, "и ещё")
 	require.NotNil(t, kb)
 	require.Equal(t, [][]string{{"🔁 Повторить (1)", btnMyDocs}}, buttonTexts(kb.InlineKeyboard))
 }
 
 func TestRenderStatusMessage_emptyDoesNotPanic(t *testing.T) {
-	text, kb := renderStatusMessage(batchMsg, nil, nil)
-	require.Equal(t, fmt.Sprintf(textStatusProgress, 0, 0)+"\n▱▱▱▱▱▱▱", text)
+	text, kb := renderGoogleStatus(batchMsg, nil, nil)
+	require.Equal(t, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 0)+"\n▱▱▱▱▱▱▱", text)
 	require.Nil(t, kb)
 }
 
 func TestRenderStatusMessage_singleKeepsCard(t *testing.T) {
 	sm := docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
-	text, kb := renderStatusMessage(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)}, nil)
-	require.Contains(t, text, textStorageInDrive)
+	text, kb := renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)}, nil)
+	require.Contains(t, text, fmt.Sprintf(textStorageInDrive, cloudGoogleNom))
 	require.NotNil(t, kb)
 	require.NotContains(t, text, "Загружаю")
 }

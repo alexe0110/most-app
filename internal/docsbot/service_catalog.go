@@ -15,20 +15,20 @@ func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, e
 	if err != nil {
 		return Card{}, fmt.Errorf("load document: %w", err)
 	}
-	if doc.InDrive() {
-		// The file may still sit in an older category folder until the sync worker
-		// moves it, so link only to the file itself.
-		return Card{Doc: doc}, nil
-	}
 	chosen, _, err := s.chosen(ctx, user)
 	if err != nil {
 		return Card{}, err
+	}
+	if doc.InDrive() {
+		// The file may still sit in an older category folder until the sync worker
+		// moves it, so link only to the file itself.
+		return Card{Doc: doc, Chosen: chosen}, nil
 	}
 	folderID, err := s.categoryFolder(ctx, user, chosen, doc.Category)
 	if err != nil {
 		return Card{}, err
 	}
-	return Card{Doc: doc, CategoryFolderID: folderID}, nil
+	return Card{Doc: doc, CategoryFolderID: folderID, Chosen: chosen}, nil
 }
 
 // categoryFolder returns the cached id of the category's folder in provider, ""
@@ -170,18 +170,18 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 
 // Delete removes a document, scoped to the user. The file of a document backed
 // up to the active cloud is moved to the trash by a job queued with the row
-// deletion; a file in no active cloud or another one stays and the result says so.
+// deletion; a file in no active cloud or another one stays and the result says
+// so, naming that cloud.
 func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Deleted, error) {
 	active, err := s.activeCloud(ctx, user)
 	if err != nil {
 		return Deleted{}, err
 	}
-	// Whether the remote file is trashed is decided on the deleted row itself.
-	kept, err := s.syncs.DeleteDocument(ctx, user, id, active)
+	deleted, err := s.syncs.DeleteDocument(ctx, user, id, active)
 	if err != nil {
 		return Deleted{}, fmt.Errorf("delete document: %w", err)
 	}
-	return Deleted{RemoteKept: kept}, nil
+	return deleted, nil
 }
 
 // Catalog lists the user's categories with counts. The 📥 banner (NotInDrive)
@@ -234,7 +234,7 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	}
 	return CategoryPage{
 		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, Storage: active,
-		FolderID: folderID,
+		FolderID: folderID, Chosen: chosen,
 	}, nil
 }
 

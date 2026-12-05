@@ -46,23 +46,29 @@ func TestDeleteData_revokeFailureIsWarnedAndConfirmed(t *testing.T) {
 	require.NotContains(t, buf.String(), "delete all data", "not treated as a failure")
 }
 
-func TestStart_driveFolder(t *testing.T) {
+// The Drive folder is named on the screen before Google's consent, where the
+// user decides; /start and /settings speak of the cloud in general.
+func TestConnectIntro_driveFolder(t *testing.T) {
 	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Most Docs Test"))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-	b.ProcessUpdate(t.Context(), commandUpdate("start"))
+	b.ProcessUpdate(ctx, commandUpdate("start"))
+	b.ProcessUpdate(ctx, dataCallback("d:cna"))
 
+	require.False(t, has(sent.texts[:1], "Most Docs Test"), "sent %q", sent.texts)
 	require.True(t, has(sent.texts, "«Most Docs Test»"), "sent %q", sent.texts)
 }
 
 func TestSettings_showsCountsAndControls(t *testing.T) {
 	b, sent, repo := newBot(t)
+	repo.Chosen = ""
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, Title: "p", TgFileUniqueID: "u1"})
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "o", TgFileUniqueID: "u2"})
 
 	b.ProcessUpdate(ctx, commandUpdate("settings"))
 
-	require.True(t, has(sent.texts, "Google Диск"), "sent %q", sent.texts)
+	require.True(t, has(sent.texts, "Облако: не подключено"), "sent %q", sent.texts)
 	require.True(t, has(sent.texts, fmt.Sprintf(telegram.TextSettingsTotal, 2)), "sent %q", sent.texts)
 }
 
@@ -108,25 +114,31 @@ func startUpdate(payload string) *models.Update {
 
 func TestStart_recordsSource(t *testing.T) {
 	yes := true
+	const greeting = "Привет! Я Most Files"
 	tests := []struct {
-		name    string
-		payload string
-		want    docsbot.EventProps
+		name     string
+		payload  string
+		chosen   docsbot.Provider
+		want     docsbot.EventProps
+		wantText string
 	}{
-		{"campaign", "ad_1", docsbot.EventProps{Source: "ad_1", New: &yes}},
-		{"no payload", "", docsbot.EventProps{New: &yes}},
-		{"malformed payload", "Ad-1", docsbot.EventProps{New: &yes}},
-		{"connected redirect is navigation", "connected", docsbot.EventProps{New: &yes}},
-		{"inline button is navigation", "inline", docsbot.EventProps{New: &yes}},
+		{"campaign", "ad_1", docsbot.ProviderGoogle, docsbot.EventProps{Source: "ad_1", New: &yes}, greeting},
+		{"no payload", "", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
+		{"malformed payload", "Ad-1", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
+		{"connected redirect is navigation", "connected", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, "Google Диск подключён ✅"},
+		{"connected names the chosen cloud", "connected", docsbot.ProviderYandex, docsbot.EventProps{New: &yes}, "Яндекс Диск подключён ✅"},
+		{"connected without a choice greets", "connected", "", docsbot.EventProps{New: &yes}, greeting},
+		{"inline button is navigation", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBot(t)
+			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{}))
+			repo.Chosen = tt.chosen
 
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate(tt.payload))
 
 			require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventStart, Props: tt.want}}, repo.Events)
-			require.NotEmpty(t, sent.texts, "the greeting is sent as before")
+			require.True(t, has(sent.texts, tt.wantText), "sent %q", sent.texts)
 		})
 	}
 }
@@ -137,7 +149,7 @@ func TestStart_eventFailureStillGreets(t *testing.T) {
 
 	b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate("ad_1"))
 
-	require.True(t, has(sent.texts, "Most Docs"), "sent %q", sent.texts)
+	require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
 }
 
 func TestDeleteData_confirmWordIgnoresCaseAndSpaces(t *testing.T) {
@@ -302,7 +314,7 @@ func TestHelp_optionalLines(t *testing.T) {
 			require.NotContains(t, text, "%s")
 			require.NotContains(t, text, "@\n", "no empty username")
 			require.LessOrEqual(t, utf8.RuneCountInString(text), 4096, "fits one Telegram message")
-			require.True(t, strings.HasSuffix(text, "на твоём Google Диске.") || tt.wantPrivacy, "the closing line stays last without a privacy url")
+			require.True(t, strings.HasSuffix(text, "ещё и там.") || tt.wantPrivacy, "the closing line stays last without a privacy url")
 		})
 	}
 }
@@ -330,12 +342,6 @@ func TestSettings_optionalLinesAndEscaping(t *testing.T) {
 			[]telegram.Option{telegram.WithPrivacyURL("https://most.example/privacy?a=1&b=<2>")},
 			[]string{"https://most.example/privacy?a=1&amp;b=&lt;2&gt;"},
 			[]string{"b=<2>"},
-		},
-		{
-			"folder name is escaped for HTML",
-			[]telegram.Option{telegram.WithDriveFolder("Docs <&> «x»")},
-			[]string{"«Docs &lt;&amp;&gt; «x»»"},
-			[]string{"<&>"},
 		},
 	}
 	for _, tt := range tests {

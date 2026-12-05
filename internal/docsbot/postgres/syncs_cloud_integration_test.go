@@ -96,11 +96,11 @@ func TestSyncs_deleteInAnotherCloud(t *testing.T) {
 	tests := []struct {
 		name       string
 		cloud      docsbot.Provider // the active cloud
-		wantKept   bool
+		want       docsbot.Deleted
 		wantInsert int
 	}{
-		{"yandex active: trashed there", "yandex", false, 1},
-		{"google active: file kept", docsbot.ProviderGoogle, true, 0},
+		{"yandex active: trashed there", "yandex", docsbot.Deleted{}, 1},
+		{"google active: file kept", docsbot.ProviderGoogle, docsbot.Deleted{RemoteKept: true, Provider: "yandex"}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,10 +109,10 @@ func TestSyncs_deleteInAnotherCloud(t *testing.T) {
 			e.moveTo(t, id, "yandex")
 			m := &marker{pool: e.pool}
 
-			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
+			got, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
 
 			require.NoError(t, err)
-			require.Equal(t, tt.wantKept, kept)
+			require.Equal(t, tt.want, got, "a kept file names the row's cloud")
 			require.False(t, e.exists(t, id))
 			require.Equal(t, tt.wantInsert, m.calls)
 			if tt.wantInsert == 1 {
