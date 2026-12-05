@@ -15,7 +15,7 @@
 <li>идентификатор чата и идентификаторы сообщений бота со статусами;</li>
 <li>для каждого документа: Telegram <code>file_id</code> и <code>file_unique_id</code>, идентификатор альбома Telegram (если файл пришёл в составе альбома), название (имя файла или подпись, которую вы отправили), категория, тип (фото или документ), MIME-тип, размер, число страниц или размеры изображения, даты, статус резервного копирования и синхронизации с причиной сбоя, идентификатор файла в облаке и то, в каком облаке он хранится (идентификатор файла на Google Диске или, для Яндекс Диска, путь в папке приложения: категория и имя файла), кешированные идентификаторы папок на Google Диске;</li>
 <li>настройки (включён ли inline-режим, выбранное облако);</li>
-<li>события использования: что произошло (например, «сохранён документ», «выполнен поиск», «конвертация») и когда, с категорией, типом файла или видом операции, без содержимого документов, названий, подписей и текста поисковых запросов; а также метка источника, если вы пришли по ссылке с такой меткой;</li>
+<li>события использования: что произошло (например, «сохранён документ», «выполнен поиск», «конвертация») и когда, с категорией, облаком, типом файла или видом операции, без содержимого документов, названий, подписей и текста поисковых запросов; а также метка источника, если вы пришли по ссылке с такой меткой;</li>
 <li>обращения к разработчикам (<code>/feedback</code>): только связь между сообщением в чате обратной связи и вашим аккаунтом, чтобы ответ дошёл до вас; текст, фото и файлы обращения мы не храним, они остаются в Telegram;</li>
 <li>токен обновления (refresh token) Google или Яндекса в зашифрованном виде (AES-GCM); ключ шифрования хранится вне базы данных;</li>
 <li>одноразовое состояние OAuth: действует 10 минут, просроченные записи удаляются раз в сутки;</li>
@@ -39,7 +39,7 @@
 
 <h3>5. Доступ к Яндексу</h3>
 <p>Подключение Яндекс Диска необязательно. Мы запрашиваем только одно разрешение: <code>cloud_api:disk.app_folder</code>. Оно даёт доступ только к папке приложения «Приложения/Most Files»; другие файлы на вашем Диске мы видеть не можем. Публичные ссылки на файлы мы не создаём.</p>
-<p>Отключить доступ можно в боте (<code>/settings</code>, «Отключить») или в Яндекс ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Уже скопированные файлы остаются на вашем Диске.</p>
+<p>Отключить доступ можно в боте (<code>/settings</code>, «🔌 Отключить Яндекс Диск») или в Яндекс ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Уже скопированные файлы остаются на вашем Диске.</p>
 <p>Одновременно можно подключить только одно облако — Google Диск или Яндекс Диск. Документы в отключённом облаке остаются там.</p>
 
 <h3>6. Ограниченное использование данных Google (Limited Use)</h3>
@@ -75,7 +75,7 @@
 <p>Мы не продаём и не передаём данные никому, кроме перечисленного.</p>
 
 <h3>10. Безопасность</h3>
-<p>Соединения защищены TLS, токены обновления Google и Яндекса хранятся в зашифрованном виде, запрашивается минимально необходимое разрешение, секреты хранятся в переменных окружения.</p>
+<p>Соединения защищены TLS, токены обновления Google и Яндекса хранятся в зашифрованном виде, запрашиваются минимально необходимые разрешения, секреты хранятся в переменных окружения.</p>
 
 <h3>11. Дети</h3>
 <p>Сервис не предназначен для лиц младше 16 лет.</p>
@@ -101,7 +101,7 @@
 <li>chat ID and message IDs of the bot's status messages;</li>
 <li>for each document: Telegram <code>file_id</code> and <code>file_unique_id</code>, Telegram album ID (if the file arrived in an album), title (the file name or the caption you sent), category, type (photo or document), MIME type, size, page count or image dimensions, dates, backup and sync status with the failure reason, the file ID in the cloud and which cloud holds it (the Google Drive file ID or, for Yandex Disk, the path in the app folder: category and file name), cached Google Drive folder IDs;</li>
 <li>settings (inline mode on or off, the chosen cloud);</li>
-<li>usage events: what happened (for example "document saved", "search made", "conversion done") and when, with a category, file type or operation kind, but without document contents, titles, captions or search text; and the source tag, if you arrived through a link carrying one;</li>
+<li>usage events: what happened (for example "document saved", "search made", "conversion done") and when, with a category, cloud, file type or operation kind, but without document contents, titles, captions or search text; and the source tag, if you arrived through a link carrying one;</li>
 <li>messages to the developers (<code>/feedback</code>): only the link between a message in the feedback chat and your account, so that the reply reaches you; we do not store the text, photos or files of the message, they stay in Telegram;</li>
 <li>your Google or Yandex refresh token, encrypted with AES-GCM; the encryption key is kept outside the database;</li>
 <li>one-time OAuth state: valid for 10 minutes, expired records are removed once a day;</li>
@@ -125,7 +125,7 @@
 
 <h3>5. Yandex access</h3>
 <p>Connecting Yandex Disk is optional. We request a single scope: <code>cloud_api:disk.app_folder</code>. It gives access only to the app folder «Приложения/Most Files»; we cannot see any other files on your Disk. We do not create public links to files.</p>
-<p>You can disconnect in the bot (<code>/settings</code>, «Отключить» (Disconnect)) or in Yandex ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Files already copied remain on your Disk.</p>
+<p>You can disconnect in the bot (<code>/settings</code>, «🔌 Отключить Яндекс Диск» (Disconnect Yandex Disk)) or in Yandex ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Files already copied remain on your Disk.</p>
 <p>Only one cloud can be connected at a time: Google Drive or Yandex Disk. Documents in a disconnected cloud stay there.</p>
 
 <h3>6. Google API Services User Data Policy and Limited Use</h3>
@@ -136,7 +136,7 @@
 
 <h3>7. Deleting your data</h3>
 <p>In the bot: <code>/settings</code> &rarr; "🗑 Удалить мои данные" (Delete my data) &rarr; confirm by typing the word "УДАЛИТЬ" (the bot's interface is in Russian). Metadata of all your documents, your cloud connection, your settings, your usage events and your message links are deleted immediately, Google and Yandex access is revoked (if a service is unreachable at that moment, revoke it manually at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> or <a href="https://id.yandex.ru/personal/data-access">id.yandex.ru/personal/data-access</a>), and your account record is permanently removed by a daily cleanup job, usually within a day.</p>
-<p>You can also delete individual documents in the bot (the copy on Google Drive or Yandex Disk is moved to that Disk's trash). Files in your Google Drive or Yandex Disk and messages in your Telegram chat stay with you. You can also request deletion by email.</p>
+<p>You can also delete individual documents in the bot (the copy on Google Drive or Yandex Disk is moved to the trash there). Files in your Google Drive or Yandex Disk and messages in your Telegram chat stay with you. You can also request deletion by email.</p>
 
 <h3>8. Retention</h3>
 <ul>
@@ -160,7 +160,7 @@
 <p>We do not sell or share data otherwise.</p>
 
 <h3>10. Security</h3>
-<p>Connections use TLS, Google and Yandex refresh tokens are stored encrypted, we request the minimal scope, and secrets are kept in environment variables.</p>
+<p>Connections use TLS, Google and Yandex refresh tokens are stored encrypted, we request minimal scopes, and secrets are kept in environment variables.</p>
 
 <h3>11. Children</h3>
 <p>The service is not intended for persons under 16.</p>

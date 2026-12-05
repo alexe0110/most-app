@@ -24,6 +24,9 @@ type clouds struct {
 // yandexAppFolder is the name of the app's folder on Yandex Disk
 // («Приложения/<name>»): Yandex names it after the application registered in
 // Yandex ID, so it changes only with that registration.
+// internal/docsbot/web/templates/privacy.html repeats the name
+// («Приложения/Most Files») and must change with it: the public page is
+// static text, so this copy is forced by layering.
 const yandexAppFolder = "Most Files"
 
 // cloudDeps are what every cloud is built from.

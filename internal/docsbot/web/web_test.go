@@ -152,8 +152,12 @@ func TestPrivacy_yandexInBothLanguages(t *testing.T) {
 			}
 
 			// Google's Limited Use wording is about Google APIs only.
-			box := section[strings.Index(section, `<div class="box">`):]
-			box = box[:strings.Index(box, "</div>")]
+			start := strings.Index(section, `<div class="box">`)
+			require.GreaterOrEqual(t, start, 0, "Limited Use box not found")
+			box := section[start:]
+			end := strings.Index(box, "</div>")
+			require.Greater(t, end, 0, "Limited Use box is not closed")
+			box = box[:end]
 			require.NotContains(t, strings.ToLower(box), "yandex")
 			require.NotContains(t, box, "Яндекс")
 		})
