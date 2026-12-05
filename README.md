@@ -104,6 +104,10 @@ Railway, сервис `files-bot`, окружения `dev` и `production`. А�
 
 ⚠️ После смены имени очистить кеш папок `drive_folders` в БД того окружения, где сменили имя (локальной; для Railway `dev` — в его БД): `DELETE FROM drive_folders;`. Иначе закэшированные id категорий указывают в старое дерево.
 
+### Яндекс Диск
+
+Необязательно: без `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` (оба пусты) бот работает только с Google Drive; задан только один — ошибка старта. Приложение в Яндекс OAuth — «Для авторизации пользователей», платформа «Веб-сервисы», Redirect URI `<PUBLIC_URL>/oauth/yandex/callback`, доступ `cloud_api:disk.app_folder`. Папка на Диске — «Приложения/<имя приложения>», поэтому имя приложения — «Most Docs».
+
 ## Метрики
 
 Продуктовые события (`start`, `doc_saved`, `search`, …) пишутся в таблицу `events`, описание — в [docs/model.md](docs/model.md). Готовые запросы (источники, активация, воронка Drive, использование функций, удержание) лежат в [docs/metrics.sql](docs/metrics.sql): `psql "$DATABASE_URL" -f docs/metrics.sql`.
