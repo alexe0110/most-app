@@ -2,7 +2,7 @@
 
 Most is a series of Telegram bots built on a shared Go core. The first bot, Most Docs (`docsbot`), saves documents to the user's own Google Drive; until Drive is connected, documents are kept in Telegram.
 
-Docs (read only what the task needs, not everything): `docs/code_conventions.md` (read before writing code; skim the relevant sections), `docs/product.md`, `docs/architecture.md`, `docs/model.md`, `docs/texts.md` (user-facing texts), `docs/security.md` (privacy, what is stored), `docs/stack.md`. Tasks: GitHub Issues (milestone MVP).
+Docs (read only what the task needs, not everything): `docs/code_conventions.md` (read before writing code; skim the relevant sections), `docs/product.md`, `docs/architecture.md`, `docs/model.md`, `docs/texts.md` (user-facing texts), `docs/security.md` (privacy, what is stored). Tasks: GitHub Issues (milestone MVP).
 
 ## Architecture
 

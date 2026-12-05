@@ -1,6 +1,6 @@
 # Тексты Most Files — справочник
 
-Все пользовательские строки — в `internal/docsbot/telegram/texts.go` и `internal/docsbot/telegram/converter/texts.go`. Основание — ревью `docs/reviews/texts-2026-11.md`.
+Все пользовательские строки — в `internal/docsbot/telegram/texts.go` и `internal/docsbot/telegram/converter/texts.go`.
 
 ## Голос
 - Имя бота — **Most Files**, везде.
