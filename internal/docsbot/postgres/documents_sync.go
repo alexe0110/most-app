@@ -179,12 +179,14 @@ func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsb
 // DeleteDocument deletes the document row and reports, under the row lock, what
 // its cloud copy was. A live remote file in cloud (the active cloud, "" for
 // none) is trashed by a job queued in the same transaction; a live file anywhere
-// else stays, and remoteKept tells that. ErrNotFound if the user has no such document.
-func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (remoteKept bool, err error) {
+// else stays, and the result tells that, naming the row's cloud. ErrNotFound if
+// the user has no such document.
+func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (docsbot.Deleted, error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
-		return false, err
+		return docsbot.Deleted{}, err
 	}
+	var deleted docsbot.Deleted
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
 		row, err := q.DeleteDocumentReturning(ctx, DeleteDocumentReturningParams{ID: docID, UserID: uid})
 		if err != nil {
@@ -199,12 +201,15 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		}
 		provider := docsbot.Provider(row.BackupProvider.String)
 		if cloud == "" || provider != cloud {
-			remoteKept = true
+			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider}
 			return nil
 		}
 		return r.jobs.InsertTrash(ctx, tx, user, provider, row.RemoteID.String)
 	})
-	return remoteKept && err == nil, err
+	if err != nil {
+		return docsbot.Deleted{}, err
+	}
+	return deleted, nil
 }
 
 // RequeueSync inserts the sync job only, without touching the document, so the

@@ -177,21 +177,11 @@ func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Delet
 	if err != nil {
 		return Deleted{}, err
 	}
-	// Read first only to name the cloud of a kept file: a document's cloud is set
-	// once with its upload, so it cannot change before the deletion below.
-	doc, err := s.repo.DocumentByID(ctx, user, id)
-	if err != nil {
-		return Deleted{}, fmt.Errorf("load document: %w", err)
-	}
-	// Whether the remote file is trashed is decided on the deleted row itself.
-	kept, err := s.syncs.DeleteDocument(ctx, user, id, active)
+	deleted, err := s.syncs.DeleteDocument(ctx, user, id, active)
 	if err != nil {
 		return Deleted{}, fmt.Errorf("delete document: %w", err)
 	}
-	if !kept {
-		return Deleted{}, nil
-	}
-	return Deleted{RemoteKept: true, Provider: doc.BackupProvider}, nil
+	return deleted, nil
 }
 
 // Catalog lists the user's categories with counts. The 📥 banner (NotInDrive)

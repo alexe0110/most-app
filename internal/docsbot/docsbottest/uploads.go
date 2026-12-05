@@ -220,27 +220,27 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	return true, nil
 }
 
-func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (bool, error) {
+func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (docsbot.Deleted, error) {
 	if s.Err != nil {
-		return false, s.Err
+		return docsbot.Deleted{}, s.Err
 	}
 	s.Repo.mu.Lock()
 	defer s.Repo.mu.Unlock()
 	d, ok := s.Repo.Docs[id]
 	if !ok || d.UserID != user {
-		return false, docsbot.ErrNotFound
+		return docsbot.Deleted{}, docsbot.ErrNotFound
 	}
 	delete(s.Repo.Docs, id)
 	if d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID == "" || d.SyncStatus == docsbot.SyncMissing {
-		return false, nil
+		return docsbot.Deleted{}, nil
 	}
 	if !inCloud(d, cloud) {
-		return true, nil
+		return docsbot.Deleted{RemoteKept: true, Provider: d.BackupProvider}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Trashes = append(s.Trashes, d.RemoteID)
-	return false, nil
+	return docsbot.Deleted{}, nil
 }
 
 func (s *FakeSyncs) RequeueSync(_ context.Context, _ docsbot.UserID, id docsbot.DocumentID) error {
