@@ -126,10 +126,10 @@ func TestService_Delete_sync(t *testing.T) {
 		wantTrashs []string
 	}{
 		{"in drive and connected trashes the file", true, nil, docsbot.Deleted{}, []string{"remote-1"}},
-		{"in drive but not connected keeps the file", false, nil, docsbot.Deleted{RemoteKept: true}, nil},
+		{"in drive but not connected keeps the file", false, nil, docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderGoogle}, nil},
 		{"missing file and disconnected: nothing kept", false, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.Deleted{}, nil},
 		{"not in drive is a plain delete", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupNone; d.RemoteID = "" }, docsbot.Deleted{}, nil},
-		{"in another cloud keeps the file", true, inYandex, docsbot.Deleted{RemoteKept: true}, nil},
+		{"in another cloud keeps the file", true, inYandex, docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderYandex}, nil},
 		{"missing file in another cloud: nothing kept", true, func(d *docsbot.Document) { inYandex(d); d.SyncStatus = docsbot.SyncMissing }, docsbot.Deleted{}, nil},
 	}
 	for _, tt := range tests {

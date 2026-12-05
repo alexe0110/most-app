@@ -52,6 +52,7 @@ func TestService_StatusView(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, v.Grouped)
 		require.Equal(t, doc.ID, v.Doc.ID)
+		require.Equal(t, docsbot.ProviderGoogle, v.Chosen, "names the cloud of a lone upload")
 	})
 
 	tests := []struct {
@@ -81,6 +82,7 @@ func TestService_StatusView(t *testing.T) {
 			require.ElementsMatch(t, []docsbot.DocumentID{a.ID, b.ID}, []docsbot.DocumentID{v.Lines[0].ID, v.Lines[1].ID})
 			require.Equal(t, map[docsbot.Category]string{docsbot.CatPassport: "folder-p"}, v.FolderByCat)
 			require.Equal(t, tt.allTerminal, v.AllTerminal)
+			require.Equal(t, docsbot.ProviderGoogle, v.Chosen)
 		})
 	}
 }

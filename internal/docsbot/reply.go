@@ -33,8 +33,8 @@ type Replaced struct{ Doc Document }
 type ReplaceBusy struct{}
 
 // ReplaceMissing means the document's remote file is gone; the user must re-upload
-// it before replacing.
-type ReplaceMissing struct{}
+// it before replacing. Provider is the cloud the file was in.
+type ReplaceMissing struct{ Provider Provider }
 
 // TooManyPending means the user already has too many files awaiting a category;
 // the new file was not stored.
@@ -70,8 +70,11 @@ type SavedGroup struct {
 
 // Deleted is the outcome of deleting a document. RemoteKept is true when the
 // document had a file in a cloud that could not be trashed (not the active one),
-// so the user has to remove it by hand.
-type Deleted struct{ RemoteKept bool }
+// so the user has to remove it by hand; Provider is that cloud.
+type Deleted struct {
+	RemoteKept bool
+	Provider   Provider
+}
 
 // Card is one document's detail view.
 type Card struct {
@@ -83,6 +86,9 @@ type Card struct {
 	// while its cloud is not the active one: the file stays in its previous
 	// category folder, so the card links to the file.
 	FileInOldFolder bool
+	// Chosen is the user's chosen cloud, connected or not ("" for none): where
+	// CategoryFolderID is and where an upload of the document goes.
+	Chosen Provider
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
@@ -104,6 +110,8 @@ type CategoryPage struct {
 	// Storage is the user's active cloud, "" when none is connected.
 	Storage  Provider
 	FolderID string // the category's folder in the chosen cloud; empty if not created yet
+	// Chosen is the user's chosen cloud, connected or not ("" for none): where FolderID is.
+	Chosen Provider
 }
 
 // Found holds search results for a query. BlankQuery is set when the query was
@@ -121,7 +129,10 @@ type Found struct {
 // OnlyTelegram is saved documents neither backed up nor failed.
 type SettingsView struct {
 	// Storage is the user's active cloud, "" when none is connected.
-	Storage      Provider
+	Storage Provider
+	// Chosen is the user's chosen cloud, connected or not: set without Storage
+	// when access to it was lost and the user has to connect it again.
+	Chosen       Provider
 	Total        int
 	InDrive      int
 	OnlyTelegram int
@@ -148,4 +159,7 @@ type StatusView struct {
 	Lines       []Document
 	FolderByCat map[Category]string
 	AllTerminal bool
+	// Chosen is the user's chosen cloud, connected or not ("" for none): where
+	// the uploads go and FolderByCat's folders are.
+	Chosen Provider
 }

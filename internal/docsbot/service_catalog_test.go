@@ -155,13 +155,20 @@ func TestService_folderLinks(t *testing.T) {
 				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
 			})
 
+			wantChosen := docsbot.ProviderGoogle
+			if tt.chosen != "" {
+				wantChosen = tt.chosen
+			}
+
 			card, err := svc.Card(t.Context(), user, doc.ID)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, card.CategoryFolderID)
+			require.Equal(t, wantChosen, card.Chosen, "the folder's cloud, connected or not")
 
 			page, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, page.FolderID)
+			require.Equal(t, wantChosen, page.Chosen)
 		})
 	}
 }

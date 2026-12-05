@@ -34,21 +34,46 @@ func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 	require.Empty(t, repo.Docs)
 }
 
+// Settings and ChosenStorage name the chosen cloud whether it is connected or
+// not; Storage is set only while it is connected.
 func TestService_Settings(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
-	for i := 0; i < 3; i++ {
-		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
+	tests := []struct {
+		name        string
+		chosen      docsbot.Provider
+		connected   bool // the chosen cloud
+		wantStorage docsbot.Provider
+	}{
+		{"google connected", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle},
+		{"yandex connected", docsbot.ProviderYandex, true, docsbot.ProviderYandex},
+		{"google revoked", docsbot.ProviderGoogle, false, ""},
+		{"no cloud chosen", "", false, ""},
 	}
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen = tt.chosen
+			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
+			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
+			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
+			for i := 0; i < 3; i++ {
+				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
+			}
+			cloud := docsbottest.FakeStorage{IsConnected: tt.connected}
+			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(cloud, cloud), docsbottest.Ports{
+				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
+			})
 
-	view, err := svc.Settings(t.Context(), user)
-	require.NoError(t, err)
-	require.Equal(t, docsbot.SettingsView{
-		Storage: docsbot.ProviderGoogle, Total: 6, InDrive: 2, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
-	}, view)
+			view, err := svc.Settings(t.Context(), user)
+			require.NoError(t, err)
+			require.Equal(t, docsbot.SettingsView{
+				Storage: tt.wantStorage, Chosen: tt.chosen, Total: 6, InDrive: 2, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
+			}, view)
+
+			chosen, err := svc.ChosenStorage(t.Context(), user)
+			require.NoError(t, err)
+			require.Equal(t, tt.chosen, chosen)
+		})
+	}
 }
 
 // A connect resets the folder cache of that cloud only; while another cloud is

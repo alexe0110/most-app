@@ -320,7 +320,7 @@ func (s *Service) replaceRefused(ctx context.Context, user UserID, id DocumentID
 		return nil, fmt.Errorf("reload document: %w", err)
 	}
 	if doc.SyncStatus == SyncMissing {
-		return ReplaceMissing{}, nil
+		return ReplaceMissing{Provider: doc.BackupProvider}, nil
 	}
 	// Uploading, or a sync in flight; if the state changed back between the two
 	// statements, a retry by the user will succeed.
