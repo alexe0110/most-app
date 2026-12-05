@@ -14,9 +14,10 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// statusService is the part of docsbot.Service the Notifier needs to refresh
-// batch status messages. Declared here, at the consumer.
-type statusService interface {
+// notifierService is the part of docsbot.Service the Notifier needs: it
+// refreshes batch status messages and names the chosen cloud. Declared here, at
+// the consumer.
+type notifierService interface {
 	Card(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (docsbot.Card, error)
 	StatusView(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) (docsbot.StatusView, error)
 	CloseStatus(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error
@@ -34,7 +35,7 @@ type Notifier struct {
 	out   tg.Sender
 	users userLookup
 	auth  Authorizer
-	svc   statusService
+	svc   notifierService
 	log   *slog.Logger
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
@@ -49,7 +50,7 @@ type Notifier struct {
 const reconnectDebounce = 10 * time.Minute
 
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
-func NewNotifier(b *tg.Bot, users userLookup, auth Authorizer, svc statusService, log *slog.Logger, opts ...NotifierOption) *Notifier {
+func NewNotifier(b *tg.Bot, users userLookup, auth Authorizer, svc notifierService, log *slog.Logger, opts ...NotifierOption) *Notifier {
 	n := &Notifier{out: tg.NewSender(b.Client(), log), users: users, auth: auth, svc: svc, log: log,
 		lastEdit: map[docsbot.StatusMessageID]time.Time{}, revokedAt: map[docsbot.UserID]time.Time{}}
 	for _, opt := range opts {

@@ -50,8 +50,8 @@ func WithConnectSettings(msgs *SettingsMessages, svc settingsReader, auth Author
 }
 
 // WithConnectBot sets what the redrawn settings screen names: the bot's
-// @username, the privacy page URL and the clouds a user can connect (as
-// WithYandexAuth sets them for the docs handlers). An empty username or URL
+// @username, the privacy page URL and the clouds a user can connect
+// (ConnectClouds, as WithYandex sets them for the docs handlers). An empty username or URL
 // leaves its line out.
 func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) ConnectOption {
 	return func(c *connectSettings) {
@@ -85,7 +85,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		}
 		log.InfoContext(ctx, "storage folder cache reset", "user_id", userID, "provider", provider, "reason", "reconnect")
 		cloud := cloudOf(docsbot.Provider(provider))
-		if _, err := out.TrySend(ctx, chatID, fmt.Sprintf(textDriveConnected, cloud.Nom)); err != nil {
+		if _, err := out.TrySend(ctx, chatID, fmt.Sprintf(textDriveConnected, cloud.Title)); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", userID)

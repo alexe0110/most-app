@@ -10,13 +10,18 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// connectClouds are the clouds a user can connect, in the order of their
-// buttons: Google Drive, and Yandex Disk when it is configured.
-func (d *docs) connectClouds() []docsbot.Provider {
-	if d.yandexAuth == nil {
+// ConnectClouds are the clouds a user can connect, in the order of their
+// buttons: Google Drive, and Yandex Disk when it is configured. The one list for
+// the docs handlers and the settings screen redrawn after a connection.
+func ConnectClouds(yandexOn bool) []docsbot.Provider {
+	if !yandexOn {
 		return []docsbot.Provider{docsbot.ProviderGoogle}
 	}
 	return []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}
+}
+
+func (d *docs) connectClouds() []docsbot.Provider {
+	return ConnectClouds(d.yandexAuth != nil)
 }
 
 // offerDrive nudges the user to connect cloud storage: a button per cloud opens
@@ -45,7 +50,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if active != "" {
-		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Nom))
+		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Title))
 		return
 	}
 	url, ok := d.authURL(ctx, auth, p.user)

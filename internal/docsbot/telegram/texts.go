@@ -16,6 +16,7 @@ const (
 	cloudYandexAcc = "на Яндекс Диск"
 	cloudYandexLoc = "на Яндекс Диске"
 	cloudYandexDat = "к Яндекс Диску"
+	cloudAnyTitle  = "Облако"
 	cloudAnyNom    = "облако"
 	cloudAnyAcc    = "в облако"
 	cloudAnyLoc    = "в облаке"
@@ -46,7 +47,7 @@ const (
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
 	textPrivacy = "Как я обращаюсь с данными: %s"
 
-	textDriveConnected = "%s подключён ✅" // cloudName.Nom of a known cloud
+	textDriveConnected = "%s подключён ✅" // cloudName.Title of a known cloud
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
@@ -100,7 +101,7 @@ const (
 
 	// textOfferDrive comes with a button per cloud the user can connect.
 	textOfferDrive = "Куда сохранять копии документов? Подключи облако — " +
-		"новые файлы будут попадать туда автоматически, а бот увидит только то, что сам создал."
+		"новые файлы будут попадать туда автоматически, а я увижу только то, что создам сам."
 
 	textTransferOffer     = "Загрузить %s %d %s из Telegram?" // cloudName.Acc, count, plural("документ")
 	textNothingToTransfer = "Всё уже %s."                     // cloudName.Loc
@@ -115,7 +116,7 @@ const (
 
 	// Storage lines of a card: %s is a cloudName phrase, the case is in the comment.
 	textStoragePending      = "⏳ Загружаю %s…"                                                      // Acc
-	textStorageInDrive      = "☁️ %s · копия в Telegram"                                            // Nom
+	textStorageInDrive      = "☁️ %s · копия в Telegram"                                            // Title
 	textStorageFailed       = "⚠️ Не удалось загрузить %s"                                          // Acc
 	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ"                              // docsbot.MaxDriveBytes in MB
 	textStorageSyncing      = "⏳ Обновляю %s…"                                                      // Loc
@@ -301,7 +302,7 @@ const (
 	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
 
 	textNotInDrive  = "📥 %d %s ещё не %s" // count, plural("документ"), cloudName.Loc
-	textSettingsOn  = "%s: подключён ✅"   // cloudName.Nom
+	textSettingsOn  = "%s: подключён ✅"   // cloudName.Title
 	textSettingsOff = "Облако: не подключено\n" +
 		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
 	// textSettingsRevoked: the chosen cloud lost access, cloudName.Nom.

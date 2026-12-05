@@ -55,17 +55,12 @@ func WithConnectAuth(a Authorizer) Option {
 	return func(d *docs) { d.connectAuth = a }
 }
 
-// WithYandexAuth offers Yandex Disk next to Google Drive wherever the user
-// chooses a cloud to connect; without it (Yandex not configured) there is
-// Google Drive only. Set WithYandexFolder with it.
-func WithYandexAuth(a Authorizer) Option {
-	return func(d *docs) { d.yandexAuth = a }
-}
-
-// WithYandexFolder sets the name of the bot's app folder on Yandex Disk
-// («Приложения/<name>»), shown on the screen before Yandex's consent page.
-func WithYandexFolder(name string) Option {
-	return func(d *docs) { d.yandexFolder = name }
+// WithYandex offers Yandex Disk next to Google Drive wherever the user chooses
+// a cloud to connect; without it (Yandex not configured) there is Google Drive
+// only. folder is the bot's app folder on Yandex Disk («Приложения/<folder>»),
+// shown on the screen before Yandex's consent page.
+func WithYandex(auth Authorizer, folder string) Option {
+	return func(d *docs) { d.yandexAuth, d.yandexFolder = auth, folder }
 }
 
 // WithDriveFolder sets the Drive root folder name shown before Google's consent

@@ -151,7 +151,7 @@ func (yandexAuth) AuthURL(context.Context, string, string) (string, error) {
 // that can be connected; with one, only that cloud (reconnect, disconnect),
 // whether it is connected or lost its access.
 func TestSettings_cloudChoice(t *testing.T) {
-	yandexOn := []telegram.Option{telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files")}
+	yandexOn := []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")}
 	tests := []struct {
 		name      string
 		opts      []telegram.Option
@@ -206,7 +206,7 @@ func TestSettings_cloudChoice(t *testing.T) {
 func TestSettings_switchCloud(t *testing.T) {
 	yandex := docsbottest.FakeStorage{IsConnected: true}
 	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, yandex),
-		telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files"))
+		telegram.WithYandex(yandexAuth{}, "Most Files"))
 	repo.Chosen = docsbot.ProviderYandex
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	inGoogle := repo.Seed(docsbot.Document{

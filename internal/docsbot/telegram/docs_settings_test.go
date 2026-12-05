@@ -114,25 +114,31 @@ func startUpdate(payload string) *models.Update {
 
 func TestStart_recordsSource(t *testing.T) {
 	yes := true
+	const greeting = "Привет! Я Most Files"
 	tests := []struct {
-		name    string
-		payload string
-		want    docsbot.EventProps
+		name     string
+		payload  string
+		chosen   docsbot.Provider
+		want     docsbot.EventProps
+		wantText string
 	}{
-		{"campaign", "ad_1", docsbot.EventProps{Source: "ad_1", New: &yes}},
-		{"no payload", "", docsbot.EventProps{New: &yes}},
-		{"malformed payload", "Ad-1", docsbot.EventProps{New: &yes}},
-		{"connected redirect is navigation", "connected", docsbot.EventProps{New: &yes}},
-		{"inline button is navigation", "inline", docsbot.EventProps{New: &yes}},
+		{"campaign", "ad_1", docsbot.ProviderGoogle, docsbot.EventProps{Source: "ad_1", New: &yes}, greeting},
+		{"no payload", "", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
+		{"malformed payload", "Ad-1", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
+		{"connected redirect is navigation", "connected", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, "Google Диск подключён ✅"},
+		{"connected names the chosen cloud", "connected", docsbot.ProviderYandex, docsbot.EventProps{New: &yes}, "Яндекс Диск подключён ✅"},
+		{"connected without a choice greets", "connected", "", docsbot.EventProps{New: &yes}, greeting},
+		{"inline button is navigation", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBot(t)
+			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{}))
+			repo.Chosen = tt.chosen
 
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate(tt.payload))
 
 			require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventStart, Props: tt.want}}, repo.Events)
-			require.NotEmpty(t, sent.texts, "the greeting is sent as before")
+			require.True(t, has(sent.texts, tt.wantText), "sent %q", sent.texts)
 		})
 	}
 }

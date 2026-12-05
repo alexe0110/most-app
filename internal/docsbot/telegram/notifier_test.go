@@ -369,7 +369,6 @@ func TestNotifier_Reconnect_debounced(t *testing.T) {
 	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
 	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
 	require.Len(t, e.api.callsOf("sendMessage"), 1, "one reconnect prompt per batch")
-	require.Contains(t, e.api.callsOf("sendMessage")[0].text, "Я потерял доступ к Google Диску")
 
 	require.NoError(t, e.n.Reconnect(t.Context(), "another-user"))
 	require.Len(t, e.api.callsOf("sendMessage"), 2, "a different user is prompted separately")
@@ -412,6 +411,34 @@ func TestNotifier_UploadOutcome_transferDoneText(t *testing.T) {
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
 	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusDone, telegram.CloudGoogleAcc, 3, telegram.PluralDocumentFew))
+}
+
+// The reconnect prompt names the cloud its link leads to; an unknown choice
+// falls back to the plain «облако».
+func TestNotifier_Reconnect_namesTheChosenCloud(t *testing.T) {
+	tests := []struct {
+		name      string
+		chosen    docsbot.Provider
+		chosenErr error
+		want      string
+	}{
+		{"google", docsbot.ProviderGoogle, nil, "Я потерял доступ к Google Диску"},
+		{"yandex", docsbot.ProviderYandex, nil, "Я потерял доступ к Яндекс Диску — возможно, его отключили в настройках аккаунта. " +
+			"Документы в Telegram на месте. Подключи Яндекс Диск заново"},
+		{"choice unreadable", docsbot.ProviderYandex, errors.New("db down"), "Я потерял доступ к облаку"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newNotifierEnv(t)
+			e.repo.Chosen, e.repo.ChosenErr = tt.chosen, tt.chosenErr
+
+			require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
+
+			sent := e.api.callsOf("sendMessage")
+			require.Len(t, sent, 1)
+			require.Contains(t, sent[0].text, tt.want)
+		})
+	}
 }
 
 type failingLookup struct{ err error }

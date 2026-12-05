@@ -26,14 +26,6 @@ type clouds struct {
 // Yandex ID, so it changes only with that registration.
 const yandexAppFolder = "Most Files"
 
-// connectable are the clouds a user can connect in this build, Google Drive first.
-func connectable(cfg config.Config) []docsbot.Provider {
-	if !cfg.YandexEnabled() {
-		return []docsbot.Provider{docsbot.ProviderGoogle}
-	}
-	return []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}
-}
-
 // cloudDeps are what every cloud is built from.
 type cloudDeps struct {
 	store       oauth.Store

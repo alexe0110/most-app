@@ -63,7 +63,7 @@ func storageLine(doc docsbot.Document, chosen docsbot.Provider) string {
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncMissing:
 		return fmt.Sprintf(textStorageMissing, cloud.Loc)
 	case doc.InDrive():
-		return fmt.Sprintf(textStorageInDrive, cloud.Nom)
+		return fmt.Sprintf(textStorageInDrive, cloud.Title)
 	case doc.BackupStatus == docsbot.BackupFailed:
 		return fmt.Sprintf(textStorageFailed, cloud.Acc)
 	case doc.BackupStatus == docsbot.BackupTooLarge:

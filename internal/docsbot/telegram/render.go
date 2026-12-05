@@ -63,7 +63,7 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	b := &strings.Builder{}
 	switch {
 	case v.Storage != "":
-		fmt.Fprintf(b, textSettingsOn, cloudOf(v.Storage).Nom)
+		fmt.Fprintf(b, textSettingsOn, cloudOf(v.Storage).Title)
 	case v.Chosen != "":
 		fmt.Fprintf(b, textSettingsRevoked, cloudOf(v.Chosen).Nom)
 	default:

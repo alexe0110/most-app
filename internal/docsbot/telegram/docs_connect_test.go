@@ -65,7 +65,7 @@ func (googleAuth) AuthURL(context.Context, string, string) (string, error) {
 // Each cloud's button opens its own screen with its own consent link; an old
 // button without a cloud is Google's, and Yandex's does nothing once Yandex is off.
 func TestConnect_screenPerCloud(t *testing.T) {
-	yandexOn := []telegram.Option{telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files")}
+	yandexOn := []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")}
 	tests := []struct {
 		name     string
 		opts     []telegram.Option
@@ -122,7 +122,7 @@ func TestConnect_offerAfterFirstDocumentOpensTheScreen(t *testing.T) {
 		want string // the buttons' row
 	}{
 		{"google only", nil, `[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"}]]`},
-		{"google and yandex", []telegram.Option{telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files")},
+		{"google and yandex", []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")},
 			`[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"},{"text":"☁️ Яндекс Диск","callback_data":"d:cna:yandex"}]]`},
 	}
 	for _, tt := range tests {

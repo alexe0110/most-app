@@ -216,6 +216,7 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 	acc := func(c cloudName) string { return c.Acc }
 	dat := func(c cloudName) string { return c.Dat }
 	nom := func(c cloudName) string { return c.Nom }
+	title := func(c cloudName) string { return c.Title }
 	tests := []struct {
 		name     string
 		template string
@@ -223,7 +224,7 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		want     [3]string // google, yandex, no cloud
 	}{
 		{"storage pending", textStoragePending, acc, [3]string{"⏳ Загружаю на Google Диск…", "⏳ Загружаю на Яндекс Диск…", "⏳ Загружаю в облако…"}},
-		{"storage in cloud", textStorageInDrive, nom, [3]string{"☁️ Google Диск · копия в Telegram", "☁️ Яндекс Диск · копия в Telegram", "☁️ облако · копия в Telegram"}},
+		{"storage in cloud", textStorageInDrive, title, [3]string{"☁️ Google Диск · копия в Telegram", "☁️ Яндекс Диск · копия в Telegram", "☁️ Облако · копия в Telegram"}},
 		{"storage failed", textStorageFailed, acc, [3]string{"⚠️ Не удалось загрузить на Google Диск", "⚠️ Не удалось загрузить на Яндекс Диск", "⚠️ Не удалось загрузить в облако"}},
 		{"storage missing", textStorageMissing, loc, [3]string{"📥 Файла нет на Google Диске, копия осталась в Telegram", "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", "📥 Файла нет в облаке, копия осталась в Telegram"}},
 		{"file stayed", textDriveFileStayed, loc, [3]string{"Файл остался на Google Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался на Яндекс Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался в облаке в прежней папке — перенеси его вручную, если нужно."}},

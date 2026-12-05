@@ -86,7 +86,6 @@ func TestNewClouds(t *testing.T) {
 			}
 			require.ElementsMatch(t, tt.wantProviders, got)
 			require.Equal(t, tt.yandex, cl.yandex != nil)
-			require.Equal(t, tt.wantProviders, connectable(testConfig(tt.yandex)), "the clouds offered to connect, Google first")
 
 			mux := http.NewServeMux()
 			cl.registerCallbacks(mux)

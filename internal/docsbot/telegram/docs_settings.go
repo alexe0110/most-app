@@ -28,7 +28,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	case startConnected:
 		if user, ok := userID(ctx); ok {
 			if p := d.chosenCloud(ctx, user); p != "" {
-				d.out(b).Send(ctx, chatID, fmt.Sprintf(textDriveConnected, cloudOf(p).Nom))
+				d.out(b).Send(ctx, chatID, fmt.Sprintf(textDriveConnected, cloudOf(p).Title))
 				return
 			}
 		}

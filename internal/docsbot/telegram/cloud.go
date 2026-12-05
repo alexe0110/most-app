@@ -9,10 +9,11 @@ import (
 // cloudName is how the texts name a cloud, in the cases they need, each with its
 // preposition: the templates take the whole phrase through %s.
 type cloudName struct {
-	Nom string // «Google Диск»: subject, or object without a preposition
-	Acc string // «на Google Диск»: where to (загрузить …)
-	Loc string // «на Google Диске»: where (лежит …)
-	Dat string // «к Google Диску»: towards (доступ …)
+	Title string // «Облако», «Google Диск»: Nom at the start of a sentence
+	Nom   string // «Google Диск»: subject, or object without a preposition
+	Acc   string // «на Google Диск»: where to (загрузить …)
+	Loc   string // «на Google Диске»: where (лежит …)
+	Dat   string // «к Google Диску»: towards (доступ …)
 }
 
 // cloudOf names provider; an empty or unknown one is the plain «облако», for
@@ -20,11 +21,11 @@ type cloudName struct {
 func cloudOf(p docsbot.Provider) cloudName {
 	switch p {
 	case docsbot.ProviderGoogle:
-		return cloudName{Nom: cloudGoogleNom, Acc: cloudGoogleAcc, Loc: cloudGoogleLoc, Dat: cloudGoogleDat}
+		return cloudName{Title: cloudGoogleNom, Nom: cloudGoogleNom, Acc: cloudGoogleAcc, Loc: cloudGoogleLoc, Dat: cloudGoogleDat}
 	case docsbot.ProviderYandex:
-		return cloudName{Nom: cloudYandexNom, Acc: cloudYandexAcc, Loc: cloudYandexLoc, Dat: cloudYandexDat}
+		return cloudName{Title: cloudYandexNom, Nom: cloudYandexNom, Acc: cloudYandexAcc, Loc: cloudYandexLoc, Dat: cloudYandexDat}
 	}
-	return cloudName{Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
+	return cloudName{Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
 }
 
 // cloudLinks reports whether the bot can link to a file or a folder in p: the
