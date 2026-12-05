@@ -66,7 +66,7 @@ func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 // sendSettings sends the /settings screen for view.
 func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, view docsbot.SettingsView) {
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
+	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
 	if id := d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(kb)); id != 0 {
 		d.settingsMsgs.Set(chatID, id)
 	}
@@ -94,6 +94,23 @@ func (d *docs) screenInfo() screenInfo {
 	return screenInfo{driveFolder: d.driveFolder, botUsername: d.botUsername, privacyURL: d.privacyURL}
 }
 
+// settingsInfo is screenInfo with the user's Yandex Disk consent link, built
+// only while no cloud is chosen (the only time the button shows). A failure
+// leaves the button out and is logged.
+func (d *docs) settingsInfo(ctx context.Context, user docsbot.UserID, view docsbot.SettingsView) screenInfo {
+	info := d.screenInfo()
+	if d.yandexAuth == nil || view.Storage != "" {
+		return info
+	}
+	url, err := d.yandexAuth.AuthURL(ctx, string(user), docsbot.BotName)
+	if err != nil {
+		d.log.ErrorContext(ctx, "build yandex auth url", "err", err)
+		return info
+	}
+	info.yandexURL = url
+	return info
+}
+
 // onDisconnectAsk turns the settings message into the confirmation of a disconnect.
 func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
@@ -118,7 +135,7 @@ func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID
 		return
 	}
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
+	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
 	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	d.settingsMsgs.Set(chatID, msgID)
 }

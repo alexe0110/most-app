@@ -120,8 +120,11 @@ func run() error {
 		Folders: folders, Status: statusMessages, Syncs: documents, Events: events, Feedback: postgres.NewFeedback(pool),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
 
-	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot},
-		telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID))
+	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID)}
+	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
+		tgOpts = append(tgOpts, telegram.WithYandexAuth(cl.yandex))
+	}
+	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot}, tgOpts...)
 	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, telegram.WithNotifierRenames(renames))
 
 	workers := river.NewWorkers()
