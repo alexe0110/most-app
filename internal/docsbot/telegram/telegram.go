@@ -14,8 +14,9 @@ import (
 )
 
 // Authorizer builds a cloud's consent URL for a user. Declared here, at the
-// consumer; platform/oauth.Service implements it (wiring picks the user's cloud). Only the connect button needs
-// it, so the domain never sees OAuth.
+// consumer; platform/oauth.Service implements it (wiring picks the user's
+// cloud). The connect button, the reconnect link and the notifier use it, so
+// the domain never sees OAuth.
 type Authorizer interface {
 	AuthURL(ctx context.Context, userID, bot string) (string, error)
 }

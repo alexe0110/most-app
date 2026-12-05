@@ -26,8 +26,9 @@ const (
 	yandexRevokeURL = "https://oauth.yandex.ru/revoke_token"
 	// yandexDeviceName is what the user sees next to the grant in Yandex ID.
 	yandexDeviceName = "Most Docs"
-	// yandexDeviceSalt keeps the device id from being a bare hash of the user
-	// id, which anyone holding the id could recompute and match.
+	// yandexDeviceSalt only keeps the raw internal user id from being sent as
+	// the device id. It is in source, so it is not secret: anyone holding a
+	// user id can recompute the device id.
 	yandexDeviceSalt = "most-docs:"
 	// yandexDeviceIDLen is within Yandex's 6-50 ASCII characters for device_id.
 	yandexDeviceIDLen = 32

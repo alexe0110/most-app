@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +16,6 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
-	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
 // nopStore is an oauth.Store that keeps nothing: wiring tests only build
@@ -134,6 +131,7 @@ func TestChosenAuth(t *testing.T) {
 		{"yandex chosen: yandex", true, fixedProvider{p: docsbot.ProviderYandex}, "oauth.yandex.ru", false},
 		{"yandex chosen but off: google", false, fixedProvider{p: docsbot.ProviderYandex}, "accounts.google.com", false},
 		{"lookup fails", true, fixedProvider{err: errors.New("db down")}, "", true},
+		{"yandex off, lookup fails: google", false, fixedProvider{err: errors.New("db down")}, "accounts.google.com", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,36 +148,6 @@ func TestChosenAuth(t *testing.T) {
 			u, err := url.Parse(raw)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantHost, u.Host)
-		})
-	}
-}
-
-func TestStorageErr(t *testing.T) {
-	plain := errors.New("503")
-	tests := []struct {
-		in   error
-		want error
-	}{
-		{nil, nil},
-		{gdrive.ErrAccessRevoked, docsbot.ErrStorageRevoked},
-		{yadisk.ErrAccessRevoked, docsbot.ErrStorageRevoked},
-		{oauth.ErrAccessRevoked, docsbot.ErrStorageRevoked},
-		{gdrive.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
-		{yadisk.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
-		{oauth.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
-		{gdrive.ErrStorageFull, docsbot.ErrStorageFull},
-		{yadisk.ErrStorageFull, docsbot.ErrStorageFull},
-		{gdrive.ErrFileNotFound, docsbot.ErrRemoteMissing},
-		{fmt.Errorf("yadisk move: %w", yadisk.ErrFileNotFound), docsbot.ErrRemoteMissing},
-		{plain, plain},
-	}
-	for _, tt := range tests {
-		name := "nil"
-		if tt.in != nil {
-			name = strings.ReplaceAll(tt.in.Error(), " ", "_")
-		}
-		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, storageErr(tt.in), tt.want)
 		})
 	}
 }

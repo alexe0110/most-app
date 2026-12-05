@@ -5,15 +5,20 @@ import (
 	"crypto/md5" //nolint:gosec // the Disk reports md5 of the content; it is not a secret
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/gdrive"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
@@ -93,4 +98,34 @@ func TestYadiskStorage_carriesDocID(t *testing.T) {
 		require.Len(t, disk.patched, 1)
 		require.Contains(t, disk.patched[0], "doc-9")
 	})
+}
+
+func TestStorageErr(t *testing.T) {
+	plain := errors.New("503")
+	tests := []struct {
+		in   error
+		want error
+	}{
+		{nil, nil},
+		{gdrive.ErrAccessRevoked, docsbot.ErrStorageRevoked},
+		{yadisk.ErrAccessRevoked, docsbot.ErrStorageRevoked},
+		{oauth.ErrAccessRevoked, docsbot.ErrStorageRevoked},
+		{gdrive.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
+		{yadisk.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
+		{oauth.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
+		{gdrive.ErrStorageFull, docsbot.ErrStorageFull},
+		{yadisk.ErrStorageFull, docsbot.ErrStorageFull},
+		{gdrive.ErrFileNotFound, docsbot.ErrRemoteMissing},
+		{fmt.Errorf("yadisk move: %w", yadisk.ErrFileNotFound), docsbot.ErrRemoteMissing},
+		{plain, plain},
+	}
+	for _, tt := range tests {
+		name := "nil"
+		if tt.in != nil {
+			name = strings.ReplaceAll(tt.in.Error(), " ", "_")
+		}
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, storageErr(tt.in), tt.want)
+		})
+	}
 }

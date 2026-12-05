@@ -61,8 +61,9 @@ func WithConnectBot(username, privacyURL, driveFolder string) ConnectOption {
 // NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
 // transfer any documents still only in Telegram. A cloud refused because another
-// one is active is only logged: no cloud but Google can be connected yet, so the
-// user cannot get there. The texts name Google: it is the only cloud.
+// one is active is only logged: the temporary Yandex button in /settings shows
+// only without an active cloud, so a refusal is a race. The texts still name
+// Google. TODO(#141): name the connected cloud.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {

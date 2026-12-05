@@ -104,7 +104,7 @@ func (d *docs) settingsInfo(ctx context.Context, user docsbot.UserID, view docsb
 	}
 	url, err := d.yandexAuth.AuthURL(ctx, string(user), docsbot.BotName)
 	if err != nil {
-		d.log.ErrorContext(ctx, "build yandex auth url", "err", err)
+		d.log.ErrorContext(ctx, "build yandex auth url", "user_id", user, "err", err)
 		return info
 	}
 	info.yandexURL = url
@@ -268,7 +268,8 @@ func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, p.chatID, p.msgID, textConnectLater, tg.WithKeyboard(nil))
 }
 
-// connectURL builds the Google consent URL for the user, false if unavailable.
+// connectURL builds the reconnect consent URL (the user's chosen cloud, Google
+// when none), false if unavailable.
 func (d *docs) connectURL(ctx context.Context, user docsbot.UserID) (string, bool) {
 	return d.authURL(ctx, nil, user)
 }

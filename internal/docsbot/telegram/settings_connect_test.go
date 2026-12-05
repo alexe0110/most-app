@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -138,4 +139,36 @@ func TestNotifyConnected_busyCloudSendsNothing(t *testing.T) {
 	require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(docsbot.ProviderYandex)))
 	require.Empty(t, e.api.callsOf("sendMessage"))
 	require.Empty(t, e.api.callsOf("editMessageText"))
+}
+
+// yandexAuth stands in for the Yandex OAuth service of the connect button.
+type yandexAuth struct{}
+
+func (yandexAuth) AuthURL(context.Context, string, string) (string, error) {
+	return "https://oauth.yandex.ru/authorize?client_id=y", nil
+}
+
+func TestSettings_yandexButton(t *testing.T) {
+	tests := []struct {
+		name      string
+		opts      []telegram.Option
+		connected bool
+		want      bool
+	}{
+		{"yandex off", nil, false, false},
+		{"yandex on, no cloud", []telegram.Option{telegram.WithYandexAuth(yandexAuth{})}, false, true},
+		{"yandex on, a cloud is active", []telegram.Option{telegram.WithYandexAuth(yandexAuth{})}, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected}, tt.opts...)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+			b.ProcessUpdate(ctx, commandUpdate("settings"))
+
+			require.Len(t, sent.markups, 1)
+			require.Equal(t, tt.want, strings.Contains(sent.markups[0], telegram.BtnConnectYandex), sent.markups[0])
+			require.Equal(t, tt.want, strings.Contains(sent.markups[0], "oauth.yandex.ru"), "the button carries the consent link")
+		})
+	}
 }

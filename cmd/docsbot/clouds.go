@@ -97,11 +97,16 @@ func (c clouds) auth(repo providerReader) chosenAuth {
 }
 
 func (a chosenAuth) AuthURL(ctx context.Context, userID, bot string) (string, error) {
+	// With Yandex off the choice cannot matter: skip the lookup so the
+	// flag-off path behaves exactly as before Yandex existed.
+	if a.yandex == nil {
+		return a.google.AuthURL(ctx, userID, bot)
+	}
 	p, err := a.repo.StorageProvider(ctx, docsbot.UserID(userID))
 	if err != nil {
 		return "", fmt.Errorf("storage provider: %w", err)
 	}
-	if p == docsbot.ProviderYandex && a.yandex != nil {
+	if p == docsbot.ProviderYandex {
 		return a.yandex.AuthURL(ctx, userID, bot)
 	}
 	return a.google.AuthURL(ctx, userID, bot)
