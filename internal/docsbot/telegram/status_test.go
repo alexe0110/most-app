@@ -58,7 +58,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	require.Contains(t, sent.texts[0], "Чтобы найти его потом")
 	require.Len(t, sent.edits, 1)
 	require.Contains(t, sent.edits[0], "🗂 ")
-	require.Contains(t, sent.edits[0], telegram.TextStoragePending)
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStoragePending, telegram.CloudGoogleAcc))
 	require.NotEmpty(t, repo.Docs[id].StatusMessageID)
 	sm, err := repo.Status.ByID(t.Context(), docsbottest.TestUserID, repo.Docs[id].StatusMessageID)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
 	batches := statusEdits(sent)
 	require.Len(t, batches, 4, "file 2 opens the batch, files 3..5 refresh it")
 	last := batches[len(batches)-1]
-	require.Contains(t, last, fmt.Sprintf(telegram.TextStatusProgress, 0, 4))
+	require.Contains(t, last, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 4))
 
 	smIDs := map[docsbot.StatusMessageID]bool{}
 	for _, d := range repo.Docs {
@@ -168,7 +168,7 @@ func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
 	require.Len(t, edits, 1)
 	require.Contains(t, edits[0], "ok.pdf", "the transferred document stays listed")
 	require.NotContains(t, edits[0], "Не перенёс", "the failed document is back in progress")
-	require.Contains(t, edits[0], fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
+	require.Contains(t, edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
 }
 
 func TestRetryBatch_foreignMessageIsIgnored(t *testing.T) {
@@ -195,7 +195,7 @@ func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
 
 	require.Empty(t, sent.texts, "no per-document or extra message")
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, 0, 3))
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 3))
 }
 
 func TestTransfer_nothingToTransfer(t *testing.T) {
@@ -205,7 +205,7 @@ func TestTransfer_nothingToTransfer(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
 
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], telegram.TextNothingToTransfer)
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
 }
 
 func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
@@ -216,7 +216,7 @@ func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(22, "d:rta"))
 
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, 0, 1))
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 1))
 }
 
 // nudges counts the connect-Drive offers among sent messages.
@@ -225,7 +225,7 @@ func nudges(c *capture) int {
 	defer c.mu.Unlock()
 	n := 0
 	for _, m := range c.texts {
-		if strings.Contains(m, "Google Диск") {
+		if strings.Contains(m, "Куда сохранять") {
 			n++
 		}
 	}
@@ -270,7 +270,7 @@ func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
 
 	require.Empty(t, sent.texts, "one status message, no per-document notices")
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, 0, 7))
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 7))
 	smIDs := map[docsbot.StatusMessageID]bool{}
 	for _, id := range seeded {
 		require.NotEmpty(t, repo.Docs[id].StatusMessageID)
@@ -303,7 +303,7 @@ func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
 
 	require.Empty(t, repo.Docs[other.ID].StatusMessageID)
-	require.Contains(t, sent.edits[0], telegram.TextNothingToTransfer)
+	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
 }
 
 func TestLogs_retryAllAndUploadStartWithoutLeaks(t *testing.T) {

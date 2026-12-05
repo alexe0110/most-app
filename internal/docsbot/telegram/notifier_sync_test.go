@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestNotifier_SyncOutcome(t *testing.T) {
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
-			require.Contains(t, sends[0].text, tt.wantText)
+			require.Contains(t, sends[0].text, fmt.Sprintf(tt.wantText, telegram.CloudGoogleLoc))
 			require.Contains(t, sends[0].markup, tt.wantButton)
 		})
 	}
@@ -67,22 +68,28 @@ func TestNotifier_SyncOutcome_unknownDocumentSendsNothing(t *testing.T) {
 func TestNotifier_RemoteKept(t *testing.T) {
 	tests := []struct {
 		name      string
+		provider  docsbot.Provider
 		blocked   bool
 		wantSends int
+		wantText  string
 	}{
-		{name: "tells the file stayed in Drive", wantSends: 1},
-		{name: "blocked bot is not an error", blocked: true, wantSends: 1},
+		{name: "tells the file stayed in Drive", provider: docsbot.ProviderGoogle, wantSends: 1,
+			wantText: "Документ удалён. Файл остался на Google Диске — удали его вручную."},
+		{name: "names Yandex Disk", provider: docsbot.ProviderYandex, wantSends: 1,
+			wantText: "Документ удалён. Файл остался на Яндекс Диске — удали его вручную."},
+		{name: "blocked bot is not an error", provider: docsbot.ProviderGoogle, blocked: true, wantSends: 1,
+			wantText: fmt.Sprintf(telegram.TextDeletedRemoteKept, telegram.CloudGoogleLoc)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
 			e.api.blocked = tt.blocked
 
-			require.NoError(t, e.n.RemoteKept(t.Context(), docsbottest.TestUserID))
+			require.NoError(t, e.n.RemoteKept(t.Context(), docsbottest.TestUserID, tt.provider))
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, tt.wantSends)
-			require.Equal(t, telegram.TextDeletedRemoteKept, sends[0].text)
+			require.Equal(t, tt.wantText, sends[0].text)
 		})
 	}
 }
@@ -91,6 +98,6 @@ func TestNotifier_RemoteKept_unknownChatIsAnError(t *testing.T) {
 	e := newNotifierEnv(t)
 	n := telegram.NewNotifier(e.bot, failingLookup{err: errors.New("boom")}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler))
 
-	require.Error(t, n.RemoteKept(t.Context(), docsbottest.TestUserID))
+	require.Error(t, n.RemoteKept(t.Context(), docsbottest.TestUserID, docsbot.ProviderGoogle))
 	require.Empty(t, e.api.callsOf("sendMessage"))
 }

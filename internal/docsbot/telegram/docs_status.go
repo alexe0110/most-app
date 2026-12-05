@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/go-telegram/bot"
 
@@ -55,7 +56,8 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "retry backup", err)
 		return
 	}
-	d.out(b).Edit(ctx, chatID, msgID, textRetryQueued, tg.WithKeyboard(nil))
+	text := fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc)
+	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It
@@ -91,7 +93,7 @@ func (d *docs) onRetrySync(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	orig := d.origin(chatID, msgID)
-	d.editCard(ctx, b, chatID, msgID, card.Doc, card.CategoryFolderID, orig)
+	d.editCard(ctx, b, chatID, msgID, card, orig)
 }
 
 // refreshStatus redraws the status message the document belongs to. Best-effort:
@@ -109,7 +111,7 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	if !view.Grouped {
 		return
 	}
-	text, kb := renderStatusMessage(view.Message, view.Lines, view.FolderByCat)
+	text, kb := renderStatusMessage(view)
 	// A redraw replaces a rename prompt shown on this message; the armed rename
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.

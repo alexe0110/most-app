@@ -19,7 +19,7 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	b := &strings.Builder{}
 	b.WriteString(textCatalogTitle)
 	if c.Storage != "" && c.NotInDrive > 0 {
-		fmt.Fprintf(b, "\n\n"+textNotInDrive, c.NotInDrive, plural(c.NotInDrive, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
+		fmt.Fprintf(b, "\n\n"+textNotInDrive, c.NotInDrive, plural(c.NotInDrive, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), cloudOf(c.Storage).Loc)
 	}
 	counts := make(map[docsbot.Category]int, len(c.Counts))
 	cats := make([]docsbot.Category, 0, len(c.Counts))
@@ -41,7 +41,6 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 
 // screenInfo is what the settings texts name that depends on the deployment.
 type screenInfo struct {
-	driveFolder string // Drive root folder
 	botUsername string // without @; empty leaves the inline hint out
 	privacyURL  string // empty leaves the privacy line out
 	// yandexURL is the user's Yandex Disk consent link, built per screen; empty
@@ -55,9 +54,9 @@ type screenInfo struct {
 func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) (string, *models.InlineKeyboardMarkup) {
 	b := &strings.Builder{}
 	if v.Storage != "" {
-		b.WriteString(textSettingsOn)
+		fmt.Fprintf(b, textSettingsOn, cloudOf(v.Storage).Nom)
 	} else {
-		fmt.Fprintf(b, textSettingsOff, html.EscapeString(info.driveFolder))
+		b.WriteString(textSettingsOff)
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
@@ -86,7 +85,9 @@ func renderSettings(v docsbot.SettingsView, connectURL string, haveURL bool, inf
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
 	}
 	if v.Storage != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnDisconnect, CallbackData: docCB(actDisconnectAsk, "")}})
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text: fmt.Sprintf(btnDisconnect, cloudOf(v.Storage).Nom), CallbackData: docCB(actDisconnectAsk, ""),
+		}})
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.

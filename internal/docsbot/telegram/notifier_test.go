@@ -186,7 +186,7 @@ func TestNotifier_UploadOutcome_groupedEditsStatusMessage(t *testing.T) {
 	require.Len(t, edits, 1)
 	require.Equal(t, "70", edits[0].messageID)
 	require.Equal(t, "HTML", edits[0].parseMode)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
+	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
 	require.Empty(t, e.api.callsOf("sendMessage"), "no separate Выгружено notice for a batch")
 	require.False(t, e.status.Msgs[sm.ID].Closed, "still has a line in progress")
 }
@@ -236,7 +236,7 @@ func TestNotifier_UploadOutcome_editErrors(t *testing.T) {
 			}
 			require.Len(t, sends, 1)
 			require.Equal(t, "HTML", sends[0].parseMode)
-			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
+			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
 			require.Equal(t, 500, e.status.Msgs[sm.ID].MessageID, "new message id is stored for later edits")
 		})
 	}
@@ -288,16 +288,28 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 	tests := []struct {
 		name     string
 		status   docsbot.BackupStatus
-		wantText string // empty: nothing is sent
+		uploaded docsbot.Provider // the document's own cloud
+		chosen   docsbot.Provider // "" keeps Google
+		wantText string           // empty: nothing is sent
 	}{
-		{name: "backed up", status: docsbot.BackupBackedUp, wantText: "Doc"},
-		{name: "failed", status: docsbot.BackupFailed, wantText: "Не удалось"},
+		{name: "backed up", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, wantText: "☁️ «Doc» теперь на Google Диске."},
+		{name: "backed up to yandex", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderYandex, chosen: docsbot.ProviderYandex,
+			wantText: "☁️ «Doc» теперь на Яндекс Диске."},
+		{name: "failed", status: docsbot.BackupFailed, wantText: "Не удалось загрузить «Doc» на Google Диск. Попробовать ещё раз?"},
+		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "Не удалось загрузить «Doc» на Яндекс Диск."},
 		{name: "too large sends nothing", status: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
-			doc := e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status, RemoteID: "F1"})
+			if tt.chosen != "" {
+				e.repo.Chosen = tt.chosen
+			}
+			doc := docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status}
+			if tt.uploaded != "" {
+				doc.RemoteID, doc.BackupProvider = "F1", tt.uploaded
+			}
+			doc = e.repo.Seed(doc)
 
 			require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
 
@@ -355,6 +367,7 @@ func TestNotifier_Reconnect_debounced(t *testing.T) {
 	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
 	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
 	require.Len(t, e.api.callsOf("sendMessage"), 1, "one reconnect prompt per batch")
+	require.Contains(t, e.api.callsOf("sendMessage")[0].text, "Я потерял доступ к Google Диску")
 
 	require.NoError(t, e.n.Reconnect(t.Context(), "another-user"))
 	require.Len(t, e.api.callsOf("sendMessage"), 2, "a different user is prompted separately")
@@ -396,7 +409,7 @@ func TestNotifier_UploadOutcome_transferDoneText(t *testing.T) {
 
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusDone, 3, telegram.PluralDocumentFew))
+	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusDone, telegram.CloudGoogleAcc, 3, telegram.PluralDocumentFew))
 }
 
 type failingLookup struct{ err error }

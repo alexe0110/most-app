@@ -68,10 +68,15 @@ type repoWithPorts interface {
 // returns the repository behind it. Files are never reached and uploads accept
 // every choice without a queue.
 func NewDeps(storage FakeStorage) (*docsbot.Service, *FakeRepo) {
+	return NewCloudsDeps(Google(storage))
+}
+
+// NewCloudsDeps is NewDeps with several clouds.
+func NewCloudsDeps(storages docsbot.Storages) (*docsbot.Service, *FakeRepo) {
 	repo := NewFakeRepo()
 	repo.Status = NewFakeStatus(repo)
 	uploads := &FakeUploads{Repo: repo}
-	return NewService(repo, storage, NoFiles{}, uploads, repo, repo.Status, &FakeSyncs{Repo: repo}), repo
+	return NewCloudsService(repo, storages, Ports{Files: NoFiles{}, Uploads: uploads, Folders: repo, Status: repo.Status, Syncs: &FakeSyncs{Repo: repo}}), repo
 }
 
 // NoEvents is an Events port that records nothing.

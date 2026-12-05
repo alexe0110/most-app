@@ -68,6 +68,9 @@ func TestTrashWorker_work(t *testing.T) {
 			require.Equal(t, docsbot.ProviderGoogle, svc.provider)
 			require.Equal(t, "remote-1", svc.remoteID)
 			require.Equal(t, tt.wantKept, notify.kept)
+			if tt.wantKept > 0 {
+				require.Equal(t, docsbot.ProviderGoogle, notify.keptIn, "the notice names the job's cloud")
+			}
 			require.Zero(t, notify.outcome+notify.syncOutcome+notify.reconnect, "only the kept-file notice")
 			out := buf.String()
 			require.Contains(t, out, `"msg":"`+tt.wantLog+`"`)

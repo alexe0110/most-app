@@ -284,7 +284,7 @@ func (c *Converter) replaceSource(ctx context.Context, b *bot.Bot, p press, toke
 	case docsbot.ReplaceBusy:
 		retry(textReplaceBusy)
 	case docsbot.ReplaceMissing:
-		retry(textReplaceMissing)
+		retry(fmt.Sprintf(textReplaceMissing, cloudLoc(r.Provider)))
 	case docsbot.Replaced:
 		end()
 		if pending {

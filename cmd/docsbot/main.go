@@ -107,7 +107,7 @@ func run() error {
 		folders: folders,
 		onConnected: func(ctx context.Context, userID, provider string) error {
 			return telegram.NotifyConnected(tgbot, users, svc, log,
-				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, cfg.DriveRootFolder))(ctx, userID, provider)
+				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL))(ctx, userID, provider)
 		},
 		log: log,
 	})

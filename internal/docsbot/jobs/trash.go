@@ -31,7 +31,7 @@ type Trasher interface {
 // TrashNotifier tells the user the cloud file was left behind. Implemented by
 // the telegram adapter; errors are returned, not logged: the worker logs them.
 type TrashNotifier interface {
-	RemoteKept(ctx context.Context, user docsbot.UserID) error
+	RemoteKept(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error
 }
 
 type trashWorker struct {
@@ -44,19 +44,19 @@ type trashWorker struct {
 // Work trashes one remote file. A revoked or disconnected grant, or running out
 // of attempts, leaves the file in the cloud and tells the user to remove it.
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
-	user := docsbot.UserID(job.Args.UserID)
+	user, provider := docsbot.UserID(job.Args.UserID), docsbot.Provider(job.Args.Provider)
 
-	err := w.svc.TrashRemote(ctx, user, docsbot.Provider(job.Args.Provider), job.Args.RemoteID)
+	err := w.svc.TrashRemote(ctx, user, provider, job.Args.RemoteID)
 	switch {
 	case err == nil:
 		w.log.InfoContext(ctx, "remote file trashed", "user_id", user, "provider", job.Args.Provider)
 		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked), errors.Is(err, docsbot.ErrStorageDisconnected):
-		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user), user)
+		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
 		w.log.WarnContext(ctx, "remote trash skipped: no storage access", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
 		return nil
 	case job.Attempt >= job.MaxAttempts:
-		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user), user)
+		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
 		w.log.ErrorContext(ctx, "remote trash failed permanently", "job_id", job.ID, "attempt", job.Attempt,
 			"err", err, "user_id", user, "provider", job.Args.Provider)
 		return fmt.Errorf("trash remote: %w", err)

@@ -61,7 +61,7 @@ const (
 	textResultSwapped  = "Подменил файл. Категорию выбери в сообщении выше."
 	textReplaceConfirm = "Заменить оригинал этим файлом? Старую версию вернуть будет нельзя."
 	textReplaceBusy    = "Подожди, файл ещё сохраняется."
-	textReplaceMissing = "Файла нет на Google Диске. Сначала нажми «☁️ Загрузить заново» в карточке документа."
+	textReplaceMissing = "Файла нет %s. Сначала нажми «☁️ Загрузить заново» в карточке документа." // cloudLoc
 
 	textAlbumTooMany = "В один PDF помещается не больше %d страниц. Сохрани фото по одному."
 	textAlbumTooBig  = "Фото в альбоме больше %d\u00A0МБ вместе — в один PDF не поместятся. Сохрани их по одному."
@@ -250,4 +250,12 @@ const (
 	nameFallbackPhoto    = "фото"
 	nameFallbackDocument = "документ"
 	nameScan             = "Скан %s.pdf" // %s = date, 02.01.2006
+)
+
+// Where a cloud file is (cloudLoc). A copy of the telegram package's cloud
+// names, forced by layering: that package imports this one.
+const (
+	cloudGoogleLoc = "на Google Диске"
+	cloudYandexLoc = "на Яндекс Диске"
+	cloudAnyLoc    = "в облаке"
 )

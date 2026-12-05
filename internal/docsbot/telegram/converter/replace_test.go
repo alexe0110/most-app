@@ -152,8 +152,11 @@ func TestConvertReplace_refusals(t *testing.T) {
 			d.BackupStatus, d.SyncStatus = docsbot.BackupBackedUp, docsbot.SyncPending
 		}, "ещё сохраняется"},
 		{"drive file missing", func(d *docsbot.Document) {
-			d.BackupStatus, d.SyncStatus = docsbot.BackupBackedUp, docsbot.SyncMissing
-		}, "Загрузить заново"},
+			d.BackupStatus, d.SyncStatus, d.BackupProvider = docsbot.BackupBackedUp, docsbot.SyncMissing, docsbot.ProviderGoogle
+		}, "Файла нет на Google Диске. Сначала нажми «☁️ Загрузить заново»"},
+		{"yandex file missing", func(d *docsbot.Document) {
+			d.BackupStatus, d.SyncStatus, d.BackupProvider = docsbot.BackupBackedUp, docsbot.SyncMissing, docsbot.ProviderYandex
+		}, "Файла нет на Яндекс Диске"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

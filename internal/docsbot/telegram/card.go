@@ -17,13 +17,15 @@ import (
 //	📄 <b>ВНЖ</b>
 //	🗂 Паспорт и ID · PDF · 3 стр. · 194 КБ
 //	📅 10.11.2026
-//	☁️ Google Drive · копия в Telegram
-func cardText(doc docsbot.Document) string {
+//	☁️ Google Диск · копия в Telegram
+//
+// chosen is the user's chosen cloud: the one a document not uploaded yet is about.
+func cardText(doc docsbot.Document, chosen docsbot.Provider) string {
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "%s <b>%s</b>\n", typeIcon(doc), html.EscapeString(doc.Title))
 	fmt.Fprintf(b, textFactCategory+"\n", html.EscapeString(strings.Join(cardFacts(doc), " · ")))
 	fmt.Fprintf(b, textFactSaved+"\n", formatDate(doc.CreatedAt))
-	b.WriteString(html.EscapeString(storageLine(doc)))
+	b.WriteString(html.EscapeString(storageLine(doc, chosen)))
 	return b.String()
 }
 
@@ -45,23 +47,25 @@ func cardFacts(doc docsbot.Document) []string {
 	return facts
 }
 
-// storageLine says where the document lives right now (plain text).
-func storageLine(doc docsbot.Document) string {
+// storageLine says where the document lives right now (plain text), naming the
+// document's cloud (docCloud).
+func storageLine(doc docsbot.Document, chosen docsbot.Provider) string {
+	cloud := cloudOf(docCloud(doc, chosen))
 	switch {
 	case doc.BackupStatus == docsbot.BackupPending || doc.BackupStatus == docsbot.BackupUploading:
-		return textStoragePending
+		return fmt.Sprintf(textStoragePending, cloud.Acc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncPending:
-		return textStorageSyncing
+		return fmt.Sprintf(textStorageSyncing, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked:
-		return textStorageSyncRevoked
+		return fmt.Sprintf(textStorageSyncRevoked, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed:
-		return textStorageSyncFailed
+		return fmt.Sprintf(textStorageSyncFailed, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncMissing:
-		return textStorageMissing
+		return fmt.Sprintf(textStorageMissing, cloud.Loc)
 	case doc.InDrive():
-		return textStorageInDrive
+		return fmt.Sprintf(textStorageInDrive, cloud.Nom)
 	case doc.BackupStatus == docsbot.BackupFailed:
-		return textStorageFailed
+		return fmt.Sprintf(textStorageFailed, cloud.Acc)
 	case doc.BackupStatus == docsbot.BackupTooLarge:
 		return fmt.Sprintf(textStorageTooLarge, docsbot.MaxDriveBytes>>20)
 	default:
@@ -115,10 +119,10 @@ func humanSize(n int64) string {
 // folderURL is the Drive web link to a folder.
 func folderURL(id string) string { return "https://drive.google.com/drive/folders/" + id }
 
-// cardKeyboard renders a document's actions. "Открыть в Drive" appears only once
-// the file is backed up, the folder button only when the category folder exists.
-func cardKeyboard(doc docsbot.Document, folderID, orig string) *models.InlineKeyboardMarkup {
-	return cardKeyboardWith(doc, folderID, orig, "")
+// cardKeyboard renders a document's actions. "Открыть" appears only once the
+// file is backed up, the folder button only when the category folder exists.
+func cardKeyboard(card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
+	return cardKeyboardWith(card, orig, "")
 }
 
 // revoked reports a failed sync caused by revoked storage access: retrying cannot
@@ -127,10 +131,11 @@ func revoked(doc docsbot.Document) bool {
 	return doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked
 }
 
-// cardKeyboardWith is cardKeyboard with the Google consent link, which replaces
-// "Повторить" on a card whose sync failed because access was revoked; without a
-// link such a card has no retry button.
-func cardKeyboardWith(doc docsbot.Document, folderID, orig, reconnectURL string) *models.InlineKeyboardMarkup {
+// cardKeyboardWith is cardKeyboard with the consent link of the chosen cloud,
+// which replaces "Повторить" on a card whose sync failed because access was
+// revoked; without a link such a card has no retry button.
+func cardKeyboardWith(card docsbot.Card, orig, reconnectURL string) *models.InlineKeyboardMarkup {
+	doc := card.Doc
 	// At most two buttons per row, short labels: more are cut off on narrow screens.
 	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
 	if doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing {
@@ -150,8 +155,10 @@ func cardKeyboardWith(doc docsbot.Document, folderID, orig, reconnectURL string)
 			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}})
 		}
 	}
-	if folderID != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnOpenFolder, URL: folderURL(folderID)}})
+	if card.CategoryFolderID != "" {
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text: fmt.Sprintf(btnOpenFolder, cloudOf(card.Chosen).Loc), URL: folderURL(card.CategoryFolderID),
+		}})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{
 		{Text: btnRename, CallbackData: docCB(actRename, doc.ID)},

@@ -63,5 +63,15 @@ const (
 	ToastNotRetryable        = toastNotRetryable
 )
 
+// Cloud names by case, for the texts that take one through %s.
+const (
+	CloudGoogleNom = cloudGoogleNom
+	CloudGoogleAcc = cloudGoogleAcc
+	CloudGoogleLoc = cloudGoogleLoc
+	CloudYandexNom = cloudYandexNom
+	CloudYandexAcc = cloudYandexAcc
+	CloudYandexLoc = cloudYandexLoc
+)
+
 // TextError is the generic error text.
 const TextError = textError

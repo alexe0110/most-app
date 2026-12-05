@@ -125,6 +125,6 @@ func TestConnect_pressWhenAlreadyConnected(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:cna"))
 
-	require.Equal(t, []string{telegram.TextDriveConnected}, sent.snapshot(&sent.texts))
+	require.Equal(t, []string{fmt.Sprintf(telegram.TextDriveConnected, telegram.CloudGoogleNom)}, sent.snapshot(&sent.texts))
 	require.NotContains(t, strings.Join(sent.snapshot(&sent.markups), ""), "auth.example", "no consent link")
 }

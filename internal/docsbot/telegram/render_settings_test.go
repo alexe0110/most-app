@@ -31,20 +31,20 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 		not  []string
 	}{
 		{
-			"not connected names the folder", docsbot.SettingsView{},
-			screenInfo{driveFolder: "Most Docs"},
-			[]string{"Google Диск: не подключён", "в папку «Most Docs» на твоём Google Диске"},
+			"not connected names no cloud", docsbot.SettingsView{},
+			screenInfo{},
+			[]string{"Облако: не подключено", "в отдельную папку в твоём облаке"},
 			[]string{"Отправка из любого чата", "Как я обращаюсь"},
 		},
 		{
 			"connected does not repeat the folder", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 3, InDrive: 2, OnlyTelegram: 1},
-			screenInfo{driveFolder: "Most Docs"},
-			[]string{"Google Диск: подключён ✅", "Документов: 3", "☁️ На Google Диске: 2", "📥 Только в Telegram: 1"},
+			screenInfo{},
+			[]string{"Google Диск: подключён ✅", "Документов: 3", "☁️ В облаке: 2", "📥 Только в Telegram: 1"},
 			[]string{"Most Docs"},
 		},
 		{
 			"username and url", docsbot.SettingsView{},
-			screenInfo{driveFolder: "Most Docs", botUsername: "most_files_bot", privacyURL: "https://x.example/privacy"},
+			screenInfo{botUsername: "most_files_bot", privacyURL: "https://x.example/privacy"},
 			[]string{"набери @most_files_bot в любом чате", "Как я обращаюсь с данными: https://x.example/privacy"},
 			nil,
 		},

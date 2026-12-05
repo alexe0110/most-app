@@ -124,7 +124,7 @@ func TestService_ReplaceContent(t *testing.T) {
 		},
 		{
 			name: "drive file missing", in: newFile,
-			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing },
+			mod: func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing },
 			wantReply: func(t *testing.T, rep docsbot.Reply, _ docsbot.Document) {
 				require.Equal(t, docsbot.ReplaceMissing{Provider: docsbot.ProviderGoogle}, rep, "names the cloud the file was in")
 			},

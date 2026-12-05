@@ -40,10 +40,11 @@ func (d *docs) onSetCategory(ctx context.Context, b *bot.Bot, p press) {
 	d.log.InfoContext(ctx, "document recategorized", "user_id", user, "doc_id", card.Doc.ID, "category", cat)
 	orig := d.origin(chatID, msgID)
 	if card.FileInOldFolder {
-		d.editCardText(ctx, b, chatID, msgID, cardText(card.Doc)+"\n"+textDriveFileStayed, d.cardKB(ctx, card.Doc, "", orig), orig)
+		stayed := fmt.Sprintf(textDriveFileStayed, cloudOf(docCloud(card.Doc, card.Chosen)).Loc)
+		d.editCardText(ctx, b, chatID, msgID, cardText(card.Doc, card.Chosen)+"\n"+stayed, d.cardKB(ctx, card, orig), orig)
 		return
 	}
-	d.editCard(ctx, b, chatID, msgID, card.Doc, card.CategoryFolderID, orig)
+	d.editCard(ctx, b, chatID, msgID, card, orig)
 }
 
 // loadCard loads the card a handler needs. It reports false when the handler must
@@ -174,20 +175,20 @@ func (d *docs) restoreCard(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 		return
 	}
 	orig := d.origin(chatID, msgID)
-	d.showCard(ctx, b, user, chatID, msgID, card.Doc, card.CategoryFolderID, orig)
+	d.showCard(ctx, b, user, chatID, msgID, card, orig)
 }
 
 // showCard puts a document's card on a message. A message that is the live status
 // message of the document gets the status rendering instead, so its retry row and
 // storage line stay; anything else gets the plain card.
-func (d *docs) showCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int, doc docsbot.Document, folderID, orig string) {
-	if view, err := d.svc.StatusView(ctx, user, doc.ID); err == nil && view.Grouped &&
+func (d *docs) showCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int, card docsbot.Card, orig string) {
+	if view, err := d.svc.StatusView(ctx, user, card.Doc.ID); err == nil && view.Grouped &&
 		view.Message.ChatID == chatID && view.Message.MessageID == msgID {
-		text, kb := renderStatusMessage(view.Message, view.Lines, view.FolderByCat)
+		text, kb := renderStatusMessage(view)
 		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 		return
 	}
-	d.editCard(ctx, b, chatID, msgID, doc, folderID, orig)
+	d.editCard(ctx, b, chatID, msgID, card, orig)
 }
 
 // applyRename takes the typed name: the user's message is removed (the chat stays
@@ -210,7 +211,7 @@ func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 	default:
 		d.log.InfoContext(ctx, "document renamed", "user_id", user, "doc_id", e.id)
 		orig := d.origin(e.chat, e.msg)
-		d.showCard(ctx, b, user, e.chat, e.msg, card.Doc, card.CategoryFolderID, orig)
+		d.showCard(ctx, b, user, e.chat, e.msg, card, orig)
 	}
 }
 
@@ -247,18 +248,18 @@ func (d *docs) sendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsb
 	return true
 }
 
-func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document, header, folderID string) {
-	text := cardText(doc)
+func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docsbot.Card, header string) {
+	text := cardText(card.Doc, card.Chosen)
 	if header != "" {
 		text = header + "\n\n" + text
 	}
-	d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(d.cardKB(ctx, doc, folderID, "")))
+	d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(d.cardKB(ctx, card, "")))
 }
 
 // editCard replaces a message with a document's card and remembers where the
 // card was opened from (orig) so "Назад" and returns survive later edits.
-func (d *docs) editCard(ctx context.Context, b *bot.Bot, chatID int64, msgID int, doc docsbot.Document, folderID, orig string) {
-	d.editCardText(ctx, b, chatID, msgID, cardText(doc), d.cardKB(ctx, doc, folderID, orig), orig)
+func (d *docs) editCard(ctx context.Context, b *bot.Bot, chatID int64, msgID int, card docsbot.Card, orig string) {
+	d.editCardText(ctx, b, chatID, msgID, cardText(card.Doc, card.Chosen), d.cardKB(ctx, card, orig), orig)
 }
 
 // editCardText is editCard with a prepared HTML text (the card plus a note).
@@ -269,12 +270,12 @@ func (d *docs) editCardText(ctx context.Context, b *bot.Bot, chatID int64, msgID
 
 // cardKB is the card keyboard; a card whose sync failed on revoked access gets a
 // reconnect link in place of "Повторить".
-func (d *docs) cardKB(ctx context.Context, doc docsbot.Document, folderID, orig string) *models.InlineKeyboardMarkup {
-	if !revoked(doc) {
-		return cardKeyboard(doc, folderID, orig)
+func (d *docs) cardKB(ctx context.Context, card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
+	if !revoked(card.Doc) {
+		return cardKeyboard(card, orig)
 	}
-	url, _ := d.connectURL(ctx, doc.UserID)
-	return cardKeyboardWith(doc, folderID, orig, url)
+	url, _ := d.connectURL(ctx, card.Doc.UserID)
+	return cardKeyboardWith(card, orig, url)
 }
 
 // gone replaces a message about a vanished document with a way back to the catalog.
@@ -307,5 +308,5 @@ func (d *docs) onOpenCard(ctx context.Context, b *bot.Bot, p press) {
 		// The remote check failed on our side; the card read so far is still right to show.
 		d.log.ErrorContext(ctx, "open card", "err", err, "user_id", user)
 	}
-	d.editCard(ctx, b, chatID, msgID, card.Doc, card.CategoryFolderID, strings.Join(p.data.args, ":"))
+	d.editCard(ctx, b, chatID, msgID, card, strings.Join(p.data.args, ":"))
 }

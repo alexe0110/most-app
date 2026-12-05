@@ -14,7 +14,8 @@ import (
 )
 
 // start greets the user. The OAuth redirect sends the user back with
-// ?start=connected, which just confirms the connection. The button over inline
+// ?start=connected, which just confirms the connection of the chosen cloud (with
+// none chosen, the connect did not happen and the user is greeted). The button over inline
 // results sends ?start=inline: with inline mode off, the user lands on the
 // settings screen to turn it on; with it on, the user is told how to use it.
 func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
@@ -25,8 +26,12 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	switch payload {
 	case startConnected:
-		d.out(b).Send(ctx, chatID, textDriveConnected)
-		return
+		if user, ok := userID(ctx); ok {
+			if p := d.chosenCloud(ctx, user); p != "" {
+				d.out(b).Send(ctx, chatID, fmt.Sprintf(textDriveConnected, cloudOf(p).Nom))
+				return
+			}
+		}
 	case startInline:
 		if user, ok := userID(ctx); ok {
 			view, err := d.svc.Settings(ctx, user)
@@ -44,7 +49,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 			}
 		}
 	}
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textStart, d.driveFolder))
+	d.out(b).Send(ctx, chatID, textStart)
 }
 
 // settings shows the storage connection state, document counts, and the data
@@ -91,7 +96,7 @@ func (d *docs) helpText() string {
 
 // screenInfo is the deployment-specific part of the settings texts.
 func (d *docs) screenInfo() screenInfo {
-	return screenInfo{driveFolder: d.driveFolder, botUsername: d.botUsername, privacyURL: d.privacyURL}
+	return screenInfo{botUsername: d.botUsername, privacyURL: d.privacyURL}
 }
 
 // settingsInfo is screenInfo with the user's Yandex Disk consent link, built
@@ -116,7 +121,8 @@ func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textDisconnectConfirm, tg.WithKeyboard(disconnectConfirmKeyboard()))
+	text := fmt.Sprintf(textDisconnectConfirm, cloudOf(d.chosenCloud(ctx, p.user)).Nom)
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(disconnectConfirmKeyboard()))
 }
 
 // onDisconnectNo puts the settings screen back in place of the confirmation.
@@ -149,13 +155,15 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
+	// Read before the disconnect clears the choice.
+	cloud := cloudOf(d.chosenCloud(ctx, user))
 	if err := d.svc.Disconnect(ctx, user); err != nil {
 		d.fail(ctx, b, chatID, "disconnect", err)
 		return
 	}
 	d.log.InfoContext(ctx, "storage disconnected", "user_id", user)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
-	d.out(b).Edit(ctx, chatID, msgID, textDisconnected, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloud.Nom), tg.WithKeyboard(nil))
 }
 
 // onDeleteData arms the "type УДАЛИТЬ" confirmation and explains what is removed.
@@ -217,7 +225,8 @@ func (d *docs) onTransfer(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if !ok {
-		d.out(b).Edit(ctx, chatID, msgID, textNothingToTransfer, tg.WithKeyboard(nil))
+		text := fmt.Sprintf(textNothingToTransfer, cloudOf(d.chosenCloud(ctx, user)).Loc)
+		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
 		return
 	}
 	d.log.InfoContext(ctx, "transfer started", "user_id", user, "count", len(view.Lines))
@@ -248,7 +257,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if active != "" {
-		d.out(b).Send(ctx, p.chatID, textDriveConnected)
+		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Nom))
 		return
 	}
 	url, ok := d.authURL(ctx, d.connectAuth, p.user)

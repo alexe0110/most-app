@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func TestCardText(t *testing.T) {
 		{
 			"file deleted in drive",
 			docsbot.Document{Title: "x", CreatedAt: created, BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing},
-			[]string{textStorageMissing}, nil,
+			[]string{fmt.Sprintf(textStorageMissing, cloudGoogleLoc)}, nil,
 		},
 		{
 			"sync failed keeps its line",
@@ -78,7 +79,7 @@ func TestCardText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := cardText(tt.doc)
+			got := cardText(tt.doc, docsbot.ProviderGoogle)
 			for _, w := range tt.want {
 				require.Contains(t, got, w)
 			}
@@ -130,8 +131,8 @@ func TestHumanSize(t *testing.T) {
 
 func TestCardKeyboard_backButton(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	require.Len(t, cardKeyboard(doc, "", "").InlineKeyboard, 3)
-	rows := cardKeyboard(doc, "", "s").InlineKeyboard
+	require.Len(t, cardKeyboard(googleCard(doc, ""), "").InlineKeyboard, 3)
+	rows := cardKeyboard(googleCard(doc, ""), "s").InlineKeyboard
 	require.Len(t, rows, 4)
 	require.Equal(t, btnBack, rows[3][0].Text)
 	require.Equal(t, "d:sb", rows[3][0].CallbackData)
@@ -150,9 +151,9 @@ func TestCardKeyboard_folderButton(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var found bool
-			for _, row := range cardKeyboard(doc, tt.folderID, "").InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(doc, tt.folderID), "").InlineKeyboard {
 				for _, btn := range row {
-					if btn.Text == btnOpenFolder {
+					if btn.Text == googleFolderBtn() {
 						found = true
 						require.Equal(t, "https://drive.google.com/drive/folders/fld", btn.URL)
 					}
@@ -169,36 +170,44 @@ func TestFolderURL(t *testing.T) {
 
 func TestCardKeyboard_folderWithoutDrive(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	kb := cardKeyboard(doc, "", "")
+	kb := cardKeyboard(googleCard(doc, ""), "")
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
-			require.NotEqual(t, btnOpenFolder, btn.Text)
-			require.NotEqual(t, btnOpenDrive, btn.Text)
+			require.NotEqual(t, googleFolderBtn(), btn.Text)
 		}
 	}
-	require.Equal(t, btnOpenFolder, cardKeyboard(doc, "fld", "").InlineKeyboard[1][0].Text) // its own row
+	require.Equal(t, googleFolderBtn(), cardKeyboard(googleCard(doc, "fld"), "").InlineKeyboard[1][0].Text) // its own row
 }
 
 func TestStorageLine(t *testing.T) {
 	tests := []struct {
-		st   docsbot.BackupStatus
-		want string
+		st       docsbot.BackupStatus
+		uploaded docsbot.Provider // the document's own cloud
+		chosen   docsbot.Provider
+		want     string
 	}{
-		{docsbot.BackupPending, "⏳ Загружаю на Google Диск…"},
-		{docsbot.BackupUploading, "⏳ Загружаю на Google Диск…"},
-		{docsbot.BackupBackedUp, "☁️ Google Диск · копия в Telegram"},
-		{docsbot.BackupFailed, "⚠️ Не удалось загрузить на Google Диск"},
-		{docsbot.BackupTooLarge, "📥 Только в Telegram: больше 20\u00a0МБ"},
-		{docsbot.BackupNone, "📥 Только в Telegram"},
+		{docsbot.BackupPending, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…"},
+		{docsbot.BackupUploading, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…"},
+		{docsbot.BackupBackedUp, "", docsbot.ProviderGoogle, "☁️ Google Диск · копия в Telegram"},
+		{docsbot.BackupFailed, "", docsbot.ProviderGoogle, "⚠️ Не удалось загрузить на Google Диск"},
+		{docsbot.BackupTooLarge, "", docsbot.ProviderGoogle, "📥 Только в Telegram: больше 20\u00a0МБ"},
+		{docsbot.BackupNone, "", docsbot.ProviderGoogle, "📥 Только в Telegram"},
+		{docsbot.BackupPending, "", docsbot.ProviderYandex, "⏳ Загружаю на Яндекс Диск…"},
+		{docsbot.BackupFailed, "", docsbot.ProviderYandex, "⚠️ Не удалось загрузить на Яндекс Диск"},
+		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderYandex, "☁️ Яндекс Диск · копия в Telegram"},
+		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderGoogle, "☁️ Яндекс Диск · копия в Telegram"},
+		{docsbot.BackupBackedUp, docsbot.ProviderGoogle, docsbot.ProviderYandex, "☁️ Google Диск · копия в Telegram"},
+		{docsbot.BackupFailed, "", "", "⚠️ Не удалось загрузить в облако"},
 	}
 	for _, tt := range tests {
-		require.Equal(t, tt.want, storageLine(docsbot.Document{BackupStatus: tt.st}), tt.st)
+		doc := docsbot.Document{BackupStatus: tt.st, BackupProvider: tt.uploaded}
+		require.Equal(t, tt.want, storageLine(doc, tt.chosen), "%s in %q, chosen %q", tt.st, tt.uploaded, tt.chosen)
 	}
 }
 
 func TestStorageLine_fileDeletedInDrive(t *testing.T) {
-	doc := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing}
-	require.Equal(t, textStorageMissing, storageLine(doc))
+	doc := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, BackupProvider: docsbot.ProviderYandex}
+	require.Equal(t, "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", storageLine(doc, docsbot.ProviderGoogle))
 }
 
 func TestHumanSize_boundaries(t *testing.T) {
@@ -235,7 +244,7 @@ func TestFileType_defaultAndDottedTitles(t *testing.T) {
 }
 
 func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
-	kb := cardKeyboard(docsbot.Document{ID: "1"}, "", "")
+	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "")
 	require.Len(t, kb.InlineKeyboard, 3)
 	require.Contains(t, kb.InlineKeyboard[1][0].Text, "Название")
 }
@@ -243,7 +252,7 @@ func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 func TestCardKeyboard_backedUpWithoutFolder(t *testing.T) {
 	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}
 	var urls []string
-	for _, btn := range cardKeyboard(doc, "", "").InlineKeyboard[0] {
+	for _, btn := range cardKeyboard(googleCard(doc, ""), "").InlineKeyboard[0] {
 		urls = append(urls, btn.URL)
 	}
 	require.Contains(t, urls, driveURL("file-1"))
@@ -267,7 +276,7 @@ func TestCardKeyboard_atMostTwoButtonsPerRow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, row := range cardKeyboard(tt.doc, tt.folderID, tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folderID), tt.orig).InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2)
 			}
 		})
@@ -289,17 +298,17 @@ func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 		return texts, urls
 	}
 
-	texts, urls := buttons(cardKeyboardWith(doc, "", "", "https://consent"))
+	texts, urls := buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
 	require.Contains(t, texts, btnReconnect)
 	require.Contains(t, urls, "https://consent")
 	require.NotContains(t, texts, btnRetryBackup)
 
-	texts, _ = buttons(cardKeyboardWith(doc, "", "", ""))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", ""))
 	require.NotContains(t, texts, btnReconnect, "no link, no button")
 	require.NotContains(t, texts, btnRetryBackup, "retrying cannot help")
 
 	doc.SyncReason = ""
-	texts, _ = buttons(cardKeyboardWith(doc, "", "", "https://consent"))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
 	require.Contains(t, texts, btnRetryBackup, "an ordinary failure is retried")
 	require.NotContains(t, texts, btnReconnect)
 }
@@ -319,7 +328,7 @@ func TestCardKeyboard_layout(t *testing.T) {
 			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}},
 		{"in drive, convertible, with folder and back",
 			drive, "fld", "s",
-			[][]string{{btnCardSend, btnCardOpen}, {btnOpenFolder}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}},
+			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}},
 		{"sync failed",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
 			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}},
@@ -333,7 +342,7 @@ func TestCardKeyboard_layout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got [][]string
-			for _, row := range cardKeyboard(tt.doc, tt.folder, tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folder), tt.orig).InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 				var labels []string
 				for _, btn := range row {
@@ -348,3 +357,11 @@ func TestCardKeyboard_layout(t *testing.T) {
 		})
 	}
 }
+
+// googleCard is the card of doc for a user whose chosen cloud is Google Drive.
+func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
+	return docsbot.Card{Doc: doc, CategoryFolderID: folderID, Chosen: docsbot.ProviderGoogle}
+}
+
+// googleFolderBtn is the folder button of a card in Google Drive.
+func googleFolderBtn() string { return fmt.Sprintf(btnOpenFolder, cloudGoogleLoc) }

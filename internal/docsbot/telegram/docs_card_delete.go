@@ -42,10 +42,14 @@ func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc d
 	if !doc.InDrive() {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
-	if active, err := d.svc.ActiveStorage(ctx, user); err != nil || active == "" || active != doc.BackupProvider {
+	active, err := d.svc.ActiveStorage(ctx, user)
+	if err != nil || active == "" || active != doc.BackupProvider {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
-	return fmt.Sprintf(textDeleteConfirmDrive, doc.Title)
+	if trashKeeps30Days(active) {
+		return fmt.Sprintf(textDeleteConfirmDrive, doc.Title, cloudOf(active).Loc)
+	}
+	return fmt.Sprintf(textDeleteConfirmTrash, doc.Title, cloudOf(active).Loc)
 }
 
 func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
@@ -68,7 +72,8 @@ func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
 	defer d.origins.Delete(originKey{chatID, msgID})
 	if deleted.RemoteKept {
 		// The remote file stays: say so on the "deleted" note instead of returning to the list.
-		d.out(b).Edit(ctx, chatID, msgID, textDeletedRemoteKept, tg.WithKeyboard(myDocsKeyboard()))
+		text := fmt.Sprintf(textDeletedRemoteKept, cloudOf(deleted.Provider).Loc)
+		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(myDocsKeyboard()))
 		return
 	}
 	d.returnToOrigin(ctx, b, p)
@@ -137,5 +142,5 @@ func (d *docs) onDeleteNo(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	orig := d.origin(chatID, msgID)
-	d.editCard(ctx, b, chatID, msgID, card.Doc, card.CategoryFolderID, orig)
+	d.editCard(ctx, b, chatID, msgID, card, orig)
 }

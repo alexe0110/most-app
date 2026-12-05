@@ -148,8 +148,8 @@ func TestRender_hostileTitle(t *testing.T) {
 			doc.ID = "d1"
 			doc.CreatedAt = time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
 
-			require.Contains(t, cardText(doc), "<b>"+html.EscapeString(title)+"</b>\n", "card is HTML: the title is escaped")
-			require.NotContains(t, cardText(doc), "<b>"+title+"</b>")
+			require.Contains(t, cardText(doc, docsbot.ProviderGoogle), "<b>"+html.EscapeString(title)+"</b>\n", "card is HTML: the title is escaped")
+			require.NotContains(t, cardText(doc, docsbot.ProviderGoogle), "<b>"+title+"</b>")
 
 			listText, listKB := renderCategoryPage(docsbot.CategoryPage{Category: docsbot.CatPassport, Docs: []docsbot.Document{doc}, Page: 1, Pages: 1, Total: 1})
 			require.NotContains(t, listText, title)
@@ -158,11 +158,11 @@ func TestRender_hostileTitle(t *testing.T) {
 			_, foundKB := renderFound(docsbot.Found{Docs: []docsbot.Document{doc}})
 			require.Contains(t, foundKB.InlineKeyboard[0][0].Text, truncate(title, 32))
 
-			status, _ := renderStatusMessage(docsbot.StatusMessage{ID: "sm"}, []docsbot.Document{doc, doc}, nil)
+			status, _ := renderGoogleStatus(docsbot.StatusMessage{ID: "sm"}, []docsbot.Document{doc, doc}, nil)
 			require.NotContains(t, status, title, "status message is HTML: the raw title must not appear")
 			require.Contains(t, status, html.EscapeString(truncateMiddle(title, listTitleRunes)))
 
-			single, _ := renderSingleStatus(docsbot.StatusMessage{ID: "sm"}, doc, nil)
+			single, _ := renderSingleStatus(docsbot.StatusView{Message: docsbot.StatusMessage{ID: "sm"}, Lines: []docsbot.Document{doc}})
 			require.NotContains(t, single, title)
 			require.Contains(t, single, html.EscapeString(title))
 		})
@@ -292,7 +292,7 @@ func TestRenderCounts_plural(t *testing.T) {
 				NotInDrive: tt.n,
 				Storage:    docsbot.ProviderGoogle,
 			})
-			require.Contains(t, catalog, strings.Replace(textNotInDrive, "%d %s", want, 1))
+			require.Contains(t, catalog, fmt.Sprintf(textNotInDrive, tt.n, tt.document, cloudGoogleLoc))
 		})
 	}
 }

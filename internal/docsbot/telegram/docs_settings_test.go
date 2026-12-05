@@ -46,11 +46,16 @@ func TestDeleteData_revokeFailureIsWarnedAndConfirmed(t *testing.T) {
 	require.NotContains(t, buf.String(), "delete all data", "not treated as a failure")
 }
 
-func TestStart_driveFolder(t *testing.T) {
+// The Drive folder is named on the screen before Google's consent, where the
+// user decides; /start and /settings speak of the cloud in general.
+func TestConnectIntro_driveFolder(t *testing.T) {
 	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithDriveFolder("Most Docs Test"))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-	b.ProcessUpdate(t.Context(), commandUpdate("start"))
+	b.ProcessUpdate(ctx, commandUpdate("start"))
+	b.ProcessUpdate(ctx, dataCallback("d:cna"))
 
+	require.False(t, has(sent.texts[:1], "Most Docs Test"), "sent %q", sent.texts)
 	require.True(t, has(sent.texts, "«Most Docs Test»"), "sent %q", sent.texts)
 }
 
@@ -62,7 +67,7 @@ func TestSettings_showsCountsAndControls(t *testing.T) {
 
 	b.ProcessUpdate(ctx, commandUpdate("settings"))
 
-	require.True(t, has(sent.texts, "Google Диск"), "sent %q", sent.texts)
+	require.True(t, has(sent.texts, "Облако: не подключено"), "sent %q", sent.texts)
 	require.True(t, has(sent.texts, fmt.Sprintf(telegram.TextSettingsTotal, 2)), "sent %q", sent.texts)
 }
 
@@ -137,7 +142,7 @@ func TestStart_eventFailureStillGreets(t *testing.T) {
 
 	b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate("ad_1"))
 
-	require.True(t, has(sent.texts, "Most Docs"), "sent %q", sent.texts)
+	require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
 }
 
 func TestDeleteData_confirmWordIgnoresCaseAndSpaces(t *testing.T) {
@@ -302,7 +307,7 @@ func TestHelp_optionalLines(t *testing.T) {
 			require.NotContains(t, text, "%s")
 			require.NotContains(t, text, "@\n", "no empty username")
 			require.LessOrEqual(t, utf8.RuneCountInString(text), 4096, "fits one Telegram message")
-			require.True(t, strings.HasSuffix(text, "на твоём Google Диске.") || tt.wantPrivacy, "the closing line stays last without a privacy url")
+			require.True(t, strings.HasSuffix(text, "ещё и там.") || tt.wantPrivacy, "the closing line stays last without a privacy url")
 		})
 	}
 }
@@ -330,12 +335,6 @@ func TestSettings_optionalLinesAndEscaping(t *testing.T) {
 			[]telegram.Option{telegram.WithPrivacyURL("https://most.example/privacy?a=1&b=<2>")},
 			[]string{"https://most.example/privacy?a=1&amp;b=&lt;2&gt;"},
 			[]string{"b=<2>"},
-		},
-		{
-			"folder name is escaped for HTML",
-			[]telegram.Option{telegram.WithDriveFolder("Docs <&> «x»")},
-			[]string{"«Docs &lt;&amp;&gt; «x»»"},
-			[]string{"<&>"},
 		},
 	}
 	for _, tt := range tests {

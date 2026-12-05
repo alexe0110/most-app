@@ -334,7 +334,7 @@ func (c *Converter) onKeepClean(ctx context.Context, b *bot.Bot, p press) {
 	case docsbot.ReplaceBusy:
 		retry(textReplaceBusy)
 	case docsbot.ReplaceMissing:
-		retry(textReplaceMissing)
+		retry(fmt.Sprintf(textReplaceMissing, cloudLoc(r.Provider)))
 	case docsbot.Replaced:
 		c.showKept(ctx, b, chatID, cp.user, r.Doc, true)
 	case docsbot.AlreadySaved:

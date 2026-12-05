@@ -21,6 +21,7 @@ type statusService interface {
 	StatusView(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) (docsbot.StatusView, error)
 	CloseStatus(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error
 	SetStatusMessageID(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID, messageID int) error
+	ChosenStorage(ctx context.Context, user docsbot.UserID) (docsbot.Provider, error)
 }
 
 // editInterval is the minimum gap between edits of one status message, to stay
@@ -81,9 +82,9 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		return fmt.Errorf("status view: %w", err)
 	}
 	if !view.Grouped {
-		return n.singleOutcome(ctx, user, view.Doc)
+		return n.singleOutcome(ctx, user, view.Doc, view.Chosen)
 	}
-	text, kb := renderStatusMessage(view.Message, view.Lines, view.FolderByCat)
+	text, kb := renderStatusMessage(view)
 	n.throttle(view.Message.ID)
 	n.dropRename(view.Message.ChatID, view.Message.MessageID) // the redraw overwrites a prompt shown here
 	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
@@ -114,17 +115,19 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	return errors.Join(errs...)
 }
 
-// singleOutcome is the per-document notice for a document without a status message.
-func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.Document) error {
+// singleOutcome is the per-document notice for a document without a status
+// message; chosen names the cloud of a document whose upload failed.
+func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.Document, chosen docsbot.Provider) error {
 	var (
-		text string
-		kb   *models.InlineKeyboardMarkup
+		text  string
+		kb    *models.InlineKeyboardMarkup
+		cloud = cloudOf(docCloud(doc, chosen))
 	)
 	switch doc.BackupStatus {
 	case docsbot.BackupBackedUp:
-		text, kb = fmt.Sprintf(textBackedUp, doc.Title), openDriveKeyboard(doc)
+		text, kb = fmt.Sprintf(textBackedUp, doc.Title, cloud.Loc), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		text, kb = fmt.Sprintf(textBackupFailed, doc.Title), retryKeyboard(doc.ID)
+		text, kb = fmt.Sprintf(textBackupFailed, doc.Title, cloud.Acc), retryKeyboard(doc.ID)
 	default:
 		return nil
 	}
@@ -158,17 +161,20 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 			url = ""
 		}
 	}
-	_, err = n.out.TrySend(ctx, chatID, cardText(card.Doc), tg.WithHTML(), tg.WithKeyboard(cardKeyboardWith(card.Doc, "", "", url)))
+	// The card goes out as a new message: no folder row, it would push the actions down.
+	kb := cardKeyboardWith(docsbot.Card{Doc: card.Doc, Chosen: card.Chosen}, "", url)
+	_, err = n.out.TrySend(ctx, chatID, cardText(card.Doc, card.Chosen), tg.WithHTML(), tg.WithKeyboard(kb))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
-// RemoteKept tells the user a deleted document's remote file could not be trashed.
-func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID) error {
+// RemoteKept tells the user a deleted document's remote file in provider could
+// not be trashed.
+func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error {
 	chatID, err := n.users.TgUserID(ctx, string(user))
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	_, err = n.out.TrySend(ctx, chatID, textDeletedRemoteKept)
+	_, err = n.out.TrySend(ctx, chatID, fmt.Sprintf(textDeletedRemoteKept, cloudOf(provider).Loc))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
@@ -205,11 +211,18 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
+	// The reconnect link leads to the chosen cloud (Authorizer), so the text names it.
+	chosen, cErr := n.svc.ChosenStorage(ctx, user)
+	if cErr != nil {
+		n.log.WarnContext(ctx, "chosen storage", "err", cErr, "user_id", user)
+	}
+	cloud := cloudOf(chosen)
+	text := fmt.Sprintf(textReconnect, cloud.Dat, cloud.Nom)
 	if url, uErr := n.auth.AuthURL(ctx, string(user), docsbot.BotName); uErr != nil {
 		n.log.ErrorContext(ctx, "build auth url", "err", uErr)
-		_, err = n.out.TrySend(ctx, chatID, textReconnect)
+		_, err = n.out.TrySend(ctx, chatID, text)
 	} else {
-		_, err = n.out.TrySend(ctx, chatID, textReconnect, tg.WithKeyboard(reconnectKeyboard(url)))
+		_, err = n.out.TrySend(ctx, chatID, text, tg.WithKeyboard(reconnectKeyboard(url)))
 	}
 	if err = n.out.IgnoreBlocked(ctx, err); err != nil {
 		return err

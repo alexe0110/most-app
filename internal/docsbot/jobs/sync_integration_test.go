@@ -76,7 +76,9 @@ func (quietSyncNotifier) SyncOutcome(context.Context, docsbot.UserID, docsbot.Do
 
 func (quietSyncNotifier) Reconnect(context.Context, docsbot.UserID) error { return nil }
 
-func (quietSyncNotifier) RemoteKept(context.Context, docsbot.UserID) error { return nil }
+func (quietSyncNotifier) RemoteKept(context.Context, docsbot.UserID, docsbot.Provider) error {
+	return nil
+}
 
 // keptNotifier counts the "file stays in the cloud" notices of the trash worker.
 type keptNotifier struct {
@@ -85,7 +87,7 @@ type keptNotifier struct {
 	kept int
 }
 
-func (n *keptNotifier) RemoteKept(context.Context, docsbot.UserID) error {
+func (n *keptNotifier) RemoteKept(context.Context, docsbot.UserID, docsbot.Provider) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.kept++

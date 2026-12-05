@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"cmp"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestRetry_failedDocumentIsRequeued(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(doc.ID)))
 
 	require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
-	require.True(t, has(sent.edits, telegram.TextRetryQueued), "edits %q", sent.edits)
+	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextRetryQueued, telegram.CloudGoogleAcc)), "edits %q", sent.edits)
 	require.Equal(t, []string{""}, sent.answers, "no toast for a successful retry")
 }
 
@@ -147,7 +148,7 @@ func TestRetrySync(t *testing.T) {
 				return
 			}
 			require.Len(t, sent.edits, 1)
-			require.Contains(t, sent.edits[0], telegram.TextStorageSyncing)
+			require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStorageSyncing, telegram.CloudGoogleLoc))
 		})
 	}
 }
