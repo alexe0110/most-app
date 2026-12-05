@@ -49,11 +49,13 @@ func WithConnectSettings(msgs *SettingsMessages, svc settingsReader, auth Author
 	return func(c *connectSettings) { c.msgs, c.svc, c.auth = msgs, svc, auth }
 }
 
-// WithConnectBot sets what the redrawn settings screen names: the bot's @username
-// and the privacy page URL. An empty username or URL leaves its line out.
-func WithConnectBot(username, privacyURL string) ConnectOption {
+// WithConnectBot sets what the redrawn settings screen names: the bot's
+// @username, the privacy page URL and the clouds a user can connect (as
+// WithYandexAuth sets them for the docs handlers). An empty username or URL
+// leaves its line out.
+func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) ConnectOption {
 	return func(c *connectSettings) {
-		c.info = screenInfo{botUsername: username, privacyURL: privacyURL}
+		c.info = screenInfo{botUsername: username, privacyURL: privacyURL, clouds: clouds}
 	}
 }
 

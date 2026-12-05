@@ -71,7 +71,7 @@ func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 // sendSettings sends the /settings screen for view.
 func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, view docsbot.SettingsView) {
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
+	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
 	if id := d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(kb)); id != 0 {
 		d.settingsMsgs.Set(chatID, id)
 	}
@@ -96,24 +96,7 @@ func (d *docs) helpText() string {
 
 // screenInfo is the deployment-specific part of the settings texts.
 func (d *docs) screenInfo() screenInfo {
-	return screenInfo{botUsername: d.botUsername, privacyURL: d.privacyURL}
-}
-
-// settingsInfo is screenInfo with the user's Yandex Disk consent link, built
-// only while no cloud is chosen (the only time the button shows). A failure
-// leaves the button out and is logged.
-func (d *docs) settingsInfo(ctx context.Context, user docsbot.UserID, view docsbot.SettingsView) screenInfo {
-	info := d.screenInfo()
-	if d.yandexAuth == nil || view.Storage != "" {
-		return info
-	}
-	url, err := d.yandexAuth.AuthURL(ctx, string(user), docsbot.BotName)
-	if err != nil {
-		d.log.ErrorContext(ctx, "build yandex auth url", "user_id", user, "err", err)
-		return info
-	}
-	info.yandexURL = url
-	return info
+	return screenInfo{botUsername: d.botUsername, privacyURL: d.privacyURL, clouds: d.connectClouds()}
 }
 
 // onDisconnectAsk turns the settings message into the confirmation of a disconnect.
@@ -141,7 +124,7 @@ func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID
 		return
 	}
 	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.settingsInfo(ctx, user, view))
+	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
 	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	d.settingsMsgs.Set(chatID, msgID)
 }
@@ -239,64 +222,6 @@ func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
 	}
 	chatID, msgID := p.chatID, p.msgID
 	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, tg.WithKeyboard(nil))
-}
-
-// offerDrive nudges the user to connect cloud storage; the button opens the screen that
-// explains what Google will ask.
-func (d *docs) offerDrive(ctx context.Context, b *bot.Bot, chatID int64) {
-	d.out(b).Send(ctx, chatID, textOfferDrive, tg.WithKeyboard(connectAskKeyboard()))
-}
-
-// onConnectAsk sends the screen before Google's consent page with the link to it,
-// or just confirms the connection when Drive is already linked.
-func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
-	// A stale button of an old offer: Drive is already linked, nothing to explain.
-	active, err := d.svc.ActiveStorage(ctx, p.user)
-	if err != nil {
-		d.fail(ctx, b, p.chatID, "storage status", err)
-		return
-	}
-	if active != "" {
-		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Nom))
-		return
-	}
-	url, ok := d.authURL(ctx, d.connectAuth, p.user)
-	if !ok {
-		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
-		return
-	}
-	d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textConnectIntro, d.driveFolder), tg.WithKeyboard(connectIntroKeyboard(url)))
-}
-
-// onConnectNo turns the screen before Google's consent page into a note that the
-// connection can wait.
-func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
-	if !p.hasMsg {
-		return
-	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textConnectLater, tg.WithKeyboard(nil))
-}
-
-// connectURL builds the reconnect consent URL (the user's chosen cloud, Google
-// when none), false if unavailable.
-func (d *docs) connectURL(ctx context.Context, user docsbot.UserID) (string, bool) {
-	return d.authURL(ctx, nil, user)
-}
-
-// authURL builds a consent URL with a, or with the default authorizer when a is nil.
-func (d *docs) authURL(ctx context.Context, a Authorizer, user docsbot.UserID) (string, bool) {
-	if user == "" {
-		return "", false
-	}
-	if a == nil {
-		a = d.auth
-	}
-	url, err := a.AuthURL(ctx, string(user), docsbot.BotName)
-	if err != nil {
-		d.log.ErrorContext(ctx, "build auth url", "err", err)
-		return "", false
-	}
-	return url, true
 }
 
 // /start deep-link payloads.

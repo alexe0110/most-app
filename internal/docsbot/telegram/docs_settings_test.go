@@ -61,6 +61,7 @@ func TestConnectIntro_driveFolder(t *testing.T) {
 
 func TestSettings_showsCountsAndControls(t *testing.T) {
 	b, sent, repo := newBot(t)
+	repo.Chosen = ""
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, Title: "p", TgFileUniqueID: "u1"})
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "o", TgFileUniqueID: "u2"})

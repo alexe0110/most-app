@@ -226,7 +226,7 @@ func TestStart_inlinePayload(t *testing.T) {
 		b, sent, repo := newBot(t)
 		repo.InlineOff = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
 		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
-		require.True(t, has(sent.texts, "Облако:"), "sent %q", sent.texts)
+		require.True(t, has(sent.texts, "Google Диск: нет доступа"), "sent %q", sent.texts)
 		require.True(t, has(sent.markups, telegram.BtnInlineOff), "markups %q", sent.markups)
 	})
 

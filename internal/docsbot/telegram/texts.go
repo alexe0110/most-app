@@ -51,6 +51,10 @@ const (
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
 		"Если у тебя уже есть папка с таким названием, появится вторая — это нормально."
+	// textConnectIntroYandex is the screen before Yandex's consent page: %s = the
+	// app folder name; Yandex makes the folder itself, so there is no second one.
+	textConnectIntroYandex = "Сейчас откроется Яндекс. Я попрошу доступ только к своей папке «Приложения/%s» — " +
+		"другие файлы на твоём Яндекс Диске я не вижу."
 	textConnectLater = "Хорошо, подключить можно позже в /settings."
 
 	// textFirstDoc follows the first saved document.
@@ -198,13 +202,9 @@ const (
 		"Новые документы будут храниться в Telegram."
 )
 
-// btnConnectYandex opens Yandex Disk's consent page from /settings.
-// TODO(#141): a temporary entry point; the Yandex connect screens replace it.
-const btnConnectYandex = "☁️ Подключить Яндекс Диск"
-
 // Inline button labels for the core flow.
 const (
-	btnConnectDrive       = "☁️ Подключить Google Диск"
+	btnConnectCloud       = "☁️ %s" // cloudName.Nom; two clouds share a row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
 	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
@@ -304,6 +304,11 @@ const (
 	textSettingsOn  = "%s: подключён ✅"   // cloudName.Nom
 	textSettingsOff = "Облако: не подключено\n" +
 		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
+	// textSettingsRevoked: the chosen cloud lost access, cloudName.Nom.
+	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
+		"Подключи его заново — документы в Telegram на месте."
+	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
+	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
 	textSettingsInline   = "💬 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
 	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
 	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up, any cloud

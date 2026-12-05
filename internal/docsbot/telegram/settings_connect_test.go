@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -148,27 +147,89 @@ func (yandexAuth) AuthURL(context.Context, string, string) (string, error) {
 	return "https://oauth.yandex.ru/authorize?client_id=y", nil
 }
 
-func TestSettings_yandexButton(t *testing.T) {
+// /settings by the state of the chosen cloud: with none, a button per cloud
+// that can be connected; with one, only that cloud (reconnect, disconnect),
+// whether it is connected or lost its access.
+func TestSettings_cloudChoice(t *testing.T) {
+	yandexOn := []telegram.Option{telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files")}
 	tests := []struct {
 		name      string
 		opts      []telegram.Option
+		chosen    docsbot.Provider
 		connected bool
-		want      bool
+		want      []string // in the text or the buttons
+		not       []string
 	}{
-		{"yandex off", nil, false, false},
-		{"yandex on, no cloud", []telegram.Option{telegram.WithYandexAuth(yandexAuth{})}, false, true},
-		{"yandex on, a cloud is active", []telegram.Option{telegram.WithYandexAuth(yandexAuth{})}, true, false},
+		{"no cloud, yandex off: one button", nil, "", false,
+			[]string{"Облако: не подключено", `"text":"☁️ Google Диск","callback_data":"d:cna:google"`},
+			[]string{"Яндекс", "d:dca", "другое облако"}},
+		{"no cloud, yandex on: two buttons", yandexOn, "", false,
+			[]string{`"callback_data":"d:cna:google"`, `"text":"☁️ Яндекс Диск","callback_data":"d:cna:yandex"`},
+			[]string{"d:dca", "oauth.yandex.ru"}},
+		{"google connected", yandexOn, docsbot.ProviderGoogle, true,
+			[]string{"Google Диск: подключён ✅", "Чтобы перейти на другое облако, отключи текущее.", "🔌 Отключить Google Диск"},
+			[]string{"d:cna", "Яндекс"}},
+		{"yandex connected", yandexOn, docsbot.ProviderYandex, true,
+			[]string{"Яндекс Диск: подключён ✅", "🔌 Отключить Яндекс Диск"},
+			[]string{"d:cna", "Google"}},
+		{"google connected, yandex off: no switch hint", nil, docsbot.ProviderGoogle, true,
+			[]string{"Google Диск: подключён ✅"},
+			[]string{"другое облако"}},
+		{"chosen yandex revoked: reconnect it, no other cloud", yandexOn, docsbot.ProviderYandex, false,
+			[]string{"Яндекс Диск: нет доступа ⚠️", telegram.BtnReconnect, `"url":"https://auth.example/consent"`, "🔌 Отключить Яндекс Диск"},
+			[]string{"d:cna", "Google", "подключён"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: tt.connected}, tt.opts...)
+			cloud := docsbottest.FakeStorage{IsConnected: tt.connected}
+			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud), tt.opts...)
+			repo.Chosen = tt.chosen
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 			b.ProcessUpdate(ctx, commandUpdate("settings"))
 
 			require.Len(t, sent.markups, 1)
-			require.Equal(t, tt.want, strings.Contains(sent.markups[0], telegram.BtnConnectYandex), sent.markups[0])
-			require.Equal(t, tt.want, strings.Contains(sent.markups[0], "oauth.yandex.ru"), "the button carries the consent link")
+			screen := sent.texts[0] + "\n" + sent.markups[0]
+			for _, w := range tt.want {
+				require.Contains(t, screen, w)
+			}
+			for _, n := range tt.not {
+				require.NotContains(t, screen, n)
+			}
 		})
 	}
+}
+
+// The scenario «disconnected A, connected B»: A's documents stay named after A,
+// with no sync of their edits and their file kept on deletion; a document only
+// in Telegram is offered for upload to B.
+func TestSettings_switchCloud(t *testing.T) {
+	yandex := docsbottest.FakeStorage{IsConnected: true}
+	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, yandex),
+		telegram.WithYandexAuth(yandexAuth{}), telegram.WithYandexFolder("Most Files"))
+	repo.Chosen = docsbot.ProviderYandex
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	inGoogle := repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatOther,
+		Title: "Договор", TgFileID: "f1", TgFileUniqueID: "u1",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "g1", BackupProvider: docsbot.ProviderGoogle, SyncStatus: docsbot.SyncOK,
+	})
+	repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Category: docsbot.CatOther,
+		Title: "Чек", TgFileID: "f2", TgFileUniqueID: "u2",
+	})
+
+	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(inGoogle.ID)+":s"))
+	require.Contains(t, sent.edits[len(sent.edits)-1], "☁️ Google Диск · копия в Telegram")
+
+	b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(inGoogle.ID)+":auto"))
+	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл остался на Google Диске в прежней папке")
+
+	b.ProcessUpdate(ctx, commandUpdate("list"))
+	require.True(t, has(sent.markups, "☁️ Загрузить в облако"), "markups %q", sent.markups)
+	require.True(t, has(sent.texts, "📥 1 документ ещё не на Яндекс Диске"), "sent %q", sent.texts)
+
+	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(inGoogle.ID)))
+	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(inGoogle.ID)))
+	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл остался на Google Диске — удали его вручную.")
 }

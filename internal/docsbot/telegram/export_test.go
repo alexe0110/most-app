@@ -5,7 +5,7 @@ package telegram
 const (
 	BtnBack                  = btnBack
 	BtnCancel                = btnCancel
-	BtnConnectYandex         = btnConnectYandex
+	BtnConnectCloud          = btnConnectCloud
 	BtnDisconnect            = btnDisconnect
 	BtnExportAll             = btnExportAll
 	BtnInlineOff             = btnInlineOff

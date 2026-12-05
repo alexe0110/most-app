@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,8 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
 // userTextFiles hold every text the bot shows (docs/texts.md).
@@ -172,4 +176,35 @@ func TestTexts_folderNameIsNotHardcoded(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+// Every button label fits its row (docs/texts.md): one button per row up to 24
+// characters, two per row up to 15. A label naming a cloud is checked with every
+// cloud's name.
+func TestTexts_buttonsFitTheirRow(t *testing.T) {
+	// The case a cloud-naming label takes, and its row limit.
+	named := map[string]struct {
+		phrase func(cloudName) string
+		limit  int
+	}{
+		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 24},
+		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 24},
+		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 15}, // two clouds share a row
+	}
+	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
+	for name, text := range constStrings(t, "texts.go") {
+		if !strings.HasPrefix(name, "btn") {
+			continue
+		}
+		if !strings.Contains(text, "%s") {
+			require.LessOrEqual(t, utf8.RuneCountInString(text), 24, "%s: %q", name, text)
+			continue
+		}
+		n, ok := named[name]
+		require.True(t, ok, "%s names something: add its case and row limit here", name)
+		for _, p := range clouds {
+			label := fmt.Sprintf(text, n.phrase(cloudOf(p)))
+			require.LessOrEqual(t, utf8.RuneCountInString(label), n.limit, "%s: %q", name, label)
+		}
+	}
 }

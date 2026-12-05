@@ -53,6 +53,7 @@ func builtButtons() []string {
 		}
 		add(openFileKeyboard(doc))
 	}
+	add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
 	add(albumChoiceKeyboard(token, uuidDoc))
 	add(renameCancelKeyboard(uuidDoc))
 	add(transferOfferKeyboard())
@@ -70,6 +71,8 @@ func builtButtons() []string {
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
 	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
+	addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
+	addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
 	addRender(renderCategoryPage(docsbot.CategoryPage{
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))

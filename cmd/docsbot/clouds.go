@@ -21,6 +21,19 @@ type clouds struct {
 	yandex   *oauth.Service // nil when Yandex is off
 }
 
+// yandexAppFolder is the name of the app's folder on Yandex Disk
+// («Приложения/<name>»): Yandex names it after the application registered in
+// Yandex ID, so it changes only with that registration.
+const yandexAppFolder = "Most Files"
+
+// connectable are the clouds a user can connect in this build, Google Drive first.
+func connectable(cfg config.Config) []docsbot.Provider {
+	if !cfg.YandexEnabled() {
+		return []docsbot.Provider{docsbot.ProviderGoogle}
+	}
+	return []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}
+}
+
 // cloudDeps are what every cloud is built from.
 type cloudDeps struct {
 	store       oauth.Store
@@ -85,7 +98,8 @@ type providerReader interface {
 // chosenAuth implements telegram.Authorizer for the "reconnect" links of
 // /settings and the notifier: they lead to the cloud the user chose, Google
 // Drive when none, so a revoked Yandex grant is not answered with Google's
-// consent. Connecting a second cloud goes through the explicit Yandex button.
+// consent. Another cloud is connected through its own button, offered while
+// no cloud is chosen.
 type chosenAuth struct {
 	repo   providerReader
 	google *oauth.Service
