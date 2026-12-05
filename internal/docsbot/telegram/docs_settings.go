@@ -251,7 +251,7 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).Send(ctx, p.chatID, textDriveConnected)
 		return
 	}
-	url, ok := d.connectURL(ctx, p.user)
+	url, ok := d.authURL(ctx, d.connectAuth, p.user)
 	if !ok {
 		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
 		return
@@ -270,10 +270,18 @@ func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
 
 // connectURL builds the Google consent URL for the user, false if unavailable.
 func (d *docs) connectURL(ctx context.Context, user docsbot.UserID) (string, bool) {
+	return d.authURL(ctx, nil, user)
+}
+
+// authURL builds a consent URL with a, or with the default authorizer when a is nil.
+func (d *docs) authURL(ctx context.Context, a Authorizer, user docsbot.UserID) (string, bool) {
 	if user == "" {
 		return "", false
 	}
-	url, err := d.auth.AuthURL(ctx, string(user), docsbot.BotName)
+	if a == nil {
+		a = d.auth
+	}
+	url, err := a.AuthURL(ctx, string(user), docsbot.BotName)
 	if err != nil {
 		d.log.ErrorContext(ctx, "build auth url", "err", err)
 		return "", false

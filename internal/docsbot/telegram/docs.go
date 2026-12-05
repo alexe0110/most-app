@@ -22,6 +22,9 @@ import (
 type docs struct {
 	svc  *docsbot.Service
 	auth Authorizer
+	// connectAuth builds the consent URL of the explicit "Подключить Google Диск"
+	// button; nil: auth does.
+	connectAuth Authorizer
 	// yandexAuth builds the Yandex Disk consent URL; nil: Yandex is off.
 	yandexAuth Authorizer
 	log        *slog.Logger
