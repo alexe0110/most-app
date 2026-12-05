@@ -130,10 +130,12 @@ func (h closeHook) Close() error {
 // fakeGoogle stands in for Google's token and revoke endpoints.
 type fakeGoogle struct {
 	invalidGrant bool // refresh returns invalid_grant
-	omitRefresh  bool // the authorization_code exchange omits a refresh token
-	revokeStatus int  // status for /revoke (0 => 200)
-	expiresIn    int  // access token lifetime in seconds (0 => 3600)
-	rotate       bool // refresh returns a new refresh token, as Yandex may
+	// refreshStatus fails refresh with this non-JSON status (0 => served as usual).
+	refreshStatus int
+	omitRefresh   bool // the authorization_code exchange omits a refresh token
+	revokeStatus  int  // status for /revoke (0 => 200)
+	expiresIn     int  // access token lifetime in seconds (0 => 3600)
+	rotate        bool // refresh returns a new refresh token, as Yandex may
 	// onRefresh runs while a refresh request is in flight.
 	onRefresh func()
 
@@ -162,6 +164,10 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if f.onRefresh != nil {
 				f.onRefresh()
 			}
+		}
+		if grant == "refresh_token" && f.refreshStatus != 0 {
+			w.WriteHeader(f.refreshStatus)
+			return
 		}
 		if grant == "refresh_token" && f.invalidGrant {
 			w.Header().Set("Content-Type", "application/json")

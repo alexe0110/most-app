@@ -39,6 +39,25 @@ func TestRevokeBestEffort(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, StatusRevoked, ig.Status, "a failed Google revoke still disables the integration locally")
 	})
+	t.Run("failed refresh for an access-token revoke still revokes locally", func(t *testing.T) {
+		store := newFakeStore()
+		svc := newTestService(t, store, nil, &fakeGoogle{refreshStatus: http.StatusServiceUnavailable})
+		svc.provider.RevokeNeedsAccess = true
+		called := false
+		svc.provider.Revoke = func(context.Context, *http.Client, *oauth2.Token) error {
+			called = true
+			return nil
+		}
+		seedIntegration(t, svc, store, StatusActive)
+
+		require.NoError(t, svc.RevokeBestEffort(context.Background(), "user-1", "docs"))
+
+		require.False(t, called, "no access token, nothing to send to the provider")
+		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
+		require.NoError(t, err)
+		require.Equal(t, StatusRevoked, ig.Status)
+		require.Empty(t, svc.tokens.locks, "the lock is released")
+	})
 	t.Run("no integration is a no-op", func(t *testing.T) {
 		store := newFakeStore()
 		svc := newTestService(t, store, nil, &fakeGoogle{})
@@ -127,39 +146,53 @@ func TestRevoke_dropsCacheAndRevokesAtProvider(t *testing.T) {
 }
 
 // A revoke racing refreshes that rotate the token revokes the token the store
-// ends up with, and leaves the integration revoked.
+// ends up with, and leaves the integration revoked. A provider that revokes by
+// access token refreshes under the revoke's own lock, so it must not deadlock
+// with concurrent AccessToken calls.
 func TestRevoke_racingRotationRevokesTheStoredToken(t *testing.T) {
-	store := newFakeStore()
-	g := &fakeGoogle{rotate: true}
-	svc := newTestService(t, store, nil, g)
-	var revoked *oauth2.Token
-	svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
-		revoked = tok
-		return nil
+	tests := []struct {
+		name        string
+		needsAccess bool
+		acquire     func(*Service) error
+	}{
+		{"client", false, func(s *Service) error { _, err := s.Client(t.Context(), "user-1", "docs"); return err }},
+		{"access token, revoke by access token", true, func(s *Service) error { _, err := s.AccessToken(t.Context(), "user-1", "docs"); return err }},
 	}
-	seedIntegration(t, svc, store, StatusActive)
-
-	var wg sync.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			_, err := svc.Client(t.Context(), "user-1", "docs")
-			if err != nil {
-				assert.ErrorIs(t, err, ErrAccessRevoked)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			g := &fakeGoogle{rotate: true}
+			svc := newTestService(t, store, nil, g)
+			svc.provider.RevokeNeedsAccess = tt.needsAccess
+			var revoked *oauth2.Token
+			svc.provider.Revoke = func(_ context.Context, _ *http.Client, tok *oauth2.Token) error {
+				revoked = tok
+				return nil
 			}
+			seedIntegration(t, svc, store, StatusActive)
+
+			var wg sync.WaitGroup
+			for range 5 {
+				wg.Go(func() {
+					if err := tt.acquire(svc); err != nil {
+						assert.ErrorIs(t, err, ErrAccessRevoked)
+					}
+				})
+			}
+			wg.Go(func() { assert.NoError(t, svc.Revoke(t.Context(), "user-1", "docs")) })
+			wg.Wait()
+
+			ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+			require.NoError(t, err)
+			require.Equal(t, StatusRevoked, ig.Status)
+			stored, err := svc.enc.decrypt(ig.RefreshTokenEnc)
+			require.NoError(t, err)
+			require.NotNil(t, revoked)
+			require.Equal(t, string(stored), revoked.RefreshToken, "the revoked token is the one left in the store")
+			require.Empty(t, svc.tokens.entries)
+			require.Empty(t, svc.tokens.locks)
 		})
 	}
-	wg.Go(func() { assert.NoError(t, svc.Revoke(t.Context(), "user-1", "docs")) })
-	wg.Wait()
-
-	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
-	require.NoError(t, err)
-	require.Equal(t, StatusRevoked, ig.Status)
-	stored, err := svc.enc.decrypt(ig.RefreshTokenEnc)
-	require.NoError(t, err)
-	require.NotNil(t, revoked)
-	require.Equal(t, string(stored), revoked.RefreshToken, "the revoked token is the one left in the store")
-	require.Empty(t, svc.tokens.entries)
-	require.Empty(t, svc.tokens.locks)
 }
 
 func TestYandexRevoke(t *testing.T) {
