@@ -67,20 +67,20 @@ flowchart LR
 
 | Пакет | Назначение |
 |---|---|
-| `cmd/docsbot` | Main package |
-| `internal/docsbot` | Package docsbot is the Most Docs domain: entities, use cases and ports. |
-| `internal/docsbot/jobs` | Package jobs holds the Most Docs background workers (River). |
+| `cmd/docsbot` | Command docsbot runs Most Files, the Telegram bot that keeps the user's documents in Telegram and, once a cloud is connected, in their Google Drive or Yandex Disk. |
+| `internal/docsbot` | Package docsbot is the Most Files domain: entities (Document, categories, statuses), the use cases as Service methods and the ports in ports.go that the adapters implement. |
+| `internal/docsbot/jobs` | Package jobs holds the Most Files background workers on River: upload a document to the cloud, sync its title, category or content, trash a deleted file, and the periodic sweep of stuck uploads and syncs and purge of documents left without a category. |
 | `internal/docsbot/postgres` | Package postgres is the outbound adapter that persists docsbot entities. |
 | `internal/docsbot/telegram` | Package telegram is the docsbot inbound adapter: it turns Telegram updates into Service calls and renders the replies back as messages and buttons. |
-| `internal/docsbot/telegram/converter` | Package converter is the /convert inbound adapter of docsbot: the dialogue that turns photos into a PDF, compresses an image or edits a PDF, and the convert menu of stored documents. |
+| `internal/docsbot/telegram/converter` | Package converter is the /convert inbound adapter of docsbot: the dialogue that turns photos into a PDF, compresses an image or edits a PDF, the convert menu of stored documents and the "О файле" metadata view with cleaning. |
 | `internal/docsbot/web` | Package web serves the public pages (home, privacy policy, terms) that Google OAuth verification requires on the production domain. |
-| `internal/platform/config` | Package config loads application settings from environment variables. |
-| `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit and merges, trims and rotates PDFs. |
+| `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
+| `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
 | `internal/platform/db` | Package db provides the Postgres connection pool and the goose migration runner shared by every bot in the series. |
 | `internal/platform/gdrive` | Package gdrive is a minimal Google Drive client (scope drive.file) built on the REST API — no SDK. |
 | `internal/platform/jobs` | Package jobs wraps the Postgres-backed River job queue shared by every bot. |
-| `internal/platform/logging` | Package logging builds the application logger. |
-| `internal/platform/oauth` | Package oauth runs an OAuth flow for one provider per Service (Google or Yandex, see Provider): build the consent URL (one-time state + PKCE), handle the callback, store an encrypted refresh token, and hand out authenticated HTTP clients. |
+| `internal/platform/logging` | Package logging builds the application logger: JSON slog to stdout at the configured level. |
+| `internal/platform/oauth` | Package oauth runs an OAuth flow for one provider per Service (Google or Yandex, see Provider): build the consent URL (one-time state + PKCE), handle the callback, store an encrypted refresh token, hand out authenticated HTTP clients and revoke access. |
 | `internal/platform/tg` | Package tg is the shared Telegram entry point for every bot: it builds the client, wires the common middleware, and runs polling or webhook mode. |
 | `internal/platform/yadisk` | Package yadisk is a minimal Yandex Disk client (scope cloud_api:disk.app_folder) built on the REST API — no SDK. |
 | `migrations` | Package migrations embeds the goose SQL migration files so they can be applied at startup and from integration tests without depending on the working directory. |

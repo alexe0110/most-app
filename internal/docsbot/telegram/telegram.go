@@ -1,5 +1,3 @@
-// Package telegram is the docsbot inbound adapter: it turns Telegram updates
-// into Service calls and renders the replies back as messages and buttons.
 package telegram
 
 import (
