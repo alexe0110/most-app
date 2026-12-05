@@ -126,7 +126,7 @@ func (r *FakeRepo) folders(provider docsbot.Provider) map[docsbot.Category]strin
 	switch provider {
 	case docsbot.ProviderGoogle:
 		return r.Folders
-	case Yandex:
+	case docsbot.ProviderYandex:
 		return r.YandexFolders
 	}
 	return nil

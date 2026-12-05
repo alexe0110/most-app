@@ -50,6 +50,10 @@ type Provider string
 // 0018: a copy forced by layering (the domain imports neither).
 const ProviderGoogle Provider = "google"
 
+// ProviderYandex is Yandex Disk; a copy of the platform/oauth provider name
+// and of the migrations' check constraints, like ProviderGoogle.
+const ProviderYandex Provider = "yandex"
+
 // BackedUp is the result of a finished cloud upload, as Syncs.MarkBackedUp
 // records it.
 type BackedUp struct {

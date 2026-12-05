@@ -140,13 +140,13 @@ func TestService_folderLinks(t *testing.T) {
 		{"known folder", "", map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
 		{"no folder yet", "", nil, ""},
 		{"other category only", "", map[docsbot.Category]string{docsbot.CatAuto: "folder-2"}, ""},
-		{"folder of the chosen cloud", docsbottest.Yandex, map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
+		{"folder of the chosen cloud", docsbot.ProviderYandex, map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}, "folder-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.Folders = tt.folders
-			if tt.chosen == docsbottest.Yandex {
+			if tt.chosen == docsbot.ProviderYandex {
 				repo.Chosen, repo.YandexFolders = tt.chosen, tt.folders
 				repo.Folders = map[docsbot.Category]string{docsbot.CatReceipts: "google-folder"}
 			}

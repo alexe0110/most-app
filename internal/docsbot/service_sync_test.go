@@ -24,7 +24,7 @@ func syncService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage, fi
 }
 
 // inYandex moves a seeded document to Yandex, a cloud the user no longer uses.
-func inYandex(d *docsbot.Document) { d.BackupProvider = docsbottest.Yandex }
+func inYandex(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }
 
 func backedUpDoc(repo *docsbottest.FakeRepo, mod func(*docsbot.Document)) docsbot.Document {
 	d := docsbot.Document{
@@ -336,7 +336,7 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 	}{
 		{name: "same remote id stays", wantRemote: "remote-1"},
 		{name: "new remote id is still saved", placeID: "remote-2", wantRemote: "remote-2"},
-		{name: "row moved to another provider keeps its id", placeID: "remote-2", provider: docsbottest.Yandex, wantRemote: "remote-1"},
+		{name: "row moved to another provider keeps its id", placeID: "remote-2", provider: docsbot.ProviderYandex, wantRemote: "remote-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -433,7 +433,7 @@ func TestService_TrashRemote(t *testing.T) {
 		{"already gone counts as done", docsbot.ProviderGoogle, false, docsbot.ErrRemoteMissing, nil, []string{"trash:remote-1"}},
 		{"revoked is returned", docsbot.ProviderGoogle, false, docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked, []string{"trash:remote-1"}},
 		{"a job without a provider is Google", "", false, nil, nil, []string{"trash:remote-1"}},
-		{"a file in another cloud is left there, like a disconnect", docsbottest.Yandex, false, nil, docsbot.ErrStorageDisconnected, nil},
+		{"a file in another cloud is left there, like a disconnect", docsbot.ProviderYandex, false, nil, docsbot.ErrStorageDisconnected, nil},
 		{"no chosen cloud is a disconnect", docsbot.ProviderGoogle, true, nil, docsbot.ErrStorageDisconnected, nil},
 	}
 	for _, tt := range tests {
