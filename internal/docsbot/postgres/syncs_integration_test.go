@@ -564,13 +564,13 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 		backup     string
 		sync       string
 		cloud      docsbot.Provider // the active cloud
-		wantKept   bool
+		want       docsbot.Deleted
 		wantInsert int
 	}{
-		{"backed up to the active cloud: trash queued", "backed_up", "ok", docsbot.ProviderGoogle, false, 1},
-		{"backed up, no active cloud: file kept", "backed_up", "ok", "", true, 0},
-		{"remote file missing: nothing to trash or keep", "backed_up", "missing", docsbot.ProviderGoogle, false, 0},
-		{"not on drive: plain delete", "none", "ok", docsbot.ProviderGoogle, false, 0},
+		{"backed up to the active cloud: trash queued", "backed_up", "ok", docsbot.ProviderGoogle, docsbot.Deleted{}, 1},
+		{"backed up, no active cloud: file kept", "backed_up", "ok", "", docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderGoogle}, 0},
+		{"remote file missing: nothing to trash or keep", "backed_up", "missing", docsbot.ProviderGoogle, docsbot.Deleted{}, 0},
+		{"not on drive: plain delete", "none", "ok", docsbot.ProviderGoogle, docsbot.Deleted{}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -578,10 +578,10 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
 
-			kept, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
+			deleted, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
 
 			require.NoError(t, err)
-			require.Equal(t, tt.wantKept, kept)
+			require.Equal(t, tt.want, deleted)
 			require.False(t, e.exists(t, id))
 			if tt.wantInsert == 1 {
 				require.Equal(t, "remote-a", m.remote)

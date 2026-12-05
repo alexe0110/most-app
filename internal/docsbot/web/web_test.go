@@ -85,7 +85,7 @@ func TestPages_get(t *testing.T) {
 			require.NotEmpty(t, rec.Header().Get("Cache-Control"))
 			require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 			require.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
-			require.Equal(t, "17.11.2026", revisionIn(t, rec.Body.String()))
+			require.Equal(t, "05.12.2026", revisionIn(t, rec.Body.String()))
 
 			body := rec.Body.String()
 			for _, s := range tt.contains {
@@ -120,6 +120,60 @@ func TestPrivacy_limitedUseInBothLanguages(t *testing.T) {
 	require.Equal(t, 2, strings.Count(body, policyURL))
 }
 
+func TestPrivacy_yandexInBothLanguages(t *testing.T) {
+	body := do(t, newMux(t), http.MethodGet, "/privacy").Body.String()
+
+	tests := []struct {
+		lang    string
+		phrases []string
+	}{
+		{"ru", []string{
+			"на серверах Яндекса",
+			"Публичные ссылки на файлы мы не создаём",
+			"Одновременно можно подключить только одно облако",
+			"Документы в отключённом облаке остаются там",
+		}},
+		{"en", []string{
+			"on Yandex servers",
+			"We do not create public links",
+			"Only one cloud can be connected at a time",
+			"Documents in a disconnected cloud stay there",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.lang, func(t *testing.T) {
+			section := sectionByID(t, body, tt.lang)
+			for _, s := range append([]string{
+				"cloud_api:disk.app_folder",
+				"https://id.yandex.ru/personal/data-access",
+				"Приложения/Most Files",
+			}, tt.phrases...) {
+				require.Contains(t, section, s)
+			}
+
+			// Google's Limited Use wording is about Google APIs only.
+			start := strings.Index(section, `<div class="box">`)
+			require.GreaterOrEqual(t, start, 0, "Limited Use box not found")
+			box := section[start:]
+			end := strings.Index(box, "</div>")
+			require.Greater(t, end, 0, "Limited Use box is not closed")
+			box = box[:end]
+			require.NotContains(t, strings.ToLower(box), "yandex")
+			require.NotContains(t, box, "Яндекс")
+		})
+	}
+}
+
+// sectionByID returns the <section> of one language from the page body.
+func sectionByID(t *testing.T, body, id string) string {
+	t.Helper()
+	start := strings.Index(body, `<section class="lang" id="`+id+`"`)
+	require.GreaterOrEqual(t, start, 0)
+	end := strings.Index(body[start:], "</section>")
+	require.Greater(t, end, 0)
+	return body[start : start+end]
+}
+
 func TestTemplates_revisionDefinedOnce(t *testing.T) {
 	files, err := filepath.Glob("templates/*.html")
 	require.NoError(t, err)
@@ -132,7 +186,7 @@ func TestTemplates_revisionDefinedOnce(t *testing.T) {
 		found = append(found, dateRe.FindAllString(string(src), -1)...)
 	}
 
-	require.Equal(t, []string{"17.11.2026"}, found)
+	require.Equal(t, []string{"05.12.2026"}, found)
 }
 
 func revisionIn(t *testing.T, body string) string {
