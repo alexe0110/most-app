@@ -1,4 +1,4 @@
-.PHONY: help run test test-int test-cover test-e2e lint db-up migrate sqlc
+.PHONY: help run test test-int test-cover test-e2e lint db-up migrate sqlc docs
 
 
 help:  ## список команд
@@ -43,3 +43,6 @@ migrate:  ## Применить миграции goose (нужен goose CLI и 
 
 sqlc:  ## Сгенерировать код из SQL (нужен sqlc CLI)
 	sqlc generate
+
+docs:  ## сгенерировать docs/generated (схема БД, env, команды, пакеты)
+	go run ./cmd/docsgen
