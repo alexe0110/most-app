@@ -38,7 +38,7 @@
 stateDiagram-v2
     [*] --> none
     none --> pending: SaveChosen, StartGroupedUpload
-    none --> too_large: SaveChosen, размер больше 20 МБ
+    none --> too_large: SaveChosen, размер больше лимита скачивания
     pending --> uploading: MarkUploading
     uploading --> backed_up: MarkBackedUp
     uploading --> too_large: SetBackupStatus при скачивании
@@ -55,7 +55,7 @@ stateDiagram-v2
 - «Загрузить заново» для пропавшего файла (`backed_up` + `missing`) обнуляет `remote_id` и `backup_provider`, `sync_status` → `ok`: загрузка идёт с нуля, возможно в другое облако.
 - Без облака или после отключения во время загрузки `Backup` сам возвращает документ в `none` (`SetBackupStatus`).
 - В каталоге «ещё не в облаке» — `saved`, кроме `backed_up` и `too_large`.
-- `MarkUploading`, `FailBackup`, `SetBackupStatus`, `MarkBackedUp` не проверяют текущий статус: это корректно только при одном воркере очереди `drive_upload`.
+- `MarkUploading`, `FailBackup`, `SetBackupStatus`, `MarkBackedUp` не проверяют текущий статус: это корректно только при одном воркере очереди ([очередь](flows.md#очередь)).
 
 ### `documents.sync_status`
 
@@ -120,8 +120,8 @@ stateDiagram-v2
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
-- Строка и её задача (`upload_document`, `storage_sync`, `storage_trash`) пишутся одной транзакцией.
-- Refresh token хранится только зашифрованным (AES-256-GCM).
+- Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).
+- Refresh token хранится только зашифрованным — [security.md](security.md#токены-облаков).
 
 ## Где в коде
 

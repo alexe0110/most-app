@@ -50,11 +50,11 @@ sequenceDiagram
 - Миграции применяются при каждом старте (`cmd/docsbot/main.go`): сначала goose (`platform/db.Migrate`), затем River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
 - `GET /healthz` отвечает `ok`, когда HTTP-сервер поднят. База им не проверяется.
-- Telegram: `TELEGRAM_MODE` — `polling` или `webhook` (тогда нужен `TELEGRAM_WEBHOOK_SECRET`).
+- Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
 
 ### Логи
 
-JSON в stdout (`platform/logging`, `slog`), уровень — `LOG_LEVEL` (`debug`, `info`, `warn`, `error`; по умолчанию `info`). Что можно и нельзя писать в лог — [security.md](security.md#логи).
+JSON в stdout (`platform/logging`, `slog`), уровень — `LOG_LEVEL` ([env.md](generated/env.md)). Что можно и нельзя писать в лог — [security.md](security.md#логи).
 
 ### Метрики
 
@@ -80,7 +80,7 @@ DELETE FROM drive_folders WHERE provider = 'google';
 
 ### Яндекс Диск
 
-Необязателен: без `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` работает только Google Диск; задан только один — ошибка старта. Приложение в Яндекс OAuth:
+Необязателен: без `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` работает только Google Диск; задан только один — ошибка старта ([env.md](generated/env.md)). Приложение в Яндекс OAuth:
 
 - Redirect URI — `<PUBLIC_URL>/oauth/yandex/callback`;
 - доступ — `cloud_api:disk.app_folder`;
