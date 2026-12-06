@@ -1,6 +1,6 @@
 # CLAUDE.md — Most
 
-Most is a series of Telegram bots built on a shared Go core. The first bot, Most Docs (`docsbot`), saves documents to the user's own Google Drive; until Drive is connected, documents are kept in Telegram.
+Most is a series of Telegram bots built on a shared Go core. The first bot, Most Files (`docsbot`), keeps documents in Telegram and, once the user connects a cloud, copies them to the user's own Google Drive or Yandex Disk.
 
 Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `product.md`, `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `generated/` (`make docs`, never edit by hand), `reviews/` (archive). Tasks: GitHub Issues (milestone MVP).
 
@@ -8,7 +8,7 @@ Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `
 
 - `internal/<bot>/` — domain: entities, `Service` with use cases, ports in `ports.go`.
 - `internal/<bot>/<adapter>/` — adapters: `telegram/` (with `telegram/converter/` for the file converter flow), `jobs/`, `web/` (public pages for Google OAuth verification) — inbound; `postgres/` — outbound.
-- `internal/<bot>/docsbottest/` — shared port fakes (`FakeRepo`, `FakeDrive`, ...) for domain and adapter tests; import only from `_test.go` (depguard).
+- `internal/<bot>/docsbottest/` — shared port fakes (`FakeRepo`, `FakeStorage`, ...) for domain and adapter tests; import only from `_test.go` (depguard).
 - `internal/platform/` — shared core for all bots (config, logging, db, jobs, tg, oauth, gdrive, convert).
 - `cmd/<bot>/main.go` — manual dependency wiring, no DI frameworks.
 - Use cases return the meaning of a reply (`docsbot.Reply`); the channel adapter renders buttons and texts.
