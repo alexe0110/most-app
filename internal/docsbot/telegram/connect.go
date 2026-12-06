@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -19,10 +21,13 @@ type userLookup interface {
 
 // driveCounter is the part of docsbot.Service the connect callback needs: it
 // records the connect (resetting the user's cached folders of that cloud, or
-// refusing a second cloud) and counts documents not yet in the cloud.
+// refusing a second cloud), counts documents not yet in the cloud and, for a
+// refusal, tells which cloud is in the way.
 type driveCounter interface {
 	OnStorageConnected(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error
 	NotBackedUpCount(ctx context.Context, user docsbot.UserID) (int, error)
+	ChosenStorage(ctx context.Context, user docsbot.UserID) (docsbot.Provider, error)
+	ActiveStorage(ctx context.Context, user docsbot.UserID) (docsbot.Provider, error)
 }
 
 // settingsReader is the part of docsbot.Service that redraws the /settings
@@ -62,8 +67,8 @@ func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) Conn
 // NotifyConnected builds the OnConnected callback: after cloud storage is linked it tells
 // the user, refreshes their /settings message when it is known, and offers to
 // transfer any documents still only in Telegram, naming the connected cloud. A
-// cloud refused because another one is active is only logged: /settings offers
-// to connect a cloud only while none is chosen, so a refusal is a race.
+// cloud refused because another one is chosen (an old connect offer, a consent
+// page left open) is explained, with a way out: see busyNotice.
 func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {
@@ -77,8 +82,13 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		}
 		err = counter.OnStorageConnected(ctx, docsbot.UserID(userID), docsbot.Provider(provider))
 		if errors.Is(err, docsbot.ErrStorageBusy) {
-			log.InfoContext(ctx, "storage connect refused: another cloud is active", "user_id", userID, "provider", provider)
-			return nil
+			log.InfoContext(ctx, "storage connect refused: another cloud is chosen", "user_id", userID, "provider", provider)
+			text, kb, ok := cs.busyNotice(ctx, out, counter, docsbot.UserID(userID), docsbot.Provider(provider))
+			if !ok {
+				return nil
+			}
+			_, err := out.TrySend(ctx, chatID, text, tg.WithKeyboard(kb))
+			return out.IgnoreBlocked(ctx, err)
 		}
 		if err != nil {
 			return fmt.Errorf("storage connected: %w", err)
@@ -100,6 +110,43 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		_, err = out.TrySend(ctx, chatID, fmt.Sprintf(textTransferOffer, cloud.Acc, n, plural(n, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), tg.WithKeyboard(transferOfferKeyboard()))
 		return out.IgnoreBlocked(ctx, err)
 	}
+}
+
+// busyNotice is the message refusing provider because the user chose another
+// cloud: while that one works, it says to disconnect it in /settings; when it
+// lost its access, it offers to reconnect or disconnect it right here. False
+// when there is nothing to say: the choice was cleared in between (the next
+// connect will go through) or it cannot be read (logged).
+func (c connectSettings) busyNotice(ctx context.Context, out tg.Sender, counter driveCounter, user docsbot.UserID, provider docsbot.Provider) (string, *models.InlineKeyboardMarkup, bool) {
+	chosen, err := counter.ChosenStorage(ctx, user)
+	if err != nil {
+		out.LogFailure(ctx, slog.LevelWarn, "chosen storage after refused connect", err, "user_id", user)
+		return "", nil, false
+	}
+	if chosen == "" {
+		return "", nil, false
+	}
+	active, err := counter.ActiveStorage(ctx, user)
+	if err != nil {
+		out.LogFailure(ctx, slog.LevelWarn, "active storage after refused connect", err, "user_id", user)
+		return "", nil, false
+	}
+	refused, cur := cloudOf(provider), cloudOf(chosen)
+	if active != "" {
+		return fmt.Sprintf(textStorageBusy, refused.Nom, cur.Loc, cur.Nom), nil, true
+	}
+	var rows [][]models.InlineKeyboardButton
+	if c.auth != nil {
+		// The consent page of the chosen cloud: the wiring builds it from the choice.
+		if url, err := c.auth.AuthURL(ctx, string(user), docsbot.BotName); err != nil {
+			out.LogFailure(ctx, slog.LevelWarn, "build auth url after refused connect", err, "user_id", user)
+		} else {
+			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: url}})
+		}
+	}
+	rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnDisconnect, cur.Nom), CallbackData: docCB(actDisconnectAsk, "")}})
+	text := fmt.Sprintf(textStorageBusyRevoked, refused.Nom, cur.Nom, refused.Nom)
+	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}, true
 }
 
 // refresh edits the remembered /settings message into the connected screen. An

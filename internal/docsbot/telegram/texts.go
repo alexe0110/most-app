@@ -48,6 +48,14 @@ const (
 	textPrivacy = "Как я обращаюсь с данными: %s"
 
 	textDriveConnected = "%s подключён ✅" // cloudName.Title of a known cloud
+	// textStorageBusy refuses a second cloud while the chosen one works:
+	// new cloudName.Nom, chosen cloudName.Loc, chosen cloudName.Nom.
+	textStorageBusy = "Не подключил %s: копии уже сохраняются %s. " +
+		"Одновременно работает только одно облако — сначала отключи %s в /settings."
+	// textStorageBusyRevoked refuses a second cloud while the chosen one lost its
+	// access: new cloudName.Nom, chosen cloudName.Nom, new cloudName.Nom.
+	textStorageBusyRevoked = "Не подключил %s: выбран %s, а доступ к нему я потерял. " +
+		"Подключи его заново или отключи — тогда можно будет подключить %s."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +

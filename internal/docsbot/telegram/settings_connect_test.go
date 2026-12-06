@@ -129,15 +129,73 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 	}
 }
 
-// A second cloud connected while Google is active is refused in the domain; the
-// callback only logs it and tells the user nothing.
-func TestNotifyConnected_busyCloudSendsNothing(t *testing.T) {
-	e := newNotifierEnv(t)
-	notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
+// clearedChoice is the service after the user disconnected the chosen cloud
+// between the refusal and its message: there is no cloud to name.
+type clearedChoice struct{ *docsbot.Service }
 
-	require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(docsbot.ProviderYandex)))
-	require.Empty(t, e.api.callsOf("sendMessage"))
-	require.Empty(t, e.api.callsOf("editMessageText"))
+func (clearedChoice) ChosenStorage(context.Context, docsbot.UserID) (docsbot.Provider, error) {
+	return "", nil
+}
+
+// A second cloud connected while Google is chosen is refused in the domain; the
+// user is told why and what to do: disconnect Google in /settings while it
+// works, or reconnect or disconnect it right here when it lost its access.
+func TestNotifyConnected_busyCloud(t *testing.T) {
+	const reconnect = `"text":"☁️ Подключить заново","url":"https://auth.example/consent"`
+	const disconnect = `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`
+	tests := []struct {
+		name       string
+		google     docsbottest.FakeStorage
+		auth       telegram.Authorizer
+		cleared    bool
+		wantText   string // "" for no message
+		wantMarkup []string
+		noMarkup   []string
+	}{
+		{"google works", docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeAuth{}, false,
+			"Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. " +
+				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings.",
+			nil, []string{"d:dca", "url"}},
+		{"google lost its access", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false,
+			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
+				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
+			[]string{reconnect, disconnect}, nil},
+		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false,
+			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
+				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
+			[]string{disconnect}, []string{"url"}},
+		{"choice cleared in between: only logged", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, true, "", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newNotifierEnvGoogle(t, tt.google)
+			var opts []telegram.ConnectOption
+			if tt.auth != nil {
+				opts = append(opts, telegram.WithConnectSettings(telegram.NewSettingsMessages(), e.svc, tt.auth))
+			}
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), opts...)
+			if tt.cleared {
+				notify = telegram.NotifyConnected(e.bot, chatLookup{}, clearedChoice{e.svc}, slog.New(slog.DiscardHandler), opts...)
+			}
+
+			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(docsbot.ProviderYandex)))
+
+			require.Empty(t, e.api.callsOf("editMessageText"))
+			sends := e.api.callsOf("sendMessage")
+			if tt.wantText == "" {
+				require.Empty(t, sends)
+				return
+			}
+			require.Len(t, sends, 1)
+			require.Equal(t, tt.wantText, sends[0].text)
+			for _, m := range tt.wantMarkup {
+				require.Contains(t, sends[0].markup, m)
+			}
+			for _, m := range tt.noMarkup {
+				require.NotContains(t, sends[0].markup, m)
+			}
+		})
+	}
 }
 
 // yandexAuth stands in for the Yandex OAuth service of the connect button.
