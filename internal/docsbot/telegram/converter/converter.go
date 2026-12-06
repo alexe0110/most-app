@@ -53,7 +53,11 @@ type FileDownloader interface {
 type SavedView interface {
 	// RenderSaved turns message msgID into the card of the saved document.
 	RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID int, user docsbot.UserID, saved docsbot.Saved)
+	// SendAlreadySaved shows the card of a document the user already has, under a
+	// header that says so.
 	SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
+	// SendCard shows the plain card of a saved document.
+	SendCard(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
 	// SendReplaced shows the card of a document whose file was replaced.
 	SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
 	// SendNotice answers a reply the converter does not own: the category picker

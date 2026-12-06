@@ -2,6 +2,7 @@ package converter_test
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -120,23 +121,40 @@ func TestInfoFlow_keepCleanedReplacesTheFileThenCategorySavesIt(t *testing.T) {
 
 func TestInfoFlow_keepOriginalLeavesTheFile(t *testing.T) {
 	t.Parallel()
-	h := newConvHarness(t)
-	seedFile(h, "image/jpeg", "Квартира", fixtureFile(t, "gps.jpg"))
-	tok := cleanFile(t, h)
-	m := keepOrigRe.FindStringSubmatch(h.docMarkups[0])
-	require.NotNil(t, m)
-	require.Equal(t, tok, m[1])
-	ctx := infoCtx(t)
+	tests := []struct {
+		name   string
+		status docsbot.Status
+		want   string // the start of the message shown after the choice
+	}{
+		{"waiting for a category: the picker", docsbot.StatusPending, "В какую категорию сохранить?"},
+		{"saved: the plain card, no duplicate header", docsbot.StatusSaved, "🖼 <b>Квартира</b>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			seedFile(h, "image/jpeg", "Квартира", fixtureFile(t, "gps.jpg"))
+			doc := h.repo.Docs[infoDocID]
+			doc.Status, doc.Category = tt.status, docsbot.CatOther
+			h.repo.Docs[infoDocID] = doc
+			tok := cleanFile(t, h)
+			m := keepOrigRe.FindStringSubmatch(h.docMarkups[0])
+			require.NotNil(t, m)
+			require.Equal(t, tok, m[1])
+			ctx := infoCtx(t)
 
-	h.bot.ProcessUpdate(ctx, callbackOn("conv:ko:"+tok, 60))
+			h.bot.ProcessUpdate(ctx, callbackOn("conv:ko:"+tok, 60))
 
-	require.Equal(t, "file-Квартира", h.repo.Docs[infoDocID].TgFileID)
-	require.Equal(t, "В какую категорию сохранить?", h.lastShown())
+			require.Equal(t, "file-Квартира", h.repo.Docs[infoDocID].TgFileID)
+			require.True(t, strings.HasPrefix(h.lastShown(), tt.want), "shown %q", h.lastShown())
+			require.NotContains(t, h.lastShown(), "уже есть")
 
-	h.bot.ProcessUpdate(ctx, callbackOn("conv:kc:"+tok, 60))
+			h.bot.ProcessUpdate(ctx, callbackOn("conv:kc:"+tok, 60))
 
-	require.Equal(t, "file-Квартира", h.repo.Docs[infoDocID].TgFileID, "the choice is made once")
-	require.Equal(t, converter.TextConvertResultOld, h.lastText())
+			require.Equal(t, "file-Квартира", h.repo.Docs[infoDocID].TgFileID, "the choice is made once")
+			require.Equal(t, converter.TextConvertResultOld, h.lastText())
+		})
+	}
 }
 
 func TestInfoFlow_keepCleanedOfADeletedDocument(t *testing.T) {
