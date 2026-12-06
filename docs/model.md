@@ -45,13 +45,12 @@ flowchart LR
 
 ### `documents.status`
 
-```mermaid
-stateDiagram-v2
-    [*] --> pending: Receive, InsertDocument
-    pending --> saved: SaveChosen
-    pending --> [*]: purge_pending через 24 ч, DiscardAlbum
-    saved --> [*]: Delete, DeleteUserData
-```
+| Из → в | Когда | Где в коде |
+|---|---|---|
+| — → `pending` | Пришёл файл | `Service.Receive` → `InsertDocument` |
+| `pending` → `saved` | Выбрана категория | `SaveChosen` → `SaveDocumentCategory` (`postgres/documents_sync.go`) |
+| `pending` → удалён | Не сохранён за 24 ч; альбом отменён | задача `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` |
+| `saved` → удалён | Удаление документа; удаление данных пользователя | `Service.Delete` → `DeleteDocument`; `DeleteUserData` |
 
 Повторный файл с тем же `tg_file_unique_id` строку не создаёт (`on conflict do nothing`). Из двух одновременных нажатий категории сохраняет только одно: `SaveDocumentCategory` обновляет лишь `pending`.
 
@@ -104,14 +103,12 @@ stateDiagram-v2
 
 ### `integrations.status`
 
-```mermaid
-stateDiagram-v2
-    [*] --> active: SaveIntegration в callback
-    active --> revoked: invalid_grant, Revoke
-    active --> disconnected: Disconnect, второе облако
-    revoked --> active: повторное подключение
-    disconnected --> active: повторное подключение
-```
+| Из → в | Когда | Где в коде |
+|---|---|---|
+| — → `active` | Подключение облака (OAuth callback) | `oauth.Service.Callback` → `SaveIntegration` (`UpsertIntegration`) |
+| `active` → `revoked` | Провайдер вернул `invalid_grant`; удаление данных пользователя | `platform/oauth/client.go`; `RevokeBestEffort` → `UpdateIntegrationStatus` |
+| `active` → `disconnected` | Пользователь отключил облако; второе облако при активном первом | `Service.Disconnect`, `Service.OnStorageConnected` → `DisconnectBestEffort` |
+| `revoked` / `disconnected` → `active` | Повторное подключение | `oauth.Service.Callback` → `SaveIntegration` |
 
 - `revoked` — доступ отозван у провайдера (или при удалении данных); выбор облака сохраняется, пользователя просят подключить заново.
 - `disconnected` — пользователь отключил облако сам, или второе облако отклонено при активном первом; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако. Выгрузки тихо остаются в Telegram.
