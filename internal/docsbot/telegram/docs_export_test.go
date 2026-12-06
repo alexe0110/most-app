@@ -29,6 +29,9 @@ func TestIsExport(t *testing.T) {
 		{"export button", dataCallback("d:exp"), true},
 		{"export more button", dataCallback("d:exm:123e4567-e89b-12d3-a456-426614174000:abc"), true},
 		{"export more prefix only", dataCallback("d:exm"), false},
+		{"export more with arguments of /export", textUpdate("/export@most_bot now"), true},
+		{"similar button", dataCallback("d:exmx:123e4567-e89b-12d3-a456-426614174000:abc"), false},
+		{"export more of another namespace", dataCallback("x:exm:123e4567-e89b-12d3-a456-426614174000:abc"), false},
 		{"other command", textUpdate("/list"), false},
 		{"similar command", textUpdate("/exports"), false},
 		{"other button", dataCallback("d:del"), false},
@@ -85,6 +88,7 @@ func TestExport_buttonIsSpentAndASecondRunIsRefused(t *testing.T) {
 
 	b.ProcessUpdate(ctx, commandUpdate("export")) // a parallel run
 	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exp"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exm:doc-1:abc")) // the "more" button of an earlier page
 	stop()
 	<-done
 
@@ -95,7 +99,7 @@ func TestExport_buttonIsSpentAndASecondRunIsRefused(t *testing.T) {
 			refused++
 		}
 	}
-	require.Equal(t, 2, refused, "both the command and the second tap are told to wait")
+	require.Equal(t, 3, refused, "the command and both taps are told to wait")
 	require.NotEmpty(t, sent.snapshot(&sent.markupEdits), "the tapped button's keyboard is removed")
 }
 

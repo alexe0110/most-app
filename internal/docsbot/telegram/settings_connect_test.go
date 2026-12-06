@@ -137,6 +137,13 @@ func (clearedChoice) ChosenStorage(context.Context, docsbot.UserID) (docsbot.Pro
 	return "", nil
 }
 
+// failingAuth is a consent-page builder that is down.
+type failingAuth struct{}
+
+func (failingAuth) AuthURL(context.Context, string, string) (string, error) {
+	return "", errors.New("auth down")
+}
+
 // A second cloud connected while Google is chosen is refused in the domain; the
 // user is told why and what to do: disconnect Google in /settings while it
 // works, or reconnect or disconnect it right here when it lost its access.
@@ -148,40 +155,63 @@ func TestNotifyConnected_busyCloud(t *testing.T) {
 		google     docsbottest.FakeStorage
 		auth       telegram.Authorizer
 		cleared    bool
+		chosen     docsbot.Provider // the refused cloud is the other one; Google when empty
+		blocked    bool
 		wantText   string // "" for no message
 		wantMarkup []string
 		noMarkup   []string
 	}{
-		{"google works", docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeAuth{}, false,
+		{"google works", docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeAuth{}, false, "", false,
 			"Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. " +
 				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings.",
 			nil, []string{"d:dca", "url"}},
-		{"google lost its access", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false,
+		{"google lost its access", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
 				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
 			[]string{reconnect, disconnect}, nil},
-		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false,
+		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
 				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
 			[]string{disconnect}, []string{"url"}},
-		{"choice cleared in between: only logged", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, true, "", nil, nil},
+		{"choice cleared in between: only logged", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, true, "", false, "", nil, nil},
+		{"consent link fails: disconnect only", docsbottest.FakeStorage{}, failingAuth{}, false, "", false,
+			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
+				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
+			[]string{disconnect}, []string{"url"}},
+		{"user blocked the bot: no error", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", true, "", nil, nil},
+		{"yandex chosen, google refused", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, docsbot.ProviderYandex, false,
+			"Не подключил Google Диск: выбран Яндекс Диск, а доступ к нему я потерял. " +
+				"Подключи его заново или отключи — тогда можно будет подключить Google Диск.",
+			[]string{`"text":"🔌 Отключить Яндекс Диск","callback_data":"d:dca"`}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnvGoogle(t, tt.google)
+			if tt.chosen != "" {
+				e.repo.Chosen = tt.chosen
+			}
+			e.api.blocked = tt.blocked
 			var opts []telegram.ConnectOption
 			if tt.auth != nil {
 				opts = append(opts, telegram.WithConnectSettings(telegram.NewSettingsMessages(), e.svc, tt.auth))
 			}
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), opts...)
+			refused := docsbot.ProviderYandex
+			if tt.chosen == docsbot.ProviderYandex {
+				refused = docsbot.ProviderGoogle
+			}
 			if tt.cleared {
 				notify = telegram.NotifyConnected(e.bot, chatLookup{}, clearedChoice{e.svc}, slog.New(slog.DiscardHandler), opts...)
 			}
 
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(docsbot.ProviderYandex)))
+			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(refused)))
 
 			require.Empty(t, e.api.callsOf("editMessageText"))
 			sends := e.api.callsOf("sendMessage")
+			if tt.blocked {
+				require.Len(t, sends, 1, "the send was tried")
+				return
+			}
 			if tt.wantText == "" {
 				require.Empty(t, sends)
 				return

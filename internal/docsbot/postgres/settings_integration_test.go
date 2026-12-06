@@ -174,7 +174,7 @@ func TestRepo_SavedForExport(t *testing.T) {
 		_, err := pool.Exec(ctx, "update documents set created_at = now() - $2::interval where id = $1::uuid", string(id), age)
 		require.NoError(t, err)
 	}
-	titled(t, repo, otherUser, "foreign", "d")
+	foreign := titled(t, repo, otherUser, "foreign", "d")
 	_, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	removed := titled(t, repo, user, "removed", "d")
@@ -228,4 +228,15 @@ func TestRepo_SavedForExport(t *testing.T) {
 	require.Equal(t, []docsbot.DocumentID{first}, ids(cursorAt(newest.ID), 1))
 	require.Equal(t, []docsbot.DocumentID{second}, ids(cursorAt(first), 10))
 	require.Equal(t, 1, remaining(cursorAt(first)))
+
+	// A cursor made of someone else's document id (a forged button) reveals
+	// nothing of theirs: the user_id filter still applies.
+	forged := docsbot.ExportCursor{CreatedAt: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), ID: foreign.ID}
+	got := ids(forged, 100)
+	require.Contains(t, got, oldest.ID)
+	require.NotContains(t, got, foreign.ID)
+	require.Equal(t, len(got), remaining(forged))
+
+	_, err = repo.SavedForExport(ctx, user, docsbot.ExportCursor{CreatedAt: time.Now(), ID: "not-a-uuid"}, 10)
+	require.Error(t, err, "a malformed cursor id is refused, not matched")
 }

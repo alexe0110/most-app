@@ -197,10 +197,16 @@ func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
 		{"/cancel", func(e *feedbackEnv) { e.send(commandUpdate("cancel")) }},
 		{"a docs button", func(e *feedbackEnv) { e.send(dataCallback("d:lb")) }},
 		{"an unknown command", func(e *feedbackEnv) { e.send(commandUpdate("nonsense")) }},
+		{"an unknown command addressed to the bot", func(e *feedbackEnv) { e.send(commandUpdate("nonsense@most_bot")) }},
 		{"an unknown command in a live /convert session", func(e *feedbackEnv) {
 			e.send(commandUpdate("convert")) // ends the mode: enter it again with the session live
 			e.send(commandUpdate("feedback"))
 			e.send(commandUpdate("nonsense"))
+		}},
+		{"an unknown command addressed to the bot in a live /convert session", func(e *feedbackEnv) {
+			e.send(commandUpdate("convert"))
+			e.send(commandUpdate("feedback"))
+			e.send(commandUpdate("nonsense@most_bot"))
 		}},
 	}
 	for _, tt := range tests {
