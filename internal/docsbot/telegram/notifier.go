@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/go-telegram/bot/models"
@@ -29,6 +28,10 @@ type notifierService interface {
 // under Telegram's per-chat rate limits.
 const editInterval = time.Second
 
+// lastEditTTL is how long the time of a status message's last edit is kept. It
+// only has to outlive editInterval: an older edit no longer delays the next one.
+const lastEditTTL = time.Minute
+
 // Notifier posts upload outcomes to the user in Telegram. It satisfies
 // docsbot/jobs.Notifier (checked where it is bound to the worker in cmd).
 type Notifier struct {
@@ -40,9 +43,8 @@ type Notifier struct {
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
 
-	mu        sync.Mutex
-	lastEdit  map[docsbot.StatusMessageID]time.Time
-	revokedAt map[docsbot.UserID]time.Time // last reconnect prompt per user
+	lastEdit  *tg.TTLMap[docsbot.StatusMessageID, time.Time]
+	revokedAt *tg.TTLMap[docsbot.UserID, time.Time] // last reconnect prompt per user; lives reconnectDebounce
 }
 
 // reconnectDebounce limits the reconnect prompt to once per user per this period,
@@ -52,7 +54,8 @@ const reconnectDebounce = 10 * time.Minute
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
 func NewNotifier(b *tg.Bot, users userLookup, auth Authorizer, svc notifierService, log *slog.Logger, opts ...NotifierOption) *Notifier {
 	n := &Notifier{out: tg.NewSender(b.Client(), log), users: users, auth: auth, svc: svc, log: log,
-		lastEdit: map[docsbot.StatusMessageID]time.Time{}, revokedAt: map[docsbot.UserID]time.Time{}}
+		lastEdit:  tg.NewTTLMap[docsbot.StatusMessageID, time.Time](lastEditTTL, tg.MaxStoreEntries, time.Now),
+		revokedAt: tg.NewTTLMap[docsbot.UserID, time.Time](reconnectDebounce, tg.MaxStoreEntries, time.Now)}
 	for _, opt := range opts {
 		opt(n)
 	}
@@ -106,9 +109,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		errs = append(errs, fmt.Errorf("edit status message: %w", err))
 	}
 	if view.AllTerminal {
-		n.mu.Lock()
-		delete(n.lastEdit, view.Message.ID)
-		n.mu.Unlock()
+		n.lastEdit.Delete(view.Message.ID)
 		if cerr := n.svc.CloseStatus(ctx, user, view.Message.ID); cerr != nil {
 			errs = append(errs, fmt.Errorf("close status message: %w", cerr))
 		}
@@ -181,16 +182,14 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 
 // throttle sleeps so consecutive edits of one status message are at least
 // editInterval apart. The upload queue runs one worker, so callers are serial.
+// The map is not locked while sleeping: other messages are not delayed.
 func (n *Notifier) throttle(id docsbot.StatusMessageID) {
-	n.mu.Lock()
-	last := n.lastEdit[id]
-	n.mu.Unlock()
-	if wait := editInterval - time.Since(last); wait > 0 && !last.IsZero() {
-		time.Sleep(wait)
+	if last, ok := n.lastEdit.Get(id); ok {
+		if wait := editInterval - time.Since(last); wait > 0 {
+			time.Sleep(wait)
+		}
 	}
-	n.mu.Lock()
-	n.lastEdit[id] = time.Now()
-	n.mu.Unlock()
+	n.lastEdit.Set(id, time.Now())
 }
 
 // Reconnect asks the user to re-link cloud storage after access was revoked. At most one
@@ -198,14 +197,7 @@ func (n *Notifier) throttle(id docsbot.StatusMessageID) {
 // retry can still reach the user. A blocked bot does count: retrying on every
 // upload would not help.
 func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
-	n.mu.Lock()
-	last := n.revokedAt[user]
-	expired := !last.IsZero() && time.Since(last) >= reconnectDebounce
-	if expired {
-		delete(n.revokedAt, user) // keep the map bounded
-	}
-	n.mu.Unlock()
-	if !last.IsZero() && !expired {
+	if _, prompted := n.revokedAt.Get(user); prompted {
 		return nil
 	}
 	chatID, err := n.users.TgUserID(ctx, string(user))
@@ -228,8 +220,6 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 	if err = n.out.IgnoreBlocked(ctx, err); err != nil {
 		return err
 	}
-	n.mu.Lock()
-	n.revokedAt[user] = time.Now()
-	n.mu.Unlock()
+	n.revokedAt.Set(user, time.Now())
 	return nil
 }

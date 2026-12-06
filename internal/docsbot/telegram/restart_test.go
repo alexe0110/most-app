@@ -1,7 +1,9 @@
 package telegram_test
 
 import (
+	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -81,4 +83,23 @@ func TestRestart_feedbackModeIsLost(t *testing.T) {
 	require.Empty(t, e.sent.copies, "the message is not feedback")
 	require.True(t, has(e.texts(), "Нашёл"), "it is an ordinary search: %q", e.texts())
 	require.Equal(t, []string{telegram.TextFeedbackCanceled}, e.sent.edits, "a stale cancel button still answers")
+}
+
+// The Notifier's throttle and reconnect debounce are lost on restart: the new
+// process edits the status message at once and prompts to reconnect again. One
+// extra edit or prompt is harmless.
+func TestRestart_notifierForgetsThrottleAndDebounce(t *testing.T) {
+	e := newNotifierEnv(t)
+	_, docs := e.batch(t, docsbot.BackupUploading, docsbot.BackupUploading)
+	require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, docs[0].ID))
+	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
+
+	restarted := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler))
+	start := time.Now()
+	require.NoError(t, restarted.UploadOutcome(t.Context(), docsbottest.TestUserID, docs[1].ID))
+	require.NoError(t, restarted.Reconnect(t.Context(), docsbottest.TestUserID))
+
+	require.Less(t, time.Since(start), 500*time.Millisecond, "the edit is not throttled")
+	require.Len(t, e.api.callsOf("editMessageText"), 2)
+	require.Len(t, e.api.callsOf("sendMessage"), 2, "the reconnect prompt is sent again")
 }
