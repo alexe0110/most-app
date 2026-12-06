@@ -44,17 +44,22 @@ flowchart LR
 | Слой | Пакеты | Что делает |
 |---|---|---|
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
-| Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter`), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы |
+| Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter` для конвертера файлов), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Реализация портов поверх `sqlc` (`Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`) |
-| Платформа | `internal/platform/*` | Общее для всех ботов: `config`, `logging`, `db`, `jobs`, `tg`, `oauth`, `gdrive`, `yadisk`, `convert` |
+| Платформа | `internal/platform/*` | Общее для всех ботов |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
-Границы проверяет `depguard` (`.golangci.yml`):
-- домен не импортирует свои адаптеры, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`;
-- `docsbot/jobs` не импортирует `docsbot/postgres` и наоборот (связь через порт `postgres.JobInserter`);
-- `platform` не импортирует ботов;
-- `docsbottest` — только из тестов.
+Кто кого импортирует (облегчённый гексагон: домен знает только себя и свои интерфейсы; Telegram, Postgres, облака — адаптеры). Проверяет `depguard` (`.golangci.yml`) в `make lint`:
+
+| Пакет | Может импортировать | Не может |
+|---|---|---|
+| `internal/docsbot` (домен) | stdlib и пакеты без I/O | адаптеры бота, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`, внешние SDK |
+| `internal/docsbot/<adapter>` | домен, `platform/*`, SDK | другой бот |
+| `docsbot/jobs`, `docsbot/postgres` | — | друг друга: связь через порт `postgres.JobInserter` |
+| `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
+| `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
+| `cmd/<bot>` | всё | — |
 
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
@@ -124,7 +129,6 @@ flowchart TD
 - `(user_id, tg_file_unique_id)` уникален: повторный файл не создаёт документ.
 - Байты файлов не хранятся ни в БД, ни в памяти дольше одной операции.
 - В `events.props` — только перечислимые значения (`docsbot.EventProps`), никакого пользовательского текста.
-- Домен не импортирует адаптеры и SDK (depguard).
 
 ## Где в коде
 

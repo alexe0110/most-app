@@ -1,33 +1,9 @@
 # Code conventions — Most
 
 Как пишется Go-код ботов Most. Читать перед первой задачей и при сомнении «куда это положить и как назвать».
-Жёсткие правила и правила кода — в [CLAUDE.md](../CLAUDE.md) (Hard rules, Code rules); здесь они не повторяются, только поясняются примерами. Слои и пакеты — [architecture.md](architecture.md).
+Жёсткие правила и правила кода — в [CLAUDE.md](../CLAUDE.md) (Hard rules, Code rules); здесь они не повторяются, только поясняются примерами. Слои, пакеты и кто кого импортирует — [architecture.md](architecture.md#слои-и-пакеты).
 
-```mermaid
-flowchart LR
-    TGH["docsbot/telegram, jobs, web"] -->|"вызывает"| SVC["docsbot.Service"]
-    SVC --> PORTS["ports.go: интерфейсы"]
-    SVC -->|"Reply"| TGH
-    PG["docsbot/postgres"] -.->|"реализует"| PORTS
-    CL["platform/gdrive, platform/yadisk"] -.->|"реализует"| PORTS
-    MAIN["cmd/docsbot"] -->|"собирает"| SVC
-```
-
-## 1. Зависимости
-
-Облегчённый гексагон: домен знает только себя и свои интерфейсы; Telegram, Postgres, облака — адаптеры.
-
-| Пакет | Может импортировать | Не может |
-|---|---|---|
-| `internal/docsbot` (домен) | stdlib и пакеты без I/O | адаптеры бота, `platform/tg`, `platform/db`, `platform/gdrive`, внешние SDK |
-| `internal/docsbot/<adapter>` | домен, `platform/*`, SDK | другой бот |
-| `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
-| `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
-| `cmd/<bot>` | всё | — |
-
-Проверяет `depguard` в `make lint`.
-
-## 2. Домен
+## 1. Домен
 
 Файлы домена: сущности (`document.go`, `category.go`, `status.go`), ошибки (`errors.go`), ответы (`reply.go`), порты (`ports.go`), юзкейсы (`service*.go` по темам).
 
@@ -76,7 +52,7 @@ type QuotaExceeded struct{}
 
 Ошибки ввода — sentinel-ошибки домена (`ErrUnknownCategory`, `ErrNotFound`), а не `Reply`.
 
-## 3. Поток запроса
+## 2. Поток запроса
 
 Образец формы — `Service.Receive` и `internal/docsbot/telegram/docs_intake.go`.
 
@@ -101,9 +77,9 @@ sequenceDiagram
 - Облако не подключено — `SaveChosen` с `BackupNone`, задачи нет.
 - Загрузку в облако делает воркер `docsbot/jobs` вне запроса.
 
-## 4. Сборка зависимостей
+## 3. Сборка зависимостей
 
-Без DI-фреймворков: `cmd/docsbot/main.go` собирает всё конструкторами `New…`.
+`cmd/docsbot/main.go` собирает всё конструкторами `New…`:
 
 ```go
 func run() error { // main вызывает run и печатает ошибку
@@ -127,7 +103,7 @@ func run() error { // main вызывает run и печатает ошибку
 
 Новая зависимость домена — поле в `docsbot.Ports` и строка в `main.go`.
 
-## 5. Именование
+## 4. Именование
 
 | Что | Как | Пример |
 |---|---|---|
@@ -141,7 +117,7 @@ func run() error { // main вызывает run и печатает ошибку
 | Получатель | 1–2 буквы, одинаково везде | `func (s *Service)` |
 | Фейки портов | `Fake` + порт | `docsbottest.FakeRepo`, `FakeStorage` |
 
-## 6. Комментарии
+## 5. Комментарии
 
 Правило — Code rule 1. Как именно:
 - Сначала понятное имя, потом комментарий.
@@ -150,7 +126,7 @@ func run() error { // main вызывает run и печатает ошибку
 - Поясняй неочевидное: инварианты, обход багов библиотек, причину решения, исключение из правила.
 - Закомментированный код не оставляем.
 
-## 7. Ошибки
+## 6. Ошибки
 
 Правила — Hard rule 5, Code rule 8. Как именно:
 - Возвращаем `error`, не паникуем; `panic` — только ошибка программиста.
@@ -158,21 +134,21 @@ func run() error { // main вызывает run и печатает ошибку
 - Доменные ошибки — в `errors.go`. Перевод в адаптере: `pgx.ErrNoRows` → `docsbot.ErrNotFound` (`notFoundOr` в `postgres/documents.go`).
 - Что показать пользователю, решает адаптер канала по доменной ошибке; текст ошибки Go пользователю не показываем.
 
-## 8. context и таймауты
+## 7. context и таймауты
 
 Правила — Hard rule 4, Code rule 7. Как именно:
 - Таймаут на внешний вызов ставит адаптер: `context.WithTimeout` вокруг запроса или `http.Client` с `Timeout`.
 - Запись, которая должна пережить отмену запроса, — `context.WithoutCancel` плюс свой таймаут, с комментарием почему.
 - Остановка: `signal.NotifyContext` в `main`, воркеры выходят по `ctx.Done()`. Горутина без способа остановки — баг.
 
-## 9. Конфиг, логи, БД
+## 8. Конфиг, логи, БД
 
 - Конфиг только из env в `platform/config` → типизированный struct; пакеты получают поля через конструктор, env сами не читают. Список — [generated/env.md](generated/env.md).
 - Логи: `log/slog`, JSON, ключ-значение: `log.InfoContext(ctx, "data deleted", "user_id", user)`. Что нельзя логировать — [security.md](security.md#логи).
 - Запросы — Hard rule 6; транзакция — только `inTx` (`postgres/tx.go`). Задачу в той же транзакции ставит `JobInserter` (`postgres/jobs.go`, реализует `docsbot/jobs.Queue`): адаптер передаёт ему `tx` (без замыканий в портах — Code rule 9).
 - Безусловный `UPDATE` статуса допустим, только если он корректен при одном воркере очереди (`MaxWorkers: 1`); это пишется комментарием у запроса.
 
-## 10. Тесты
+## 9. Тесты
 
 | Уровень | Команда | Что |
 |---|---|---|
@@ -213,7 +189,7 @@ func TestService_Receive_limits(t *testing.T) {
 }
 ```
 
-## 11. Python → Go
+## 10. Python → Go
 
 | Python | Go |
 |---|---|
