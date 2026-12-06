@@ -59,6 +59,10 @@ func goList(ctx context.Context, root string) ([]goPackage, error) {
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
 		return nil, fmt.Errorf("go list: %w", err)
 	}
 	var pkgs []goPackage

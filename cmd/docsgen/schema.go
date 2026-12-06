@@ -88,12 +88,28 @@ func (s *schema) apply(file, src string) error {
 			err = s.createTable(strings.TrimPrefix(stmt, "create table "))
 		case strings.HasPrefix(stmt, "alter table "):
 			err = s.alterTable(strings.TrimPrefix(stmt, "alter table "))
+		case strings.HasPrefix(stmt, "drop table "):
+			err = s.dropTable(strings.TrimPrefix(stmt, "drop table "))
+		case strings.HasPrefix(stmt, "create unique index "):
+			err = s.createUniqueIndex(strings.TrimPrefix(stmt, "create unique index "))
+		case !ignored(stmt):
+			err = fmt.Errorf("unsupported statement")
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w in %q", file, err, stmt)
 		}
 	}
 	return nil
+}
+
+// ignored reports whether stmt is on the allow-list of statements that change
+// neither columns nor keys.
+func ignored(stmt string) bool {
+	prefixes := []string{
+		"create index ", "create extension ", "create function ", "create or replace function ",
+		"insert into ", "update ", "delete from ", "comment on ", "grant ",
+	}
+	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(stmt, p) })
 }
 
 // upSection returns the Up part of a goose migration without comments and
@@ -153,6 +169,60 @@ func appendNonEmpty(parts []string, p string) []string {
 		parts = append(parts, p)
 	}
 	return parts
+}
+
+// dropTable handles "drop table [if exists] a, b [cascade|restrict]".
+func (s *schema) dropTable(rest string) error {
+	rest, ifExists := strings.CutPrefix(rest, "if exists ")
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, " cascade"), " restrict")
+	for _, name := range strings.Split(rest, ",") {
+		name = strings.TrimSpace(name)
+		if _, ok := s.tables[name]; !ok && !ifExists {
+			return fmt.Errorf("drop of unknown table %s", name)
+		}
+		delete(s.tables, name)
+	}
+	return nil
+}
+
+// createUniqueIndex handles "create unique index [concurrently] [[if not exists] name]
+// on [only] t [using m] (cols)". Partial and expression indexes are not keys of
+// plain columns, so they are left out.
+func (s *schema) createUniqueIndex(rest string) error {
+	_, on, ok := strings.Cut(" "+rest, " on ")
+	if !ok {
+		return fmt.Errorf("unique index without a table")
+	}
+	on = strings.TrimPrefix(on, "only ")
+	end := strings.IndexAny(on, " (")
+	if end < 0 {
+		return fmt.Errorf("unique index without a column list")
+	}
+	t, ok := s.tables[on[:end]]
+	if !ok {
+		return fmt.Errorf("index on unknown table %s", on[:end])
+	}
+	if strings.Contains(on, " where ") {
+		return nil
+	}
+	var cols []string
+	for _, item := range parenList(on) {
+		fields := strings.Fields(item) // drops asc/desc and operator classes
+		if len(fields) == 0 || !isSQLName(fields[0]) {
+			return nil
+		}
+		cols = append(cols, fields[0])
+	}
+	if len(cols) == 0 {
+		return fmt.Errorf("unique index without a column list")
+	}
+	t.Uniques = append(t.Uniques, cols)
+	return nil
+}
+
+// isSQLName reports whether s is a bare column name; statements are lowercased by apply.
+func isSQLName(s string) bool {
+	return s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
 }
 
 func (s *schema) createTable(rest string) error {
@@ -257,83 +327,4 @@ func parenList(s string) []string {
 		names = append(names, strings.TrimSpace(n))
 	}
 	return names
-}
-
-func (s *schema) alterTable(rest string) error {
-	rest = strings.TrimPrefix(rest, "if exists ")
-	rest = strings.TrimPrefix(rest, "only ")
-	name, actions, _ := strings.Cut(rest, " ")
-	t, ok := s.tables[name]
-	if !ok {
-		return fmt.Errorf("alter of unknown table %s", name)
-	}
-	for _, action := range splitTopLevel(actions, ',') {
-		if err := t.alter(action); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// alter applies one alter table action.
-func (t *table) alter(action string) error {
-	f := strings.Fields(action)
-	switch {
-	case len(f) > 2 && f[0] == "add" && f[1] == "column":
-		return t.addColumn(strings.TrimPrefix(strings.Join(f[2:], " "), "if not exists "))
-	case len(f) > 2 && f[0] == "add" && f[1] == "primary" && f[2] == "key":
-		t.PrimaryKey = parenList(action)
-	case len(f) > 3 && f[0] == "add" && f[1] == "constraint":
-		return t.addItem(strings.Join(f[1:], " "))
-	case len(f) > 1 && f[0] == "alter" && f[1] == "column":
-		// Checks and defaults don't change columns or keys.
-	case len(f) == 5 && f[0] == "rename" && f[1] == "column" && f[3] == "to":
-		t.rename(f[2], f[4])
-	case len(f) > 2 && f[0] == "drop" && f[1] == "column":
-		t.drop(droppedName(f))
-	case len(f) > 2 && f[0] == "drop" && f[1] == "constraint":
-		if droppedName(f) == t.Name+"_pkey" {
-			t.PrimaryKey = nil
-		}
-	default:
-		return fmt.Errorf("unsupported alter table action %q", action)
-	}
-	return nil
-}
-
-// droppedName returns the object name of "drop column [if exists] x [cascade|restrict]".
-func droppedName(f []string) string {
-	if last := f[len(f)-1]; last == "cascade" || last == "restrict" {
-		f = f[:len(f)-1]
-	}
-	return f[len(f)-1]
-}
-
-func (t *table) rename(from, to string) {
-	for _, c := range t.Columns {
-		if c.Name == from {
-			c.Name = to
-		}
-	}
-	renameIn(t.PrimaryKey, from, to)
-	for _, u := range t.Uniques {
-		renameIn(u, from, to)
-	}
-}
-
-func renameIn(names []string, from, to string) {
-	for i, n := range names {
-		if n == from {
-			names[i] = to
-		}
-	}
-}
-
-// drop removes a column and, like Postgres, every key that used it.
-func (t *table) drop(name string) {
-	t.Columns = slices.DeleteFunc(t.Columns, func(c *column) bool { return c.Name == name })
-	if slices.Contains(t.PrimaryKey, name) {
-		t.PrimaryKey = nil
-	}
-	t.Uniques = slices.DeleteFunc(t.Uniques, func(u []string) bool { return slices.Contains(u, name) })
 }
