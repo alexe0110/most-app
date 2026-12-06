@@ -87,7 +87,6 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | [docs/texts.md](docs/texts.md) | пользовательские тексты: термины, эмодзи |
 | [docs/metrics.sql](docs/metrics.sql) | запросы продуктовых метрик |
 | [docs/generated/](docs/generated/) | схема БД, env, команды, пакеты — `make docs`, руками не правится |
-| [docs/reviews/](docs/reviews/) | архив разовых ревью и аудитов |
 
 ## Деплой
 
