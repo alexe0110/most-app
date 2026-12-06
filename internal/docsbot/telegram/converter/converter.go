@@ -199,6 +199,11 @@ func (c *Converter) message(ctx context.Context, b *bot.Bot, update *models.Upda
 	if !ok {
 		return
 	}
+	if c.problems != nil && strings.HasPrefix(update.Message.Text, "/") {
+		// An unknown command lands here in a live session: it still leaves the
+		// feedback mode, as any command does.
+		c.problems.DropFeedback(user)
+	}
 	sess, ok := c.sessions.live(user)
 	if !ok {
 		return
