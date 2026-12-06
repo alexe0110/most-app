@@ -230,9 +230,5 @@ func sourcePayload(payload string) string {
 	return payload
 }
 
-// confirmWord is the word the user must type to delete all their data; the prompt
-// shows it, so the text and the check share this one value.
-const confirmWord = "УДАЛИТЬ"
-
 // isConfirmWord reports whether text is the confirmation word, in any letter case.
 func isConfirmWord(text string) bool { return strings.EqualFold(strings.TrimSpace(text), confirmWord) }

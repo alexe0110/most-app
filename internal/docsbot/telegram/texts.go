@@ -207,6 +207,9 @@ const (
 		"Файлы, уже загруженные в твоё облако, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
 		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n" +
 		"Чтобы подтвердить, пришли слово %s. Любое другое сообщение отменит удаление."
+	// confirmWord is the word the user must type to delete all their data; the prompt
+	// shows it, so the text and the check share this one value.
+	confirmWord     = "УДАЛИТЬ"
 	textDataDeleted = "Данные удалены. Файлы в облаке остались у тебя; сообщения в этом чате можно удалить вручную.\n\n" +
 		"Напиши /start, чтобы начать заново."
 	textDeleteWrongWord = "Удаление отменено, твои данные на месте."
@@ -241,8 +244,8 @@ const (
 	btnDisconnectYes      = "Да, отключить"
 	btnContinue           = "☁️ Продолжить"
 	btnRetryAll           = "🔁 Повторить загрузку"
-	btnExportAll          = "📨 Прислать все документы"
-	btnExportMore         = "📨 Прислать ещё %d" // the next page's size
+	btnExportAll          = "📤 Прислать все документы"
+	btnExportMore         = "📤 Прислать ещё %d" // the next page's size
 	btnDeleteData         = "🗑 Удалить мои данные"
 	btnFeedback           = "💬 Написать разработчикам"
 	btnReportProblem      = "Сообщить о проблеме"
