@@ -53,7 +53,8 @@ func renderEnv(vars []envVar) string {
 }
 
 // parseEnv finds the env keys behind the Config fields set in Load, the field
-// comments and the requirements stated by validate.
+// comments and the requirements stated by validate. A field comment that speaks
+// of a default is an error: it would print the value into the public docs.
 func parseEnv(src string) ([]envVar, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, configFile, src, parser.ParseComments)
@@ -97,6 +98,11 @@ func parseEnv(src string) ([]envVar, error) {
 		return false
 	})
 	sort.Slice(vars, func(i, j int) bool { return vars[i].Key < vars[j].Key })
+	for _, v := range vars {
+		if strings.Contains(strings.ToLower(v.Description), "default") {
+			return nil, fmt.Errorf("config: the comment of %s mentions a default; keep default values out of it", v.Key)
+		}
+	}
 	return vars, nil
 }
 
