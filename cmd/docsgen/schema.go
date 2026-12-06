@@ -63,9 +63,24 @@ func loadSchema(dir string) (*schema, error) {
 	return s, nil
 }
 
+// stripBlockComments drops /* ... */ comments, which may hide a semicolon.
+func stripBlockComments(s string) string {
+	for {
+		start := strings.Index(s, "/*")
+		if start < 0 {
+			return s
+		}
+		end := strings.Index(s[start+2:], "*/")
+		if end < 0 {
+			return s[:start]
+		}
+		s = s[:start] + " " + s[start+2+end+2:]
+	}
+}
+
 // apply runs the Up section of one migration against the schema.
 func (s *schema) apply(file, src string) error {
-	for _, stmt := range splitTopLevel(upSection(src), ';') {
+	for _, stmt := range splitTopLevel(stripBlockComments(upSection(src)), ';') {
 		stmt = strings.ToLower(strings.Join(strings.Fields(stmt), " "))
 		var err error
 		switch {
@@ -166,16 +181,23 @@ func (t *table) addItem(item string) error {
 		item = fields[2]
 	}
 	switch {
-	case strings.HasPrefix(item, "primary key"):
+	case startsWord(item, "primary key"):
 		t.PrimaryKey = parenList(item)
-	case strings.HasPrefix(item, "unique ("), strings.HasPrefix(item, "unique("):
+	case startsWord(item, "unique") && strings.Contains(item, "("):
 		t.Uniques = append(t.Uniques, parenList(item))
-	case strings.HasPrefix(item, "check"), strings.HasPrefix(item, "foreign key"), strings.HasPrefix(item, "exclude"):
+	case startsWord(item, "check"), startsWord(item, "foreign key"), startsWord(item, "exclude"):
 		// Checks don't change the column set; foreign keys are taken from column references.
 	default:
 		return t.addColumn(item)
 	}
 	return nil
+}
+
+// startsWord reports whether s begins with the keyword kw as a whole word, so a
+// column named check_at or exclude_reason is not taken for a constraint.
+func startsWord(s, kw string) bool {
+	rest, ok := strings.CutPrefix(s, kw)
+	return ok && (rest == "" || rest[0] == ' ' || rest[0] == '(')
 }
 
 // addColumn parses "name type [not null] [primary key] [unique] [references t (c)] ...".
@@ -261,21 +283,30 @@ func (t *table) alter(action string) error {
 		return t.addColumn(strings.TrimPrefix(strings.Join(f[2:], " "), "if not exists "))
 	case len(f) > 2 && f[0] == "add" && f[1] == "primary" && f[2] == "key":
 		t.PrimaryKey = parenList(action)
-	case len(f) > 1 && f[0] == "add" && f[1] == "constraint",
-		len(f) > 1 && f[0] == "alter" && f[1] == "column":
+	case len(f) > 3 && f[0] == "add" && f[1] == "constraint":
+		return t.addItem(strings.Join(f[1:], " "))
+	case len(f) > 1 && f[0] == "alter" && f[1] == "column":
 		// Checks and defaults don't change columns or keys.
 	case len(f) == 5 && f[0] == "rename" && f[1] == "column" && f[3] == "to":
 		t.rename(f[2], f[4])
 	case len(f) > 2 && f[0] == "drop" && f[1] == "column":
-		t.drop(f[len(f)-1])
+		t.drop(droppedName(f))
 	case len(f) > 2 && f[0] == "drop" && f[1] == "constraint":
-		if f[len(f)-1] == t.Name+"_pkey" {
+		if droppedName(f) == t.Name+"_pkey" {
 			t.PrimaryKey = nil
 		}
 	default:
 		return fmt.Errorf("unsupported alter table action %q", action)
 	}
 	return nil
+}
+
+// droppedName returns the object name of "drop column [if exists] x [cascade|restrict]".
+func droppedName(f []string) string {
+	if last := f[len(f)-1]; last == "cascade" || last == "restrict" {
+		f = f[:len(f)-1]
+	}
+	return f[len(f)-1]
 }
 
 func (t *table) rename(from, to string) {

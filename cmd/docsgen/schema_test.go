@@ -80,6 +80,52 @@ alter table t add column gone text;`,
 			want:  "id uuid false PK",
 			pk:    []string{"id"},
 		},
+		{
+			name: "columns named like constraint keywords stay columns",
+			sql: `-- +goose Up
+create table t (id uuid primary key, check_at timestamptz, exclude_reason text, unique_id uuid, primary_flag boolean);`,
+			table: "t",
+			want:  "id uuid false PK; check_at timestamptz false; exclude_reason text false; unique_id uuid false; primary_flag boolean false",
+			pk:    []string{"id"},
+		},
+		{
+			name: "create if not exists with quoted default and block comment",
+			sql: `-- +goose Up
+create table if not exists t (
+    id uuid primary key, /* a; b */
+    note text default 'a;b, c' -- trailing; comment
+);`,
+			table: "t",
+			want:  "id uuid false PK; note text false",
+			pk:    []string{"id"},
+		},
+		{
+			name: "drop column with if exists and cascade",
+			sql: `-- +goose Up
+create table t (id uuid primary key, a text, b text);
+alter table t drop column if exists a cascade, drop column b restrict;`,
+			table: "t",
+			want:  "id uuid false PK",
+			pk:    []string{"id"},
+		},
+		{
+			name: "add column if not exists and add constraint unique",
+			sql: `-- +goose Up
+create table t (id uuid primary key, a text);
+alter table t add column if not exists b text not null, add constraint t_a_b unique (a, b);`,
+			table: "t",
+			want:  "id uuid false PK; a text false UK; b text true UK",
+			pk:    []string{"id"},
+		},
+		{
+			name: "multi-action alter with check constraint",
+			sql: `-- +goose Up
+create table t (id uuid primary key);
+alter table t add column n int, add constraint t_n_check check (n in (1, 2)), alter column n set default 1;`,
+			table: "t",
+			want:  "id uuid false PK; n int false",
+			pk:    []string{"id"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
