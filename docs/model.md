@@ -3,28 +3,6 @@
 Что хранится в Postgres, кто владеет таблицей и как меняются статусы документа и подключения облака.
 Читать перед миграцией, новым запросом в `postgres/queries/` или изменением статусов. Полная схема (колонки, типы, ключи, ER) — [generated/schema.md](generated/schema.md); потоки, которые двигают статусы, — [flows.md](flows.md).
 
-```mermaid
-flowchart LR
-    U["users"]
-    I["integrations"]
-    OS["oauth_states"]
-    E["events"]
-    FM["feedback_messages"]
-    D["documents"]
-    SM["status_messages"]
-    DF["drive_folders"]
-    DS["docs_settings"]
-    U --> I
-    U --> OS
-    U --> E
-    U --> FM
-    U --> D
-    U --> SM
-    U --> DF
-    U --> DS
-    SM --> D
-```
-
 ## Таблицы
 
 Все ссылки на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные. Таблицы River создаёт её собственная миграция.
@@ -116,11 +94,11 @@ stateDiagram-v2
 
 ## Необязательные поля
 
-`null` значит «неизвестно» или «нет»:
-- `documents`: `remote_id` и `backup_provider` (заданы вместе, CHECK), `status_message_id` (`on delete set null`), `file_size`, `mime_type`, `media_group_id`, `page_count`, `image_width`, `image_height`, `backup_reason`, `sync_reason`.
-- `users`: `deleted_at`, `source`, `first_start_at` (последние два очищаются при удалении данных).
-- `events.user_id` — пуст только у анонимного `data_deleted`.
-- `integrations.refresh_token_enc`, `status_messages.closed_at`, `docs_settings.storage_provider` (нет выбранного облака).
+`null` значит «неизвестно» или «нет». Какие колонки его допускают — [generated/schema.md](generated/schema.md); здесь — то, чего схема не показывает:
+- `documents.status_message_id` — `on delete set null`; `remote_id` и `backup_provider` — пара, см. [Инварианты](#инварианты).
+- `users.source` и `first_start_at` очищаются при удалении данных.
+- `events.user_id` пуст только у анонимного `data_deleted`.
+- `docs_settings.storage_provider` пуст — облако не выбрано.
 
 ## Хранение и очистка
 
