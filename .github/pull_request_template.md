@@ -8,12 +8,11 @@ Closes #
 
 Обновлены: … / не нужно, потому что …
 
-(экраны, кнопки, тексты → `docs/product.md`; порты, очереди, потоки → `docs/architecture.md` / `docs/flows.md`; статусы и таблицы → `docs/model.md`; миграции, env, команды, пакеты → `make docs`)
+(какой док за что отвечает — Code rule 10 в [CLAUDE.md](../CLAUDE.md#code-rules))
 
 ## Проверки
 
-- [ ] `make lint && make test`
-- [ ] `make docs` без diff
+- [ ] Before done из [CLAUDE.md](../CLAUDE.md#commands) выполнен
 
 ## Ручная проверка
 

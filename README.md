@@ -57,7 +57,7 @@ make run      # бот; миграции применяются при стар�
 | `make sqlc` | сгенерировать код из SQL |
 | `make docs` | сгенерировать `docs/generated/` |
 
-Перед push: `make lint && make test`; после правок SQL или схемы — `make sqlc` и `make docs` без diff.
+Перед push — «Before done» в [CLAUDE.md](CLAUDE.md#commands).
 
 ## Стек
 
