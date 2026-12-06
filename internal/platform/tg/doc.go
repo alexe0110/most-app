@@ -1,0 +1,5 @@
+// Package tg is the shared Telegram entry point for every bot: it builds the
+// client, wires the common middleware, and runs polling or webhook mode. Sender
+// is the one way bots send messages, TTLMap bounds in-memory state, and Download
+// fetches files within the Bot API limit.
+package tg

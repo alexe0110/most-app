@@ -1,4 +1,3 @@
-// Main package
 package main
 
 import (

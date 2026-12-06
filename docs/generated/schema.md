@@ -1,0 +1,199 @@
+<!-- Сгенерировано make docs (cmd/docsgen) — не править руками. -->
+
+# Схема базы данных
+
+Таблицы и колонки после всех миграций `migrations/` (секции `-- +goose Up`). Полная справочная схема; правило 5–12 блоков относится к рукописным схемам.
+Таблицы очереди River создаются её собственными миграциями и здесь не показаны.
+
+```mermaid
+erDiagram
+    status_messages |o--o{ documents : "status_message_id"
+    users |o--o{ events : "user_id"
+    users ||--o{ documents : "user_id"
+    users ||--o{ drive_folders : "user_id"
+    users ||--o{ feedback_messages : "user_id"
+    users ||--o{ integrations : "user_id"
+    users ||--o{ oauth_states : "user_id"
+    users ||--o{ status_messages : "user_id"
+    users ||--o| docs_settings : "user_id"
+    docs_settings {
+        uuid user_id PK, FK
+        boolean inline_enabled
+        timestamptz updated_at
+        text storage_provider
+    }
+    documents {
+        uuid id PK
+        uuid user_id FK, UK
+        text status
+        text category
+        text title
+        text tg_file_id
+        text tg_file_unique_id UK
+        text remote_id
+        timestamptz created_at
+        timestamptz updated_at
+        text kind
+        text backup_status
+        uuid status_message_id FK
+        bigint file_size
+        text mime_type
+        text media_group_id
+        text sync_status
+        text sync_reason
+        integer meta_version
+        boolean content_dirty
+        integer page_count
+        integer image_width
+        integer image_height
+        text backup_reason
+        text backup_provider
+    }
+    drive_folders {
+        uuid user_id PK, FK
+        text category PK
+        text drive_folder_id
+        timestamptz created_at
+        text provider PK
+    }
+    events {
+        uuid id PK
+        uuid user_id FK
+        text bot
+        text name
+        jsonb props
+        timestamptz created_at
+    }
+    feedback_messages {
+        uuid id PK
+        uuid feedback_id
+        uuid user_id FK
+        bigint chat_id UK
+        bigint chat_message_id UK
+        timestamptz created_at
+    }
+    integrations {
+        uuid id PK
+        uuid user_id FK, UK
+        text bot UK
+        text provider UK
+        bytea refresh_token_enc
+        text status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    oauth_states {
+        text state PK
+        uuid user_id FK
+        text bot
+        text verifier
+        timestamptz expires_at
+        timestamptz created_at
+        text provider
+    }
+    status_messages {
+        uuid id PK
+        uuid user_id FK
+        bigint chat_id
+        bigint message_id
+        timestamptz created_at
+        timestamptz closed_at
+        text kind
+    }
+    users {
+        uuid id PK
+        bigint tg_user_id UK
+        text lang
+        timestamptz created_at
+        timestamptz deleted_at
+        text source
+        timestamptz first_start_at
+    }
+```
+
+## Колонки
+
+| Таблица | Колонка | Тип | Null | Ключ |
+|---|---|---|---|---|
+| docs_settings | user_id | uuid | нет | PK, FK → users |
+| docs_settings | inline_enabled | boolean | нет | — |
+| docs_settings | updated_at | timestamptz | нет | — |
+| docs_settings | storage_provider | text | да | — |
+| documents | id | uuid | нет | PK |
+| documents | user_id | uuid | нет | FK → users, UK |
+| documents | status | text | нет | — |
+| documents | category | text | нет | — |
+| documents | title | text | нет | — |
+| documents | tg_file_id | text | нет | — |
+| documents | tg_file_unique_id | text | нет | UK |
+| documents | remote_id | text | да | — |
+| documents | created_at | timestamptz | нет | — |
+| documents | updated_at | timestamptz | нет | — |
+| documents | kind | text | нет | — |
+| documents | backup_status | text | нет | — |
+| documents | status_message_id | uuid | да | FK → status_messages |
+| documents | file_size | bigint | да | — |
+| documents | mime_type | text | да | — |
+| documents | media_group_id | text | да | — |
+| documents | sync_status | text | нет | — |
+| documents | sync_reason | text | да | — |
+| documents | meta_version | integer | нет | — |
+| documents | content_dirty | boolean | нет | — |
+| documents | page_count | integer | да | — |
+| documents | image_width | integer | да | — |
+| documents | image_height | integer | да | — |
+| documents | backup_reason | text | да | — |
+| documents | backup_provider | text | да | — |
+| drive_folders | user_id | uuid | нет | PK, FK → users |
+| drive_folders | category | text | нет | PK |
+| drive_folders | drive_folder_id | text | нет | — |
+| drive_folders | created_at | timestamptz | нет | — |
+| drive_folders | provider | text | нет | PK |
+| events | id | uuid | нет | PK |
+| events | user_id | uuid | да | FK → users |
+| events | bot | text | нет | — |
+| events | name | text | нет | — |
+| events | props | jsonb | нет | — |
+| events | created_at | timestamptz | нет | — |
+| feedback_messages | id | uuid | нет | PK |
+| feedback_messages | feedback_id | uuid | нет | — |
+| feedback_messages | user_id | uuid | нет | FK → users |
+| feedback_messages | chat_id | bigint | нет | UK |
+| feedback_messages | chat_message_id | bigint | нет | UK |
+| feedback_messages | created_at | timestamptz | нет | — |
+| integrations | id | uuid | нет | PK |
+| integrations | user_id | uuid | нет | FK → users, UK |
+| integrations | bot | text | нет | UK |
+| integrations | provider | text | нет | UK |
+| integrations | refresh_token_enc | bytea | да | — |
+| integrations | status | text | нет | — |
+| integrations | created_at | timestamptz | нет | — |
+| integrations | updated_at | timestamptz | нет | — |
+| oauth_states | state | text | нет | PK |
+| oauth_states | user_id | uuid | нет | FK → users |
+| oauth_states | bot | text | нет | — |
+| oauth_states | verifier | text | нет | — |
+| oauth_states | expires_at | timestamptz | нет | — |
+| oauth_states | created_at | timestamptz | нет | — |
+| oauth_states | provider | text | нет | — |
+| status_messages | id | uuid | нет | PK |
+| status_messages | user_id | uuid | нет | FK → users |
+| status_messages | chat_id | bigint | нет | — |
+| status_messages | message_id | bigint | нет | — |
+| status_messages | created_at | timestamptz | нет | — |
+| status_messages | closed_at | timestamptz | да | — |
+| status_messages | kind | text | нет | — |
+| users | id | uuid | нет | PK |
+| users | tg_user_id | bigint | нет | UK |
+| users | lang | text | нет | — |
+| users | created_at | timestamptz | нет | — |
+| users | deleted_at | timestamptz | да | — |
+| users | source | text | да | — |
+| users | first_start_at | timestamptz | да | — |
+
+## Составные ключи
+
+- `documents`: UNIQUE (user_id, tg_file_unique_id)
+- `drive_folders`: PK (user_id, provider, category)
+- `feedback_messages`: UNIQUE (chat_id, chat_message_id)
+- `integrations`: UNIQUE (user_id, bot, provider)

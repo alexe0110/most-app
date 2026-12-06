@@ -56,8 +56,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Check sqlc output is up to date
+      - name: Check generated code and docs are up to date
         run: |
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0
           "$(go env GOPATH)/bin/sqlc" generate
+          make docs
           git diff --exit-code
+          test -z "$(git status --porcelain)"

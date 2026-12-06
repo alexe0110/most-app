@@ -1,5 +1,3 @@
-// Package tg is the shared Telegram entry point for every bot: it builds the
-// client, wires the common middleware, and runs polling or webhook mode.
 package tg
 
 import (

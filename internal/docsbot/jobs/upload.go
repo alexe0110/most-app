@@ -1,4 +1,3 @@
-// Package jobs holds the Most Docs background workers (River).
 package jobs
 
 import (
