@@ -45,7 +45,7 @@ sequenceDiagram
 - `Backup` идемпотентен: удалённый документ или уже `backed_up` — тихий выход. Нет выбранного облака или оно отключено во время загрузки — документ возвращается в `none` молча.
 - Файл больше лимита Bot API при скачивании — `too_large`, остаётся в Telegram.
 - Документ удалили во время загрузки (`MarkBackedUp` → `ErrNotFound`) — загруженный файл отправляется в корзину облака; не вышло — файл остаётся сиротой, воркер пишет ошибку в лог.
-- Повтор: «🔁 Повторить» в карточке или статусе (`ClaimFailed` / `ClaimAllFailed`), «Да, загрузить» после подключения (`ClaimTransferable`) — документы переходят в `pending`, затем ставятся задачи.
+- Повтор: «🔁 Повторить» в карточке или статусе — `RetryUpload` по документу; «🔁 Повторить загрузку» в /settings и «Да, загрузить» после подключения — `StartGroupedUpload` (статус-сообщение переноса). Документы переходят в `pending`, задачи ставятся в той же транзакции.
 
 ```mermaid
 flowchart TD
@@ -67,7 +67,7 @@ flowchart TD
 
 **Если процесс упал между шагами.**
 - После `Storage.Upload`, до `MarkBackedUp`: River через 10 мин снимает зависшую задачу и повторяет её. Повторная загрузка находит уже загруженный файл по `DocID` (Google — `appProperties`, Яндекс — `custom_properties` или тот же контент) и не создаёт «name (1)».
-- После claim (`pending`), до постановки задачи: документ остаётся `pending` без задачи. Через 30 мин его подберёт подметальщик.
+- Повтор и перенос (`RetryUpload`, `StartGroupedUpload`) — одна транзакция: до commit документы остаются в прежнем статусе, после — задачи уже в очереди. Не выполнится только правка сообщения в Telegram: статус обновится при первом прогрессе загрузки.
 
 ## Синхронизация
 
@@ -212,9 +212,9 @@ sequenceDiagram
 
 ## Где в коде
 
-- Выгрузка: `docsbot/service_intake.go` (`ChooseCategory`), `service_backup.go` (`Backup`, `SweepStuckUploads`, `RetryBackup`, `TransferSaved`, `RetryFailed`), `status.go` (`startGroupedUpload`), `jobs/upload.go`.
+- Выгрузка: `docsbot/service_intake.go` (`ChooseCategory`), `service_backup.go` (`Backup`, `SweepStuckUploads`, `RetryBackup`, `TransferSaved`, `RetryFailed`), `jobs/upload.go`.
 - Синхронизация и корзина: `docsbot/service_sync.go` (`SyncRemote`, `TrashRemote`, `sweepStuckSyncs`), `service_catalog.go` (`Rename`, `Recategorize`, `Delete`, `OpenCard`), `jobs/sync.go`, `jobs/trash.go`.
-- Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `jobs/queue.go`.
+- Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `documents_upload.go`, `jobs/queue.go`.
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`OnStorageConnected`, `Disconnect`, `DeleteAllData`); `telegram/connect.go`.
 - Обратная связь: `telegram/feedback.go`, `feedback_send.go`, `feedback_reply.go`; `docsbot/service_feedback.go`.

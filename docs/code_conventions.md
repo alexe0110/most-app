@@ -45,6 +45,8 @@ type Storage interface {
 type Uploads interface {
 	SaveChosen(ctx context.Context, c SaveChoice) (saved bool, err error)
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
+	RetryUpload(ctx context.Context, user UserID, id DocumentID) (queued bool, err error)
+	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
 }
 ```
 

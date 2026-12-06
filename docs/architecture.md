@@ -51,7 +51,7 @@ flowchart LR
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
 Границы проверяет `depguard` (`.golangci.yml`):
-- домен не импортирует свои адаптеры, `platform/tg`, `platform/db`, `platform/gdrive`;
+- домен не импортирует свои адаптеры, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`;
 - `docsbot/jobs` не импортирует `docsbot/postgres` и наоборот (связь через порт `postgres.JobInserter`);
 - `platform` не импортирует ботов;
 - `docsbottest` — только из тестов.
@@ -108,7 +108,7 @@ flowchart TD
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |
 | Проверка файла в облаке | `docsbot.Service` `checks` | 1 мин | лишняя проверка при открытии карточки |
 | Последнее «Подключить заново» | `telegram.Notifier` `revokedAt` | 10 мин | напоминание придёт ещё раз |
-| Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | без TTL | одна правка без паузы в 1 с |
+| Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | 1 мин | одна правка без паузы в 1 с |
 | Идущий экспорт пользователя | `telegram` `exports` | до конца экспорта | второй `/export` не будет отклонён |
 
 `tg.TTLMap` удаляет просроченное при каждой записи и держит не больше `tg.MaxStoreEntries` (10 000) записей, вытесняя самую старую. Сессий конвертера тоже не больше 10 000: сверх лимита новая не открывается.
@@ -117,7 +117,7 @@ flowchart TD
 
 - Каждый метод `Repo` для данных пользователя принимает `user_id` и фильтрует по нему; глобальные запросы (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`) вызывают только периодические задачи.
 - Одно облако за раз: выбор — `docs_settings.storage_provider`; второе облако при активном первом отключается сразу после подключения (`OnStorageConnected` → `ErrStorageBusy`).
-- Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
+- Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `RetryUpload`, `StartGroupedUpload`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
 - Очередь облаков `drive_upload` работает в один воркер: на этом держатся безусловные обновления статусов (комментарии в `queries/documents.sql`).
 - `meta_version` растёт при каждой правке; синхронизация фиксирует успех, только если версия не сдвинулась.
 - `remote_id` задан тогда и только тогда, когда задан `backup_provider` (CHECK в БД).

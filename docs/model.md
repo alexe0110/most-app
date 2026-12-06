@@ -59,15 +59,15 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> none
-    none --> pending: SaveChosen, ClaimTransferable
+    none --> pending: SaveChosen, StartGroupedUpload
     none --> too_large: SaveChosen, размер больше 20 МБ
     pending --> uploading: MarkUploading
     uploading --> backed_up: MarkBackedUp
     uploading --> too_large: SetBackupStatus при скачивании
     uploading --> failed: FailBackup
     pending --> failed: FailBackup, подметальщик 24 ч
-    failed --> pending: ClaimFailed, ClaimAllFailed, ClaimTransferable
-    backed_up --> pending: ClaimFailed, если sync missing
+    failed --> pending: RetryUpload, StartGroupedUpload
+    backed_up --> pending: RetryUpload, если sync missing
     pending --> none: ResetPendingUploads, нет облака
     uploading --> none: ResetPendingUploads, нет облака
 ```
@@ -92,7 +92,7 @@ stateDiagram-v2
     pending --> missing: файл пропал при sync
     failed --> pending: RetrySync или новая правка
     ok --> missing: TransitionSyncStatus при открытии карточки
-    missing --> ok: TransitionSyncStatus или ClaimFailed
+    missing --> ok: TransitionSyncStatus или RetryUpload
 ```
 
 - Правка ставит `pending` только документу, загруженному в активное облако, и не трогает `missing`. `MarkBackedUp` тоже ставит `pending`, если `meta_version` сдвинулся во время загрузки.
