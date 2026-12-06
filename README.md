@@ -84,6 +84,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | [docs/security.md](docs/security.md) | что храним, токены, логи, удаление данных |
 | [docs/operations.md](docs/operations.md) | деплой, миграции, откат, ручные шаги, метрики |
 | [docs/code_conventions.md](docs/code_conventions.md) | как пишется код |
+| [docs/learning.md](docs/learning.md) | шпаргалка Python → Go |
 | [docs/texts.md](docs/texts.md) | пользовательские тексты: термины, эмодзи |
 | [docs/metrics.sql](docs/metrics.sql) | запросы продуктовых метрик |
 | [docs/generated/](docs/generated/) | схема БД, env, команды, пакеты — `make docs`, руками не правится |

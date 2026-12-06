@@ -185,23 +185,6 @@ func TestService_Receive_limits(t *testing.T) {
 }
 ```
 
-## 10. Python → Go
-
-| Python | Go |
-|---|---|
-| FastAPI router | входящий адаптер `docsbot/telegram` |
-| `Depends`, lifespan | ручная сборка в `cmd/docsbot/main.go` |
-| Pydantic Settings | `platform/config` |
-| `async` / `await` | горутины + `context.Context` |
-| исключения | `error` как значение + `%w` |
-| SQLAlchemy / Alembic | `sqlc` + `pgx` / `goose` |
-| Celery | River (`platform/jobs`) |
-| `pytest.mark.parametrize` | table-driven тест + `t.Run` |
-| фикстуры | хелперы с `t.Helper()` и `t.Cleanup()` |
-| маркеры | build tags (`//go:build integration`) |
-| `unittest.mock` | ручные фейки в `docsbottest` |
-| `ruff` / `mypy` | `golangci-lint` / компилятор |
-
 ## Где в коде
 
 - Образец юзкейса — `internal/docsbot/service_intake.go` (`Receive`, `ChooseCategory`), рендер — `internal/docsbot/telegram/docs_intake.go`.
