@@ -16,21 +16,24 @@ import (
 
 // onExport is the "send all documents" button.
 func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
-	if !p.hasMsg {
+	if !p.hasMsg || !d.claimExport(ctx, b, p.chatID, p.user) {
 		return
 	}
+	defer d.finishExport(p.user)
 	// The button is spent: a second tap must not start another export.
 	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
 	d.export(ctx, b, p.chatID, p.user, docsbot.ExportCursor{})
 }
 
 // onExportMore is the "send more" button under a page of the export: it carries
-// the cursor where the page ended. A malformed cursor is a stale button.
+// the cursor where the page ended. A malformed cursor is a stale button. A
+// refused tap (an export is running) keeps the button for later.
 func (d *docs) onExportMore(ctx context.Context, b *bot.Bot, p press) {
 	after, ok := p.data.exportCursor()
-	if !p.hasMsg || !ok {
+	if !p.hasMsg || !ok || !d.claimExport(ctx, b, p.chatID, p.user) {
 		return
 	}
+	defer d.finishExport(p.user)
 	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
 	d.export(ctx, b, p.chatID, p.user, after)
 }
@@ -38,21 +41,29 @@ func (d *docs) onExportMore(ctx context.Context, b *bot.Bot, p press) {
 // exportCmd is the /export command; it always starts from the oldest document.
 func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
-	if !ok {
+	chatID := u.Message.Chat.ID
+	if !ok || !d.claimExport(ctx, b, chatID, user) {
 		return
 	}
-	d.export(ctx, b, u.Message.Chat.ID, user, docsbot.ExportCursor{})
+	defer d.finishExport(user)
+	d.export(ctx, b, chatID, user, docsbot.ExportCursor{})
+}
+
+// claimExport marks the user's export as running, or says one already is and
+// returns false. The caller releases it with finishExport.
+func (d *docs) claimExport(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID) bool {
+	if d.startExport(user) {
+		return true
+	}
+	d.out(b).Send(ctx, chatID, textExportRunning)
+	return false
 }
 
 // export resends one page of the user's stored documents from Telegram, after
 // the cursor: photos and documents go in albums of up to maxAlbumFiles, paced
 // under the Bot API rate limit. When more remain, a button continues the export.
+// The caller holds the user's export (claimExport).
 func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, after docsbot.ExportCursor) {
-	if !d.startExport(user) {
-		d.out(b).Send(ctx, chatID, textExportRunning)
-		return
-	}
-	defer d.finishExport(user)
 	exp, err := d.svc.ExportAll(ctx, user, after)
 	if err != nil {
 		d.fail(ctx, b, chatID, "export", err)

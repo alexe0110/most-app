@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -88,7 +89,7 @@ func TestExport_buttonIsSpentAndASecondRunIsRefused(t *testing.T) {
 
 	b.ProcessUpdate(ctx, commandUpdate("export")) // a parallel run
 	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exp"))
-	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exm:doc-1:abc")) // the "more" button of an earlier page
+	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exm:123e4567-e89b-12d3-a456-426614174000:abc")) // the "more" button of an earlier page
 	stop()
 	<-done
 
@@ -100,7 +101,7 @@ func TestExport_buttonIsSpentAndASecondRunIsRefused(t *testing.T) {
 		}
 	}
 	require.Equal(t, 3, refused, "the command and both taps are told to wait")
-	require.NotEmpty(t, sent.snapshot(&sent.markupEdits), "the tapped button's keyboard is removed")
+	require.Len(t, sent.snapshot(&sent.markupEdits), 1, "only the tap that started the export spends its button")
 }
 
 // seedExport stores n saved documents of one kind, oldest first.
@@ -108,6 +109,7 @@ func seedExport(repo *docsbottest.FakeRepo, kind docsbot.Kind, n int, prefix str
 	for i := range n {
 		id := fmt.Sprintf("%s%d", prefix, i)
 		repo.Seed(docsbot.Document{
+			ID:     docsbot.DocumentID(uuid.NewString()), // the "more" button carries only a UUID
 			UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: kind, Category: docsbot.CatOther,
 			Title: "Док " + id, TgFileID: "file-" + id, TgFileUniqueID: id, CreatedAt: base.Add(time.Duration(i) * time.Minute),
 		})

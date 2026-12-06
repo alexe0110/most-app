@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -153,18 +154,28 @@ func docCB(action string, id docsbot.DocumentID, args ...string) string {
 
 // exportMoreCB is the data of the "send more" button: the export cursor, the
 // last sent document's id and created_at in base-36 microseconds (Postgres
-// keeps microseconds, so the cursor is exact). Worst case: 58 bytes.
+// keeps microseconds, so the cursor is exact). Worst case: 55 bytes.
 func exportMoreCB(c docsbot.ExportCursor) string {
 	return docCB(actExportMore, c.ID, strconv.FormatInt(c.CreatedAt.UnixMicro(), 36))
 }
 
-// exportCursor reads the cursor of "d:exm:<docID>:<µs>"; false when malformed.
+// The time of an export cursor lies in years 1970-9999: cursorUntil is
+// 10000-01-01 in Unix microseconds (a constant, as time.Date cannot be one).
+// Anything outside is a garbled button.
+const cursorUntil = 253402300800000000
+
+// uuidLen is the length of a canonical UUID; uuid.Validate alone also takes
+// the braced and urn forms, which no button carries.
+const uuidLen = 36
+
+// exportCursor reads the cursor of "d:exm:<docID>:<µs>"; false when malformed:
+// the id is not a canonical UUID or the time is out of range.
 func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
-	if c.docID == "" || len(c.args) != 1 {
+	if len(c.docID) != uuidLen || uuid.Validate(string(c.docID)) != nil || len(c.args) != 1 {
 		return docsbot.ExportCursor{}, false
 	}
 	us, err := strconv.ParseInt(c.args[0], 36, 64)
-	if err != nil {
+	if err != nil || us < 0 || us >= cursorUntil {
 		return docsbot.ExportCursor{}, false
 	}
 	return docsbot.ExportCursor{CreatedAt: time.UnixMicro(us).UTC(), ID: c.docID}, true

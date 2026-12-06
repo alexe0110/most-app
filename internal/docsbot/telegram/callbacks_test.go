@@ -80,7 +80,7 @@ func callbackCases() []struct {
 		{"cb", "d:cb:" + string(uuidDoc), d(actCardBack, uuidDoc)},
 		{"rta", "d:rta", d(actRetryAll, "")},
 		{"exp", "d:exp", d(actExport, "")},
-		{"exm", "d:exm:" + string(uuidDoc) + ":-1y2p0ij32e8e8", d(actExportMore, uuidDoc, "-1y2p0ij32e8e8")},
+		{"exm", "d:exm:" + string(uuidDoc) + ":1xb3m9wqsqnz", d(actExportMore, uuidDoc, "1xb3m9wqsqnz")},
 		{"fb settings", "d:fb:s", d(actFeedback, "", "s")},
 		{"fb error", "d:fb:e:load_card:1795000000", d(actFeedback, "", "e", "load_card", "1795000000")},
 		{"fbx", "d:fbx", d(actFeedbackCancel, "")},
@@ -301,6 +301,7 @@ func TestCallbackData_categoryReadsTheSlugAfterTheDocID(t *testing.T) {
 
 func TestCallbackData_exportCursor(t *testing.T) {
 	at := time.Date(2026, 3, 1, 12, 30, 15, 123456000, time.UTC)
+	last := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
 	tests := []struct {
 		name   string
 		data   string
@@ -308,7 +309,12 @@ func TestCallbackData_exportCursor(t *testing.T) {
 		wantOK bool
 	}{
 		{"built by the button", exportMoreCB(docsbot.ExportCursor{CreatedAt: at, ID: uuidDoc}), docsbot.ExportCursor{CreatedAt: at, ID: uuidDoc}, true},
-		{"before 1970", exportMoreCB(docsbot.ExportCursor{CreatedAt: time.Unix(-1, 0).UTC(), ID: uuidDoc}), docsbot.ExportCursor{CreatedAt: time.Unix(-1, 0).UTC(), ID: uuidDoc}, true},
+		{"last microsecond of 9999", exportMoreCB(docsbot.ExportCursor{CreatedAt: last, ID: uuidDoc}), docsbot.ExportCursor{CreatedAt: last, ID: uuidDoc}, true},
+		{"year 10000", exportMoreCB(docsbot.ExportCursor{CreatedAt: last.Add(time.Microsecond), ID: uuidDoc}), docsbot.ExportCursor{}, false},
+		{"before 1970", exportMoreCB(docsbot.ExportCursor{CreatedAt: time.Unix(-1, 0).UTC(), ID: uuidDoc}), docsbot.ExportCursor{}, false},
+		{"time is the smallest int64", "d:exm:" + string(uuidDoc) + ":-1y2p0ij32e8e8", docsbot.ExportCursor{}, false},
+		{"id not a UUID", "d:exm:doc-1:abc", docsbot.ExportCursor{}, false},
+		{"id a braced UUID", "d:exm:{" + string(uuidDoc) + "}:abc", docsbot.ExportCursor{}, false},
 		{"time missing", "d:exm:" + string(uuidDoc), docsbot.ExportCursor{}, false},
 		{"time empty", "d:exm:" + string(uuidDoc) + ":", docsbot.ExportCursor{}, false},
 		{"time not base 36", "d:exm:" + string(uuidDoc) + ":!!", docsbot.ExportCursor{}, false},
