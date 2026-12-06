@@ -33,7 +33,7 @@ flowchart LR
 |---|---|---|
 | `users` | Пользователь Most: один Telegram-аккаунт — один пользователь на все боты. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
 | `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
-| `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру; живёт 10 мин | platform (`platform/oauth`) |
+| `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру | platform (`platform/oauth`) |
 | `events` | Продуктовые события для метрик; `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
