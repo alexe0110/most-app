@@ -22,6 +22,9 @@ import (
 
 const (
 	// DefaultRootFolder is the root folder name used unless WithRootFolder says otherwise.
+	// It stays «Most Docs» although the bot is now Most Files: existing users'
+	// files are in a folder of this name, which the bot finds by name, so a new
+	// name could start a second root folder beside theirs.
 	DefaultRootFolder = "Most Docs"
 	defaultBaseURL    = "https://www.googleapis.com"
 	folderMIME        = "application/vnd.google-apps.folder"
