@@ -31,10 +31,6 @@ type Repo interface {
 	// FailBackup marks the upload failed and stores the reason (BackupReason*).
 	// Any other status change clears the reason.
 	FailBackup(ctx context.Context, user UserID, id DocumentID, reason BackupReason) error
-	// ClaimFailed atomically moves a failed document to pending; a backed-up
-	// document whose remote file is missing is claimed too and loses its file id.
-	// It reports false for any other state or a foreign document.
-	ClaimFailed(ctx context.Context, user UserID, id DocumentID) (bool, error)
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
 	// the stuck-clock keeps running from enqueue time (sweeper 24h backstop).
 	MarkUploading(ctx context.Context, user UserID, id DocumentID) error
@@ -78,15 +74,8 @@ type Repo interface {
 	// row now points at another remote file than remoteID, or the document is gone,
 	// so a stale check never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, remoteID string, from, to SyncStatus) (bool, error)
-	// ClaimTransferable atomically moves every saved document that is not in the cloud
-	// (none or failed) to pending and returns their ids, oldest first. Concurrent
-	// callers never receive the same document.
-	ClaimTransferable(ctx context.Context, user UserID) ([]DocumentID, error)
 	// BackupStatusCounts returns the user's saved-document counts grouped by backup_status.
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
-	// ClaimAllFailed atomically moves every failed upload to pending and returns
-	// their ids, oldest first.
-	ClaimAllFailed(ctx context.Context, user UserID) ([]DocumentID, error)
 	// SavedForExport lists up to limit of the user's saved documents after the
 	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
 	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
@@ -219,7 +208,35 @@ type Uploads interface {
 	// RequeueUpload inserts the upload job only, unique, without touching
 	// backup_status or updated_at; a live job dedups to a no-op.
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
+	// RetryUpload moves a failed document to pending and queues its upload in the
+	// same transaction; a backed-up document whose remote file is missing is
+	// taken too and loses its file id. queued is false, changing nothing, for any
+	// other state or a foreign document.
+	RetryUpload(ctx context.Context, user UserID, id DocumentID) (queued bool, err error)
+	// StartGroupedUpload, in one transaction, moves the documents g.Claim picks to
+	// pending, opens a transfer status message on g's Telegram message, attaches
+	// them to it and queues their uploads. ok is false, changing nothing, when no
+	// document qualifies. Concurrent callers never take the same document.
+	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
 }
+
+// GroupedUpload is a bulk upload tracked by one transfer status message that
+// takes over an existing Telegram message.
+type GroupedUpload struct {
+	User      UserID
+	ChatID    int64
+	MessageID int
+	Claim     GroupedClaim
+}
+
+// GroupedClaim picks the documents a GroupedUpload takes.
+type GroupedClaim string
+
+// Grouped claims.
+const (
+	ClaimNotBackedUp   GroupedClaim = "not_backed_up" // saved documents not in the cloud: none or failed
+	ClaimFailedUploads GroupedClaim = "failed"        // failed uploads only
+)
 
 // SaveChoice is the user's category choice for a pending document, with
 // everything that is written along with it.

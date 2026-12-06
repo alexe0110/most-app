@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,20 +34,6 @@ func (r *Documents) FailBackup(ctx context.Context, user docsbot.UserID, id docs
 		return fmt.Errorf("fail document backup: %w", err)
 	}
 	return nil
-}
-
-// ClaimFailed atomically moves a failed document to pending; false when it is
-// not failed or not the user's.
-func (r *Documents) ClaimFailed(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
-	docID, uid, err := ids(id, user)
-	if err != nil {
-		return false, err
-	}
-	n, err := r.q.ClaimFailedForRetry(ctx, ClaimFailedForRetryParams{ID: docID, UserID: uid})
-	if err != nil {
-		return false, fmt.Errorf("claim failed for retry: %w", err)
-	}
-	return n > 0, nil
 }
 
 // MarkUploading sets the status to uploading without touching updated_at, so
@@ -181,56 +166,4 @@ func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserI
 		return false, fmt.Errorf("transition sync status: %w", err)
 	}
 	return n > 0, nil
-}
-
-// ClaimTransferable atomically moves every saved none/failed document to
-// pending and returns their ids, oldest first.
-func (r *Documents) ClaimTransferable(ctx context.Context, user docsbot.UserID) ([]docsbot.DocumentID, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.q.ClaimTransferableDocuments(ctx, uid)
-	if err != nil {
-		return nil, fmt.Errorf("claim transferable documents: %w", err)
-	}
-	ids := make([]claimedID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, claimedID{id: row.ID, createdAt: row.CreatedAt.Time})
-	}
-	return sortedIDs(ids), nil
-}
-
-// ClaimAllFailed atomically moves every failed upload to pending and returns
-// their ids, oldest first.
-func (r *Documents) ClaimAllFailed(ctx context.Context, user docsbot.UserID) ([]docsbot.DocumentID, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.q.ClaimFailedDocuments(ctx, uid)
-	if err != nil {
-		return nil, fmt.Errorf("claim failed documents: %w", err)
-	}
-	ids := make([]claimedID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, claimedID{id: row.ID, createdAt: row.CreatedAt.Time})
-	}
-	return sortedIDs(ids), nil
-}
-
-// claimedID is a claimed document with the time to order the batch by.
-type claimedID struct {
-	id        pgtype.UUID
-	createdAt time.Time
-}
-
-// sortedIDs orders claimed documents oldest first (UPDATE ... RETURNING has no order).
-func sortedIDs(in []claimedID) []docsbot.DocumentID {
-	slices.SortFunc(in, func(a, b claimedID) int { return a.createdAt.Compare(b.createdAt) })
-	out := make([]docsbot.DocumentID, 0, len(in))
-	for _, c := range in {
-		out = append(out, docsbot.DocumentID(c.id.String()))
-	}
-	return out
 }

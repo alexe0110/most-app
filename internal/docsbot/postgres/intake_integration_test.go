@@ -140,7 +140,7 @@ func TestDocuments_purgeStalePending(t *testing.T) {
 }
 
 func TestDocuments_notBackedUpExcludesTooLarge(t *testing.T) {
-	repo, user, _ := twoUsers(t)
+	repo, user, _ := claimUsers(t)
 	ctx := t.Context()
 	plain := titled(t, repo, user, "plain", "plain")
 	big := titled(t, repo, user, "big", "big")
@@ -149,9 +149,7 @@ func TestDocuments_notBackedUpExcludesTooLarge(t *testing.T) {
 	n, err := repo.CountNotBackedUp(ctx, user)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	ids, err := repo.ClaimTransferable(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, []docsbot.DocumentID{plain.ID}, ids, "a too_large document is never claimed for transfer")
+	require.Equal(t, []docsbot.DocumentID{plain.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp), "a too_large document is never claimed for transfer")
 }
 
 func TestDocuments_duplicateAfterDeleteCreatesNewDocument(t *testing.T) {

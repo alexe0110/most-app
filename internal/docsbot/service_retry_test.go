@@ -1,7 +1,6 @@
 package docsbot_test
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -12,45 +11,46 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 )
 
-// errRequeueUploads is docsbottest.FakeUploads whose RequeueUpload always fails.
-type errRequeueUploads struct {
-	*docsbottest.FakeUploads
-	err error
-}
+// A failed upload transaction changes nothing: the error comes back, the
+// document keeps its state and no status message is opened, so a second tap
+// can try again.
+func TestService_uploadPortFailureChangesNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		backup docsbot.BackupStatus
+		act    func(*docsbot.Service, docsbot.DocumentID) error
+	}{
+		{"retry one document", docsbot.BackupFailed, func(svc *docsbot.Service, id docsbot.DocumentID) error {
+			return svc.RetryBackup(t.Context(), user, id)
+		}},
+		{"transfer saved", docsbot.BackupNone, func(svc *docsbot.Service, _ docsbot.DocumentID) error {
+			_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
+			require.False(t, ok)
+			return err
+		}},
+		{"retry every failed", docsbot.BackupFailed, func(svc *docsbot.Service, _ docsbot.DocumentID) error {
+			_, ok, err := svc.RetryFailed(t.Context(), user, 5, 50)
+			require.False(t, ok)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: tt.backup})
+			boom := errors.New("queue down")
+			status := docsbottest.NewFakeStatus(repo)
+			uploads := &docsbottest.FakeUploads{Repo: repo, Err: boom}
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
-func (f errRequeueUploads) RequeueUpload(context.Context, docsbot.UserID, docsbot.DocumentID) error {
-	return f.err
-}
+			err := tt.act(svc, doc.ID)
 
-// A claim that succeeded but whose requeue failed leaves the document pending
-// (the sweeper requeues it): consistent, and a second tap is a quiet no-op.
-func TestService_RetryBackup_requeueFailureLeavesPending(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
-	boom := errors.New("queue down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-
-	err := svc.RetryBackup(t.Context(), user, doc.ID)
-	require.ErrorIs(t, err, boom)
-	require.NotErrorIs(t, err, docsbot.ErrNotRetryable)
-	require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
-
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, doc.ID), docsbot.ErrNotRetryable)
-}
-
-func TestService_TransferSaved_requeueFailureKeepsDocsPending(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	a := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther})
-	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupFailed})
-	boom := errors.New("queue down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, errRequeueUploads{&docsbottest.FakeUploads{Repo: repo}, boom}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-
-	_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
-
-	require.ErrorIs(t, err, boom)
-	require.False(t, ok)
-	for _, id := range []docsbot.DocumentID{a.ID, b.ID} {
-		require.Equal(t, docsbot.BackupPending, repo.Docs[id].BackupStatus, "claimed docs stay pending for the sweeper")
+			require.ErrorIs(t, err, boom)
+			require.NotErrorIs(t, err, docsbot.ErrNotRetryable)
+			require.Equal(t, tt.backup, repo.Docs[doc.ID].BackupStatus, "the claim is rolled back")
+			require.Empty(t, status.Msgs, "no status message is opened")
+			require.Empty(t, uploads.Requeued)
+		})
 	}
 }
 

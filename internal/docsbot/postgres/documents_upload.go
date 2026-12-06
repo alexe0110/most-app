@@ -1,0 +1,112 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/alexe0110/most-app/internal/docsbot"
+)
+
+// This file holds the upload retries and transfers of Documents: each claims
+// documents and queues their uploads in one transaction, so a claimed document
+// never waits for the sweeper to get its job.
+
+// RetryUpload moves a failed document (or a backed-up one whose remote file is
+// missing) to pending and queues its upload in the same transaction. It reports
+// false, changing nothing, for any other state or a foreign document.
+func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (queued bool, err error) {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return false, err
+	}
+	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		n, err := q.ClaimFailedForRetry(ctx, ClaimFailedForRetryParams{ID: docID, UserID: uid})
+		if err != nil {
+			return fmt.Errorf("claim failed for retry: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+		queued = true
+		_, err = r.jobs.InsertUpload(ctx, tx, user, id)
+		return err
+	})
+	return queued && err == nil, err
+}
+
+// StartGroupedUpload claims the documents g.Claim picks, opens a transfer status
+// message on g's Telegram message, attaches them and queues their uploads, oldest
+// first, in one transaction. ok is false when nothing was claimed; the
+// transaction then wrote nothing.
+func (r *Documents) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpload) (id docsbot.StatusMessageID, ok bool, err error) {
+	uid, err := parseUUID(string(g.User))
+	if err != nil {
+		return "", false, err
+	}
+	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		claimed, err := claimGrouped(ctx, q, uid, g.Claim)
+		if err != nil || len(claimed) == 0 {
+			return err
+		}
+		sm, err := q.InsertStatusMessage(ctx, InsertStatusMessageParams{
+			UserID: uid, ChatID: g.ChatID, MessageID: int64(g.MessageID), Kind: string(docsbot.StatusTransfer),
+		})
+		if err != nil {
+			return fmt.Errorf("insert status message: %w", err)
+		}
+		for _, c := range claimed {
+			if err := q.AttachDocumentToStatus(ctx, AttachDocumentToStatusParams{ID: c.id, UserID: uid, StatusMessageID: sm.ID}); err != nil {
+				return fmt.Errorf("attach document to status: %w", err)
+			}
+			if _, err := r.jobs.InsertUpload(ctx, tx, g.User, docsbot.DocumentID(c.id.String())); err != nil {
+				return err
+			}
+		}
+		id, ok = docsbot.StatusMessageID(sm.ID.String()), true
+		return nil
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return id, ok, nil
+}
+
+// claimGrouped moves the user's documents that claim picks to pending and
+// returns them oldest first.
+func claimGrouped(ctx context.Context, q *Queries, uid pgtype.UUID, claim docsbot.GroupedClaim) ([]claimedID, error) {
+	var out []claimedID
+	switch claim {
+	case docsbot.ClaimNotBackedUp:
+		rows, err := q.ClaimTransferableDocuments(ctx, uid)
+		if err != nil {
+			return nil, fmt.Errorf("claim transferable documents: %w", err)
+		}
+		for _, row := range rows {
+			out = append(out, claimedID{id: row.ID, createdAt: row.CreatedAt.Time})
+		}
+	case docsbot.ClaimFailedUploads:
+		rows, err := q.ClaimFailedDocuments(ctx, uid)
+		if err != nil {
+			return nil, fmt.Errorf("claim failed documents: %w", err)
+		}
+		for _, row := range rows {
+			out = append(out, claimedID{id: row.ID, createdAt: row.CreatedAt.Time})
+		}
+	default:
+		return nil, fmt.Errorf("unknown grouped claim %q", claim)
+	}
+	// UPDATE ... RETURNING has no order; the uploads go oldest first.
+	slices.SortFunc(out, func(a, b claimedID) int { return a.createdAt.Compare(b.createdAt) })
+	return out, nil
+}
+
+// claimedID is a claimed document with the time to order the batch by.
+type claimedID struct {
+	id        pgtype.UUID
+	createdAt time.Time
+}

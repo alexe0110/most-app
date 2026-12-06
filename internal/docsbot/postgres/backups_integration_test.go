@@ -26,7 +26,7 @@ func savedDoc(t *testing.T, repo *adapters, user docsbot.UserID, unique string) 
 }
 
 func TestBackups_markAndList(t *testing.T) {
-	repo, user := domainRepo(t)
+	repo, user := domainRepoWith(t, uploadJobs{})
 	ctx := t.Context()
 
 	a := savedDoc(t, repo, user, "a")
@@ -40,13 +40,11 @@ func TestBackups_markAndList(t *testing.T) {
 	require.Equal(t, "drive-a", got.RemoteID)
 	require.Equal(t, docsbot.ProviderGoogle, got.BackupProvider)
 
-	ids, err := repo.ClaimTransferable(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, []docsbot.DocumentID{b.ID}, ids, "the backed-up document is not claimed")
+	require.Equal(t, []docsbot.DocumentID{b.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp), "the backed-up document is not claimed")
 }
 
 func TestBackups_excludesTooLarge(t *testing.T) {
-	repo, user := domainRepo(t)
+	repo, user := domainRepoWith(t, uploadJobs{})
 	ctx := t.Context()
 
 	large := savedDoc(t, repo, user, "large")
@@ -58,9 +56,7 @@ func TestBackups_excludesTooLarge(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 
-	ids, err := repo.ClaimTransferable(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, []docsbot.DocumentID{failed.ID}, ids)
+	require.Equal(t, []docsbot.DocumentID{failed.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp))
 }
 
 // The sweeper only recovers uploads that are old, still in flight and belong to
@@ -148,7 +144,7 @@ func TestBackups_saveChosenTx(t *testing.T) {
 // The reason of a failed backup is stored with the status and cleared whenever
 // the document leaves the failed state (any other status, retry claims).
 func TestBackups_failReason(t *testing.T) {
-	repo, user := domainRepo(t)
+	repo, user := domainRepoWith(t, uploadJobs{})
 	ctx := t.Context()
 	reason := func(id docsbot.DocumentID) docsbot.BackupReason {
 		t.Helper()
@@ -164,7 +160,7 @@ func TestBackups_failReason(t *testing.T) {
 	require.Equal(t, docsbot.BackupFailed, got.BackupStatus)
 	require.Equal(t, docsbot.BackupReasonQuota, got.BackupReason)
 
-	claimed, err := repo.ClaimFailed(ctx, user, doc.ID)
+	claimed, err := repo.RetryUpload(ctx, user, doc.ID)
 	require.NoError(t, err)
 	require.True(t, claimed)
 	require.Empty(t, reason(doc.ID), "a retry clears the reason")
@@ -175,9 +171,7 @@ func TestBackups_failReason(t *testing.T) {
 
 	other := savedDoc(t, repo, user, "bulk")
 	require.NoError(t, repo.FailBackup(ctx, user, other.ID, docsbot.BackupReasonUnavailable))
-	ids, err := repo.ClaimTransferable(ctx, user)
-	require.NoError(t, err)
-	require.Contains(t, ids, other.ID)
+	require.Contains(t, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp), other.ID)
 	require.Empty(t, reason(other.ID), "a bulk claim clears the reason")
 
 	// A worker that was already running when the sweeper failed its document
