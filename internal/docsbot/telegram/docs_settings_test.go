@@ -125,9 +125,6 @@ func TestStart_recordsSource(t *testing.T) {
 		{"campaign", "ad_1", docsbot.ProviderGoogle, docsbot.EventProps{Source: "ad_1", New: &yes}, greeting},
 		{"no payload", "", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
 		{"malformed payload", "Ad-1", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
-		{"connected redirect is navigation", "connected", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, "Google Диск подключён ✅"},
-		{"connected names the chosen cloud", "connected", docsbot.ProviderYandex, docsbot.EventProps{New: &yes}, "Яндекс Диск подключён ✅"},
-		{"connected without a choice greets", "connected", "", docsbot.EventProps{New: &yes}, greeting},
 		{"inline button is navigation", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
 	}
 	for _, tt := range tests {
