@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -33,17 +34,55 @@ func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID)
 	return out, nil
 }
 
-// SavedForExport lists up to limit of the user's saved documents, oldest first.
-func (r *Documents) SavedForExport(ctx context.Context, user docsbot.UserID, limit int) ([]docsbot.Document, error) {
+// SavedForExport lists up to limit of the user's saved documents after the
+// cursor, ordered by (created_at, id).
+func (r *Documents) SavedForExport(ctx context.Context, user docsbot.UserID, after docsbot.ExportCursor, limit int) ([]docsbot.Document, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.q.ListSavedDocumentsForExport(ctx, ListSavedDocumentsForExportParams{UserID: uid, Lim: int32(limit)})
+	afterID, afterAt, err := exportCursor(after)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.q.ListSavedDocumentsForExport(ctx, ListSavedDocumentsForExportParams{
+		UserID: uid, AfterID: afterID, AfterCreatedAt: afterAt, Lim: int32(limit),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list saved for export: %w", err)
 	}
 	return toDocuments(rows), nil
+}
+
+// CountSavedAfter counts the user's saved documents after the cursor.
+func (r *Documents) CountSavedAfter(ctx context.Context, user docsbot.UserID, after docsbot.ExportCursor) (int, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return 0, err
+	}
+	afterID, afterAt, err := exportCursor(after)
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.q.CountSavedDocumentsForExport(ctx, CountSavedDocumentsForExportParams{
+		UserID: uid, AfterID: afterID, AfterCreatedAt: afterAt,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count saved for export: %w", err)
+	}
+	return int(n), nil
+}
+
+// exportCursor turns the cursor into query parameters; the zero cursor is null.
+func exportCursor(c docsbot.ExportCursor) (pgtype.UUID, pgtype.Timestamptz, error) {
+	if c.IsZero() {
+		return pgtype.UUID{}, pgtype.Timestamptz{}, nil
+	}
+	id, err := parseUUID(string(c.ID))
+	if err != nil {
+		return pgtype.UUID{}, pgtype.Timestamptz{}, err
+	}
+	return id, pgtype.Timestamptz{Time: c.CreatedAt, Valid: true}, nil
 }
 
 // DeleteUserData deletes the user's documents, drive_folders, integrations,

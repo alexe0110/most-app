@@ -137,6 +137,12 @@ type notifierEnv struct {
 // http.DefaultTransport for the test's lifetime, so tests using it must not be parallel.
 func newNotifierEnv(t *testing.T) *notifierEnv {
 	t.Helper()
+	return newNotifierEnvGoogle(t, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+}
+
+// newNotifierEnvGoogle is newNotifierEnv with google as the chosen cloud.
+func newNotifierEnvGoogle(t *testing.T, google docsbottest.FakeStorage) *notifierEnv {
+	t.Helper()
 	api := &fakeBotAPI{nextID: 500}
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
@@ -154,7 +160,7 @@ func newNotifierEnv(t *testing.T) *notifierEnv {
 	repo := docsbottest.NewFakeRepo()
 	status := docsbottest.NewFakeStatus(repo)
 	svc := docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storages: docsbottest.TwoClouds(docsbottest.FakeStorage{IsConnected: true, ExistsRes: true}, docsbottest.FakeStorage{}), Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
+		Repo: repo, Storages: docsbottest.TwoClouds(google, docsbottest.FakeStorage{}), Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
 		Folders: repo, Status: status, Syncs: &docsbottest.FakeSyncs{Repo: repo},
 		Events: docsbottest.NoEvents{},
 	})

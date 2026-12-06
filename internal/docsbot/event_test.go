@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -137,9 +138,13 @@ func eventScenarios() []struct {
 			return svc.Disconnect(t.Context(), user)
 		}, []docsbot.Event{{User: user, Name: docsbot.EventDriveDisconnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}}},
 		{"export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
-			_, err := svc.ExportAll(t.Context(), user)
+			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{})
 			return err
 		}, []docsbot.Event{{User: user, Name: docsbot.EventExport}}},
+		{"next export page is not another export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
+			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ID: "doc-1"})
+			return err
+		}, nil},
 		{"data deleted is anonymous", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
 			return svc.DeleteAllData(t.Context(), user)
 		}, []docsbot.Event{{Name: docsbot.EventDataDeleted}}},

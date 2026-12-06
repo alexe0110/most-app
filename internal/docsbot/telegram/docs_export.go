@@ -16,42 +16,68 @@ import (
 
 // onExport is the "send all documents" button.
 func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
-	if !p.hasMsg {
+	if !p.hasMsg || !d.claimExport(ctx, b, p.chatID, p.user) {
 		return
 	}
+	defer d.finishExport(p.user)
 	// The button is spent: a second tap must not start another export.
 	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
-	d.export(ctx, b, p.chatID, p.user)
+	d.export(ctx, b, p.chatID, p.user, docsbot.ExportCursor{})
 }
 
-// exportCmd is the /export command.
-func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
-	user, ok := userID(ctx)
-	if !ok {
+// onExportMore is the "send more" button under a page of the export: it carries
+// the cursor where the page ended. A malformed cursor is a stale button. A
+// refused tap (an export is running) keeps the button for later.
+func (d *docs) onExportMore(ctx context.Context, b *bot.Bot, p press) {
+	after, ok := p.data.exportCursor()
+	if !p.hasMsg || !ok || !d.claimExport(ctx, b, p.chatID, p.user) {
 		return
 	}
-	d.export(ctx, b, u.Message.Chat.ID, user)
+	defer d.finishExport(p.user)
+	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
+	d.export(ctx, b, p.chatID, p.user, after)
 }
 
-// export resends the user's stored documents from Telegram, up to the service's
-// per-request cap: photos and documents go in albums of up to maxAlbumFiles, paced
-// under the Bot API rate limit.
-func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID) {
-	if !d.startExport(user) {
-		d.out(b).Send(ctx, chatID, textExportRunning)
+// exportCmd is the /export command; it always starts from the oldest document.
+func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
+	user, ok := userID(ctx)
+	chatID := u.Message.Chat.ID
+	if !ok || !d.claimExport(ctx, b, chatID, user) {
 		return
 	}
 	defer d.finishExport(user)
-	exp, err := d.svc.ExportAll(ctx, user)
+	d.export(ctx, b, chatID, user, docsbot.ExportCursor{})
+}
+
+// claimExport marks the user's export as running, or says one already is and
+// returns false. The caller releases it with finishExport.
+func (d *docs) claimExport(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID) bool {
+	if d.startExport(user) {
+		return true
+	}
+	d.out(b).Send(ctx, chatID, textExportRunning)
+	return false
+}
+
+// export resends one page of the user's stored documents from Telegram, after
+// the cursor: photos and documents go in albums of up to maxAlbumFiles, paced
+// under the Bot API rate limit. When more remain, a button continues the export.
+// The caller holds the user's export (claimExport).
+func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, after docsbot.ExportCursor) {
+	exp, err := d.svc.ExportAll(ctx, user, after)
 	if err != nil {
 		d.fail(ctx, b, chatID, "export", err)
 		return
 	}
-	if exp.Total == 0 {
-		d.out(b).Send(ctx, chatID, textExportEmpty)
+	if len(exp.Docs) == 0 {
+		if after.IsZero() {
+			d.out(b).Send(ctx, chatID, textExportEmpty)
+		} else {
+			d.out(b).Send(ctx, chatID, textExportNoMore)
+		}
 		return
 	}
-	d.log.InfoContext(ctx, "export started", "user_id", user, "count", len(exp.Docs))
+	d.log.InfoContext(ctx, "export started", "user_id", user, "count", len(exp.Docs), "remaining", exp.Remaining)
 	d.out(b).Send(ctx, chatID, textExportStart)
 	sent, prev := 0, 0
 	for i, batch := range exportBatches(exp.Docs) {
@@ -67,11 +93,12 @@ func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbo
 		}
 		sent += d.sendAlbum(ctx, b, chatID, batch)
 	}
-	if exp.Truncated {
-		d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, sent, exp.Total))
+	docs := plural(sent, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)
+	if exp.Remaining > 0 {
+		d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, sent, docs, exp.Remaining), tg.WithKeyboard(exportMoreKeyboard(exp)))
 		return
 	}
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportDone, sent, plural(sent, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)))
+	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportDone, sent, docs))
 }
 
 // exportGap is the pause after a batch of n files. Telegram lets a bot send about
@@ -186,12 +213,12 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// IsExport reports an update that starts the export of all documents. The export
-// is paced under the Bot API rate limit and capped by the service, so it can
-// outlast a regular handler budget and runs without one.
+// IsExport reports an update that starts or continues the export of all
+// documents. The export is paced under the Bot API rate limit and capped by the
+// service, so it can outlast a regular handler budget and runs without one.
 func IsExport(u *models.Update) bool {
 	if cb := u.CallbackQuery; cb != nil {
-		return cb.Data == docCB(actExport, "")
+		return cb.Data == docCB(actExport, "") || strings.HasPrefix(cb.Data, docCB(actExportMore, "")+":")
 	}
 	if m := u.Message; m != nil {
 		cmd, _, _ := strings.Cut(m.Text, " ")

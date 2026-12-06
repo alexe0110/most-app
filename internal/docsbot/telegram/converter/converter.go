@@ -53,7 +53,11 @@ type FileDownloader interface {
 type SavedView interface {
 	// RenderSaved turns message msgID into the card of the saved document.
 	RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID int, user docsbot.UserID, saved docsbot.Saved)
+	// SendAlreadySaved shows the card of a document the user already has, under a
+	// header that says so.
 	SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
+	// SendCard shows the plain card of a saved document.
+	SendCard(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
 	// SendReplaced shows the card of a document whose file was replaced.
 	SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
 	// SendNotice answers a reply the converter does not own: the category picker
@@ -198,6 +202,11 @@ func (c *Converter) message(ctx context.Context, b *bot.Bot, update *models.Upda
 	user, ok := messageUser(update)
 	if !ok {
 		return
+	}
+	if c.problems != nil && strings.HasPrefix(update.Message.Text, "/") {
+		// An unknown command lands here in a live session: it still leaves the
+		// feedback mode, as any command does.
+		c.problems.DropFeedback(user)
 	}
 	sess, ok := c.sessions.live(user)
 	if !ok {

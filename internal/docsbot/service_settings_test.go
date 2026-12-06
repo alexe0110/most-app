@@ -2,7 +2,9 @@ package docsbot_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -217,31 +219,66 @@ func TestService_DeleteAllData(t *testing.T) {
 }
 
 func TestService_ExportAll(t *testing.T) {
-	t.Run("not truncated", func(t *testing.T) {
-		repo := docsbottest.NewFakeRepo()
-		for i := 0; i < 3; i++ {
-			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// seed stores n saved documents a minute apart, ids d00.., all at the same
+	// time when sameTime is set (the cursor then orders them by id).
+	seed := func(repo *docsbottest.FakeRepo, n int, sameTime bool) []docsbot.Document {
+		out := make([]docsbot.Document, 0, n)
+		for i := range n {
+			at := base
+			if !sameTime {
+				at = base.Add(time.Duration(i) * time.Minute)
+			}
+			out = append(out, repo.Seed(docsbot.Document{
+				ID: docsbot.DocumentID(fmt.Sprintf("d%02d", i)), UserID: user, Status: docsbot.StatusSaved, CreatedAt: at,
+			}))
 		}
-		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		return out
+	}
+	cursorAt := func(d docsbot.Document) docsbot.ExportCursor {
+		return docsbot.ExportCursor{CreatedAt: d.CreatedAt, ID: d.ID}
+	}
+	tests := []struct {
+		name          string
+		n             int
+		sameTime      bool
+		after         func([]docsbot.Document) docsbot.ExportCursor
+		wantFirst     int // index of the first document in the page; -1 for an empty page
+		wantLen       int
+		wantRemaining int
+		wantNextPage  int
+	}{
+		{"fits one page", 3, false, nil, 0, 3, 0, 0},
+		{"first page of 51", 51, false, nil, 0, 50, 1, 1},
+		{"exactly one page", 50, false, nil, 0, 50, 0, 0},
+		{"second page of 51", 51, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 1, 0, 0},
+		{"page of 120 leaves a full next page", 120, false, nil, 0, 50, 70, 50},
+		{"same created_at: the id breaks the tie", 60, true, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 10, 0, 0},
+		{"cursor past the last document", 3, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[2]) }, -1, 0, 0, 0},
+		{"nothing saved", 0, false, nil, -1, 0, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			docs := seed(repo, tt.n, tt.sameTime)
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			var after docsbot.ExportCursor
+			if tt.after != nil {
+				after = tt.after(docs)
+			}
 
-		exp, err := svc.ExportAll(t.Context(), user)
-		require.NoError(t, err)
-		require.Equal(t, 3, exp.Total)
-		require.False(t, exp.Truncated)
-		require.Len(t, exp.Docs, 3)
-	})
-	t.Run("truncated beyond the export limit", func(t *testing.T) {
-		repo := docsbottest.NewFakeRepo()
-		const n = 51 // exportLimit (50) + 1
-		for i := 0; i < n; i++ {
-			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved})
-		}
-		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			exp, err := svc.ExportAll(t.Context(), user, after)
 
-		exp, err := svc.ExportAll(t.Context(), user)
-		require.NoError(t, err)
-		require.Equal(t, n, exp.Total)
-		require.True(t, exp.Truncated)
-		require.Len(t, exp.Docs, 50)
-	})
+			require.NoError(t, err)
+			require.Len(t, exp.Docs, tt.wantLen)
+			require.Equal(t, tt.wantRemaining, exp.Remaining)
+			require.Equal(t, tt.wantNextPage, exp.NextPage())
+			if tt.wantFirst < 0 {
+				require.Equal(t, after, exp.Next, "an empty page keeps the cursor")
+				return
+			}
+			require.Equal(t, docs[tt.wantFirst].ID, exp.Docs[0].ID)
+			require.Equal(t, cursorAt(exp.Docs[len(exp.Docs)-1]), exp.Next, "the next page starts after the last sent")
+		})
+	}
 }

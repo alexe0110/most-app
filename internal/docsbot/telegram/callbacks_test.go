@@ -2,9 +2,11 @@ package telegram
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -78,6 +80,7 @@ func callbackCases() []struct {
 		{"cb", "d:cb:" + string(uuidDoc), d(actCardBack, uuidDoc)},
 		{"rta", "d:rta", d(actRetryAll, "")},
 		{"exp", "d:exp", d(actExport, "")},
+		{"exm", "d:exm:" + string(uuidDoc) + ":1xb3m9wqsqnz", d(actExportMore, uuidDoc, "1xb3m9wqsqnz")},
 		{"fb settings", "d:fb:s", d(actFeedback, "", "s")},
 		{"fb error", "d:fb:e:load_card:1795000000", d(actFeedback, "", "e", "load_card", "1795000000")},
 		{"fbx", "d:fbx", d(actFeedbackCancel, "")},
@@ -115,6 +118,8 @@ func TestCallbackData_worstCaseFitsTheLimit(t *testing.T) {
 		docCB(actSetCategory, uuidDoc, slug),
 		docCB(actListCat, "", slug, "999"),
 		docCB(actRetryBatch, "", string(uuidDoc)),
+		exportMoreCB(docsbot.ExportCursor{CreatedAt: time.UnixMicro(math.MinInt64), ID: uuidDoc}),
+		exportMoreCB(docsbot.ExportCursor{CreatedAt: time.UnixMicro(math.MaxInt64), ID: uuidDoc}),
 	}
 	for _, c := range docsbot.AllCategories {
 		worst = append(worst,
@@ -291,6 +296,44 @@ func TestCallbackData_categoryReadsTheSlugAfterTheDocID(t *testing.T) {
 		got, ok := cd.category()
 		require.True(t, ok, c)
 		require.Equal(t, c, got)
+	}
+}
+
+func TestCallbackData_exportCursor(t *testing.T) {
+	at := time.Date(2026, 3, 1, 12, 30, 15, 123456000, time.UTC)
+	last := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+	tests := []struct {
+		name   string
+		data   string
+		want   docsbot.ExportCursor
+		wantOK bool
+	}{
+		{"built by the button", exportMoreCB(docsbot.ExportCursor{CreatedAt: at, ID: uuidDoc}), docsbot.ExportCursor{CreatedAt: at, ID: uuidDoc}, true},
+		{"last microsecond of 9999", exportMoreCB(docsbot.ExportCursor{CreatedAt: last, ID: uuidDoc}), docsbot.ExportCursor{CreatedAt: last, ID: uuidDoc}, true},
+		{"year 10000", exportMoreCB(docsbot.ExportCursor{CreatedAt: last.Add(time.Microsecond), ID: uuidDoc}), docsbot.ExportCursor{}, false},
+		{"before 1970", exportMoreCB(docsbot.ExportCursor{CreatedAt: time.Unix(-1, 0).UTC(), ID: uuidDoc}), docsbot.ExportCursor{}, false},
+		{"time is the smallest int64", "d:exm:" + string(uuidDoc) + ":-1y2p0ij32e8e8", docsbot.ExportCursor{}, false},
+		{"id not a UUID", "d:exm:doc-1:abc", docsbot.ExportCursor{}, false},
+		{"id a braced UUID", "d:exm:{" + string(uuidDoc) + "}:abc", docsbot.ExportCursor{}, false},
+		{"time missing", "d:exm:" + string(uuidDoc), docsbot.ExportCursor{}, false},
+		{"time empty", "d:exm:" + string(uuidDoc) + ":", docsbot.ExportCursor{}, false},
+		{"time not base 36", "d:exm:" + string(uuidDoc) + ":!!", docsbot.ExportCursor{}, false},
+		{"time overflows", "d:exm:" + string(uuidDoc) + ":" + strings.Repeat("z", 14), docsbot.ExportCursor{}, false},
+		{"id missing", "d:exm::abc", docsbot.ExportCursor{}, false},
+		{"extra argument", "d:exm:" + string(uuidDoc) + ":abc:1", docsbot.ExportCursor{}, false},
+		{"bare action", "d:exm", docsbot.ExportCursor{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.LessOrEqual(t, len(tt.data), 64)
+			cd, ok := parseCallback(tt.data)
+			require.True(t, ok)
+
+			got, gotOK := cd.exportCursor()
+
+			require.Equal(t, tt.wantOK, gotOK)
+			require.Equal(t, tt.want, got)
+		})
 	}
 }
 

@@ -142,14 +142,16 @@ func (d *docs) onUnsupported(ctx context.Context, b *bot.Bot, u *models.Update) 
 	d.out(b).Send(ctx, u.Message.Chat.ID, textUnsupported)
 }
 
-// onText handles any non-command text: a pending rename, otherwise a search. A
-// text sent after the rename expired (or the bot restarted) is just a search.
+// onText handles the text no other handler took: an unknown command, a pending
+// rename, otherwise a search. A text sent after the rename expired (or the bot
+// restarted) is just a search.
 func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if u.Message == nil || u.Message.From == nil {
 		return
 	}
 	chatID := u.Message.Chat.ID
 	if strings.HasPrefix(u.Message.Text, "/") {
+		d.DropFeedback(u.Message.From.ID) // any command leaves the feedback mode, an unknown one too
 		d.out(b).Send(ctx, chatID, textUnknown)
 		return
 	}
@@ -248,6 +250,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onRetryAll(ctx, b, p)
 	case actExport:
 		d.onExport(ctx, b, p)
+	case actExportMore:
+		d.onExportMore(ctx, b, p)
 	case actDeleteData:
 		d.onDeleteData(ctx, b, p)
 	case actDeleteDataNo:

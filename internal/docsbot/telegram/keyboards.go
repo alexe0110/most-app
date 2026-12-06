@@ -165,6 +165,13 @@ func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 	}}
 }
 
+// exportMoreKeyboard continues the export from where this page ended.
+func exportMoreKeyboard(exp docsbot.Export) *models.InlineKeyboardMarkup {
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+		{Text: fmt.Sprintf(btnExportMore, exp.NextPage()), CallbackData: exportMoreCB(exp.Next)},
+	}}}
+}
+
 // inlineToggleRow is the «send from any chat» switch: it shows the current state,
 // a tap asks for the opposite one.
 func inlineToggleRow(enabled bool) []models.InlineKeyboardButton {

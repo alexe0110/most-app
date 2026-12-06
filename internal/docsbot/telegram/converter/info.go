@@ -361,7 +361,8 @@ func (c *Converter) onKeepOriginal(ctx context.Context, b *bot.Bot, p press) {
 }
 
 // showKept moves the user on after the choice: a document still waiting for its
-// category gets the category picker, a saved one its card.
+// category gets the category picker, a saved one its card: the plain one when
+// the user kept the original, it is no duplicate.
 func (c *Converter) showKept(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, doc docsbot.Document, replaced bool) {
 	switch {
 	case doc.Status == docsbot.StatusPending:
@@ -369,7 +370,7 @@ func (c *Converter) showKept(ctx context.Context, b *bot.Bot, chatID int64, user
 	case replaced:
 		c.docs.SendReplaced(ctx, b, chatID, user, doc.ID)
 	default:
-		c.docs.SendAlreadySaved(ctx, b, chatID, user, doc.ID)
+		c.docs.SendCard(ctx, b, chatID, user, doc.ID)
 	}
 }
 

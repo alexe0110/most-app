@@ -48,6 +48,18 @@ const (
 	textPrivacy = "Как я обращаюсь с данными: %s"
 
 	textDriveConnected = "%s подключён ✅" // cloudName.Title of a known cloud
+	// textStorageBusy refuses a second cloud while the chosen one works:
+	// new cloudName.Nom, chosen cloudName.Loc, chosen cloudName.Nom.
+	textStorageBusy = "Не подключил %s: копии уже сохраняются %s. " +
+		"Одновременно работает только одно облако — сначала отключи %s в /settings."
+	// textStorageBusyRevoked refuses a second cloud while the chosen one lost its
+	// access: new cloudName.Nom, chosen cloudName.Nom, new cloudName.Nom.
+	textStorageBusyRevoked = "Не подключил %s: выбран %s, а доступ к нему я потерял. " +
+		"Подключи его заново или отключи — тогда можно будет подключить %s."
+	// textStorageBusyRevokedNoLink is textStorageBusyRevoked when no consent link
+	// could be built: only the disconnect button is offered. Same arguments.
+	textStorageBusyRevokedNoLink = "Не подключил %s: выбран %s, а доступ к нему я потерял. " +
+		"Отключи его — тогда можно будет подключить %s."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
@@ -187,8 +199,9 @@ const (
 	textExportEmpty     = "Пока нечего присылать — сохранённых документов нет."
 	textExportRunning   = "Присылаю документы — подожди, пока закончу."
 	textExportStart     = "Присылаю твои документы — это может занять пару минут."
-	textExportDone      = "Готово — прислал %d %s."                                              // count, plural("документ")
-	textExportTruncated = "Прислал %d из %d. Отправь /export ещё раз, чтобы получить остальные." // sent, total
+	textExportDone      = "Готово — прислал %d %s."                                           // count, plural("документ")
+	textExportTruncated = "Прислал %d %s. Осталось ещё %d — пришлю следующие по кнопке ниже." // sent, plural("документ"), remaining
+	textExportNoMore    = "Больше присылать нечего — остальные документы уже удалены."
 
 	textDeleteDataPrompt = "Это удалит все твои данные у бота: документы, категории и подключение к облаку.\n\n" +
 		"Файлы, уже загруженные в твоё облако, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
@@ -229,6 +242,7 @@ const (
 	btnContinue           = "☁️ Продолжить"
 	btnRetryAll           = "🔁 Повторить загрузку"
 	btnExportAll          = "📨 Прислать все документы"
+	btnExportMore         = "📨 Прислать ещё %d" // the next page's size
 	btnDeleteData         = "🗑 Удалить мои данные"
 	btnFeedback           = "💬 Написать разработчикам"
 	btnReportProblem      = "Сообщить о проблеме"

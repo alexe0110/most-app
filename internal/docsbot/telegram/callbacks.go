@@ -2,9 +2,12 @@ package telegram
 
 import (
 	"context"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -41,6 +44,7 @@ const (
 	actConnectNo      = "cnc" // decline that screen
 	actRetryAll       = "rta" // retry every failed backup
 	actExport         = "exp" // resend all documents from Telegram
+	actExportMore     = "exm" // resend the next page: d:exm:<docID>:<created_at, unix µs, base36>
 	actDeleteData     = "dd"  // start the delete-all-data confirmation
 	actDeleteDataNo   = "ddn" // cancel it
 	actRetryBatch     = "rsm" // retry failed docs in a status message: d:rsm:<smID>
@@ -67,7 +71,7 @@ func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
 		actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
-		actRetry, actRetrySync:
+		actRetry, actRetrySync, actExportMore:
 		return true
 	}
 	return false
@@ -146,6 +150,35 @@ func newPress(ctx context.Context, q *models.CallbackQuery) press {
 // docCB builds the data of a docs button; id is "" for an action without one.
 func docCB(action string, id docsbot.DocumentID, args ...string) string {
 	return callbackData{action: action, docID: id, args: args}.String()
+}
+
+// exportMoreCB is the data of the "send more" button: the export cursor, the
+// last sent document's id and created_at in base-36 microseconds (Postgres
+// keeps microseconds, so the cursor is exact). Worst case: 55 bytes.
+func exportMoreCB(c docsbot.ExportCursor) string {
+	return docCB(actExportMore, c.ID, strconv.FormatInt(c.CreatedAt.UnixMicro(), 36))
+}
+
+// The time of an export cursor lies in years 1970-9999: cursorUntil is
+// 10000-01-01 in Unix microseconds (a constant, as time.Date cannot be one).
+// Anything outside is a garbled button.
+const cursorUntil = 253402300800000000
+
+// uuidLen is the length of a canonical UUID; uuid.Validate alone also takes
+// the braced and urn forms, which no button carries.
+const uuidLen = 36
+
+// exportCursor reads the cursor of "d:exm:<docID>:<µs>"; false when malformed:
+// the id is not a canonical UUID or the time is out of range.
+func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
+	if len(c.docID) != uuidLen || uuid.Validate(string(c.docID)) != nil || len(c.args) != 1 {
+		return docsbot.ExportCursor{}, false
+	}
+	us, err := strconv.ParseInt(c.args[0], 36, 64)
+	if err != nil || us < 0 || us >= cursorUntil {
+		return docsbot.ExportCursor{}, false
+	}
+	return docsbot.ExportCursor{CreatedAt: time.UnixMicro(us).UTC(), ID: c.docID}, true
 }
 
 // backFromOrig is the callback of the card's "Назад" button for an origin token:

@@ -174,6 +174,29 @@ func (q *Queries) CountSavedDocuments(ctx context.Context, userID pgtype.UUID) (
 	return count, err
 }
 
+const countSavedDocumentsForExport = `-- name: CountSavedDocumentsForExport :one
+select count(*)
+from documents
+where user_id = $1
+  and status = 'saved'
+  and ($2::uuid is null
+    or (created_at, id) > ($3::timestamptz, $2::uuid))
+`
+
+type CountSavedDocumentsForExportParams struct {
+	UserID         pgtype.UUID
+	AfterID        pgtype.UUID
+	AfterCreatedAt pgtype.Timestamptz
+}
+
+// How many of the user's saved documents follow the keyset cursor (created_at, id).
+func (q *Queries) CountSavedDocumentsForExport(ctx context.Context, arg CountSavedDocumentsForExportParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSavedDocumentsForExport, arg.UserID, arg.AfterID, arg.AfterCreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteDocumentReturning = `-- name: DeleteDocumentReturning :one
 delete
 from documents
@@ -702,17 +725,28 @@ select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remo
 from documents
 where user_id = $1
   and status = 'saved'
-order by created_at
-limit $2
+  and ($2::uuid is null
+    or (created_at, id) > ($3::timestamptz, $2::uuid))
+order by created_at, id
+limit $4
 `
 
 type ListSavedDocumentsForExportParams struct {
-	UserID pgtype.UUID
-	Lim    int32
+	UserID         pgtype.UUID
+	AfterID        pgtype.UUID
+	AfterCreatedAt pgtype.Timestamptz
+	Lim            int32
 }
 
+// One page of the export: the user's saved documents after the keyset cursor
+// (created_at, id), oldest first; a null cursor starts from the beginning.
 func (q *Queries) ListSavedDocumentsForExport(ctx context.Context, arg ListSavedDocumentsForExportParams) ([]Document, error) {
-	rows, err := q.db.Query(ctx, listSavedDocumentsForExport, arg.UserID, arg.Lim)
+	rows, err := q.db.Query(ctx, listSavedDocumentsForExport,
+		arg.UserID,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

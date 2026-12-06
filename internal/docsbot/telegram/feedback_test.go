@@ -196,6 +196,18 @@ func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
 		{"/convert", func(e *feedbackEnv) { e.send(commandUpdate("convert")) }},
 		{"/cancel", func(e *feedbackEnv) { e.send(commandUpdate("cancel")) }},
 		{"a docs button", func(e *feedbackEnv) { e.send(dataCallback("d:lb")) }},
+		{"an unknown command", func(e *feedbackEnv) { e.send(commandUpdate("nonsense")) }},
+		{"an unknown command addressed to the bot", func(e *feedbackEnv) { e.send(commandUpdate("nonsense@most_bot")) }},
+		{"an unknown command in a live /convert session", func(e *feedbackEnv) {
+			e.send(commandUpdate("convert")) // ends the mode: enter it again with the session live
+			e.send(commandUpdate("feedback"))
+			e.send(commandUpdate("nonsense"))
+		}},
+		{"an unknown command addressed to the bot in a live /convert session", func(e *feedbackEnv) {
+			e.send(commandUpdate("convert"))
+			e.send(commandUpdate("feedback"))
+			e.send(commandUpdate("nonsense@most_bot"))
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,16 +220,6 @@ func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
 			require.Empty(t, e.sent.copies, "the message is not feedback any more")
 		})
 	}
-}
-
-func TestFeedback_unknownCommandKeepsTheMode(t *testing.T) {
-	e := newFeedbackEnv(t, feedbackChat)
-
-	e.send(commandUpdate("feedback"))
-	e.send(commandUpdate("nonsense"))
-	e.send(userMessage(55, "всё-таки напишу"))
-
-	require.Equal(t, []string{"-1001<-100:55"}, e.sent.copies)
 }
 
 func TestFeedback_winsOverOtherPendingDialogues(t *testing.T) {

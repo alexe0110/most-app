@@ -13,40 +13,28 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// start greets the user. The OAuth redirect sends the user back with
-// ?start=connected, which just confirms the connection of the chosen cloud (with
-// none chosen, the connect did not happen and the user is greeted). The button over inline
-// results sends ?start=inline: with inline mode off, the user lands on the
-// settings screen to turn it on; with it on, the user is told how to use it.
+// start greets the user. The button over inline results sends ?start=inline:
+// with inline mode off, the user lands on the settings screen to turn it on;
+// with it on, the user is told how to use it.
 func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	chatID := u.Message.Chat.ID
 	payload := startPayload(u.Message.Text)
 	if user, ok := userID(ctx); ok {
 		d.svc.Start(ctx, user, sourcePayload(payload))
 	}
-	switch payload {
-	case startConnected:
-		if user, ok := userID(ctx); ok {
-			if p := d.chosenCloud(ctx, user); p != "" {
-				d.out(b).Send(ctx, chatID, fmt.Sprintf(textDriveConnected, cloudOf(p).Title))
-				return
-			}
+	if user, ok := userID(ctx); ok && payload == startInline {
+		view, err := d.svc.Settings(ctx, user)
+		if err != nil {
+			d.fail(ctx, b, chatID, "settings", err)
+			return
 		}
-	case startInline:
-		if user, ok := userID(ctx); ok {
-			view, err := d.svc.Settings(ctx, user)
-			if err != nil {
-				d.fail(ctx, b, chatID, "settings", err)
-				return
-			}
-			if !view.InlineEnabled {
-				d.sendSettings(ctx, b, chatID, user, view)
-				return
-			}
-			if d.botUsername != "" {
-				d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartInline, d.botUsername))
-				return
-			}
+		if !view.InlineEnabled {
+			d.sendSettings(ctx, b, chatID, user, view)
+			return
+		}
+		if d.botUsername != "" {
+			d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartInline, d.botUsername))
+			return
 		}
 	}
 	d.out(b).Send(ctx, chatID, textStart)
@@ -224,11 +212,8 @@ func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, tg.WithKeyboard(nil))
 }
 
-// /start deep-link payloads.
-const (
-	startConnected = "connected" // the OAuth redirect back to the bot
-	startInline    = "inline"    // the button over inline results
-)
+// startInline is the /start deep-link payload of the button over inline results.
+const startInline = "inline"
 
 // startPayload returns the argument of /start (?start=<payload>), "" if none.
 func startPayload(text string) string {
@@ -236,10 +221,10 @@ func startPayload(text string) string {
 	return strings.TrimSpace(arg)
 }
 
-// sourcePayload is the /start argument as an acquisition source: the two payloads
-// the bot sends itself are navigation, not a campaign, so they carry no source.
+// sourcePayload is the /start argument as an acquisition source: the payload
+// the bot sends itself is navigation, not a campaign, so it carries no source.
 func sourcePayload(payload string) string {
-	if payload == startConnected || payload == startInline {
+	if payload == startInline {
 		return ""
 	}
 	return payload

@@ -110,6 +110,16 @@ func (d *docs) SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, u
 	d.sendCard(ctx, b, chatID, card, textAlreadySaved)
 }
 
+// SendCard shows the plain card of a saved document.
+func (d *docs) SendCard(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID) {
+	card, err := d.svc.Card(ctx, user, id)
+	if err != nil {
+		d.fail(ctx, b, chatID, "load card", err)
+		return
+	}
+	d.sendCard(ctx, b, chatID, card, "")
+}
+
 // SendReplaced shows the card of a document whose file the converter replaced.
 func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID) {
 	card, err := d.svc.Card(ctx, user, id)
