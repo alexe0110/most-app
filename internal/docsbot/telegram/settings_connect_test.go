@@ -171,12 +171,12 @@ func TestNotifyConnected_busyCloud(t *testing.T) {
 			[]string{reconnect, disconnect}, nil},
 		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
-				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
+				"Отключи его — тогда можно будет подключить Яндекс Диск.",
 			[]string{disconnect}, []string{"url"}},
 		{"choice cleared in between: only logged", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, true, "", false, "", nil, nil},
 		{"consent link fails: disconnect only", docsbottest.FakeStorage{}, failingAuth{}, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
-				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
+				"Отключи его — тогда можно будет подключить Яндекс Диск.",
 			[]string{disconnect}, []string{"url"}},
 		{"user blocked the bot: no error", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", true, "", nil, nil},
 		{"yandex chosen, google refused", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, docsbot.ProviderYandex, false,

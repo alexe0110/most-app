@@ -56,6 +56,10 @@ const (
 	// access: new cloudName.Nom, chosen cloudName.Nom, new cloudName.Nom.
 	textStorageBusyRevoked = "Не подключил %s: выбран %s, а доступ к нему я потерял. " +
 		"Подключи его заново или отключи — тогда можно будет подключить %s."
+	// textStorageBusyRevokedNoLink is textStorageBusyRevoked when no consent link
+	// could be built: only the disconnect button is offered. Same arguments.
+	textStorageBusyRevokedNoLink = "Не подключил %s: выбран %s, а доступ к нему я потерял. " +
+		"Отключи его — тогда можно будет подключить %s."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +

@@ -114,7 +114,8 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 
 // busyNotice is the message refusing provider because the user chose another
 // cloud: while that one works, it says to disconnect it in /settings; when it
-// lost its access, it offers to reconnect or disconnect it right here. False
+// lost its access, it offers to reconnect (when a consent link can be built) or
+// disconnect it right here. False
 // when there is nothing to say: the choice was cleared in between (the next
 // connect will go through) or it cannot be read (logged).
 func (c connectSettings) busyNotice(ctx context.Context, out tg.Sender, counter driveCounter, user docsbot.UserID, provider docsbot.Provider) (string, *models.InlineKeyboardMarkup, bool) {
@@ -136,16 +137,18 @@ func (c connectSettings) busyNotice(ctx context.Context, out tg.Sender, counter 
 		return fmt.Sprintf(textStorageBusy, refused.Nom, cur.Loc, cur.Nom), nil, true
 	}
 	var rows [][]models.InlineKeyboardButton
+	format := textStorageBusyRevokedNoLink
 	if c.auth != nil {
 		// The consent page of the chosen cloud: the wiring builds it from the choice.
 		if url, err := c.auth.AuthURL(ctx, string(user), docsbot.BotName); err != nil {
 			out.LogFailure(ctx, slog.LevelWarn, "build auth url after refused connect", err, "user_id", user)
 		} else {
 			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: url}})
+			format = textStorageBusyRevoked
 		}
 	}
 	rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnDisconnect, cur.Nom), CallbackData: docCB(actDisconnectAsk, "")}})
-	text := fmt.Sprintf(textStorageBusyRevoked, refused.Nom, cur.Nom, refused.Nom)
+	text := fmt.Sprintf(format, refused.Nom, cur.Nom, refused.Nom)
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}, true
 }
 
