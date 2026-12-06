@@ -87,8 +87,11 @@ type Repo interface {
 	// ClaimAllFailed atomically moves every failed upload to pending and returns
 	// their ids, oldest first.
 	ClaimAllFailed(ctx context.Context, user UserID) ([]DocumentID, error)
-	// SavedForExport lists up to limit of the user's saved documents, oldest first, to resend from Telegram.
-	SavedForExport(ctx context.Context, user UserID, limit int) ([]Document, error)
+	// SavedForExport lists up to limit of the user's saved documents after the
+	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
+	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
+	// CountSavedAfter counts the user's saved documents after the cursor.
+	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
 	// StuckUploads lists saved documents stuck in pending/uploading since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)

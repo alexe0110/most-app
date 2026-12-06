@@ -137,7 +137,7 @@ func eventScenarios() []struct {
 			return svc.Disconnect(t.Context(), user)
 		}, []docsbot.Event{{User: user, Name: docsbot.EventDriveDisconnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}}},
 		{"export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
-			_, err := svc.ExportAll(t.Context(), user)
+			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{})
 			return err
 		}, []docsbot.Event{{User: user, Name: docsbot.EventExport}}},
 		{"data deleted is anonymous", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {

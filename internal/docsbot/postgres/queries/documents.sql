@@ -337,12 +337,25 @@ where user_id = @user_id
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many
+-- One page of the export: the user's saved documents after the keyset cursor
+-- (created_at, id), oldest first; a null cursor starts from the beginning.
 select *
 from documents
 where user_id = @user_id
   and status = 'saved'
-order by created_at
+  and (sqlc.narg(after_id)::uuid is null
+    or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+order by created_at, id
 limit @lim;
+
+-- name: CountSavedDocumentsForExport :one
+-- How many of the user's saved documents follow the keyset cursor (created_at, id).
+select count(*)
+from documents
+where user_id = @user_id
+  and status = 'saved'
+  and (sqlc.narg(after_id)::uuid is null
+    or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid));
 
 -- name: DeleteUserDocuments :exec
 delete

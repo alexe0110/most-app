@@ -1,5 +1,7 @@
 package docsbot
 
+import "time"
+
 // Reply is the meaning of a use case's answer; the channel adapter renders it
 // into messages and buttons. Only the branching use cases return this interface;
 // single-outcome ones return their concrete type.
@@ -141,13 +143,26 @@ type SettingsView struct {
 	InlineEnabled bool
 }
 
-// Export is the set of documents to resend from Telegram. Truncated is true when
-// the user has more saved documents than one export may send.
+// ExportCursor is where an export page ends: the (CreatedAt, ID) of its last
+// document. The zero cursor starts from the oldest document.
+type ExportCursor struct {
+	CreatedAt time.Time
+	ID        DocumentID
+}
+
+// IsZero reports the cursor that starts from the beginning.
+func (c ExportCursor) IsZero() bool { return c.ID == "" }
+
+// Export is one page of documents to resend from Telegram. Next is the cursor
+// to continue from; Remaining counts the saved documents after this page.
 type Export struct {
 	Docs      []Document
-	Total     int
-	Truncated bool
+	Next      ExportCursor
+	Remaining int
 }
+
+// NextPage is how many documents the next page of the export will send.
+func (e Export) NextPage() int { return min(e.Remaining, exportLimit) }
 
 // StatusView is what the channel needs to render/refresh a batch status message.
 // Grouped is false when the document is not part of a status message (then the

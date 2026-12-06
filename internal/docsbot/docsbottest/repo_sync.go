@@ -1,9 +1,12 @@
 package docsbottest
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -96,15 +99,36 @@ func (r *FakeRepo) BackupStatusCounts(_ context.Context, user docsbot.UserID) ([
 	return out, nil
 }
 
-func (r *FakeRepo) SavedForExport(_ context.Context, user docsbot.UserID, limit int) ([]docsbot.Document, error) {
+func (r *FakeRepo) SavedForExport(_ context.Context, user docsbot.UserID, after docsbot.ExportCursor, limit int) ([]docsbot.Document, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	docs := r.SavedFor(user)
-	sort.Slice(docs, func(i, j int) bool { return docs[i].CreatedAt.Before(docs[j].CreatedAt) })
+	docs := r.savedAfter(user, after)
 	if len(docs) > limit {
 		docs = docs[:limit]
 	}
 	return docs, nil
+}
+
+func (r *FakeRepo) CountSavedAfter(_ context.Context, user docsbot.UserID, after docsbot.ExportCursor) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.savedAfter(user, after)), nil
+}
+
+// savedAfter is the user's saved documents after the cursor, ordered by
+// (CreatedAt, ID). Times compare at microseconds, as Postgres stores them.
+func (r *FakeRepo) savedAfter(user docsbot.UserID, after docsbot.ExportCursor) []docsbot.Document {
+	byKey := func(at time.Time, id docsbot.DocumentID, bat time.Time, bid docsbot.DocumentID) int {
+		return cmp.Or(at.Truncate(time.Microsecond).Compare(bat.Truncate(time.Microsecond)), strings.Compare(string(id), string(bid)))
+	}
+	var out []docsbot.Document
+	for _, d := range r.SavedFor(user) {
+		if after.IsZero() || byKey(d.CreatedAt, d.ID, after.CreatedAt, after.ID) > 0 {
+			out = append(out, d)
+		}
+	}
+	slices.SortFunc(out, func(a, b docsbot.Document) int { return byKey(a.CreatedAt, a.ID, b.CreatedAt, b.ID) })
+	return out
 }
 
 func (r *FakeRepo) DeleteUserData(_ context.Context, user docsbot.UserID) error {

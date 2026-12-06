@@ -181,9 +181,9 @@ func TestRepo_SavedForExport(t *testing.T) {
 	_, err = repo.DeleteDocument(ctx, user, removed.ID, "")
 	require.NoError(t, err)
 
-	ids := func(limit int) []docsbot.DocumentID {
+	ids := func(after docsbot.ExportCursor, limit int) []docsbot.DocumentID {
 		t.Helper()
-		docs, err := repo.SavedForExport(ctx, user, limit)
+		docs, err := repo.SavedForExport(ctx, user, after, limit)
 		require.NoError(t, err)
 		out := make([]docsbot.DocumentID, 0, len(docs))
 		for _, d := range docs {
@@ -191,8 +191,41 @@ func TestRepo_SavedForExport(t *testing.T) {
 		}
 		return out
 	}
+	remaining := func(after docsbot.ExportCursor) int {
+		t.Helper()
+		n, err := repo.CountSavedAfter(ctx, user, after)
+		require.NoError(t, err)
+		return n
+	}
+	cursorAt := func(id docsbot.DocumentID) docsbot.ExportCursor {
+		t.Helper()
+		d, err := repo.DocumentByID(ctx, user, id)
+		require.NoError(t, err)
+		return docsbot.ExportCursor{CreatedAt: d.CreatedAt, ID: d.ID}
+	}
+	start := docsbot.ExportCursor{}
 
-	require.Equal(t, []docsbot.DocumentID{oldest.ID, middle.ID, newest.ID}, ids(10),
+	require.Equal(t, []docsbot.DocumentID{oldest.ID, middle.ID, newest.ID}, ids(start, 10),
 		"oldest first, only the user's own saved documents")
-	require.Equal(t, []docsbot.DocumentID{oldest.ID, middle.ID}, ids(2), "the limit keeps the oldest")
+	require.Equal(t, []docsbot.DocumentID{oldest.ID, middle.ID}, ids(start, 2), "the limit keeps the oldest")
+	require.Equal(t, 3, remaining(start))
+	require.Equal(t, []docsbot.DocumentID{middle.ID, newest.ID}, ids(cursorAt(oldest.ID), 10), "the cursor skips what was sent")
+	require.Equal(t, 1, remaining(cursorAt(middle.ID)))
+	require.Empty(t, ids(cursorAt(newest.ID), 10), "nothing after the last document")
+	require.Zero(t, remaining(cursorAt(newest.ID)))
+
+	// Documents created in the same instant: the id breaks the tie, so a page
+	// boundary between them neither repeats nor skips one.
+	twinA := titled(t, repo, user, "twin a", "d")
+	twinB := titled(t, repo, user, "twin b", "d")
+	_, err = pool.Exec(ctx, "update documents set created_at = $3 where id in ($1::uuid, $2::uuid)",
+		string(twinA.ID), string(twinB.ID), time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	first, second := twinA.ID, twinB.ID
+	if string(second) < string(first) {
+		first, second = second, first
+	}
+	require.Equal(t, []docsbot.DocumentID{first}, ids(cursorAt(newest.ID), 1))
+	require.Equal(t, []docsbot.DocumentID{second}, ids(cursorAt(first), 10))
+	require.Equal(t, 1, remaining(cursorAt(first)))
 }

@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -26,6 +27,8 @@ func TestIsExport(t *testing.T) {
 		{"command", textUpdate("/export"), true},
 		{"command with bot name", textUpdate("/export@most_bot"), true},
 		{"export button", dataCallback("d:exp"), true},
+		{"export more button", dataCallback("d:exm:123e4567-e89b-12d3-a456-426614174000:abc"), true},
+		{"export more prefix only", dataCallback("d:exm"), false},
 		{"other command", textUpdate("/list"), false},
 		{"similar command", textUpdate("/exports"), false},
 		{"other button", dataCallback("d:del"), false},
@@ -222,4 +225,83 @@ func TestExport_doneTextAgreesWithTheCount(t *testing.T) {
 			require.Contains(t, sent.texts, tt.want)
 		})
 	}
+}
+
+func TestExport_pages(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		n          int
+		deleteRest bool   // delete what the first page left before the "more" tap
+		wantFirst  string // the closing text of /export
+		wantButton string // the "more" button, "" for none
+		wantMore   string // the closing text after the "more" tap
+		wantSecond int    // documents the "more" tap sends
+	}{
+		{"one page", 3, false, "Готово — прислал 3 документа.", "", "", 0},
+		{"exactly one page", 50, false, "Готово — прислал 50 документов.", "", "", 0},
+		{"one more than a page", 51, false, "Прислал 50 документов. Осталось ещё 1 — пришлю следующие по кнопке ниже.",
+			"📨 Прислать ещё 1", "Готово — прислал 1 документ.", 1},
+		{"more than two pages", 120, false, "Прислал 50 документов. Осталось ещё 70 — пришлю следующие по кнопке ниже.",
+			"📨 Прислать ещё 50", "Прислал 50 документов. Осталось ещё 20 — пришлю следующие по кнопке ниже.", 50},
+		{"the rest was deleted before the tap", 51, true, "Прислал 50 документов. Осталось ещё 1 — пришлю следующие по кнопке ниже.",
+			"📨 Прислать ещё 1", "Больше присылать нечего — остальные документы уже удалены.", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			seedExport(repo, docsbot.KindDocument, tt.n, "d", base)
+
+			b.ProcessUpdate(ctx, commandUpdate("export"))
+
+			last := len(sent.texts) - 1
+			require.Equal(t, tt.wantFirst, sent.texts[last])
+			require.Equal(t, min(tt.n, 50), exportedCount(sent))
+			if tt.wantButton == "" {
+				require.NotContains(t, sent.markups[last], "d:exm")
+				return
+			}
+			var kb models.InlineKeyboardMarkup
+			require.NoError(t, json.Unmarshal([]byte(sent.markups[last]), &kb))
+			more := kb.InlineKeyboard[0][0]
+			require.Equal(t, tt.wantButton, more.Text)
+			require.LessOrEqual(t, len(more.CallbackData), 64)
+			require.True(t, telegram.IsExport(dataCallback(more.CallbackData)), "the next page runs without a handler budget")
+			if tt.deleteRest {
+				for id, d := range repo.Docs {
+					if d.CreatedAt.After(base.Add(49 * time.Minute)) {
+						delete(repo.Docs, id)
+					}
+				}
+			}
+			sent.groups, sent.files = nil, nil
+
+			b.ProcessUpdate(ctx, dataCallbackMsg(9, more.CallbackData))
+
+			require.Equal(t, tt.wantMore, sent.texts[len(sent.texts)-1])
+			require.Equal(t, tt.wantSecond, exportedCount(sent), "the next page starts after the last sent document")
+			require.NotEmpty(t, sent.markupEdits, "the tapped button is spent")
+		})
+	}
+}
+
+func TestExport_staleMoreButtonSendsNothing(t *testing.T) {
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedExport(repo, docsbot.KindDocument, 3, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+
+	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exm:doc-1:!!"))
+
+	require.Empty(t, sent.texts)
+	require.Zero(t, exportedCount(sent))
+}
+
+// exportedCount is how many documents went out, in albums and as single files.
+func exportedCount(sent *capture) int {
+	n := len(sent.files)
+	for _, g := range sent.groups {
+		n += strings.Count(g, `"type":"document"`) + strings.Count(g, `"type":"photo"`)
+	}
+	return n
 }

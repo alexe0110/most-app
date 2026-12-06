@@ -187,8 +187,9 @@ const (
 	textExportEmpty     = "Пока нечего присылать — сохранённых документов нет."
 	textExportRunning   = "Присылаю документы — подожди, пока закончу."
 	textExportStart     = "Присылаю твои документы — это может занять пару минут."
-	textExportDone      = "Готово — прислал %d %s."                                              // count, plural("документ")
-	textExportTruncated = "Прислал %d из %d. Отправь /export ещё раз, чтобы получить остальные." // sent, total
+	textExportDone      = "Готово — прислал %d %s."                                           // count, plural("документ")
+	textExportTruncated = "Прислал %d %s. Осталось ещё %d — пришлю следующие по кнопке ниже." // sent, plural("документ"), remaining
+	textExportNoMore    = "Больше присылать нечего — остальные документы уже удалены."
 
 	textDeleteDataPrompt = "Это удалит все твои данные у бота: документы, категории и подключение к облаку.\n\n" +
 		"Файлы, уже загруженные в твоё облако, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
@@ -229,6 +230,7 @@ const (
 	btnContinue           = "☁️ Продолжить"
 	btnRetryAll           = "🔁 Повторить загрузку"
 	btnExportAll          = "📨 Прислать все документы"
+	btnExportMore         = "📨 Прислать ещё %d" // the next page's size
 	btnDeleteData         = "🗑 Удалить мои данные"
 	btnFeedback           = "💬 Написать разработчикам"
 	btnReportProblem      = "Сообщить о проблеме"

@@ -248,6 +248,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onRetryAll(ctx, b, p)
 	case actExport:
 		d.onExport(ctx, b, p)
+	case actExportMore:
+		d.onExportMore(ctx, b, p)
 	case actDeleteData:
 		d.onDeleteData(ctx, b, p)
 	case actDeleteDataNo:
