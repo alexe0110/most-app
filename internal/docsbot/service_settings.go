@@ -142,6 +142,9 @@ func (s *Service) ExportAll(ctx context.Context, user UserID, after ExportCursor
 	if err != nil {
 		return Export{}, fmt.Errorf("count saved after: %w", err)
 	}
-	s.track(ctx, Event{User: user, Name: EventExport})
+	if after.IsZero() {
+		// The "send more" pages continue one export; count it once.
+		s.track(ctx, Event{User: user, Name: EventExport})
+	}
 	return Export{Docs: docs, Next: next, Remaining: remaining}, nil
 }
