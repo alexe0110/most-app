@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -110,7 +111,19 @@ func TestRenderEnvHidesDefaultValues(t *testing.T) {
 	require.Contains(t, out, "| `APP_ENV` | нет | есть | dev \\| prod |")
 }
 
-func TestParseEnvFailsWithoutLoad(t *testing.T) {
-	_, err := parseEnv("package config\n\nfunc validate() error { return nil }\n")
-	require.Error(t, err)
+func TestParseEnvFails(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{"without Load", "package config\n\nfunc validate() error { return nil }\n"},
+		{"a line comment names a default", strings.Replace(configFixture, "// root folder", "// root folder, default rootFolderDefault", 1)},
+		{"a doc comment names a default", strings.Replace(configFixture, "// URL is the public base.", "// URL is the public base. Defaults to localhost in dev.", 1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseEnv(tt.src)
+			require.Error(t, err)
+		})
+	}
 }

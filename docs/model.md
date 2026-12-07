@@ -3,28 +3,6 @@
 Что хранится в Postgres, кто владеет таблицей и как меняются статусы документа и подключения облака.
 Читать перед миграцией, новым запросом в `postgres/queries/` или изменением статусов. Полная схема (колонки, типы, ключи, ER) — [generated/schema.md](generated/schema.md); потоки, которые двигают статусы, — [flows.md](flows.md).
 
-```mermaid
-flowchart LR
-    U["users"]
-    I["integrations"]
-    OS["oauth_states"]
-    E["events"]
-    FM["feedback_messages"]
-    D["documents"]
-    SM["status_messages"]
-    DF["drive_folders"]
-    DS["docs_settings"]
-    U --> I
-    U --> OS
-    U --> E
-    U --> FM
-    U --> D
-    U --> SM
-    U --> DF
-    U --> DS
-    SM --> D
-```
-
 ## Таблицы
 
 Все ссылки на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные. Таблицы River создаёт её собственная миграция.
@@ -33,7 +11,7 @@ flowchart LR
 |---|---|---|
 | `users` | Пользователь Most: один Telegram-аккаунт — один пользователь на все боты. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
 | `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
-| `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру; живёт 10 мин | platform (`platform/oauth`) |
+| `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру | platform (`platform/oauth`) |
 | `events` | Продуктовые события для метрик; `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
@@ -59,15 +37,15 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> none
-    none --> pending: SaveChosen, ClaimTransferable
-    none --> too_large: SaveChosen, размер больше 20 МБ
+    none --> pending: SaveChosen, StartGroupedUpload
+    none --> too_large: SaveChosen, размер больше лимита скачивания
     pending --> uploading: MarkUploading
     uploading --> backed_up: MarkBackedUp
     uploading --> too_large: SetBackupStatus при скачивании
     uploading --> failed: FailBackup
     pending --> failed: FailBackup, подметальщик 24 ч
-    failed --> pending: ClaimFailed, ClaimAllFailed, ClaimTransferable
-    backed_up --> pending: ClaimFailed, если sync missing
+    failed --> pending: RetryUpload, StartGroupedUpload
+    backed_up --> pending: RetryUpload, если sync missing
     pending --> none: ResetPendingUploads, нет облака
     uploading --> none: ResetPendingUploads, нет облака
 ```
@@ -77,7 +55,7 @@ stateDiagram-v2
 - «Загрузить заново» для пропавшего файла (`backed_up` + `missing`) обнуляет `remote_id` и `backup_provider`, `sync_status` → `ok`: загрузка идёт с нуля, возможно в другое облако.
 - Без облака или после отключения во время загрузки `Backup` сам возвращает документ в `none` (`SetBackupStatus`).
 - В каталоге «ещё не в облаке» — `saved`, кроме `backed_up` и `too_large`.
-- `MarkUploading`, `FailBackup`, `SetBackupStatus`, `MarkBackedUp` не проверяют текущий статус: это корректно только при одном воркере очереди `drive_upload`.
+- `MarkUploading`, `FailBackup`, `SetBackupStatus`, `MarkBackedUp` не проверяют текущий статус: это корректно только при одном воркере очереди ([очередь](flows.md#очередь)).
 
 ### `documents.sync_status`
 
@@ -92,7 +70,7 @@ stateDiagram-v2
     pending --> missing: файл пропал при sync
     failed --> pending: RetrySync или новая правка
     ok --> missing: TransitionSyncStatus при открытии карточки
-    missing --> ok: TransitionSyncStatus или ClaimFailed
+    missing --> ok: TransitionSyncStatus или RetryUpload
 ```
 
 - Правка ставит `pending` только документу, загруженному в активное облако, и не трогает `missing`. `MarkBackedUp` тоже ставит `pending`, если `meta_version` сдвинулся во время загрузки.
@@ -116,21 +94,23 @@ stateDiagram-v2
 
 ## Необязательные поля
 
-`null` значит «неизвестно» или «нет»:
-- `documents`: `remote_id` и `backup_provider` (заданы вместе, CHECK), `status_message_id` (`on delete set null`), `file_size`, `mime_type`, `media_group_id`, `page_count`, `image_width`, `image_height`, `backup_reason`, `sync_reason`.
-- `users`: `deleted_at`, `source`, `first_start_at` (последние два очищаются при удалении данных).
-- `events.user_id` — пуст только у анонимного `data_deleted`.
-- `integrations.refresh_token_enc`, `status_messages.closed_at`, `docs_settings.storage_provider` (нет выбранного облака).
+`null` значит «неизвестно» или «нет». Какие колонки его допускают — [generated/schema.md](generated/schema.md); здесь — то, чего схема не показывает:
+- `documents.status_message_id` — `on delete set null`; `remote_id` и `backup_provider` — пара, см. [Инварианты](#инварианты).
+- `users.source` и `first_start_at` очищаются при удалении данных.
+- `events.user_id` пуст только у анонимного `data_deleted`.
+- `docs_settings.storage_provider` пуст — облако не выбрано.
 
 ## Хранение и очистка
 
+Как и когда запускаются задачи очистки — [flows.md](flows.md#подметальщик-и-очистки).
+
 | Что | Срок | Кто удаляет |
 |---|---|---|
-| Документы без категории | 24 ч с создания | `purge_pending` (каждый час) |
-| Закрытые статус-сообщения | 24 ч после закрытия; с `failed`-документами остаются | `purge_pending` |
-| `events`, `feedback_messages` | 180 дней | `purge_users` (раз в сутки) |
+| Документы без категории | 24 ч с создания | `purge_pending` |
+| Закрытые статус-сообщения | 24 ч после закрытия; с `failed`-документами остаются: их «Повторить» ищет строку | `purge_pending` |
+| `events`, `feedback_messages` | 180 дней | `purge_users` |
 | Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
-| `oauth_states` | 10 мин (`expires_at`); использованный удаляется сразу | callback (`TakeOAuthState`), `purge_oauth_states` (раз в сутки) |
+| `oauth_states` | 10 мин (`expires_at`); использованный удаляется сразу | callback (`TakeOAuthState`), `purge_oauth_states` |
 | Данные пользователя | по его запросу | `DeleteUserData` — одна транзакция |
 
 ## Инварианты
@@ -140,8 +120,8 @@ stateDiagram-v2
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
-- Строка и её задача (`upload_document`, `storage_sync`, `storage_trash`) пишутся одной транзакцией.
-- Refresh token хранится только зашифрованным (AES-256-GCM).
+- Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).
+- Refresh token хранится только зашифрованным — [security.md](security.md#токены-облаков).
 
 ## Где в коде
 

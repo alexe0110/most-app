@@ -127,7 +127,7 @@ const (
 	groupLocation = "📍 Геолокация"
 	groupAuthor   = "👤 Автор"
 	groupDevice   = "📱 Устройство"
-	groupDates    = "🗓 Даты"
+	groupDates    = "📅 Даты"
 	groupShooting = "📷 Параметры съёмки"
 	groupImage    = "🖼 Изображение"
 	groupDocument = "📑 Документ"
@@ -155,6 +155,59 @@ const (
 	valueNo   = "нет"
 	valueScan = "скан (картинки)"
 	valueText = "текст"
+)
+
+// «О файле» values.
+const (
+	valueDimensions = "%d\u00A0×\u00A0%d" // width, height
+
+	// Units after a number.
+	unitMM      = "\u00A0мм"
+	unitPixels  = "\u00A0пикс."
+	unitMeters  = "\u00A0м"
+	unitSeconds = "\u00A0с"
+	unitEV      = "\u00A0EV"
+
+	// Sides of the horizon of a bearing, clockwise from north.
+	compassN  = "север"
+	compassNE = "северо-восток"
+	compassE  = "восток"
+	compassSE = "юго-восток"
+	compassS  = "юг"
+	compassSW = "юго-запад"
+	compassW  = "запад"
+	compassNW = "северо-запад"
+
+	orientNormal      = "обычная"
+	orientRotate180   = "поворот на 180°"
+	orientRotate90CW  = "поворот на 90° по часовой"
+	orientRotate90CCW = "поворот на 90° против часовой"
+
+	flashFired    = "сработала"
+	flashNotFired = "не сработала"
+
+	// White balance and exposure modes.
+	modeAuto       = "авто"
+	modeManual     = "ручной"
+	modeBracketing = "брекетинг"
+
+	programNotSet   = "не задана"
+	programManual   = "ручная"
+	programNormal   = "обычная"
+	programAperture = "приоритет диафрагмы"
+	programShutter  = "приоритет выдержки"
+
+	meteringUnknown   = "неизвестно"
+	meteringAverage   = "средний"
+	meteringCenter    = "центровзвешенный"
+	meteringSpot      = "точечный"
+	meteringMultiSpot = "мультиточечный"
+	meteringPattern   = "матричный"
+	meteringPartial   = "частичный"
+
+	// Resolution units.
+	unitInch       = "дюйм"
+	unitCentimeter = "сантиметр"
 )
 
 // Noun forms for the info screen.

@@ -44,17 +44,22 @@ flowchart LR
 | Слой | Пакеты | Что делает |
 |---|---|---|
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
-| Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter`), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы |
+| Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter` для конвертера файлов), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Реализация портов поверх `sqlc` (`Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`) |
-| Платформа | `internal/platform/*` | Общее для всех ботов: `config`, `logging`, `db`, `jobs`, `tg`, `oauth`, `gdrive`, `yadisk`, `convert` |
+| Платформа | `internal/platform/*` | Общее для всех ботов |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
-Границы проверяет `depguard` (`.golangci.yml`):
-- домен не импортирует свои адаптеры, `platform/tg`, `platform/db`, `platform/gdrive`;
-- `docsbot/jobs` не импортирует `docsbot/postgres` и наоборот (связь через порт `postgres.JobInserter`);
-- `platform` не импортирует ботов;
-- `docsbottest` — только из тестов.
+Кто кого импортирует (облегчённый гексагон: домен знает только себя и свои интерфейсы; Telegram, Postgres, облака — адаптеры). Проверяет `depguard` (`.golangci.yml`) в `make lint`:
+
+| Пакет | Может импортировать | Не может |
+|---|---|---|
+| `internal/docsbot` (домен) | stdlib и пакеты без I/O | адаптеры бота, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`, внешние SDK |
+| `internal/docsbot/<adapter>` | домен, `platform/*`, SDK | другой бот |
+| `docsbot/jobs`, `docsbot/postgres` | — | друг друга: связь через порт `postgres.JobInserter` |
+| `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
+| `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
+| `cmd/<bot>` | всё | — |
 
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
@@ -75,7 +80,7 @@ flowchart TD
 ```
 
 1. **Middleware** (`tg.New`, по порядку): `recoverPanic` → `withTimeout` (2 мин на апдейт; без срока только экспорт — `/export` и кнопка «Прислать все», `telegram.IsExport`) → `privateOnly` (группа — уведомление и выход; в чате обратной связи пропускаются только реплаи не-команды; inline-апдейты проходят) → `logUpdate` (только id и вид апдейта) → `ensureUser` (upsert пользователя, внутренний id в `ctx`; для inline — только поиск, незнакомец не создаётся).
-2. **Маршрутизация** (`telegram.Register`, выигрывает первый): команды `/start`, `/help`, `/settings`, `/list`, `/export`, `/feedback` → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные inline-результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит пользователя из режима обратной связи (`leavingFeedback`).
+2. **Маршрутизация** (`telegram.Register`, выигрывает первый): команды ([меню](generated/commands.md) и `/export`) → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные inline-результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит пользователя из режима обратной связи (`leavingFeedback`).
 3. **Сценарий**: хендлер вызывает метод `docsbot.Service` (`Receive`, `ChooseCategory`, `OpenCard`, …). Сервис ходит только в порты.
 4. **Ответ**: сервис возвращает смысл (`NeedCategory`, `Saved`, `AlreadySaved`, `RateLimited`, `Card`, `Catalog`, …), адаптер выбирает текст из `texts.go` и клавиатуру (`render.go`, `card.go`, `keyboards.go`, `status_render.go`).
 
@@ -83,7 +88,7 @@ flowchart TD
 
 ### Проводка `cmd/docsbot`
 
-- `main.go`: конфиг → логгер → пул Postgres → миграции → `jobs.NewInserter` (только вставка задач) → `docjobs.NewQueue` → адаптеры `postgres` → `tg.New` → облака → `docsbot.NewService` → `telegram.Register` → `telegram.NewNotifier` → регистрация воркеров и периодических задач → `jobs.New` с очередью `drive_upload` (`MaxWorkers: 1`) → HTTP-маршруты → старт очереди, сервера и приёма апдейтов. Inserter создаётся до воркеров, чтобы репозиторий мог ставить задачи в своей транзакции без цикла зависимостей.
+- `main.go`: конфиг → логгер → пул Postgres → миграции → `jobs.NewInserter` (только вставка задач) → `docjobs.NewQueue` → адаптеры `postgres` → `tg.New` → облака → `docsbot.NewService` → `telegram.Register` → `telegram.NewNotifier` → регистрация воркеров и периодических задач → `jobs.New` с очередью `drive_upload` ([очередь](flows.md#очередь)) → HTTP-маршруты → старт очереди, сервера и приёма апдейтов. Inserter создаётся до воркеров, чтобы репозиторий мог ставить задачи в своей транзакции без цикла зависимостей.
 - `clouds.go`: `newClouds` собирает `oauth.Service` и `docsbot.Storage` для Google Диска и, если настроен, Яндекс Диска; `registerCallbacks` вешает callback каждого провайдера. `chosenAuth` реализует `telegram.Authorizer` для ссылок «Подключить заново»: ведёт к согласию выбранного облака (`docs_settings.storage_provider`), при отсутствии выбора — к Google. Колбэк `OnConnected` и сервис ссылаются друг на друга, поэтому замыкание читает `svc` только при подключении облака, после старта.
 - `storage.go`: `gdriveStorage` и `yadiskStorage` реализуют `docsbot.Storage` (общая часть подключения — `oauthConn`). `storageErr` переводит ошибки `gdrive`, `yadisk`, `oauth` в доменные: `ErrStorageRevoked`, `ErrStorageDisconnected`, `ErrStorageFull`, `ErrRemoteMissing`.
 
@@ -93,7 +98,7 @@ flowchart TD
 
 ### Состояние в памяти
 
-Всё, что не в Postgres, — память процесса. Байты файлов в памяти не держатся: только `file_id` и размеры. Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go` и тесты конвертера.
+Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go` и тесты конвертера.
 
 | Что | Где | TTL | Что теряется при рестарте |
 |---|---|---|---|
@@ -108,23 +113,18 @@ flowchart TD
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |
 | Проверка файла в облаке | `docsbot.Service` `checks` | 1 мин | лишняя проверка при открытии карточки |
 | Последнее «Подключить заново» | `telegram.Notifier` `revokedAt` | 10 мин | напоминание придёт ещё раз |
-| Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | без TTL | одна правка без паузы в 1 с |
+| Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | 1 мин | одна правка без паузы в 1 с |
 | Идущий экспорт пользователя | `telegram` `exports` | до конца экспорта | второй `/export` не будет отклонён |
 
 `tg.TTLMap` удаляет просроченное при каждой записи и держит не больше `tg.MaxStoreEntries` (10 000) записей, вытесняя самую старую. Сессий конвертера тоже не больше 10 000: сверх лимита новая не открывается.
 
 ## Инварианты
 
-- Каждый метод `Repo` для данных пользователя принимает `user_id` и фильтрует по нему; глобальные запросы (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`) вызывают только периодические задачи.
+- Инварианты данных (фильтр по `user_id`, `meta_version`, CHECK и уникальные ключи) — [model.md](model.md#инварианты); `events.props` — [security.md](security.md#продуктовые-события).
 - Одно облако за раз: выбор — `docs_settings.storage_provider`; второе облако при активном первом отключается сразу после подключения (`OnStorageConnected` → `ErrStorageBusy`).
-- Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
-- Очередь облаков `drive_upload` работает в один воркер: на этом держатся безусловные обновления статусов (комментарии в `queries/documents.sql`).
-- `meta_version` растёт при каждой правке; синхронизация фиксирует успех, только если версия не сдвинулась.
-- `remote_id` задан тогда и только тогда, когда задан `backup_provider` (CHECK в БД).
-- `(user_id, tg_file_unique_id)` уникален: повторный файл не создаёт документ.
-- Байты файлов не хранятся ни в БД, ни в памяти дольше одной операции.
-- В `events.props` — только перечислимые значения (`docsbot.EventProps`), никакого пользовательского текста.
-- Домен не импортирует адаптеры и SDK (depguard).
+- Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `RetryUpload`, `StartGroupedUpload`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
+- Безусловные обновления статусов (комментарии в `queries/documents.sql`) корректны только при одном воркере очереди облаков — [flows.md](flows.md#очередь).
+- Байты файлов — [security.md](security.md#что-храним-и-чего-не-храним).
 
 ## Где в коде
 

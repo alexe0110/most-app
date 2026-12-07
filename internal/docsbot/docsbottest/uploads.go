@@ -2,21 +2,25 @@ package docsbottest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// FakeUploads records enqueued uploads and, like the real transaction, saves the
-// chosen category together with the backup status.
+// FakeUploads records enqueued uploads and, like the real transactions, writes
+// the document changes together with their jobs.
 type FakeUploads struct {
 	mu         sync.Mutex
 	Repo       *FakeRepo
+	Status     *FakeStatus // where StartGroupedUpload opens its message; NewCloudsService sets the service's one
 	Calls      []docsbot.DocumentID
-	Cancels    []docsbot.UserID // CancelUploads calls
-	AllJobs    []docsbot.UserID // CancelUserJobs calls
-	Requeued   []docsbot.DocumentID
-	EnqueueErr error // returned by SaveChosen for a queued upload before anything changes, like a failed tx
+	Cancels    []docsbot.UserID     // CancelUploads calls
+	AllJobs    []docsbot.UserID     // CancelUserJobs calls
+	Requeued   []docsbot.DocumentID // upload jobs of saved documents: requeued, retried, grouped
+	EnqueueErr error                // returned by SaveChosen for a queued upload before anything changes, like a failed tx
+	Err        error                // returned by RetryUpload and StartGroupedUpload before anything changes, like a failed tx
 }
 
 // SaveChosen mirrors the transaction: it either applies the whole choice or, on
@@ -57,6 +61,59 @@ func (u *FakeUploads) RequeueUpload(_ context.Context, _ docsbot.UserID, id docs
 	defer u.mu.Unlock()
 	u.Requeued = append(u.Requeued, id)
 	return nil
+}
+
+// RetryUpload mirrors the transaction: the claim and the job, or, on Err, nothing.
+func (u *FakeUploads) RetryUpload(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+	if u.Err != nil {
+		return false, u.Err
+	}
+	if !u.Repo.claimFailed(user, id) {
+		return false, nil
+	}
+	u.requeued(id)
+	return true, nil
+}
+
+// StartGroupedUpload mirrors the transaction: the claim, the transfer status
+// message, the attachments and the jobs, or, on Err, nothing.
+func (u *FakeUploads) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpload) (docsbot.StatusMessageID, bool, error) {
+	if u.Err != nil {
+		return "", false, u.Err
+	}
+	if u.Status == nil {
+		return "", false, errors.New("FakeUploads.Status is not set")
+	}
+	var from []docsbot.BackupStatus
+	switch g.Claim {
+	case docsbot.ClaimNotBackedUp:
+		from = []docsbot.BackupStatus{docsbot.BackupNone, docsbot.BackupFailed}
+	case docsbot.ClaimFailedUploads:
+		from = []docsbot.BackupStatus{docsbot.BackupFailed}
+	default:
+		return "", false, fmt.Errorf("unknown grouped claim %q", g.Claim)
+	}
+	ids := u.Repo.claim(g.User, from...)
+	if len(ids) == 0 {
+		return "", false, nil
+	}
+	sm, err := u.Status.Create(ctx, g.User, g.ChatID, g.MessageID, docsbot.StatusTransfer)
+	if err != nil {
+		return "", false, err
+	}
+	for _, id := range ids {
+		if err := u.Status.Attach(ctx, g.User, id, sm.ID); err != nil {
+			return "", false, err
+		}
+		u.requeued(id)
+	}
+	return sm.ID, true, nil
+}
+
+func (u *FakeUploads) requeued(id docsbot.DocumentID) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.Requeued = append(u.Requeued, id)
 }
 
 func (u *FakeUploads) CancelUserJobs(_ context.Context, user docsbot.UserID) error {

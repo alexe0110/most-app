@@ -24,11 +24,15 @@ const (
 	yandexAuthURL   = "https://oauth.yandex.ru/authorize"
 	yandexTokenURL  = "https://oauth.yandex.ru/token"
 	yandexRevokeURL = "https://oauth.yandex.ru/revoke_token"
-	// yandexDeviceName is what the user sees next to the grant in Yandex ID.
+	// yandexDeviceName is what the user sees next to the grant in Yandex ID. It
+	// is only a label: device_id comes from yandexDeviceSalt, so renaming it
+	// would not move existing grants. It matches the Drive root folder name
+	// (gdrive.DefaultRootFolder).
 	yandexDeviceName = "Most Docs"
 	// yandexDeviceSalt only keeps the raw internal user id from being sent as
 	// the device id. It is in source, so it is not secret: anyone holding a
-	// user id can recompute the device id.
+	// user id can recompute the device id. Changing it changes the device id of
+	// every existing user: their next consent would land on another device.
 	yandexDeviceSalt = "most-docs:"
 	// yandexDeviceIDLen is within Yandex's 6-50 ASCII characters for device_id.
 	yandexDeviceIDLen = 32

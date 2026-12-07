@@ -325,7 +325,7 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.False(t, ok)
 	require.NoError(t, e.repo.SetRemoteID(ctx, e.otherUser, id, docsbot.ProviderGoogle, "foreign"))
 	require.NoError(t, e.repo.SetSyncStatus(ctx, e.otherUser, id, docsbot.SyncOK, ""))
-	claimed, err := e.repo.ClaimFailed(ctx, e.otherUser, id)
+	claimed, err := e.with(m).RetryUpload(ctx, e.otherUser, id)
 	require.NoError(t, err)
 	require.False(t, claimed)
 
@@ -491,16 +491,17 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	require.Equal(t, "remote-moved", e.row(t, id).Remote)
 }
 
-func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
+func TestSyncs_retryUploadTakesBackedUpMissing(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
+	jobs := e.with(uploadJobs{})
 
 	missing := e.seed(t, e.user, "m", "backed_up", "missing")
 	okDoc := e.seed(t, e.user, "o", "backed_up", "ok")
 	failed := e.seed(t, e.user, "f", "failed", "ok")
 	uploading := e.seed(t, e.user, "u", "uploading", "ok")
 
-	got, err := e.repo.ClaimFailed(ctx, e.user, missing)
+	got, err := jobs.RetryUpload(ctx, e.user, missing)
 	require.NoError(t, err)
 	require.True(t, got)
 	r := e.row(t, missing)
@@ -509,16 +510,16 @@ func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
 	require.Empty(t, r.Remote, "stale file id dropped")
 	require.Empty(t, r.Provider, "the re-upload may go to another cloud")
 
-	again, err := e.repo.ClaimFailed(ctx, e.user, missing)
+	again, err := jobs.RetryUpload(ctx, e.user, missing)
 	require.NoError(t, err)
 	require.False(t, again, "second tap")
 
 	for _, id := range []docsbot.DocumentID{okDoc, uploading} {
-		got, err = e.repo.ClaimFailed(ctx, e.user, id)
+		got, err = jobs.RetryUpload(ctx, e.user, id)
 		require.NoError(t, err)
 		require.False(t, got)
 	}
-	got, err = e.repo.ClaimFailed(ctx, e.user, failed)
+	got, err = jobs.RetryUpload(ctx, e.user, failed)
 	require.NoError(t, err)
 	require.True(t, got)
 	require.Equal(t, row{Title: "Старое", Category: "other", Backup: "backed_up", Sync: "ok", TgFile: "file-o", Remote: "remote-o", Provider: "google"},
@@ -528,13 +529,13 @@ func TestSyncs_claimFailedTakesBackedUpMissing(t *testing.T) {
 // A document whose file was replaced and then went missing is re-uploaded from
 // the new Telegram file, so the stale content_dirty flag must not survive the
 // claim (otherwise the next sync re-sends the content that was just uploaded).
-func TestSyncs_claimFailedClearsContentDirty(t *testing.T) {
+func TestSyncs_retryUploadClearsContentDirty(t *testing.T) {
 	e := newSyncEnv(t)
 	id := e.seed(t, e.user, "m", "backed_up", "missing")
 	_, err := e.pool.Exec(t.Context(), `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
 
-	got, err := e.repo.ClaimFailed(t.Context(), e.user, id)
+	got, err := e.with(uploadJobs{}).RetryUpload(t.Context(), e.user, id)
 
 	require.NoError(t, err)
 	require.True(t, got)

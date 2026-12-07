@@ -47,6 +47,12 @@ func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, op
 	if !ok {
 		jobs = NoJobs{}
 	}
+	// A grouped upload opens its status message where the service reads it.
+	if u, ok := p.Uploads.(*FakeUploads); ok && u.Status == nil {
+		if st, ok := p.Status.(*FakeStatus); ok {
+			u.Status = st
+		}
+	}
 	return docsbot.NewService(docsbot.Ports{
 		Repo: repo, Storages: storages, Files: p.Files, Uploads: p.Uploads, Jobs: jobs,
 		Folders: p.Folders, Status: p.Status, Syncs: p.Syncs, Events: repo, Feedback: repo,

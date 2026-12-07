@@ -16,7 +16,6 @@ const (
 	// maxShownRunes cuts one value, «…» included: it is a stranger's text and
 	// must not fill the message.
 	maxShownRunes = 200
-	nbsp          = " "
 )
 
 // shownField is a field ready for the screen and the text file.
@@ -72,11 +71,11 @@ func formatValue(key string, v any) (text, zone string) {
 	case convert.Coordinates:
 		return fmt.Sprintf("%.5f, %.5f", x.Lat, x.Lon), ""
 	case convert.Dimensions:
-		unit := ""
+		text := fmt.Sprintf(valueDimensions, x.Width, x.Height)
 		if key == "PDF:PageSize" {
-			unit = nbsp + "мм"
+			text += unitMM
 		}
-		return fmt.Sprintf("%d%s×%s%d%s", x.Width, nbsp, nbsp, x.Height, unit), ""
+		return text, ""
 	case convert.Binary:
 		return fmt.Sprintf(textInfoBinary, x.Bytes, plural(x.Bytes, pluralByteOne, pluralByteFew, pluralByteMany)), ""
 	case []any:
@@ -112,9 +111,9 @@ func formatInt(name string, n int64) string {
 			return t
 		}
 	case "ImageWidth", "ImageLength", "ImageHeight", "PixelXDimension", "PixelYDimension":
-		return fmt.Sprintf("%d%sпикс.", n, nbsp)
+		return strconv.FormatInt(n, 10) + unitPixels
 	case "FocalLength", "FocalLengthIn35mmFilm":
-		return fmt.Sprintf("%d%sмм", n, nbsp)
+		return strconv.FormatInt(n, 10) + unitMM
 	}
 	return strconv.FormatInt(n, 10)
 }
@@ -122,23 +121,23 @@ func formatInt(name string, n int64) string {
 func formatFloat(name string, f float64) string {
 	switch name {
 	case "GPSAltitude":
-		return fmt.Sprintf("%.0f%sм", f, nbsp)
+		return fmt.Sprintf("%.0f", f) + unitMeters
 	case "GPSImgDirection", "GPSDestBearing":
 		return fmt.Sprintf("%.0f° (%s)", f, compass(f))
 	case "ExposureTime":
 		if f > 0 && f < 1 {
-			return fmt.Sprintf("1/%.0f%sс", 1/f, nbsp)
+			return fmt.Sprintf("1/%.0f", 1/f) + unitSeconds
 		}
-		return number(f) + nbsp + "с"
+		return number(f) + unitSeconds
 	case "FNumber":
 		return "f/" + strings.ReplaceAll(number(f), ",", ".") // the notation is international
 	case "FocalLength", "FocalLengthIn35mmFilm":
-		return number(f) + nbsp + "мм"
+		return number(f) + unitMM
 	case "ExposureBiasValue":
 		if f > 0 {
-			return "+" + number(f) + nbsp + "EV"
+			return "+" + number(f) + unitEV
 		}
-		return number(f) + nbsp + "EV"
+		return number(f) + unitEV
 	case "Orientation", "Flash", "WhiteBalance", "ExposureMode", "ExposureProgram", "MeteringMode", "ColorSpace", "ResolutionUnit":
 		if t := enumText(name, int64(f)); t != "" && f == math.Trunc(f) {
 			return t
@@ -161,7 +160,7 @@ func number(f float64) string {
 
 // compass names the side of the horizon for a bearing in degrees.
 func compass(deg float64) string {
-	sides := [...]string{"север", "северо-восток", "восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад"}
+	sides := [...]string{compassN, compassNE, compassE, compassSE, compassS, compassSW, compassW, compassNW}
 	d := math.Mod(deg, 360)
 	if d < 0 {
 		d += 360
@@ -174,26 +173,26 @@ func compass(deg float64) string {
 func enumText(name string, n int64) string {
 	switch name {
 	case "Orientation":
-		return map1(n, "обычная", "", "поворот на 180°", "", "", "поворот на 90° по часовой", "", "поворот на 90° против часовой")
+		return map1(n, orientNormal, "", orientRotate180, "", "", orientRotate90CW, "", orientRotate90CCW)
 	case "Flash":
 		if n&1 == 1 {
-			return "сработала"
+			return flashFired
 		}
-		return "не сработала"
+		return flashNotFired
 	case "WhiteBalance":
-		return map0(n, "авто", "ручной")
+		return map0(n, modeAuto, modeManual)
 	case "ExposureMode":
-		return map0(n, "авто", "ручной", "брекетинг")
+		return map0(n, modeAuto, modeManual, modeBracketing)
 	case "ExposureProgram":
-		return map0(n, "не задана", "ручная", "обычная", "приоритет диафрагмы", "приоритет выдержки")
+		return map0(n, programNotSet, programManual, programNormal, programAperture, programShutter)
 	case "MeteringMode":
-		return map0(n, "неизвестно", "средний", "центровзвешенный", "точечный", "мультиточечный", "матричный", "частичный")
+		return map0(n, meteringUnknown, meteringAverage, meteringCenter, meteringSpot, meteringMultiSpot, meteringPattern, meteringPartial)
 	case "ColorSpace":
 		if n == 1 {
 			return "sRGB"
 		}
 	case "ResolutionUnit":
-		return map1(n, "", "дюйм", "сантиметр")
+		return map1(n, "", unitInch, unitCentimeter)
 	}
 	return ""
 }

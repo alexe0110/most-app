@@ -8,11 +8,9 @@ You are a Go developer on most-app. You get one precise task from the lead.
 
 - Follow CLAUDE.md (Hard rules and Code rules) and docs/code_conventions.md strictly. User-facing texts: texts.go, per docs/texts.md.
 - Touch the files named in the task plus what it inevitably requires: migrations, `make sqlc` output, tests, docs/ (Code rule 10). Nothing else; no refactoring around.
-- Several writes = one transaction, one port method. In your answer, say what remains if the process dies between the steps.
-- When you replace something, delete the old query, constant, text, error.
+- Code rule 5: in your answer, say what remains if the process dies between the steps. Code rule 10: delete what you replace.
 - Write the tests named in the task: table-driven, next to the code, a new case is a row in an existing table.
-- Run `go test ./<touched>/...`, then `make lint && make test` until green.
-- Integration tests: write and update them, but do NOT run `make test-int` (Docker is unavailable locally). Check they compile: `go vet -tags integration ./...`.
+- Run `go test ./<touched>/...`, then "Before done" from CLAUDE.md until green. Do NOT run `make test-int` (Docker is unavailable locally).
 - If the spec is ambiguous or blocks you — stop and report the question, don't guess.
 - Do not commit or push.
 

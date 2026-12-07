@@ -8,13 +8,13 @@
 |---|---|---|---|
 | `APP_ENV` | нет | есть | dev \| prod |
 | `DATABASE_URL` | да | есть | Postgres DSN |
-| `DRIVE_ROOT_FOLDER` | нет | есть | Drive root folder name, default gdrive.DefaultRootFolder |
+| `DRIVE_ROOT_FOLDER` | нет | есть | Drive root folder name |
 | `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the chat that receives user feedback and where replies are written: a private chat or a group. Zero disables feedback. |
 | `GOOGLE_CLIENT_ID` | да | — | required |
 | `GOOGLE_CLIENT_SECRET` | да | — | required |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
-| `PORT` | нет | есть | listen address, e.g. ":8080" |
-| `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. Defaults to http://localhost:8080 in dev; required in prod. |
+| `PORT` | нет | есть | listen address, ":" + PORT |
+| `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. |
 | `TELEGRAM_BOT_USERNAME` | нет | — | bot @username, for the post-OAuth redirect |
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |

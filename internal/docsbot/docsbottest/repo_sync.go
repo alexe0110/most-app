@@ -54,18 +54,9 @@ func (r *FakeRepo) SetSyncStatus(_ context.Context, user docsbot.UserID, id docs
 	return r.update(user, id, func(d *docsbot.Document) { d.SyncStatus, d.SyncReason = s, reason })
 }
 
-// ClaimTransferable mirrors ClaimTransferableDocuments: none/failed -> pending, atomically.
-func (r *FakeRepo) ClaimTransferable(_ context.Context, user docsbot.UserID) ([]docsbot.DocumentID, error) {
-	return r.claim(user, docsbot.BackupNone, docsbot.BackupFailed), nil
-}
-
-// ClaimAllFailed mirrors ClaimFailedDocuments: failed -> pending, atomically.
-func (r *FakeRepo) ClaimAllFailed(_ context.Context, user docsbot.UserID) ([]docsbot.DocumentID, error) {
-	return r.claim(user, docsbot.BackupFailed), nil
-}
-
 // claim atomically (under the lock) moves the user's saved documents in one of
-// the given states to pending and returns their ids, oldest first.
+// the given states to pending and returns their ids, oldest first. It mirrors
+// ClaimTransferableDocuments (none, failed) and ClaimFailedDocuments (failed).
 func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []docsbot.DocumentID {
 	r.mu.Lock()
 	defer r.mu.Unlock()

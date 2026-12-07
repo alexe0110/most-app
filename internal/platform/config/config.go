@@ -12,7 +12,7 @@ import (
 type Config struct {
 	Env         string // dev | prod
 	LogLevel    string // debug | info | warn | error
-	HTTPAddr    string // listen address, e.g. ":8080"
+	HTTPAddr    string // listen address, ":" + PORT
 	DatabaseURL string // Postgres DSN
 
 	// Telegram
@@ -21,8 +21,7 @@ type Config struct {
 	TelegramWebhookSecret string // X-Telegram-Bot-Api-Secret-Token, required in webhook mode
 	TelegramBotUsername   string // bot @username, for the post-OAuth redirect
 
-	// PublicURL is the base for the webhook and the OAuth callback. Defaults to
-	// http://localhost:8080 in dev; required in prod.
+	// PublicURL is the base for the webhook and the OAuth callback.
 	PublicURL string
 
 	// Google OAuth
@@ -30,7 +29,7 @@ type Config struct {
 	GoogleClientSecret string // required
 	TokenEncKey        string // base64-encoded 32-byte key, required
 
-	DriveRootFolder string // Drive root folder name, default gdrive.DefaultRootFolder
+	DriveRootFolder string // Drive root folder name
 
 	// Yandex OAuth: both empty turns Yandex Disk off, see YandexEnabled.
 	YandexClientID     string

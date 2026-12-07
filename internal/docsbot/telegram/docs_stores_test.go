@@ -222,10 +222,11 @@ func TestSearches_keepEntryAndDropExpiredOnSet(t *testing.T) {
 	require.True(t, ok)
 }
 
-// The stores of the docs handlers and the shared Renames/SettingsMessages are
-// the ones that leaked; this pins their TTL and cap to the constants.
+// The stores of the docs handlers, the shared Renames/SettingsMessages and the
+// Notifier are the ones that leaked; this pins their TTL and cap to the constants.
 func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 	d := newDocs(nil, nil, slog.New(slog.DiscardHandler))
+	n := NewNotifier(&tg.Bot{}, nil, nil, nil, slog.New(slog.DiscardHandler)) // a zero Bot: nothing is sent
 
 	tests := []struct {
 		name    string
@@ -240,6 +241,8 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 		{"settings messages", d.settingsMsgs.TTL(), d.settingsMsgs.Limit(), settingsTTL},
 		{"shared renames", NewRenames().m.TTL(), NewRenames().m.Limit(), renameTTL},
 		{"shared settings messages", NewSettingsMessages().m.TTL(), NewSettingsMessages().m.Limit(), settingsTTL},
+		{"notifier last edits", n.lastEdit.TTL(), n.lastEdit.Limit(), lastEditTTL},
+		{"notifier reconnect prompts", n.revokedAt.TTL(), n.revokedAt.Limit(), reconnectDebounce},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

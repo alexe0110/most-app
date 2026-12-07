@@ -222,21 +222,21 @@ func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*d
 	return nil
 }
 
-// ClaimFailed mirrors ClaimFailedForRetry: failed (or backed up and missing) -> pending, once.
-func (r *FakeRepo) ClaimFailed(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+// claimFailed mirrors ClaimFailedForRetry: failed (or backed up and missing) -> pending, once.
+func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
 	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing
 	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) {
-		return false, nil
+		return false
 	}
 	if missing {
 		d.RemoteID, d.BackupProvider = "", ""
 	}
 	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
 	r.Docs[id] = d
-	return true, nil
+	return true
 }
 
 // StuckUploads mirrors the real query, assuming every user has an active

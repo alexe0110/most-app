@@ -35,7 +35,7 @@ func TestFakeRepo_providerFollowsRemoteID(t *testing.T) {
 				UserID: user, RemoteID: "r1", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing,
 			},
 			act: func(r *docsbottest.FakeRepo, id docsbot.DocumentID) {
-				ok, err := r.ClaimFailed(t.Context(), user, id)
+				ok, err := (&docsbottest.FakeUploads{Repo: r}).RetryUpload(t.Context(), user, id)
 				require.NoError(t, err)
 				require.True(t, ok)
 			},

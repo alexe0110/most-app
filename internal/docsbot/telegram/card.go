@@ -16,7 +16,7 @@ import (
 //
 //	📄 <b>ВНЖ</b>
 //	🗂 Паспорт и ID · PDF · 3 стр. · 194 КБ
-//	📅 10.11.2026
+//	📅 Сохранён 10.11.2026
 //	☁️ Google Диск · копия в Telegram
 //
 // chosen is the user's chosen cloud: the one a document not uploaded yet is about.

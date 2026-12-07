@@ -57,7 +57,7 @@ make run      # бот; миграции применяются при стар�
 | `make sqlc` | сгенерировать код из SQL |
 | `make docs` | сгенерировать `docs/generated/` |
 
-Перед push: `make lint && make test`; после правок SQL или схемы — `make sqlc` и `make docs` без diff.
+Перед push — «Before done» в [CLAUDE.md](CLAUDE.md#commands).
 
 ## Стек
 
@@ -84,10 +84,10 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | [docs/security.md](docs/security.md) | что храним, токены, логи, удаление данных |
 | [docs/operations.md](docs/operations.md) | деплой, миграции, откат, ручные шаги, метрики |
 | [docs/code_conventions.md](docs/code_conventions.md) | как пишется код |
+| [docs/learning.md](docs/learning.md) | шпаргалка Python → Go |
 | [docs/texts.md](docs/texts.md) | пользовательские тексты: термины, эмодзи |
 | [docs/metrics.sql](docs/metrics.sql) | запросы продуктовых метрик |
 | [docs/generated/](docs/generated/) | схема БД, env, команды, пакеты — `make docs`, руками не правится |
-| [docs/reviews/](docs/reviews/) | архив разовых ревью и аудитов |
 
 ## Деплой
 

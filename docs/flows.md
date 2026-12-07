@@ -41,11 +41,11 @@ sequenceDiagram
     W->>T: Notifier.UploadOutcome
 ```
 
-- Без активного облака `SaveChosen` сохраняет документ с `backup_status = none`, задача не ставится. При активном облаке и известном размере больше 20 МБ — сразу `too_large`, тоже без задачи.
+- Без активного облака `SaveChosen` сохраняет документ с `backup_status = none`, задача не ставится. При активном облаке и известном размере больше лимита скачивания ([product.md](product.md#лимиты)) — сразу `too_large`, тоже без задачи.
 - `Backup` идемпотентен: удалённый документ или уже `backed_up` — тихий выход. Нет выбранного облака или оно отключено во время загрузки — документ возвращается в `none` молча.
 - Файл больше лимита Bot API при скачивании — `too_large`, остаётся в Telegram.
 - Документ удалили во время загрузки (`MarkBackedUp` → `ErrNotFound`) — загруженный файл отправляется в корзину облака; не вышло — файл остаётся сиротой, воркер пишет ошибку в лог.
-- Повтор: «🔁 Повторить» в карточке или статусе (`ClaimFailed` / `ClaimAllFailed`), «Да, загрузить» после подключения (`ClaimTransferable`) — документы переходят в `pending`, затем ставятся задачи.
+- Повтор: «🔁 Повторить» в карточке или статусе — `RetryUpload` по документу; «🔁 Повторить загрузку» в /settings и «Да, загрузить» после подключения — `StartGroupedUpload` (статус-сообщение переноса). Документы переходят в `pending`, задачи ставятся в той же транзакции.
 
 ```mermaid
 flowchart TD
@@ -56,7 +56,7 @@ flowchart TD
     A{"попытка 5 из 5?"}
     F["failed, reason unavailable"]
     N["UploadOutcome пользователю"]
-    RC["Reconnect: не чаще раза в 10 мин"]
+    RC["Reconnect: напоминание с паузой"]
     E --> R --> N
     R --> RC
     E --> Q --> N
@@ -67,7 +67,7 @@ flowchart TD
 
 **Если процесс упал между шагами.**
 - После `Storage.Upload`, до `MarkBackedUp`: River через 10 мин снимает зависшую задачу и повторяет её. Повторная загрузка находит уже загруженный файл по `DocID` (Google — `appProperties`, Яндекс — `custom_properties` или тот же контент) и не создаёт «name (1)».
-- После claim (`pending`), до постановки задачи: документ остаётся `pending` без задачи. Через 30 мин его подберёт подметальщик.
+- Повтор и перенос (`RetryUpload`, `StartGroupedUpload`) — одна транзакция: до commit документы остаются в прежнем статусе, после — задачи уже в очереди. Не выполнится только правка сообщения в Telegram: статус обновится при первом прогрессе загрузки.
 
 ## Синхронизация
 
@@ -88,9 +88,9 @@ flowchart TD
     M -->|"нет"| AG --> W
 ```
 
-- `SetTitle`, `SetCategory`, `ReplaceContent` меняют строку и ставят задачу в одной транзакции — только для документа, загруженного в активное облако, если его файл не пропал. Документ в другом облаке меняется только в боте.
+- `SetTitle`, `SetCategory`, `ReplaceContent` меняют строку и ставят задачу ([одна транзакция](architecture.md#инварианты)) — только для документа, загруженного в активное облако, если его файл не пропал. Документ в другом облаке меняется только в боте.
 - Файл пропал в облаке → `missing`, пользователю — карточка. Доступ отозван → `failed` (reason `revoked`) и напоминание переподключиться. Облако отключено или документ в другом облаке → `failed` без ретраев. Прочие ошибки — ретраи River, после 5-й попытки `failed`.
-- Повтор: `RetrySync` (`failed` → `pending` + задача в одной транзакции).
+- Повтор: `RetrySync` (`failed` → `pending` + задача, [одна транзакция](architecture.md#инварианты)).
 
 **Если процесс упал между `Place` и записью в БД:** в строке остаётся старый путь. Для Google id файла не меняется. Яндекс Диск ищет файл документа по `DocID` в целевой папке и принимает его как уже перенесённый (`yadisk.Place`, комментарий к `Storage.Place`), так что повтор не превращается в `missing`.
 
@@ -120,9 +120,11 @@ flowchart TD
 | Задача | Интервал | Что делает |
 |---|---|---|
 | `sweep_uploads` | 10 мин, и при старте | `pending`/`uploading` старше 30 мин → снова задача; старше 24 ч → `failed` (`unavailable`) и сообщение. То же для `sync_status = pending`: задача или `failed`. До 100 документов за проход. Только пользователи, у которых выбранное облако подключено. |
-| `purge_pending` | 1 ч, и при старте | Удаляет документы без категории старше 24 ч и статус-сообщения, закрытые больше 24 ч назад (кроме тех, где есть `failed`: их «Повторить» ищет строку). |
-| `purge_users` | 24 ч | Удаляет мягко удалённых пользователей (данные бота — каскадом), события и связи обратной связи старше 180 дней. |
+| `purge_pending` | 1 ч, и при старте | Удаляет документы без категории и закрытые статус-сообщения с истёкшим сроком. |
+| `purge_users` | 24 ч | Удаляет насовсем мягко удалённых пользователей (данные бота — каскадом), старые события и связи обратной связи. |
 | `purge_oauth_states` | 24 ч | Удаляет просроченные `oauth_states`. |
+
+Сроки хранения — [model.md](model.md#хранение-и-очистка).
 
 Повторная постановка не трогает `updated_at`: часы «завис с» продолжают идти, а живая задача выгрузки дедуплицируется. `MarkUploading` тоже не двигает `updated_at`, поэтому документ, роняющий каждую попытку, всё равно станет `failed` через 24 ч.
 
@@ -142,14 +144,14 @@ sequenceDiagram
     P->>O: callback: code + state
     O->>DB: TakeState (одноразово), проверка срока и провайдера
     O->>P: обмен code (с verifier)
-    O->>DB: SaveIntegration: refresh token (AES-256-GCM) + выбор облака
+    O->>DB: SaveIntegration: зашифрованный refresh token + выбор облака
     O->>S: OnConnected → OnStorageConnected
     S-->>T: «<облако> подключён ✅», экран /settings, предложение загрузить
     S-->>T: или отказ (ErrStorageBusy): сообщение, почему облако не подключено
     O-->>U: редирект на t.me/<бот>
 ```
 
-- `SaveIntegration` в одной транзакции сохраняет интеграцию `active` и выбор облака (`SetStorageProvider`); выбор не перезаписывается, пока другое облако активно.
+- `SaveIntegration` в одной транзакции сохраняет интеграцию и выбор облака; переходы статусов и правило выбора — [model.md](model.md#integrationsstatus).
 - `OnStorageConnected`: если выбрано другое облако — новое сразу отключается (`ErrStorageBusy`). `telegram.NotifyConnected` объясняет отказ: выбранное облако работает — «сначала отключи его в /settings»; потеряло доступ (между `SaveIntegration` и проверкой) — кнопки «☁️ Подключить заново» и «🔌 Отключить» (не собралась ссылка на согласие — только «🔌 Отключить», без совета подключить заново); выбор уже снят — только лог. Иначе сбрасывается кеш папок этого облака: аккаунт мог смениться.
 - Любой сбой (отказ, чужой или протухший state, нет refresh token) — лог с причиной и тот же редирект в бота.
 
@@ -173,7 +175,7 @@ flowchart TD
 ```
 
 - Задачи sync и trash при отключении остаются: их воркеры видят отключение и ставят `failed` или сообщают, что файл остался.
-- Ошибка провайдера при отзыве не мешает удалению: оно проходит, ошибка возвращается как `ErrRevokeIncomplete` и считается успехом.
+- Ошибка провайдера при отзыве не мешает удалению: оно проходит, ошибка возвращается как `ErrRevokeIncomplete`; адаптер считает это успехом и пишет предупреждение в лог.
 - `DeleteUserData` удаляет документы, папки, интеграции, статус-сообщения, настройки, события и связи обратной связи, очищает `source` и `first_start_at`, ставит `deleted_at`.
 
 **Если процесс упал посреди `Disconnect`:** интеграция уже `disconnected`, выбор снят — оставшиеся задачи выгрузки молча вернут документы в `none`.
@@ -189,7 +191,7 @@ sequenceDiagram
     participant FC as Чат обратной связи
     participant DB as Postgres
     U->>T: /feedback или кнопка, затем сообщение
-    T->>DB: CheckFeedback: не больше 5 в час
+    T->>DB: CheckFeedback: лимит обращений
     T->>FC: шапка + копия сообщения
     T->>DB: RecordFeedback: id сообщений → пользователь
     FC->>T: реплай команды
@@ -212,9 +214,9 @@ sequenceDiagram
 
 ## Где в коде
 
-- Выгрузка: `docsbot/service_intake.go` (`ChooseCategory`), `service_backup.go` (`Backup`, `SweepStuckUploads`, `RetryBackup`, `TransferSaved`, `RetryFailed`), `status.go` (`startGroupedUpload`), `jobs/upload.go`.
+- Выгрузка: `docsbot/service_intake.go` (`ChooseCategory`), `service_backup.go` (`Backup`, `SweepStuckUploads`, `RetryBackup`, `TransferSaved`, `RetryFailed`), `jobs/upload.go`.
 - Синхронизация и корзина: `docsbot/service_sync.go` (`SyncRemote`, `TrashRemote`, `sweepStuckSyncs`), `service_catalog.go` (`Rename`, `Recategorize`, `Delete`, `OpenCard`), `jobs/sync.go`, `jobs/trash.go`.
-- Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `jobs/queue.go`.
+- Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `documents_upload.go`, `jobs/queue.go`.
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`OnStorageConnected`, `Disconnect`, `DeleteAllData`); `telegram/connect.go`.
 - Обратная связь: `telegram/feedback.go`, `feedback_send.go`, `feedback_reply.go`; `docsbot/service_feedback.go`.

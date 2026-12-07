@@ -175,11 +175,7 @@ func (s *Service) SweepStuckUploads(ctx context.Context) (SweepResult, error) {
 // one transfer status message that takes over the given Telegram message. ok is
 // false when there is nothing to transfer.
 func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
-	ids, err := s.repo.ClaimTransferable(ctx, user)
-	if err != nil {
-		return StatusView{}, false, fmt.Errorf("claim not backed up: %w", err)
-	}
-	return s.startGroupedUpload(ctx, user, chatID, messageID, ids)
+	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimNotBackedUp})
 }
 
 // NotBackedUpCount reports how many saved documents are not yet in the cloud.
@@ -207,25 +203,32 @@ func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) e
 // claimAndRequeue atomically moves a failed document to pending and queues its
 // upload. queued is false when the document was not failed (nothing is done).
 func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentID) (queued bool, err error) {
-	claimed, err := s.repo.ClaimFailed(ctx, user, id)
+	queued, err = s.uploads.RetryUpload(ctx, user, id)
 	if err != nil {
-		return false, fmt.Errorf("claim failed upload: %w", err)
+		return false, fmt.Errorf("retry upload: %w", err)
 	}
-	if !claimed {
-		return false, nil
-	}
-	if err := s.uploads.RequeueUpload(ctx, user, id); err != nil {
-		return false, fmt.Errorf("requeue upload: %w", err)
-	}
-	return true, nil
+	return queued, nil
 }
 
 // RetryFailed re-queues every failed cloud upload under one transfer status
 // message that takes over the given Telegram message. ok is false when nothing failed.
 func (s *Service) RetryFailed(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
-	ids, err := s.repo.ClaimAllFailed(ctx, user)
+	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})
+}
+
+// startGroupedUpload claims, tracks and queues g's documents in one port call
+// and returns the view to render. ok is false when nothing qualified.
+func (s *Service) startGroupedUpload(ctx context.Context, g GroupedUpload) (StatusView, bool, error) {
+	id, ok, err := s.uploads.StartGroupedUpload(ctx, g)
 	if err != nil {
-		return StatusView{}, false, fmt.Errorf("claim failed: %w", err)
+		return StatusView{}, false, fmt.Errorf("start grouped upload: %w", err)
 	}
-	return s.startGroupedUpload(ctx, user, chatID, messageID, ids)
+	if !ok {
+		return StatusView{}, false, nil
+	}
+	v, err := s.StatusViewByID(ctx, g.User, id)
+	if err != nil {
+		return StatusView{}, false, err
+	}
+	return v, true, nil
 }
