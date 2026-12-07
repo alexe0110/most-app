@@ -2,27 +2,29 @@
 
 Most is a series of Telegram bots built on a shared Go core. The first bot, Most Files (`docsbot`), keeps documents in Telegram and, once the user connects a cloud, copies them to the user's own Google Drive or Yandex Disk.
 
-Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `product.md`, `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `generated/` (`make docs`, never edit by hand), `reviews/` (archive). Tasks: GitHub Issues (milestone MVP).
+Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `product.md`, `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `learning.md` (Python → Go cheat sheet), `generated/` (`make docs`, never edit by hand). Tasks: GitHub Issues (milestone MVP).
+
+Local reports in `docs/reviews/` are git-ignored and never committed; an unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
 
 ## Architecture
 
-- `internal/<bot>/` — domain: entities, `Service` with use cases, ports in `ports.go`.
-- `internal/<bot>/<adapter>/` — adapters: `telegram/` (with `telegram/converter/` for the file converter flow), `jobs/`, `web/` (public pages for Google OAuth verification) — inbound; `postgres/` — outbound.
-- `internal/<bot>/docsbottest/` — shared port fakes (`FakeRepo`, `FakeStorage`, ...) for domain and adapter tests; import only from `_test.go` (depguard).
-- `internal/platform/` — shared core for all bots (config, logging, db, jobs, tg, oauth, gdrive, convert).
-- `cmd/<bot>/main.go` — manual dependency wiring, no DI frameworks.
+Layers, adapters and import boundaries — [docs/architecture.md](docs/architecture.md#слои-и-пакеты); package graph — [docs/generated/packages.md](docs/generated/packages.md).
+
+- `internal/<bot>/` — domain: entities, `Service` with use cases, ports in `ports.go`. `internal/<bot>/<adapter>/` — adapters: inbound `telegram/`, `jobs/`, `web/`; outbound `postgres/`.
+- `internal/<bot>/docsbottest/` — shared port fakes (`FakeRepo`, `FakeStorage`, ...) for domain and adapter tests; import only from `_test.go`.
+- `internal/platform/` — shared core for all bots. `cmd/<bot>/main.go` — manual dependency wiring, no DI frameworks.
 - Use cases return the meaning of a reply (`docsbot.Reply`); the channel adapter renders buttons and texts.
 
 ## Hard rules
 
 0. Idiomatic, clear, tidy Go.
-1. The domain (`internal/docsbot`) must not import adapters, `platform/tg`, `platform/db`, `platform/gdrive` or external SDKs (depguard).
+1. The domain (`internal/docsbot`) must not import adapters, I/O packages of `platform` or external SDKs; the exact list is the depguard rule `domain` in `.golangci.yml`.
 2. Bots never import each other. `platform` never imports a bot.
 3. Interfaces are declared by the consumer; add one only for a second implementation or a test fake.
 4. `ctx context.Context` is the first argument of every function that does I/O. Never store it in a struct.
 5. Wrap errors: `fmt.Errorf("...: %w", err)`. Adapters translate their errors into domain errors. Log once, at the top (handler or worker).
 6. SQL only in `.sql` files for `sqlc`, in `postgres/queries/`; generated `*.sql.go` is never edited by hand. Migrations: `goose`, in `migrations/`.
-7. Never log tokens, document contents, file captions, IIN or document numbers.
+7. Never log tokens, document contents, document titles, file captions, IIN or document numbers.
 8. No `utils`, `common`, `helpers` or `models` packages.
 9. No new dependencies in `go.mod` unless explicitly asked.
 
@@ -38,6 +40,7 @@ Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `
 8. Never drop an error silently: `_ = f()` only with a log next to it or a comment saying why it cannot fail.
 9. No cleverness: generics only for containers, no `init()`, no package-level mutable variables, no callbacks in port signatures. An exception needs a comment saying why.
 10. When you replace something, delete the old query, constant, text or error. One value, one constant (bot name, folder name, 20 MB); a copy forced by layering says so in a comment. Update docs in the same PR: new or changed screens, buttons, texts → `docs/product.md`; ports, queues, flows → `docs/architecture.md` / `docs/flows.md`; statuses and tables → `docs/model.md`; migrations, env (`config.go`), bot commands, packages → `make docs` (`docs/generated`, never by hand).
+11. One fact, one place: other docs link to it instead of retelling it. Reference data (columns, env, commands, packages) lives only in `docs/generated/`.
 
 ## Adding a feature
 
@@ -55,15 +58,12 @@ Reference: `docsbot.Service.Receive` and `internal/docsbot/telegram/docs_intake.
 ```bash
 make test         # unit tests, race + shuffle
 make test-int     # integration tests (needs Docker)
-make test-cover   # unit + integration coverage by package (needs Docker)
-make test-e2e     # e2e tests in tests/e2e (stub)
 make lint         # golangci-lint + depguard
-make db-up        # start postgres (docker compose)
-make migrate      # goose up ($DATABASE_URL)
 make sqlc         # regenerate queries
 make docs         # regenerate docs/generated (schema, env, commands, packages)
-make run          # go run ./cmd/docsbot
 ```
+
+Full list — [README.md](README.md#команды).
 
 Before "done": `make lint && make test` pass; `make docs` leaves no diff. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
 
