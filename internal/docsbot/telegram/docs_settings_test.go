@@ -332,7 +332,7 @@ func TestSettings_optionalLinesAndEscaping(t *testing.T) {
 		{
 			"username and url",
 			[]telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithPrivacyURL("https://most.example/privacy")},
-			[]string{"💬 Отправка из любого чата: набери @most_files_bot в любом чате.", "Как я обращаюсь с данными: https://most.example/privacy"},
+			[]string{"🔗 Отправка из любого чата: набери @most_files_bot в любом чате.", "Как я обращаюсь с данными: https://most.example/privacy"},
 			nil,
 		},
 		{

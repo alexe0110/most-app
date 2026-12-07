@@ -249,8 +249,8 @@ const (
 	btnDeleteData         = "🗑 Удалить мои данные"
 	btnFeedback           = "💬 Написать разработчикам"
 	btnReportProblem      = "Сообщить о проблеме"
-	btnInlineOn           = "💬 Из любого чата: вкл"
-	btnInlineOff          = "💬 Из любого чата: выкл"
+	btnInlineOn           = "🔗 Из любого чата: вкл"
+	btnInlineOff          = "🔗 Из любого чата: выкл"
 )
 
 // Feedback: the user writes to the team, the team answers in the same chat.
@@ -327,7 +327,7 @@ const (
 		"Подключи его заново — документы в Telegram на месте."
 	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
 	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	textSettingsInline   = "💬 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
+	textSettingsInline   = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
 	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
 	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
 	textSettingsTelegram = "📥 Только в Telegram: %d"                             // %d = documents
