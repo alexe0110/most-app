@@ -221,7 +221,7 @@ const (
 
 // Inline button labels for the core flow.
 const (
-	btnConnectCloud       = "☁️ %s" // cloudName.Nom; two clouds share a row
+	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
 	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
@@ -239,7 +239,7 @@ const (
 	btnTransferNo         = "Не сейчас"
 	btnRetryBackup        = "🔁 Повторить"
 	btnReupload           = "☁️ Загрузить заново"
-	btnReconnect          = "☁️ Подключить заново"
+	btnReconnect          = "☁️ Переподключить облако"
 	btnDisconnect         = "🔌 Отключить %s" // cloudName.Nom
 	btnDisconnectYes      = "Да, отключить"
 	btnContinue           = "☁️ Продолжить"

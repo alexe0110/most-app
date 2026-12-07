@@ -148,8 +148,9 @@ func (failingAuth) AuthURL(context.Context, string, string) (string, error) {
 // user is told why and what to do: disconnect Google in /settings while it
 // works, or reconnect or disconnect it right here when it lost its access.
 func TestNotifyConnected_busyCloud(t *testing.T) {
-	const reconnect = `"text":"☁️ Подключить заново","url":"https://auth.example/consent"`
 	const disconnect = `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`
+	// Disconnect first, reconnect in the row below.
+	const disconnectThenReconnect = disconnect + `}],[{"text":"☁️ Переподключить облако","url":"https://auth.example/consent"`
 	tests := []struct {
 		name       string
 		google     docsbottest.FakeStorage
@@ -168,7 +169,7 @@ func TestNotifyConnected_busyCloud(t *testing.T) {
 		{"google lost its access", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
 				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
-			[]string{reconnect, disconnect}, nil},
+			[]string{disconnectThenReconnect}, nil},
 		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false, "", false,
 			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
 				"Отключи его — тогда можно будет подключить Яндекс Диск.",
@@ -236,7 +237,7 @@ func (yandexAuth) AuthURL(context.Context, string, string) (string, error) {
 }
 
 // /settings by the state of the chosen cloud: with none, a button per cloud
-// that can be connected; with one, only that cloud (reconnect, disconnect),
+// that can be connected; with one, only that cloud (disconnect, reconnect),
 // whether it is connected or lost its access.
 func TestSettings_cloudChoice(t *testing.T) {
 	yandexOn := []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")}
@@ -249,10 +250,10 @@ func TestSettings_cloudChoice(t *testing.T) {
 		not       []string
 	}{
 		{"no cloud, yandex off: one button", nil, "", false,
-			[]string{"Облако: не подключено", `"text":"☁️ Google Диск","callback_data":"d:cna:google"`},
+			[]string{"Облако: не подключено", `"text":"☁️ Подключить Google Диск","callback_data":"d:cna:google"`},
 			[]string{"Яндекс", "d:dca", "другое облако"}},
 		{"no cloud, yandex on: two buttons", yandexOn, "", false,
-			[]string{`"callback_data":"d:cna:google"`, `"text":"☁️ Яндекс Диск","callback_data":"d:cna:yandex"`},
+			[]string{`"callback_data":"d:cna:google"}],[{"text":"☁️ Подключить Яндекс Диск","callback_data":"d:cna:yandex"`},
 			[]string{"d:dca", "oauth.yandex.ru"}},
 		{"google connected", yandexOn, docsbot.ProviderGoogle, true,
 			[]string{"Google Диск: подключён ✅", "Чтобы перейти на другое облако, отключи текущее.", "🔌 Отключить Google Диск"},
@@ -264,7 +265,7 @@ func TestSettings_cloudChoice(t *testing.T) {
 			[]string{"Google Диск: подключён ✅"},
 			[]string{"другое облако"}},
 		{"chosen yandex revoked: reconnect it, no other cloud", yandexOn, docsbot.ProviderYandex, false,
-			[]string{"Яндекс Диск: нет доступа ⚠️", telegram.BtnReconnect, `"url":"https://auth.example/consent"`, "🔌 Отключить Яндекс Диск"},
+			[]string{"Яндекс Диск: нет доступа ⚠️", `"text":"🔌 Отключить Яндекс Диск","callback_data":"d:dca"}],[{"text":"` + telegram.BtnReconnect + `","url":"https://auth.example/consent"`},
 			[]string{"d:cna", "Google", "подключён"}},
 	}
 	for _, tt := range tests {

@@ -136,7 +136,8 @@ func (c connectSettings) busyNotice(ctx context.Context, out tg.Sender, counter 
 	if active != "" {
 		return fmt.Sprintf(textStorageBusy, refused.Nom, cur.Loc, cur.Nom), nil, true
 	}
-	var rows [][]models.InlineKeyboardButton
+	// Disconnect first, reconnect below it, as on /settings.
+	rows := [][]models.InlineKeyboardButton{{{Text: fmt.Sprintf(btnDisconnect, cur.Nom), CallbackData: docCB(actDisconnectAsk, "")}}}
 	format := textStorageBusyRevokedNoLink
 	if c.auth != nil {
 		// The consent page of the chosen cloud: the wiring builds it from the choice.
@@ -147,7 +148,6 @@ func (c connectSettings) busyNotice(ctx context.Context, out tg.Sender, counter 
 			format = textStorageBusyRevoked
 		}
 	}
-	rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnDisconnect, cur.Nom), CallbackData: docCB(actDisconnectAsk, "")}})
 	text := fmt.Sprintf(format, refused.Nom, cur.Nom, refused.Nom)
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}, true
 }

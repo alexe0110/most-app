@@ -93,21 +93,20 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 }
 
 // settingsKeyboard offers a cloud to connect while none is chosen; otherwise
-// reconnecting and disconnecting the chosen one, connected or not: another
-// cloud is connected after a disconnect.
+// disconnecting and, below it, reconnecting the chosen one, connected or not:
+// another cloud is connected after a disconnect.
 func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
-	switch {
-	case v.Chosen == "" && v.Storage == "":
-		// The consent link is built when the user presses a cloud's button.
-		rows = append(rows, connectAskKeyboard(info.clouds).InlineKeyboard...)
-	case haveURL:
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
-	}
 	if chosen := cmp.Or(v.Storage, v.Chosen); chosen != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf(btnDisconnect, cloudOf(chosen).Nom), CallbackData: docCB(actDisconnectAsk, ""),
 		}})
+		if haveURL {
+			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
+		}
+	} else {
+		// The consent link is built when the user presses a cloud's button.
+		rows = append(rows, connectAskKeyboard(info.clouds).InlineKeyboard...)
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.

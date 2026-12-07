@@ -41,7 +41,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 }
 
 // settings shows the storage connection state, document counts, and the data
-// controls: connect/reconnect, disconnect, retry failed, export and delete.
+// controls: connect, disconnect/reconnect, retry failed, export and delete.
 func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
 	if !ok {

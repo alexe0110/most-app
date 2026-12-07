@@ -119,11 +119,11 @@ func TestConnect_offerAfterFirstDocumentOpensTheScreen(t *testing.T) {
 	tests := []struct {
 		name string
 		opts []telegram.Option
-		want string // the buttons' row
+		want string // the buttons, one per row
 	}{
-		{"google only", nil, `[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"}]]`},
+		{"google only", nil, `[[{"text":"☁️ Подключить Google Диск","callback_data":"d:cna:google"}]]`},
 		{"google and yandex", []telegram.Option{telegram.WithYandex(yandexAuth{}, "Most Files")},
-			`[[{"text":"☁️ Google Диск","callback_data":"d:cna:google"},{"text":"☁️ Яндекс Диск","callback_data":"d:cna:yandex"}]]`},
+			`[[{"text":"☁️ Подключить Google Диск","callback_data":"d:cna:google"}],[{"text":"☁️ Подключить Яндекс Диск","callback_data":"d:cna:yandex"}]]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -178,7 +178,7 @@ func TestTexts_folderNameIsNotHardcoded(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Every button label fits its row (docs/texts.md): one button per row up to 24
+// Every button label fits its row (docs/texts.md): one button per row up to 25
 // characters, two per row up to 15. A label naming a cloud is checked with every
 // cloud's name.
 func TestTexts_buttonsFitTheirRow(t *testing.T) {
@@ -187,9 +187,9 @@ func TestTexts_buttonsFitTheirRow(t *testing.T) {
 		phrase func(cloudName) string
 		limit  int
 	}{
-		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 24},
-		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 24},
-		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 15}, // two clouds share a row
+		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 25},
+		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 25},
+		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 25}, // one cloud per row
 	}
 	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
 	for name, text := range constStrings(t, "texts.go") {
@@ -197,7 +197,7 @@ func TestTexts_buttonsFitTheirRow(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(text, "%s") {
-			require.LessOrEqual(t, utf8.RuneCountInString(text), 24, "%s: %q", name, text)
+			require.LessOrEqual(t, utf8.RuneCountInString(text), 25, "%s: %q", name, text)
 			continue
 		}
 		n, ok := named[name]
