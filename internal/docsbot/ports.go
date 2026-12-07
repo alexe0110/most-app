@@ -74,7 +74,8 @@ type Repo interface {
 	// row now points at another remote file than remoteID, or the document is gone,
 	// so a stale check never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, remoteID string, from, to SyncStatus) (bool, error)
-	// BackupStatusCounts returns the user's saved-document counts grouped by backup_status.
+	// BackupStatusCounts returns the user's saved-document counts grouped by
+	// backup_status and backup_provider.
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
 	// SavedForExport lists up to limit of the user's saved documents after the
 	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
@@ -107,10 +108,12 @@ type CategoryCount struct {
 	Count    int
 }
 
-// BackupStatusCount is the number of saved documents in one backup_status.
+// BackupStatusCount is the number of saved documents in one backup_status and
+// backup_provider; Provider is "" for documents never placed in a cloud.
 type BackupStatusCount struct {
-	Status BackupStatus
-	Count  int
+	Status   BackupStatus
+	Provider Provider
+	Count    int
 }
 
 // Storage reports a user's connection to one cloud and stores files there.

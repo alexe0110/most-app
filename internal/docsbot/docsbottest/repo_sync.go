@@ -79,13 +79,17 @@ func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []do
 func (r *FakeRepo) BackupStatusCounts(_ context.Context, user docsbot.UserID) ([]docsbot.BackupStatusCount, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	byStatus := map[docsbot.BackupStatus]int{}
-	for _, d := range r.SavedFor(user) {
-		byStatus[d.BackupStatus]++
+	type group struct {
+		status   docsbot.BackupStatus
+		provider docsbot.Provider
 	}
-	out := make([]docsbot.BackupStatusCount, 0, len(byStatus))
-	for st, n := range byStatus {
-		out = append(out, docsbot.BackupStatusCount{Status: st, Count: n})
+	groups := map[group]int{}
+	for _, d := range r.SavedFor(user) {
+		groups[group{d.BackupStatus, d.BackupProvider}]++
+	}
+	out := make([]docsbot.BackupStatusCount, 0, len(groups))
+	for g, n := range groups {
+		out = append(out, docsbot.BackupStatusCount{Status: g.status, Provider: g.provider, Count: n})
 	}
 	return out, nil
 }

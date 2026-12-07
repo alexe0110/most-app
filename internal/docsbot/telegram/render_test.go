@@ -36,7 +36,7 @@ func TestTruncateMiddle_zwjAndCombining(t *testing.T) {
 }
 
 func TestRenderCategoryPage_driveBadge(t *testing.T) {
-	backedUp := docsbot.Document{ID: "1", Title: "Backed", BackupStatus: docsbot.BackupBackedUp}
+	backedUp := docsbot.Document{ID: "1", Title: "Backed", BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle}
 	pending := docsbot.Document{ID: "2", Title: "Pending"}
 
 	tests := []struct {
@@ -47,7 +47,7 @@ func TestRenderCategoryPage_driveBadge(t *testing.T) {
 	}{
 		{"backed up", true, backedUp, "☁️ 📄 Backed"},
 		{"not backed up", true, pending, "📥 📄 Pending"},
-		{"file deleted in drive", true, docsbot.Document{ID: "3", Title: "Gone", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing}, "📥 📄 Gone"},
+		{"file deleted in drive", true, docsbot.Document{ID: "3", Title: "Gone", BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, SyncStatus: docsbot.SyncMissing}, "📥 📄 Gone"},
 		{"drive not connected", false, pending, "📄 Pending"},
 	}
 	for _, tt := range tests {
@@ -185,24 +185,32 @@ func TestPlural(t *testing.T) {
 }
 
 func TestListLabel(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
 	tests := []struct {
-		name      string
-		doc       docsbot.Document
-		connected bool // Google Drive is linked
-		want      string
+		name   string
+		doc    docsbot.Document
+		active docsbot.Provider // "" when no cloud is connected
+		want   string
 	}{
-		{"pdf in drive", docsbot.Document{Title: "ВНЖ", MIME: "application/pdf", Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncOK}, true, "☁️ 📄 ВНЖ"},
-		{"photo in telegram", docsbot.Document{Title: "Фото", Kind: docsbot.KindPhoto}, true, "📥 🖼 Фото"},
-		{"image document", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, true, "📥 🖼 Скан"},
-		{"drive file deleted", docsbot.Document{Title: "Договор", MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing}, true, "📥 📄 Договор"},
-		{"drive sync pending still cloud", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncPending}, true, "☁️ 📄 Х"},
-		{"not connected: no storage icon", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, false, "🖼 Скан"},
-		{"not connected, file in drive keeps its icon", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncOK}, false, "☁️ 📄 ВНЖ"},
-		{"too large", docsbot.Document{Title: "Огромный", BackupStatus: docsbot.BackupTooLarge}, true, "📥 📄 Огромный"},
+		{"pdf in drive", docsbot.Document{Title: "ВНЖ", MIME: "application/pdf", Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, google, "☁️ 📄 ВНЖ"},
+		{"photo in telegram", docsbot.Document{Title: "Фото", Kind: docsbot.KindPhoto}, google, "📥 🖼 Фото"},
+		{"image document", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, google, "📥 🖼 Скан"},
+		{"drive file deleted", docsbot.Document{Title: "Договор", MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, google, "📥 📄 Договор"},
+		{"drive sync pending still cloud", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncPending}, google, "☁️ 📄 Х"},
+		{"not connected: no storage icon", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, "", "🖼 Скан"},
+		{"not connected, file in drive keeps its icon", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, "", "☁️ 📄 ВНЖ"},
+		{"too large", docsbot.Document{Title: "Огромный", BackupStatus: docsbot.BackupTooLarge}, google, "📥 📄 Огромный"},
+		{"in the active yandex", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, yandex, "☁️ 📄 ВНЖ"},
+		{"in google while yandex is active", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, yandex, "⛅ 📄 ВНЖ"},
+		{"in another cloud but its file is gone", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, yandex, "📥 📄 ВНЖ"},
+		{"failed upload with an old provider is still telegram-only", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupFailed, BackupProvider: google}, yandex, "📥 📄 Х"},
+		{"in the other cloud, google active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, google, "⛅ 📄 Х"},
+		{"in the other cloud, sync pending", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncPending}, google, "⛅ 📄 Х"},
+		{"in the other cloud, none active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, "", "☁️ 📄 Х"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, listLabel(tt.doc, tt.connected))
+			require.Equal(t, tt.want, listLabel(tt.doc, tt.active))
 		})
 	}
 }
@@ -327,7 +335,7 @@ func TestRenderCatalog_notInDriveLine(t *testing.T) {
 
 func TestRenderFound_driveIcons(t *testing.T) {
 	telegramOnly := docsbot.Document{ID: "t", Title: "Только тут"}
-	inDrive := docsbot.Document{ID: "d", Title: "В диске", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncOK}
+	inDrive := docsbot.Document{ID: "d", Title: "В диске", BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, SyncStatus: docsbot.SyncOK}
 	tests := []struct {
 		name      string
 		connected bool

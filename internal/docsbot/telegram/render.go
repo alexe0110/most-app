@@ -75,6 +75,9 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
+		for _, c := range v.OtherClouds {
+			fmt.Fprintf(b, "\n"+textSettingsInOtherCloud, cloudOf(c.Provider).Loc, c.Count)
+		}
 		fmt.Fprintf(b, "\n"+textSettingsTelegram, v.OnlyTelegram)
 	}
 	if v.Failed > 0 {
@@ -90,21 +93,20 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 }
 
 // settingsKeyboard offers a cloud to connect while none is chosen; otherwise
-// reconnecting and disconnecting the chosen one, connected or not: another
-// cloud is connected after a disconnect.
+// disconnecting and, below it, reconnecting the chosen one, connected or not:
+// another cloud is connected after a disconnect.
 func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
-	switch {
-	case v.Chosen == "" && v.Storage == "":
-		// The consent link is built when the user presses a cloud's button.
-		rows = append(rows, connectAskKeyboard(info.clouds).InlineKeyboard...)
-	case haveURL:
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
-	}
 	if chosen := cmp.Or(v.Storage, v.Chosen); chosen != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf(btnDisconnect, cloudOf(chosen).Nom), CallbackData: docCB(actDisconnectAsk, ""),
 		}})
+		if haveURL {
+			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
+		}
+	} else {
+		// The consent link is built when the user presses a cloud's button.
+		rows = append(rows, connectAskKeyboard(info.clouds).InlineKeyboard...)
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
@@ -168,7 +170,7 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range p.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, p.Storage != ""),
+			Text:         listLabel(doc, p.Storage),
 			CallbackData: docCB(actOpenCard, doc.ID, "l", string(p.Category), strconv.Itoa(p.Page)),
 		}})
 	}
@@ -215,7 +217,7 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range f.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, f.Storage != ""),
+			Text:         listLabel(doc, f.Storage),
 			CallbackData: docCB(actOpenCard, doc.ID, "s"),
 		}})
 	}
@@ -227,23 +229,26 @@ const listTitleRunes = 30
 
 // listLabel is a document's button text in a list or search result:
 // "<storage> <type> <title>", e.g. "☁️ 📄 ВНЖ". The storage icon says where the
-// file lives (☁️ in the cloud, 📥 only in Telegram, also when its remote file is gone),
-// the type icon what it is (🖼 image, 📄 anything else). While Google Drive is
-// not connected every document is only in Telegram, so 📥 would tell nothing and
-// is left out.
-func listLabel(doc docsbot.Document, driveConnected bool) string {
+// file lives relative to the active cloud ("" for none): ☁️ in it, ⛅ in another
+// cloud, 📥 only in Telegram, also when its remote file is gone. The type icon
+// says what it is (🖼 image, 📄 anything else). Without an active cloud any
+// cloud copy is ☁️, and 📥 would tell nothing, so it is left out.
+func listLabel(doc docsbot.Document, active docsbot.Provider) string {
 	label := typeIcon(doc) + " " + truncateMiddle(doc.Title, listTitleRunes)
-	if icon := storageIcon(doc, driveConnected); icon != "" {
+	if icon := storageIcon(doc, active); icon != "" {
 		return icon + " " + label
 	}
 	return label
 }
 
-func storageIcon(doc docsbot.Document, driveConnected bool) string {
+func storageIcon(doc docsbot.Document, active docsbot.Provider) string {
+	inCloud := doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing
 	switch {
-	case doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing:
+	case inCloud && (active == "" || doc.BackupProvider == active):
 		return "☁️"
-	case driveConnected:
+	case inCloud:
+		return "⛅"
+	case active != "":
 		return "📥"
 	}
 	return ""

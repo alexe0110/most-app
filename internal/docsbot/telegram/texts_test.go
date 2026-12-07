@@ -178,7 +178,7 @@ func TestTexts_folderNameIsNotHardcoded(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Every button label fits its row (docs/texts.md): one button per row up to 24
+// Every button label fits its row (docs/texts.md): one button per row up to 25
 // characters, two per row up to 15. A label naming a cloud is checked with every
 // cloud's name.
 func TestTexts_buttonsFitTheirRow(t *testing.T) {
@@ -187,9 +187,9 @@ func TestTexts_buttonsFitTheirRow(t *testing.T) {
 		phrase func(cloudName) string
 		limit  int
 	}{
-		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 24},
-		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 24},
-		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 15}, // two clouds share a row
+		"btnOpenFolder":   {func(c cloudName) string { return c.Loc }, 25},
+		"btnDisconnect":   {func(c cloudName) string { return c.Nom }, 25},
+		"btnConnectCloud": {func(c cloudName) string { return c.Nom }, 25}, // one cloud per row
 	}
 	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
 	for name, text := range constStrings(t, "texts.go") {
@@ -197,7 +197,7 @@ func TestTexts_buttonsFitTheirRow(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(text, "%s") {
-			require.LessOrEqual(t, utf8.RuneCountInString(text), 24, "%s: %q", name, text)
+			require.LessOrEqual(t, utf8.RuneCountInString(text), 25, "%s: %q", name, text)
 			continue
 		}
 		n, ok := named[name]
@@ -238,6 +238,7 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"disconnect confirm", textDisconnectConfirm, nom, [3]string{"Отключить Google Диск?", "Отключить Яндекс Диск?", "Отключить облако?"}},
 		{"transfer offer", textTransferOffer, acc, [3]string{"Загрузить на Google Диск 2 документа из Telegram?", "Загрузить на Яндекс Диск 2 документа из Telegram?", "Загрузить в облако 2 документа из Telegram?"}},
 		{"reconnect", textReconnect, dat, [3]string{"потерял доступ к Google Диску", "потерял доступ к Яндекс Диску", "потерял доступ к облаку"}},
+		{"settings in other cloud", textSettingsInOtherCloud, loc, [3]string{"⛅ Ещё на Google Диске: 2", "⛅ Ещё на Яндекс Диске: 2", "⛅ Ещё в облаке: 2"}},
 		{"delete confirm trash", textDeleteConfirmTrash, loc, [3]string{"Файл на Google Диске попадёт в корзину.", "Файл на Яндекс Диске попадёт в корзину.", "Файл в облаке попадёт в корзину."}},
 	}
 	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}

@@ -90,16 +90,16 @@ func renameCancelKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	}}}
 }
 
-// connectAskKeyboard has a button per cloud, in one row, that opens the screen
+// connectAskKeyboard has a button per cloud, one per row, that opens the screen
 // before its consent page; the consent URL is built only when the user asks for it.
 func connectAskKeyboard(clouds []docsbot.Provider) *models.InlineKeyboardMarkup {
-	row := make([]models.InlineKeyboardButton, 0, len(clouds))
+	rows := make([][]models.InlineKeyboardButton, 0, len(clouds))
 	for _, p := range clouds {
-		row = append(row, models.InlineKeyboardButton{
+		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf(btnConnectCloud, cloudOf(p).Nom), CallbackData: docCB(actConnectAsk, "", string(p)),
-		})
+		}})
 	}
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 // connectIntroKeyboard is the screen before a cloud's consent page: go on or step back.

@@ -89,7 +89,7 @@ flowchart TD
 ### Проводка `cmd/docsbot`
 
 - `main.go`: конфиг → логгер → пул Postgres → миграции → `jobs.NewInserter` (только вставка задач) → `docjobs.NewQueue` → адаптеры `postgres` → `tg.New` → облака → `docsbot.NewService` → `telegram.Register` → `telegram.NewNotifier` → регистрация воркеров и периодических задач → `jobs.New` с очередью `drive_upload` ([очередь](flows.md#очередь)) → HTTP-маршруты → старт очереди, сервера и приёма апдейтов. Inserter создаётся до воркеров, чтобы репозиторий мог ставить задачи в своей транзакции без цикла зависимостей.
-- `clouds.go`: `newClouds` собирает `oauth.Service` и `docsbot.Storage` для Google Диска и, если настроен, Яндекс Диска; `registerCallbacks` вешает callback каждого провайдера. `chosenAuth` реализует `telegram.Authorizer` для ссылок «Подключить заново»: ведёт к согласию выбранного облака (`docs_settings.storage_provider`), при отсутствии выбора — к Google. Колбэк `OnConnected` и сервис ссылаются друг на друга, поэтому замыкание читает `svc` только при подключении облака, после старта.
+- `clouds.go`: `newClouds` собирает `oauth.Service` и `docsbot.Storage` для Google Диска и, если настроен, Яндекс Диска; `registerCallbacks` вешает callback каждого провайдера. `chosenAuth` реализует `telegram.Authorizer` для ссылок «Переподключить облако»: ведёт к согласию выбранного облака (`docs_settings.storage_provider`), при отсутствии выбора — к Google. Колбэк `OnConnected` и сервис ссылаются друг на друга, поэтому замыкание читает `svc` только при подключении облака, после старта.
 - `storage.go`: `gdriveStorage` и `yadiskStorage` реализуют `docsbot.Storage` (общая часть подключения — `oauthConn`). `storageErr` переводит ошибки `gdrive`, `yadisk`, `oauth` в доменные: `ErrStorageRevoked`, `ErrStorageDisconnected`, `ErrStorageFull`, `ErrRemoteMissing`.
 
 ### Отправка сообщений
@@ -112,7 +112,7 @@ flowchart TD
 | Сессии конвертера, токены кнопок | `converter` `sessionStore`, `tokenMap` | 15 мин | `/convert` нужно начать заново |
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |
 | Проверка файла в облаке | `docsbot.Service` `checks` | 1 мин | лишняя проверка при открытии карточки |
-| Последнее «Подключить заново» | `telegram.Notifier` `revokedAt` | 10 мин | напоминание придёт ещё раз |
+| Последнее «Переподключить облако» | `telegram.Notifier` `revokedAt` | 10 мин | напоминание придёт ещё раз |
 | Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | 1 мин | одна правка без паузы в 1 с |
 | Идущий экспорт пользователя | `telegram` `exports` | до конца экспорта | второй `/export` не будет отклонён |
 

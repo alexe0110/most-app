@@ -41,7 +41,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 }
 
 // settings shows the storage connection state, document counts, and the data
-// controls: connect/reconnect, disconnect, retry failed, export and delete.
+// controls: connect, disconnect/reconnect, retry failed, export and delete.
 func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
 	if !ok {
@@ -127,14 +127,14 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 	}
 	chatID, msgID := p.chatID, p.msgID
 	// Read before the disconnect clears the choice.
-	cloud := cloudOf(d.chosenCloud(ctx, user))
+	provider := d.chosenCloud(ctx, user)
 	if err := d.svc.Disconnect(ctx, user); err != nil {
 		d.fail(ctx, b, chatID, "disconnect", err)
 		return
 	}
-	d.log.InfoContext(ctx, "storage disconnected", "user_id", user)
+	d.log.InfoContext(ctx, "storage disconnected", "user_id", user, "provider", provider)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
-	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloud.Nom), tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloudOf(provider).Nom), tg.WithKeyboard(nil))
 }
 
 // onDeleteData arms the "type УДАЛИТЬ" confirmation and explains what is removed.

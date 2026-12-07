@@ -258,16 +258,17 @@ func (q *Queries) DeleteUserDocuments(ctx context.Context, userID pgtype.UUID) e
 }
 
 const documentBackupStatusCounts = `-- name: DocumentBackupStatusCounts :many
-select backup_status, count(*) as n
+select backup_status, backup_provider, count(*) as n
 from documents
 where user_id = $1
   and status = 'saved'
-group by backup_status
+group by backup_status, backup_provider
 `
 
 type DocumentBackupStatusCountsRow struct {
-	BackupStatus string
-	N            int64
+	BackupStatus   string
+	BackupProvider pgtype.Text
+	N              int64
 }
 
 func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.UUID) ([]DocumentBackupStatusCountsRow, error) {
@@ -279,7 +280,7 @@ func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.
 	items := []DocumentBackupStatusCountsRow{}
 	for rows.Next() {
 		var i DocumentBackupStatusCountsRow
-		if err := rows.Scan(&i.BackupStatus, &i.N); err != nil {
+		if err := rows.Scan(&i.BackupStatus, &i.BackupProvider, &i.N); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

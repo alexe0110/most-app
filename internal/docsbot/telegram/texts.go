@@ -221,7 +221,7 @@ const (
 
 // Inline button labels for the core flow.
 const (
-	btnConnectCloud       = "☁️ %s" // cloudName.Nom; two clouds share a row
+	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
 	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
@@ -239,7 +239,7 @@ const (
 	btnTransferNo         = "Не сейчас"
 	btnRetryBackup        = "🔁 Повторить"
 	btnReupload           = "☁️ Загрузить заново"
-	btnReconnect          = "☁️ Подключить заново"
+	btnReconnect          = "☁️ Переподключить облако"
 	btnDisconnect         = "🔌 Отключить %s" // cloudName.Nom
 	btnDisconnectYes      = "Да, отключить"
 	btnContinue           = "☁️ Продолжить"
@@ -249,8 +249,8 @@ const (
 	btnDeleteData         = "🗑 Удалить мои данные"
 	btnFeedback           = "💬 Написать разработчикам"
 	btnReportProblem      = "Сообщить о проблеме"
-	btnInlineOn           = "💬 Из любого чата: вкл"
-	btnInlineOff          = "💬 Из любого чата: выкл"
+	btnInlineOn           = "🔗 Из любого чата: вкл"
+	btnInlineOff          = "🔗 Из любого чата: выкл"
 )
 
 // Feedback: the user writes to the team, the team answers in the same chat.
@@ -327,9 +327,12 @@ const (
 		"Подключи его заново — документы в Telegram на месте."
 	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
 	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	textSettingsInline   = "💬 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
+	textSettingsInline   = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
 	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up, any cloud
+	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
 	textSettingsTelegram = "📥 Только в Telegram: %d"                             // %d = documents
 	textSettingsFailed   = "⚠️ Не загрузились: %d"                               // %d = documents
+	// textSettingsInOtherCloud counts documents left in a cloud other than the
+	// active one: cloudName.Loc, count.
+	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
 )
