@@ -75,6 +75,9 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
+		for _, c := range v.OtherClouds {
+			fmt.Fprintf(b, "\n"+textSettingsInOtherCloud, cloudOf(c.Provider).Loc, c.Count)
+		}
 		fmt.Fprintf(b, "\n"+textSettingsTelegram, v.OnlyTelegram)
 	}
 	if v.Failed > 0 {

@@ -16,7 +16,7 @@ import (
 )
 
 // saveDoc inserts a saved document for u with the given backup_status.
-func saveDoc(t *testing.T, repo *adapters, u postgres.User, uniq, backup string) {
+func saveDoc(t *testing.T, repo *adapters, u postgres.User, uniq, backup string) postgres.Document {
 	t.Helper()
 	ctx := t.Context()
 	d, err := repo.q.InsertDocument(ctx, postgres.InsertDocumentParams{
@@ -27,6 +27,20 @@ func saveDoc(t *testing.T, repo *adapters, u postgres.User, uniq, backup string)
 	require.NoError(t, repo.q.UpdateDocumentBackupStatus(ctx, postgres.UpdateDocumentBackupStatusParams{
 		ID: d.ID, UserID: u.ID, BackupStatus: backup,
 	}))
+	return d
+}
+
+// saveDocIn inserts a saved document for u backed up to the cloud.
+func saveDocIn(t *testing.T, repo *adapters, u postgres.User, uniq string, cloud docsbot.Provider) {
+	t.Helper()
+	d := saveDoc(t, repo, u, uniq, "none")
+	_, err := repo.q.MarkDocumentBackedUpSync(t.Context(), postgres.MarkDocumentBackedUpSyncParams{
+		RemoteID:       pgtype.Text{String: "r-" + uniq, Valid: true},
+		BackupProvider: pgtype.Text{String: string(cloud), Valid: true},
+		StartVersion:   d.MetaVersion,
+		ID:             d.ID, UserID: u.ID,
+	})
+	require.NoError(t, err)
 }
 
 func TestRepo_DeleteUserData(t *testing.T) {
@@ -142,20 +156,20 @@ func TestRepo_BackupStatusCounts(t *testing.T) {
 	repo := newRepo(t)
 	ctx := t.Context()
 	u := makeUser(t, repo, 600)
-	saveDoc(t, repo, u, "a", "backed_up")
-	saveDoc(t, repo, u, "b", "backed_up")
+	saveDocIn(t, repo, u, "a", docsbot.ProviderGoogle)
+	saveDocIn(t, repo, u, "b", docsbot.ProviderGoogle)
+	saveDocIn(t, repo, u, "e", docsbot.ProviderYandex)
 	saveDoc(t, repo, u, "c", "failed")
 	saveDoc(t, repo, u, "d", "none")
 
 	counts, err := repo.BackupStatusCounts(ctx, docsbot.UserID(u.ID.String()))
 	require.NoError(t, err)
-	got := map[docsbot.BackupStatus]int{}
-	for _, c := range counts {
-		got[c.Status] = c.Count
-	}
-	require.Equal(t, 2, got[docsbot.BackupBackedUp])
-	require.Equal(t, 1, got[docsbot.BackupFailed])
-	require.Equal(t, 1, got[docsbot.BackupNone])
+	require.ElementsMatch(t, []docsbot.BackupStatusCount{
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Count: 2},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderYandex, Count: 1},
+		{Status: docsbot.BackupFailed, Count: 1},
+		{Status: docsbot.BackupNone, Count: 1},
+	}, counts)
 }
 
 func TestRepo_SavedForExport(t *testing.T) {

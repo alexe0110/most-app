@@ -128,19 +128,29 @@ type Found struct {
 }
 
 // SettingsView is the /settings screen: storage state and document counts.
-// OnlyTelegram is saved documents neither backed up nor failed.
 type SettingsView struct {
 	// Storage is the user's active cloud, "" when none is connected.
 	Storage Provider
 	// Chosen is the user's chosen cloud, connected or not: set without Storage
 	// when access to it was lost and the user has to connect it again.
-	Chosen       Provider
-	Total        int
-	InDrive      int
+	Chosen Provider
+	Total  int
+	// InDrive is saved documents backed up to the active cloud; 0 without one.
+	InDrive int
+	// OtherClouds is saved documents backed up to clouds other than the active
+	// one, by provider, without empty entries; nil without an active cloud.
+	OtherClouds []CloudCount
+	// OnlyTelegram is saved documents neither backed up (to any cloud) nor failed.
 	OnlyTelegram int
 	Failed       int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
+}
+
+// CloudCount is the number of documents backed up to one cloud.
+type CloudCount struct {
+	Provider Provider
+	Count    int
 }
 
 // ExportCursor is where an export page ends: the (CreatedAt, ID) of its last

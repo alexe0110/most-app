@@ -43,6 +43,28 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 			[]string{"Most Docs"},
 		},
 		{
+			"another cloud is counted apart from the active one",
+			docsbot.SettingsView{
+				Storage: docsbot.ProviderYandex, Total: 81, InDrive: 1, OnlyTelegram: 1,
+				OtherClouds: []docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 79}},
+			},
+			screenInfo{},
+			[]string{"☁️ В облаке: 1\n⛅ Ещё на Google Диске: 79\n📥 Только в Telegram: 1"},
+			nil,
+		},
+		{
+			"no other cloud, no other-cloud line", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 2, InDrive: 2},
+			screenInfo{},
+			[]string{"☁️ В облаке: 2"},
+			[]string{"⛅"},
+		},
+		{
+			"no active cloud shows no cloud counts", docsbot.SettingsView{Chosen: docsbot.ProviderGoogle, Total: 3, OnlyTelegram: 3},
+			screenInfo{},
+			[]string{"Документов: 3"},
+			[]string{"☁️ В облаке", "⛅", "Только в Telegram"},
+		},
+		{
 			"username and url", docsbot.SettingsView{},
 			screenInfo{botUsername: "most_files_bot", privacyURL: "https://x.example/privacy"},
 			[]string{"набери @most_files_bot в любом чате", "Как я обращаюсь с данными: https://x.example/privacy"},

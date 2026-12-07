@@ -1,9 +1,11 @@
 package docsbot
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // OnStorageConnected is the use case of a finished connect of provider. A user
@@ -64,17 +66,41 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
 	view := SettingsView{Storage: active, Chosen: chosen, InlineEnabled: inline}
+	var backedUp int
+	others := map[Provider]int{}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch c.Status {
 		case BackupBackedUp:
-			view.InDrive += c.Count
+			backedUp += c.Count
+			switch {
+			case active == "": // no cloud counts without an active cloud
+			case c.Provider == active:
+				view.InDrive += c.Count
+			default:
+				others[c.Provider] += c.Count
+			}
 		case BackupFailed:
 			view.Failed += c.Count
 		}
 	}
-	view.OnlyTelegram = view.Total - view.InDrive - view.Failed
+	// A document in another cloud is not Telegram-only, active cloud or not.
+	view.OnlyTelegram = view.Total - backedUp - view.Failed
+	view.OtherClouds = otherClouds(others)
 	return view, nil
+}
+
+// otherClouds lists the non-empty counts sorted by provider, so the screen
+// does not reorder between visits.
+func otherClouds(byProvider map[Provider]int) []CloudCount {
+	var out []CloudCount
+	for p, n := range byProvider {
+		if n > 0 {
+			out = append(out, CloudCount{Provider: p, Count: n})
+		}
+	}
+	slices.SortFunc(out, func(a, b CloudCount) int { return cmp.Compare(a.Provider, b.Provider) })
+	return out
 }
 
 // Disconnect turns the user's chosen cloud off at their request, cancels the user's pending

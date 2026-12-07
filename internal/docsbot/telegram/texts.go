@@ -329,7 +329,10 @@ const (
 	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
 	textSettingsInline   = "💬 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
 	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up, any cloud
+	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
 	textSettingsTelegram = "📥 Только в Telegram: %d"                             // %d = documents
 	textSettingsFailed   = "⚠️ Не загрузились: %d"                               // %d = documents
+	// textSettingsInOtherCloud counts documents left in a cloud other than the
+	// active one: cloudName.Loc, count.
+	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
 )

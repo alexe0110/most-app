@@ -319,11 +319,11 @@ where user_id = @user_id
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
-select backup_status, count(*) as n
+select backup_status, backup_provider, count(*) as n
 from documents
 where user_id = @user_id
   and status = 'saved'
-group by backup_status;
+group by backup_status, backup_provider;
 
 -- name: ClaimFailedDocuments :many
 -- Atomically takes every failed upload of the user for retry.

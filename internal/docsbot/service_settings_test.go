@@ -37,25 +37,42 @@ func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 }
 
 // Settings and ChosenStorage name the chosen cloud whether it is connected or
-// not; Storage is set only while it is connected.
+// not; Storage is set only while it is connected. InDrive counts the active
+// cloud only, OtherClouds the rest; a document in any cloud is not Telegram-only.
 func TestService_Settings(t *testing.T) {
 	tests := []struct {
-		name        string
-		chosen      docsbot.Provider
-		connected   bool // the chosen cloud
-		wantStorage docsbot.Provider
+		name            string
+		chosen          docsbot.Provider
+		connected       bool // the chosen cloud
+		inGoogle        int
+		inYandex        int
+		wantStorage     docsbot.Provider
+		wantInDrive     int
+		wantOtherClouds []docsbot.CloudCount
 	}{
-		{"google connected", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle},
-		{"yandex connected", docsbot.ProviderYandex, true, docsbot.ProviderYandex},
-		{"google revoked", docsbot.ProviderGoogle, false, ""},
-		{"no cloud chosen", "", false, ""},
+		{"google connected", docsbot.ProviderGoogle, true, 2, 0, docsbot.ProviderGoogle, 2, nil},
+		{"yandex connected", docsbot.ProviderYandex, true, 0, 2, docsbot.ProviderYandex, 2, nil},
+		{"google revoked", docsbot.ProviderGoogle, false, 2, 0, "", 0, nil},
+		{"no cloud chosen", "", false, 2, 0, "", 0, nil},
+		{
+			"yandex active, most documents in google", docsbot.ProviderYandex, true, 79, 1, docsbot.ProviderYandex, 1,
+			[]docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 79}},
+		},
+		{
+			"google active, some in yandex", docsbot.ProviderGoogle, true, 1, 2, docsbot.ProviderGoogle, 1,
+			[]docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}},
+		},
+		{"documents in two clouds, none active", docsbot.ProviderGoogle, false, 1, 1, "", 0, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			repo.Chosen = tt.chosen
-			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
-			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp})
+			for p, n := range map[docsbot.Provider]int{docsbot.ProviderGoogle: tt.inGoogle, docsbot.ProviderYandex: tt.inYandex} {
+				for range n {
+					repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp, BackupProvider: p})
+				}
+			}
 			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 			for i := 0; i < 3; i++ {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
@@ -68,7 +85,8 @@ func TestService_Settings(t *testing.T) {
 			view, err := svc.Settings(t.Context(), user)
 			require.NoError(t, err)
 			require.Equal(t, docsbot.SettingsView{
-				Storage: tt.wantStorage, Chosen: tt.chosen, Total: 6, InDrive: 2, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
+				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 4, InDrive: tt.wantInDrive,
+				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
 			}, view)
 
 			chosen, err := svc.ChosenStorage(t.Context(), user)
