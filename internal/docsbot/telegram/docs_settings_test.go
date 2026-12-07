@@ -104,6 +104,7 @@ func TestDeleteData_promptOffersExportFirst(t *testing.T) {
 	require.Contains(t, sent.texts[0], "/export")
 	require.Contains(t, sent.markups[0], "d:exp")
 	require.Contains(t, sent.markups[0], telegram.BtnExportAll)
+	require.Equal(t, "📤 Прислать все документы", telegram.BtnExportAll, "export uses the same icon as the other export buttons")
 }
 
 func startUpdate(payload string) *models.Update {
