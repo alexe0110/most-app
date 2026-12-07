@@ -20,9 +20,10 @@ Check:
 - goroutines: leaks, races, channel closing
 - SQL: transactions (Code rule 5 — what remains if the process dies between steps?), injection, backward-compatible migrations
 - in-memory state: TTL, size cap, cleanup, no file bytes (Code rule 6)
-- security: authz, secrets, document contents or captions in logs
+- security: authz, secrets; nothing from Hard rule 7 in logs
 - Code rules: file/function size, no ticket numbers in code, no cleverness, old code deleted, one value — one constant, docs/ updated (rule 10)
 - docs (Code rule 10): `major` when handlers/texts, ports, queues or migrations changed but the matching doc did not, or `docs/generated` is stale (migrations, `config.go`, `telegram.Commands()` or package docs changed without it)
+- docs (Code rule 11): `major` when the diff retells in a doc a fact already described in another doc or in `docs/generated/` instead of linking to it
 - public repo: docs and comments contain no secrets, environment identifiers (env values, service/project ids, Telegram ids, emails, internal addresses), personal data or descriptions of unfixed vulnerabilities — `blocker`
 - user texts: only in texts.go, per docs/texts.md (terms, emoji, button length, plural)
 - tests: new branches and error paths covered; test file naming (rule 4)

@@ -14,9 +14,8 @@ You are the lead. Work in plan mode: one plan, I approve it, then run without st
 - Follow CLAUDE.md. Read only what the issue needs; line numbers in issues may be stale — use Grep.
 - Stay in scope. Problems found elsewhere go to the PR description, not the code.
 - New dependencies only if the issue explicitly allows; then compare candidates in the plan and wait for my approval.
-- Local files under docs/reviews/ that are not in git are reference material: read them when the issue points to them, never commit them.
-- Integration tests: write and update them, but never run `make test-int` locally (no Docker); check `go vet -tags integration ./...`; CI runs them.
-- Checks: `make sqlc` without diff (if SQL changed), `make docs` without diff, `make lint && make test`, `go vet -tags integration ./...`.
+- Local files under docs/reviews/ (see CLAUDE.md): read them when the issue points to them.
+- Checks: "Before done" in CLAUDE.md; never run `make test-int` locally (no Docker), CI runs it.
 - Manual checks on the dev bot: a checklist in the PR description for me, don't perform them.
 
 Language: talk to me, write the final message and the PR description in Russian. Code, comments, commit messages and the PR title — in English (conventional commits).
