@@ -203,6 +203,10 @@ func TestListLabel(t *testing.T) {
 		{"in the active yandex", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, yandex, "☁️ 📄 ВНЖ"},
 		{"in google while yandex is active", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, yandex, "⛅ 📄 ВНЖ"},
 		{"in another cloud but its file is gone", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, yandex, "📥 📄 ВНЖ"},
+		{"failed upload with an old provider is still telegram-only", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupFailed, BackupProvider: google}, yandex, "📥 📄 Х"},
+		{"in the other cloud, google active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, google, "⛅ 📄 Х"},
+		{"in the other cloud, sync pending", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncPending}, google, "⛅ 📄 Х"},
+		{"in the other cloud, none active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, "", "☁️ 📄 Х"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -63,6 +63,7 @@ func TestService_Settings(t *testing.T) {
 			[]docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}},
 		},
 		{"documents in two clouds, none active", docsbot.ProviderGoogle, false, 1, 1, "", 0, nil},
+		{"no cloud chosen, documents in two clouds", "", false, 3, 2, "", 0, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
