@@ -98,6 +98,7 @@ func TestSettingsActions_logEventsWithoutLeaks(t *testing.T) {
 	for _, ev := range []string{"transfer started", "export started", "storage disconnected", "delete data requested"} {
 		require.Contains(t, out, ev)
 	}
+	require.Regexp(t, `"msg":"storage disconnected"[^\n]*"provider":"google"`, out, "the disconnected cloud is named")
 	for _, leak := range []string{"ПаспортSECRET", "SECRET", "123:ABC", "chat_id", "tg_user_id"} {
 		require.NotContains(t, out, leak)
 	}

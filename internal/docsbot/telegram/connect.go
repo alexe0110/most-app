@@ -98,7 +98,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		if _, err := out.TrySend(ctx, chatID, fmt.Sprintf(textDriveConnected, cloud.Title)); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
-		log.InfoContext(ctx, "storage connected", "user_id", userID)
+		log.InfoContext(ctx, "storage connected", "user_id", userID, "provider", provider)
 		cs.refresh(ctx, out, chatID, docsbot.UserID(userID))
 		n, err := counter.NotBackedUpCount(ctx, docsbot.UserID(userID))
 		if err != nil {
