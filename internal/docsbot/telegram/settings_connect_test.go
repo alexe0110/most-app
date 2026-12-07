@@ -40,10 +40,12 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
 			}
 			e := newNotifierEnv(t)
-			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
+			var logs lockedBuffer
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.NewJSONHandler(&logs, nil)),
 				telegram.WithConnectSettings(msgs, e.svc, docsbottest.FakeAuth{}))
 
 			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
+			require.Regexp(t, `"msg":"storage connected"[^\n]*"provider":"google"`, logs.String(), "the connected cloud is named")
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
