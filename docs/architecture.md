@@ -120,7 +120,7 @@ flowchart TD
 
 ## Инварианты
 
-- Инварианты данных (фильтр по `user_id`, `meta_version`, CHECK и уникальные ключи, `events.props`) — [model.md](model.md#инварианты).
+- Инварианты данных (фильтр по `user_id`, `meta_version`, CHECK и уникальные ключи) — [model.md](model.md#инварианты); `events.props` — [security.md](security.md#продуктовые-события).
 - Одно облако за раз: выбор — `docs_settings.storage_provider`; второе облако при активном первом отключается сразу после подключения (`OnStorageConnected` → `ErrStorageBusy`).
 - Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `RetryUpload`, `StartGroupedUpload`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
 - Безусловные обновления статусов (комментарии в `queries/documents.sql`) корректны только при одном воркере очереди облаков — [flows.md](flows.md#очередь).

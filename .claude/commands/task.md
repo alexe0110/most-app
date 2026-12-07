@@ -14,7 +14,6 @@ You are the lead. Work in plan mode: one plan, I approve it, then run without st
 - Follow CLAUDE.md. Read only what the issue needs; line numbers in issues may be stale — use Grep.
 - Stay in scope. Problems found elsewhere go to the PR description, not the code.
 - New dependencies only if the issue explicitly allows; then compare candidates in the plan and wait for my approval.
-- Local files under docs/reviews/ (see CLAUDE.md): read them when the issue points to them.
 - Checks: "Before done" in CLAUDE.md; never run `make test-int` locally (no Docker), CI runs it.
 - Manual checks on the dev bot: a checklist in the PR description for me, don't perform them.
 

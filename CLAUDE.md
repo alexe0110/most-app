@@ -4,7 +4,7 @@ Most is a series of Telegram bots built on a shared Go core. The first bot, Most
 
 Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `product.md`, `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `learning.md` (Python → Go cheat sheet), `generated/` (`make docs`, never edit by hand). Tasks: GitHub Issues (milestone MVP).
 
-Local reports in `docs/reviews/` are git-ignored and never committed; an unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
+An unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
 
 ## Architecture
 
