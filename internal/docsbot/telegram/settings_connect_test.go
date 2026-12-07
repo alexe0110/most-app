@@ -314,10 +314,11 @@ func TestSettings_switchCloud(t *testing.T) {
 		BackupStatus: docsbot.BackupBackedUp, RemoteID: "app:/Другое/Полис.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK,
 	})
 
-	// One list holds documents of both clouds: each in a cloud is ☁️, the rest 📥.
+	// One list holds documents of both clouds: ☁️ in the active one, ⛅ in the
+	// other, the rest 📥.
 	b.ProcessUpdate(ctx, dataCallback("d:lc:other:1"))
 	list := sent.editMarkups[len(sent.editMarkups)-1]
-	require.Contains(t, list, "☁️ 📄 Договор")
+	require.Contains(t, list, "⛅ 📄 Договор")
 	require.Contains(t, list, "☁️ 📄 Полис")
 	require.Contains(t, list, "📥 📄 Чек")
 

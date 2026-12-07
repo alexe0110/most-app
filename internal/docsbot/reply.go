@@ -118,8 +118,8 @@ type CategoryPage struct {
 
 // Found holds search results for a query. BlankQuery is set when the query was
 // empty after trimming: nothing was searched and the channel shows a hint.
-// Storage is the user's active cloud ("" when none is connected), so the channel
-// marks only Telegram-only documents with a storage icon when it matters.
+// Storage is the user's active cloud ("" when none is connected): the channel
+// marks each document's place (this cloud, another one, Telegram only) against it.
 type Found struct {
 	Query      string
 	Docs       []Document
