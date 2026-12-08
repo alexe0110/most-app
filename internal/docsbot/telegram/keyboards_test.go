@@ -52,8 +52,8 @@ func builtButtons() []string {
 	} {
 		add(pickerKeyboard(doc))
 		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999"} {
-			add(cardKeyboard(googleCard(doc, "folder"), orig))
-			add(cardKeyboardWith(googleCard(doc, "folder"), orig, "https://example.com/connect"))
+			add(cardKeyboard(googleCard(doc, "folder"), orig, ""))
+			add(cardKeyboardWith(googleCard(doc, "folder"), orig, "https://example.com/connect", ""))
 		}
 		add(openFileKeyboard(doc))
 	}

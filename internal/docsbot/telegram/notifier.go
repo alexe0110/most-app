@@ -43,6 +43,8 @@ type Notifier struct {
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
 
+	yandexFolder string // the app folder on Yandex Disk; "" when Yandex is off
+
 	lastEdit  *tg.TTLMap[docsbot.StatusMessageID, time.Time]
 	revokedAt *tg.TTLMap[docsbot.UserID, time.Time] // last reconnect prompt per user; lives reconnectDebounce
 }
@@ -70,6 +72,12 @@ func WithNotifierRenames(r *Renames) NotifierOption {
 	return func(n *Notifier) { n.renames = r.m }
 }
 
+// WithNotifierYandexFolder sets the app folder on Yandex Disk, so cards of
+// documents stored there link to their category folder.
+func WithNotifierYandexFolder(folder string) NotifierOption {
+	return func(n *Notifier) { n.yandexFolder = folder }
+}
+
 // dropRename ends a rename prompt shown on a message the Notifier is about to redraw.
 func (n *Notifier) dropRename(chat int64, msg int) {
 	if n.renames != nil {
@@ -88,7 +96,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	if !view.Grouped {
 		return n.singleOutcome(ctx, user, view.Doc, view.Chosen)
 	}
-	text, kb := renderStatusMessage(view)
+	text, kb := renderStatusMessage(view, n.yandexFolder)
 	n.throttle(view.Message.ID)
 	n.dropRename(view.Message.ChatID, view.Message.MessageID) // the redraw overwrites a prompt shown here
 	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
@@ -164,7 +172,7 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 		}
 	}
 	// The card goes out as a new message: no folder row, it would push the actions down.
-	kb := cardKeyboardWith(docsbot.Card{Doc: card.Doc, Chosen: card.Chosen}, "", url)
+	kb := cardKeyboardWith(docsbot.Card{Doc: card.Doc, Chosen: card.Chosen}, "", url, n.yandexFolder)
 	_, err = n.out.TrySend(ctx, chatID, cardText(card.Doc, card.Chosen), tg.WithHTML(), tg.WithKeyboard(kb))
 	return n.out.IgnoreBlocked(ctx, err)
 }

@@ -131,8 +131,8 @@ func TestHumanSize(t *testing.T) {
 
 func TestCardKeyboard_backButton(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	require.Len(t, cardKeyboard(googleCard(doc, ""), "").InlineKeyboard, 3)
-	rows := cardKeyboard(googleCard(doc, ""), "s").InlineKeyboard
+	require.Len(t, cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard, 3)
+	rows := cardKeyboard(googleCard(doc, ""), "s", "").InlineKeyboard
 	require.Len(t, rows, 4)
 	require.Equal(t, btnBack, rows[3][0].Text)
 	require.Equal(t, "d:sb", rows[3][0].CallbackData)
@@ -151,7 +151,7 @@ func TestCardKeyboard_folderButton(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var found bool
-			for _, row := range cardKeyboard(googleCard(doc, tt.folderID), "").InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(doc, tt.folderID), "", "").InlineKeyboard {
 				for _, btn := range row {
 					if btn.Text == googleFolderBtn() {
 						found = true
@@ -170,13 +170,13 @@ func TestFolderURL(t *testing.T) {
 
 func TestCardKeyboard_folderWithoutDrive(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	kb := cardKeyboard(googleCard(doc, ""), "")
+	kb := cardKeyboard(googleCard(doc, ""), "", "")
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
 			require.NotEqual(t, googleFolderBtn(), btn.Text)
 		}
 	}
-	require.Equal(t, googleFolderBtn(), cardKeyboard(googleCard(doc, "fld"), "").InlineKeyboard[1][0].Text) // its own row
+	require.Equal(t, googleFolderBtn(), cardKeyboard(googleCard(doc, "fld"), "", "").InlineKeyboard[1][0].Text) // its own row
 }
 
 func TestStorageLine(t *testing.T) {
@@ -244,7 +244,7 @@ func TestFileType_defaultAndDottedTitles(t *testing.T) {
 }
 
 func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
-	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "")
+	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "", "")
 	require.Len(t, kb.InlineKeyboard, 3)
 	require.Contains(t, kb.InlineKeyboard[1][0].Text, "Название")
 }
@@ -252,7 +252,7 @@ func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 func TestCardKeyboard_backedUpWithoutFolder(t *testing.T) {
 	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1", BackupProvider: docsbot.ProviderGoogle}
 	var urls []string
-	for _, btn := range cardKeyboard(googleCard(doc, ""), "").InlineKeyboard[0] {
+	for _, btn := range cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard[0] {
 		urls = append(urls, btn.URL)
 	}
 	require.Contains(t, urls, fileURL(docsbot.ProviderGoogle, "file-1"))
@@ -275,7 +275,7 @@ func TestCardKeyboard_atMostTwoButtonsPerRow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folderID), tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folderID), tt.orig, "").InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2)
 			}
 		})
@@ -297,17 +297,17 @@ func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 		return texts, urls
 	}
 
-	texts, urls := buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
+	texts, urls := buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent", ""))
 	require.Contains(t, texts, btnReconnect)
 	require.Contains(t, urls, "https://consent")
 	require.NotContains(t, texts, btnRetryBackup)
 
-	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", ""))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "", ""))
 	require.NotContains(t, texts, btnReconnect, "no link, no button")
 	require.NotContains(t, texts, btnRetryBackup, "retrying cannot help")
 
 	doc.SyncReason = ""
-	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent", ""))
 	require.Contains(t, texts, btnRetryBackup, "an ordinary failure is retried")
 	require.NotContains(t, texts, btnReconnect)
 }
@@ -356,7 +356,7 @@ func TestCardKeyboard_layout(t *testing.T) {
 			if tt.chosen != "" {
 				card.Chosen = tt.chosen
 			}
-			for _, row := range cardKeyboard(card, tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(card, tt.orig, "").InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 				var labels []string
 				for _, btn := range row {
@@ -379,3 +379,25 @@ func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
 
 // googleFolderBtn is the folder button of a card in Google Drive.
 func googleFolderBtn() string { return fmt.Sprintf(btnOpenFolder, cloudGoogleLoc) }
+
+func TestYandexFolderURL(t *testing.T) {
+	const apps = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/"
+	tests := []struct {
+		name      string
+		appFolder string
+		cat       docsbot.Category
+		want      string
+	}{
+		{"cyrillic category", "Most Files", docsbot.CatAuto, apps + "Most%20Files/%D0%90%D0%B2%D1%82%D0%BE"},
+		{"spaces and cyrillic in the label", "Most Files", docsbot.CatPassport,
+			apps + "Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID"},
+		{"retired category is the Другое folder", "Most Files", docsbot.Category("retired"),
+			apps + "Most%20Files/%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
+		{"yandex not configured", "", docsbot.CatPassport, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, yandexFolderURL(tt.appFolder, tt.cat))
+		})
+	}
+}

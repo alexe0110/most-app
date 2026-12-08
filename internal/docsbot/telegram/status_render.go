@@ -27,10 +27,10 @@ var statusLineCaps = []int{10, 5, 3, 1, 0}
 // header (with a progress bar while uploads run) and, per category, a line for
 // each document with its own state. The lines are shown while the batch is still
 // running, too.
-func renderStatusMessage(v docsbot.StatusView) (string, *models.InlineKeyboardMarkup) {
+func renderStatusMessage(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
 	sm, lines := v.Message, v.Lines
 	if sm.Kind == docsbot.StatusSingle && len(lines) == 1 {
-		return renderSingleStatus(v)
+		return renderSingleStatus(v, yandexFolder)
 	}
 	st := tallyStatus(lines, v.Chosen)
 	var text string
@@ -197,10 +197,11 @@ func statusKeyboard(id docsbot.StatusMessageID, st statusTally) *models.InlineKe
 // utf16Len is the length of s in UTF-16 code units, the way Telegram counts text.
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
-// renderSingleStatus draws the one uploading document of v as a card with a live storage line.
-func renderSingleStatus(v docsbot.StatusView) (string, *models.InlineKeyboardMarkup) {
+// renderSingleStatus draws the one uploading document of v as a card with a live
+// storage line; yandexFolder is as in cardKeyboard.
+func renderSingleStatus(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
 	doc := v.Lines[0]
-	kb := cardKeyboard(docsbot.Card{Doc: doc, CategoryFolderID: v.FolderByCat[doc.Category], Chosen: v.Chosen}, "")
+	kb := cardKeyboard(docsbot.Card{Doc: doc, CategoryFolderID: v.FolderByCat[doc.Category], Chosen: v.Chosen}, "", yandexFolder)
 	if doc.BackupStatus == docsbot.BackupFailed {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(v.Message.ID).InlineKeyboard...)
 	}

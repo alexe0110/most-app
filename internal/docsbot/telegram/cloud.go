@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -28,9 +29,9 @@ func cloudOf(p docsbot.Provider) cloudName {
 	return cloudName{Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
 }
 
-// cloudLinks reports whether the bot can link to a file or a folder in p: the
-// web link of each is built from its id. TODO(#73): Yandex Disk has no confirmed
-// owner-only link format yet, so its files and folders get no "Открыть" buttons.
+// cloudLinks reports whether the bot can link to a file or a folder in p by its
+// id. Yandex Disk gives no owner-only link to a file without publishing it, so a
+// Yandex card links to the category folder by path instead (yandexFolderURL).
 func cloudLinks(p docsbot.Provider) bool { return p == docsbot.ProviderGoogle }
 
 // fileURL is the web link to the file id in p, "" when there is none to give.
@@ -47,6 +48,21 @@ func folderURL(p docsbot.Provider, id string) string {
 		return ""
 	}
 	return "https://drive.google.com/drive/folders/" + id
+}
+
+// yandexAppsDir is Yandex Disk's system folder that holds the app folders.
+const yandexAppsDir = "Приложения"
+
+// yandexFolderURL is the owner-only web link to cat's folder inside the app
+// folder on Yandex Disk, "" when Yandex is not configured (empty appFolder).
+// It links to the folder, not the file: Yandex has no private link to a file
+// short of publishing it.
+func yandexFolderURL(appFolder string, cat docsbot.Category) string {
+	if appFolder == "" {
+		return ""
+	}
+	return "https://disk.yandex.ru/client/disk/" + url.PathEscape(yandexAppsDir) + "/" +
+		url.PathEscape(appFolder) + "/" + url.PathEscape(cat.FolderName())
 }
 
 // trashKeeps30Days reports whether a file the bot trashes in provider can be

@@ -224,7 +224,8 @@ const (
 	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
-	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
+	btnCardOpenFolder     = "☁️ Открыть папку" // the category folder of a document on Yandex Disk
+	btnOpenFolder         = "📁 Папка %s"       // cloudName.Loc
 	btnOpenCategoryFolder = "📁 Папка категории"
 	btnRename             = "✏️ Название"
 	btnChangeCat          = "🗂 Категория"

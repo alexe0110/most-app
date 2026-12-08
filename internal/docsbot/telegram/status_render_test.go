@@ -39,9 +39,9 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	yandexDoc := statusDoc("a.pdf", docsbot.BackupBackedUp)
 	yandexDoc.BackupProvider = docsbot.ProviderYandex
 	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
-		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex})
+		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex}, "")
 	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
-	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk")
+	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
 
 	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
 	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 2)), "more than one line falls back to a batch")
@@ -114,7 +114,7 @@ func TestRenderStatusMessage_worstCaseKeepsEssentials(t *testing.T) {
 
 // renderGoogleStatus renders a status message of a user whose chosen cloud is Google Drive.
 func renderGoogleStatus(sm docsbot.StatusMessage, lines []docsbot.Document, folders map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
-	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle})
+	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle}, "")
 }
 
 // googleQuotaHint is the quota hint of a batch uploading to Google Drive.
@@ -294,7 +294,7 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 			if chosen == "" {
 				chosen = docsbot.ProviderGoogle
 			}
-			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: chosen})
+			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: chosen}, "")
 			require.Equal(t, tt.want, text)
 			require.NotNil(t, kb)
 			require.Equal(t, tt.wantRows, buttonTexts(kb.InlineKeyboard))
