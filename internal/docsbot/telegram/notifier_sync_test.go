@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,4 +101,27 @@ func TestNotifier_RemoteKept_unknownChatIsAnError(t *testing.T) {
 
 	require.Error(t, n.RemoteKept(t.Context(), docsbottest.TestUserID, docsbot.ProviderGoogle))
 	require.Empty(t, e.api.callsOf("sendMessage"))
+}
+
+// A Yandex document's card links to its category folder, and only when the
+// Notifier knows the app folder.
+func TestNotifier_SyncOutcome_yandexOpenFolder(t *testing.T) {
+	const folderLink = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID"
+	for _, folder := range []string{"Most Files", ""} {
+		t.Run("folder="+folder, func(t *testing.T) {
+			e := newNotifierEnv(t)
+			n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierYandexFolder(folder))
+			doc := e.repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
+				RemoteID: "Y1", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed,
+			})
+
+			require.NoError(t, n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
+
+			sends := e.api.callsOf("sendMessage")
+			require.Len(t, sends, 1)
+			require.Equal(t, folder != "", strings.Contains(sends[0].markup, folderLink), sends[0].markup)
+			require.Equal(t, folder != "", strings.Contains(sends[0].markup, telegram.BtnCardOpenFolder), sends[0].markup)
+		})
+	}
 }

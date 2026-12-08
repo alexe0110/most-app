@@ -401,3 +401,52 @@ func TestYandexFolderURL(t *testing.T) {
 		})
 	}
 }
+
+func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
+	const passportURL = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/" +
+		"Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID"
+	yandex := docsbot.Document{ID: "d1", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp, RemoteID: "r1",
+		BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
+	with := func(mod func(*docsbot.Document)) docsbot.Document { d := yandex; mod(&d); return d }
+	tests := []struct {
+		name      string
+		doc       docsbot.Document
+		chosen    docsbot.Provider
+		oldFolder bool
+		folder    string
+		wantText  string // "" means no button in the top row
+		wantURL   string
+	}{
+		{"yandex document", yandex, docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
+		{"chosen cloud is google", yandex, docsbot.ProviderGoogle, false, "Most Files", btnCardOpenFolder, passportURL},
+		{"sync pending still links", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
+		{"sync failed still links", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
+		{"file missing", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }), docsbot.ProviderYandex, false, "Most Files", "", ""},
+		{"file left in the old folder", yandex, docsbot.ProviderYandex, true, "Most Files", "", ""},
+		{"yandex not configured", yandex, docsbot.ProviderYandex, false, "", "", ""},
+		{"not uploaded", with(func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending }), docsbot.ProviderYandex, false, "Most Files", "", ""},
+		{"google document keeps its file link", with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderGoogle }), docsbot.ProviderYandex, false, "Most Files",
+			btnCardOpen, fileURL(docsbot.ProviderGoogle, "r1")},
+		{"retired category links to Другое", with(func(d *docsbot.Document) { d.Category = "retired" }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder,
+			"https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			card := docsbot.Card{Doc: tt.doc, Chosen: tt.chosen, FileInOldFolder: tt.oldFolder}
+			kb := cardKeyboard(card, "s", tt.folder)
+			for _, row := range kb.InlineKeyboard {
+				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
+			}
+			top := kb.InlineKeyboard[0]
+			require.Equal(t, btnCardSend, top[0].Text)
+			if tt.wantText == "" {
+				require.Len(t, top, 1)
+				return
+			}
+			require.Len(t, top, 2)
+			require.Equal(t, tt.wantText, top[1].Text)
+			require.Equal(t, tt.wantURL, top[1].URL)
+			require.Empty(t, top[1].CallbackData)
+		})
+	}
+}

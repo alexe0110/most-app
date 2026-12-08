@@ -43,6 +43,10 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
 	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
 
+	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex}, "Most Files")
+	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
+	require.Equal(t, yandexFolderURL("Most Files", docsbot.CatPassport), kb.InlineKeyboard[0][1].URL)
+
 	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
 	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 2)), "more than one line falls back to a batch")
 }

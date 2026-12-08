@@ -547,3 +547,23 @@ func TestNotifier_UploadOutcome_resendWithoutFailuresHasNoMarkup(t *testing.T) {
 	require.Len(t, sends, 1)
 	require.False(t, sends[0].hasMarkup, "no reply_markup, not even null")
 }
+
+// The status message of a single upload is a card; for a Yandex document it
+// links to the category folder.
+func TestNotifier_UploadOutcome_singleStatusYandexOpenFolder(t *testing.T) {
+	e := newNotifierEnv(t)
+	n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierYandexFolder("Most Files"))
+	sm, err := e.status.Create(t.Context(), docsbottest.TestUserID, 100, 70, docsbot.StatusSingle)
+	require.NoError(t, err)
+	doc := e.repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
+		RemoteID: "Y1", BackupProvider: docsbot.ProviderYandex, StatusMessageID: sm.ID,
+	})
+
+	require.NoError(t, n.UploadOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
+
+	edits := e.api.callsOf("editMessageText")
+	require.Len(t, edits, 1)
+	require.Contains(t, edits[0].markup, telegram.BtnCardOpenFolder)
+	require.Contains(t, edits[0].markup, "Most%20Files/")
+}
