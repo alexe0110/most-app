@@ -113,7 +113,7 @@ func TestNotifier_SyncOutcome_yandexOpenFolder(t *testing.T) {
 			n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierYandexFolder(folder))
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
-				RemoteID: "Y1", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed,
+				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed,
 			})
 
 			require.NoError(t, n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))

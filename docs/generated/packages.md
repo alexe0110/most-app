@@ -56,6 +56,7 @@ flowchart LR
     p_docsbot_telegram --> p_platform_gdrive
     p_docsbot_telegram --> p_platform_oauth
     p_docsbot_telegram --> p_platform_tg
+    p_docsbot_telegram --> p_platform_yadisk
     p_docsbot_telegram_converter --> p_docsbot
     p_docsbot_telegram_converter --> p_platform_convert
     p_docsbot_telegram_converter --> p_platform_tg

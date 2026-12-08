@@ -125,26 +125,20 @@ func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKe
 }
 
 // openButton is the top-row link to a backed-up document's file, or, on Yandex
-// Disk, to its category folder. It is decided by the document's own cloud, not
-// the chosen one: the file stays where it was uploaded. A Yandex file left in
-// its old category folder gets none: the new folder would not have it.
-func openButton(card docsbot.Card, yandexFolder string) (models.InlineKeyboardButton, bool) {
-	doc := card.Doc
+// Disk, to the folder that holds it. It is decided by the document's own cloud,
+// not the chosen one: the file stays where it was uploaded.
+func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
 	if !doc.InDrive() || doc.SyncStatus == docsbot.SyncMissing {
 		return models.InlineKeyboardButton{}, false
 	}
+	text, u := btnCardOpen, fileURL(doc.BackupProvider, doc.RemoteID)
 	if doc.BackupProvider == docsbot.ProviderYandex {
-		u := yandexFolderURL(yandexFolder, doc.Category)
-		if card.FileInOldFolder || u == "" {
-			return models.InlineKeyboardButton{}, false
-		}
-		return models.InlineKeyboardButton{Text: btnCardOpenFolder, URL: u}, true
+		text, u = btnCardOpenFolder, yandexFolderURL(yandexFolder, doc.RemoteID)
 	}
-	u := fileURL(doc.BackupProvider, doc.RemoteID)
 	if u == "" {
 		return models.InlineKeyboardButton{}, false
 	}
-	return models.InlineKeyboardButton{Text: btnCardOpen, URL: u}, true
+	return models.InlineKeyboardButton{Text: text, URL: u}, true
 }
 
 // revoked reports a failed sync caused by revoked storage access: retrying cannot
@@ -160,7 +154,7 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 	doc := card.Doc
 	// At most two buttons per row, short labels: more are cut off on narrow screens.
 	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
-	if btn, ok := openButton(card, yandexFolder); ok {
+	if btn, ok := openButton(doc, yandexFolder); ok {
 		top = append(top, btn)
 	}
 	rows := [][]models.InlineKeyboardButton{top}

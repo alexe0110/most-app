@@ -37,7 +37,7 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	require.Equal(t, "d:rsm:sm", last[0].CallbackData)
 
 	yandexDoc := statusDoc("a.pdf", docsbot.BackupBackedUp)
-	yandexDoc.BackupProvider = docsbot.ProviderYandex
+	yandexDoc.BackupProvider, yandexDoc.RemoteID = docsbot.ProviderYandex, "app:/Паспорт и ID/a.pdf"
 	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
 		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex}, "")
 	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
@@ -45,7 +45,7 @@ func TestRenderStatusMessage_single(t *testing.T) {
 
 	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex}, "Most Files")
 	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
-	require.Equal(t, yandexFolderURL("Most Files", docsbot.CatPassport), kb.InlineKeyboard[0][1].URL)
+	require.Equal(t, yandexPassportURL, kb.InlineKeyboard[0][1].URL)
 
 	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
 	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 2)), "more than one line falls back to a batch")

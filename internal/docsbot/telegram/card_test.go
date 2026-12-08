@@ -380,60 +380,86 @@ func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
 // googleFolderBtn is the folder button of a card in Google Drive.
 func googleFolderBtn() string { return fmt.Sprintf(btnOpenFolder, cloudGoogleLoc) }
 
+// Expected Yandex Disk links, written out: «Приложения/Most Files/<folder>».
+const (
+	yandexAppURL      = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/"
+	yandexPassportURL = yandexAppURL + "%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID" // «Паспорт и ID»
+	yandexAutoURL     = yandexAppURL + "%D0%90%D0%B2%D1%82%D0%BE"                                 // «Авто»
+	yandexOtherURL    = yandexAppURL + "%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"                     // «Другое»
+)
+
 func TestYandexFolderURL(t *testing.T) {
-	const apps = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/"
 	tests := []struct {
 		name      string
 		appFolder string
-		cat       docsbot.Category
+		remoteID  string
 		want      string
 	}{
-		{"cyrillic category", "Most Files", docsbot.CatAuto, apps + "Most%20Files/%D0%90%D0%B2%D1%82%D0%BE"},
-		{"spaces and cyrillic in the label", "Most Files", docsbot.CatPassport,
-			apps + "Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID"},
-		{"retired category is the Другое folder", "Most Files", docsbot.Category("retired"),
-			apps + "Most%20Files/%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
-		{"yandex not configured", "", docsbot.CatPassport, ""},
+		{"cyrillic folder", "Most Files", "app:/Авто/a.pdf", yandexAutoURL},
+		{"spaces and cyrillic in the folder", "Most Files", "app:/Паспорт и ID/a.pdf", yandexPassportURL},
+		{"nested folder, segment by segment", "Most Files", "app:/Авто/2026/a.pdf", yandexAutoURL + "/2026"},
+		{"reserved characters are escaped", "Most Files", "app:/A?B#C/a.pdf", yandexAppURL + "A%3FB%23C"},
+		{"file at the app root", "Most Files", "app:/a.pdf", ""},
+		{"malformed remote id", "Most Files", "r1", ""},
+		{"yandex not configured", "", "app:/Авто/a.pdf", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, yandexFolderURL(tt.appFolder, tt.cat))
+			require.Equal(t, tt.want, yandexFolderURL(tt.appFolder, tt.remoteID))
 		})
 	}
 }
 
 func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
-	const passportURL = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/" +
-		"Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID"
-	yandex := docsbot.Document{ID: "d1", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp, RemoteID: "r1",
-		BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK, MIME: "application/pdf", Kind: docsbot.KindDocument}
-	with := func(mod func(*docsbot.Document)) docsbot.Document { d := yandex; mod(&d); return d }
 	tests := []struct {
-		name      string
-		doc       docsbot.Document
-		chosen    docsbot.Provider
-		oldFolder bool
-		folder    string
-		wantText  string // "" means no button in the top row
-		wantURL   string
+		name         string
+		mod          func(*docsbot.Document) // changes to a backed-up Yandex passport document
+		googleChosen bool                    // false: Yandex is the chosen cloud
+		oldFolder    bool                    // Card.FileInOldFolder
+		noFolder     bool                    // Yandex not configured: no app folder
+		wantText     string                  // "" means no button in the top row
+		wantURL      string
 	}{
-		{"yandex document", yandex, docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
-		{"chosen cloud is google", yandex, docsbot.ProviderGoogle, false, "Most Files", btnCardOpenFolder, passportURL},
-		{"sync pending still links", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
-		{"sync failed still links", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder, passportURL},
-		{"file missing", with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }), docsbot.ProviderYandex, false, "Most Files", "", ""},
-		{"file left in the old folder", yandex, docsbot.ProviderYandex, true, "Most Files", "", ""},
-		{"yandex not configured", yandex, docsbot.ProviderYandex, false, "", "", ""},
-		{"not uploaded", with(func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending }), docsbot.ProviderYandex, false, "Most Files", "", ""},
-		{"google document keeps its file link", with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderGoogle }), docsbot.ProviderYandex, false, "Most Files",
-			btnCardOpen, fileURL(docsbot.ProviderGoogle, "r1")},
-		{"retired category links to Другое", with(func(d *docsbot.Document) { d.Category = "retired" }), docsbot.ProviderYandex, false, "Most Files", btnCardOpenFolder,
-			"https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
+		{name: "yandex document", wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "chosen cloud is google", googleChosen: true, wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "sync pending after category change: the folder the file is in",
+			mod:      func(d *docsbot.Document) { d.Category, d.SyncStatus = docsbot.CatAuto, docsbot.SyncPending },
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "sync failed still links", mod: func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed },
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "file left in the old folder", mod: func(d *docsbot.Document) { d.Category = docsbot.CatAuto }, oldFolder: true,
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "file moved to the new folder",
+			mod:      func(d *docsbot.Document) { d.Category, d.RemoteID = docsbot.CatAuto, "app:/Авто/a.pdf" },
+			wantText: btnCardOpenFolder, wantURL: yandexAutoURL},
+		{name: "retired category: the folder in the remote id",
+			mod:      func(d *docsbot.Document) { d.Category, d.RemoteID = "retired", "app:/Другое/a.pdf" },
+			wantText: btnCardOpenFolder, wantURL: yandexOtherURL},
+		{name: "file missing", mod: func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }},
+		{name: "yandex not configured", noFolder: true},
+		{name: "not uploaded", mod: func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending }},
+		{name: "malformed remote id", mod: func(d *docsbot.Document) { d.RemoteID = "r1" }},
+		{name: "google document keeps its file link",
+			mod:      func(d *docsbot.Document) { d.BackupProvider, d.RemoteID = docsbot.ProviderGoogle, "r1" },
+			wantText: btnCardOpen, wantURL: "https://drive.google.com/file/d/r1/view"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			card := docsbot.Card{Doc: tt.doc, Chosen: tt.chosen, FileInOldFolder: tt.oldFolder}
-			kb := cardKeyboard(card, "s", tt.folder)
+			doc := docsbot.Document{ID: "d1", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
+				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK,
+				MIME: "application/pdf", Kind: docsbot.KindDocument}
+			if tt.mod != nil {
+				tt.mod(&doc)
+			}
+			card := docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex, FileInOldFolder: tt.oldFolder}
+			if tt.googleChosen {
+				card.Chosen = docsbot.ProviderGoogle
+			}
+			folder := "Most Files"
+			if tt.noFolder {
+				folder = ""
+			}
+			kb := cardKeyboard(card, "s", folder)
 			for _, row := range kb.InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 			}
