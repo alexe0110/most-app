@@ -13,6 +13,7 @@ const (
 	BtnMyDocs                = btnMyDocs
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
+	BtnCardOpenFolder        = btnCardOpenFolder
 	BtnRetryBackup           = btnRetryBackup
 	PluralDocumentFew        = pluralDocumentFew
 	PluralDocumentMany       = pluralDocumentMany

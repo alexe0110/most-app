@@ -186,6 +186,31 @@ func TestNameVariant(t *testing.T) {
 	}
 }
 
+func TestFolderOf(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		remoteID string
+		want     string
+		wantOK   bool
+	}{
+		{"file in a category folder", "app:/Паспорт и ID/a.pdf", "Паспорт и ID", true},
+		{"nested folder", "app:/Авто/2026/a.pdf", "Авто/2026", true},
+		{"file at the app root", "app:/a.pdf", "", false},
+		{"no app prefix", "disk:/Приложения/Most Files/Авто/a.pdf", "", false},
+		{"empty", "", "", false},
+		{"absolute after prefix", "app://a.pdf", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := FolderOf(tt.remoteID)
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestDo_contextCanceled(t *testing.T) {
 	t.Parallel()
 	d := newFakeDisk(t)

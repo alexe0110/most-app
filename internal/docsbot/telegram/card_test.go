@@ -131,8 +131,8 @@ func TestHumanSize(t *testing.T) {
 
 func TestCardKeyboard_backButton(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	require.Len(t, cardKeyboard(googleCard(doc, ""), "").InlineKeyboard, 3)
-	rows := cardKeyboard(googleCard(doc, ""), "s").InlineKeyboard
+	require.Len(t, cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard, 3)
+	rows := cardKeyboard(googleCard(doc, ""), "s", "").InlineKeyboard
 	require.Len(t, rows, 4)
 	require.Equal(t, btnBack, rows[3][0].Text)
 	require.Equal(t, "d:sb", rows[3][0].CallbackData)
@@ -151,7 +151,7 @@ func TestCardKeyboard_folderButton(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var found bool
-			for _, row := range cardKeyboard(googleCard(doc, tt.folderID), "").InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(doc, tt.folderID), "", "").InlineKeyboard {
 				for _, btn := range row {
 					if btn.Text == googleFolderBtn() {
 						found = true
@@ -170,13 +170,13 @@ func TestFolderURL(t *testing.T) {
 
 func TestCardKeyboard_folderWithoutDrive(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	kb := cardKeyboard(googleCard(doc, ""), "")
+	kb := cardKeyboard(googleCard(doc, ""), "", "")
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
 			require.NotEqual(t, googleFolderBtn(), btn.Text)
 		}
 	}
-	require.Equal(t, googleFolderBtn(), cardKeyboard(googleCard(doc, "fld"), "").InlineKeyboard[1][0].Text) // its own row
+	require.Equal(t, googleFolderBtn(), cardKeyboard(googleCard(doc, "fld"), "", "").InlineKeyboard[1][0].Text) // its own row
 }
 
 func TestStorageLine(t *testing.T) {
@@ -244,7 +244,7 @@ func TestFileType_defaultAndDottedTitles(t *testing.T) {
 }
 
 func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
-	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "")
+	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "", "")
 	require.Len(t, kb.InlineKeyboard, 3)
 	require.Contains(t, kb.InlineKeyboard[1][0].Text, "Название")
 }
@@ -252,7 +252,7 @@ func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 func TestCardKeyboard_backedUpWithoutFolder(t *testing.T) {
 	doc := docsbot.Document{ID: "d", BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1", BackupProvider: docsbot.ProviderGoogle}
 	var urls []string
-	for _, btn := range cardKeyboard(googleCard(doc, ""), "").InlineKeyboard[0] {
+	for _, btn := range cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard[0] {
 		urls = append(urls, btn.URL)
 	}
 	require.Contains(t, urls, fileURL(docsbot.ProviderGoogle, "file-1"))
@@ -275,7 +275,7 @@ func TestCardKeyboard_atMostTwoButtonsPerRow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folderID), tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(googleCard(tt.doc, tt.folderID), tt.orig, "").InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2)
 			}
 		})
@@ -297,17 +297,17 @@ func TestCardKeyboard_revokedSyncOffersReconnect(t *testing.T) {
 		return texts, urls
 	}
 
-	texts, urls := buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
+	texts, urls := buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent", ""))
 	require.Contains(t, texts, btnReconnect)
 	require.Contains(t, urls, "https://consent")
 	require.NotContains(t, texts, btnRetryBackup)
 
-	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", ""))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "", ""))
 	require.NotContains(t, texts, btnReconnect, "no link, no button")
 	require.NotContains(t, texts, btnRetryBackup, "retrying cannot help")
 
 	doc.SyncReason = ""
-	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent"))
+	texts, _ = buttons(cardKeyboardWith(googleCard(doc, ""), "", "https://consent", ""))
 	require.Contains(t, texts, btnRetryBackup, "an ordinary failure is retried")
 	require.NotContains(t, texts, btnReconnect)
 }
@@ -356,7 +356,7 @@ func TestCardKeyboard_layout(t *testing.T) {
 			if tt.chosen != "" {
 				card.Chosen = tt.chosen
 			}
-			for _, row := range cardKeyboard(card, tt.orig).InlineKeyboard {
+			for _, row := range cardKeyboard(card, tt.orig, "").InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 				var labels []string
 				for _, btn := range row {
@@ -379,3 +379,100 @@ func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
 
 // googleFolderBtn is the folder button of a card in Google Drive.
 func googleFolderBtn() string { return fmt.Sprintf(btnOpenFolder, cloudGoogleLoc) }
+
+// Expected Yandex Disk links, written out: «Приложения/Most Files/<folder>».
+const (
+	yandexAppURL      = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/"
+	yandexPassportURL = yandexAppURL + "%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID" // «Паспорт и ID»
+	yandexAutoURL     = yandexAppURL + "%D0%90%D0%B2%D1%82%D0%BE"                                 // «Авто»
+	yandexOtherURL    = yandexAppURL + "%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"                     // «Другое»
+)
+
+func TestYandexFolderURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		appFolder string
+		remoteID  string
+		want      string
+	}{
+		{"cyrillic folder", "Most Files", "app:/Авто/a.pdf", yandexAutoURL},
+		{"spaces and cyrillic in the folder", "Most Files", "app:/Паспорт и ID/a.pdf", yandexPassportURL},
+		{"nested folder, segment by segment", "Most Files", "app:/Авто/2026/a.pdf", yandexAutoURL + "/2026"},
+		{"reserved characters are escaped", "Most Files", "app:/A?B#C/a.pdf", yandexAppURL + "A%3FB%23C"},
+		{"file at the app root", "Most Files", "app:/a.pdf", ""},
+		{"malformed remote id", "Most Files", "r1", ""},
+		{"yandex not configured", "", "app:/Авто/a.pdf", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, yandexFolderURL(tt.appFolder, tt.remoteID))
+		})
+	}
+}
+
+func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
+	tests := []struct {
+		name         string
+		mod          func(*docsbot.Document) // changes to a backed-up Yandex passport document
+		googleChosen bool                    // false: Yandex is the chosen cloud
+		oldFolder    bool                    // Card.FileInOldFolder
+		noFolder     bool                    // Yandex not configured: no app folder
+		wantText     string                  // "" means no button in the top row
+		wantURL      string
+	}{
+		{name: "yandex document", wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "chosen cloud is google", googleChosen: true, wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "sync pending after category change: the folder the file is in",
+			mod:      func(d *docsbot.Document) { d.Category, d.SyncStatus = docsbot.CatAuto, docsbot.SyncPending },
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "sync failed still links", mod: func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed },
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "file left in the old folder", mod: func(d *docsbot.Document) { d.Category = docsbot.CatAuto }, oldFolder: true,
+			wantText: btnCardOpenFolder, wantURL: yandexPassportURL},
+		{name: "file moved to the new folder",
+			mod:      func(d *docsbot.Document) { d.Category, d.RemoteID = docsbot.CatAuto, "app:/Авто/a.pdf" },
+			wantText: btnCardOpenFolder, wantURL: yandexAutoURL},
+		{name: "retired category: the folder in the remote id",
+			mod:      func(d *docsbot.Document) { d.Category, d.RemoteID = "retired", "app:/Другое/a.pdf" },
+			wantText: btnCardOpenFolder, wantURL: yandexOtherURL},
+		{name: "file missing", mod: func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }},
+		{name: "yandex not configured", noFolder: true},
+		{name: "not uploaded", mod: func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending }},
+		{name: "malformed remote id", mod: func(d *docsbot.Document) { d.RemoteID = "r1" }},
+		{name: "google document keeps its file link",
+			mod:      func(d *docsbot.Document) { d.BackupProvider, d.RemoteID = docsbot.ProviderGoogle, "r1" },
+			wantText: btnCardOpen, wantURL: "https://drive.google.com/file/d/r1/view"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := docsbot.Document{ID: "d1", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
+				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK,
+				MIME: "application/pdf", Kind: docsbot.KindDocument}
+			if tt.mod != nil {
+				tt.mod(&doc)
+			}
+			card := docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex, FileInOldFolder: tt.oldFolder}
+			if tt.googleChosen {
+				card.Chosen = docsbot.ProviderGoogle
+			}
+			folder := "Most Files"
+			if tt.noFolder {
+				folder = ""
+			}
+			kb := cardKeyboard(card, "s", folder)
+			for _, row := range kb.InlineKeyboard {
+				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
+			}
+			top := kb.InlineKeyboard[0]
+			require.Equal(t, btnCardSend, top[0].Text)
+			if tt.wantText == "" {
+				require.Len(t, top, 1)
+				return
+			}
+			require.Len(t, top, 2)
+			require.Equal(t, tt.wantText, top[1].Text)
+			require.Equal(t, tt.wantURL, top[1].URL)
+			require.Empty(t, top[1].CallbackData)
+		})
+	}
+}

@@ -64,9 +64,9 @@ const (
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
 		"Если у тебя уже есть папка с таким названием, появится вторая — это нормально."
-	// textConnectIntroYandex is the screen before Yandex's consent page: %s = the
-	// app folder name; Yandex makes the folder itself, so there is no second one.
-	textConnectIntroYandex = "Сейчас откроется Яндекс. Я попрошу доступ только к своей папке «Приложения/%s» — " +
+	// textConnectIntroYandex is the screen before Yandex's consent page: %s/%s =
+	// yandexAppsDir and the app folder name; Yandex makes the folder itself.
+	textConnectIntroYandex = "Сейчас откроется Яндекс. Я попрошу доступ только к своей папке «%s/%s» — " +
 		"другие файлы на твоём Яндекс Диске я не вижу."
 	textConnectLater = "Хорошо, подключить можно позже в /settings."
 
@@ -224,7 +224,8 @@ const (
 	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
 	btnCardSend           = "📤 Прислать"
 	btnCardOpen           = "☁️ Открыть"
-	btnOpenFolder         = "📁 Папка %s" // cloudName.Loc
+	btnCardOpenFolder     = "☁️ Открыть папку" // the category folder of a document on Yandex Disk
+	btnOpenFolder         = "📁 Папка %s"       // cloudName.Loc
 	btnOpenCategoryFolder = "📁 Папка категории"
 	btnRename             = "✏️ Название"
 	btnChangeCat          = "🗂 Категория"

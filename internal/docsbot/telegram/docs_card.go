@@ -184,7 +184,7 @@ func (d *docs) restoreCard(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 func (d *docs) showCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int, card docsbot.Card, orig string) {
 	if view, err := d.svc.StatusView(ctx, user, card.Doc.ID); err == nil && view.Grouped &&
 		view.Message.ChatID == chatID && view.Message.MessageID == msgID {
-		text, kb := renderStatusMessage(view)
+		text, kb := renderStatusMessage(view, d.yandexFolder)
 		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 		return
 	}
@@ -272,10 +272,10 @@ func (d *docs) editCardText(ctx context.Context, b *bot.Bot, chatID int64, msgID
 // reconnect link in place of "Повторить".
 func (d *docs) cardKB(ctx context.Context, card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
 	if !revoked(card.Doc) {
-		return cardKeyboard(card, orig)
+		return cardKeyboard(card, orig, d.yandexFolder)
 	}
 	url, _ := d.connectURL(ctx, card.Doc.UserID)
-	return cardKeyboardWith(card, orig, url)
+	return cardKeyboardWith(card, orig, url, d.yandexFolder)
 }
 
 // gone replaces a message about a vanished document with a way back to the catalog.

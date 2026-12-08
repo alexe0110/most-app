@@ -128,6 +128,21 @@ func folderPath(folder string) string { return appRoot + folder }
 
 func filePath(folder, name string) string { return appRoot + folder + "/" + name }
 
+// FolderOf is the folder of a file's remote id, relative to the app folder
+// ("Паспорт и ID" for "app:/Паспорт и ID/a.pdf"). It reports false for an id
+// that is not a file inside a folder of the app folder.
+func FolderOf(remoteID string) (string, bool) {
+	rel, ok := strings.CutPrefix(remoteID, appRoot)
+	if !ok {
+		return "", false
+	}
+	dir := path.Dir(rel)
+	if dir == "." || dir == "/" || strings.HasPrefix(dir, "/") {
+		return "", false
+	}
+	return dir, true
+}
+
 // nameVariant returns name for n == 0, else "name (n).ext". A copy of the
 // naming in gdrive.uniqueName: importing platform/gdrive for one function would
 // pull the Google API client into this package.

@@ -2,8 +2,11 @@ package telegram
 
 import (
 	"context"
+	"net/url"
+	"strings"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
 // cloudName is how the texts name a cloud, in the cases they need, each with its
@@ -28,9 +31,9 @@ func cloudOf(p docsbot.Provider) cloudName {
 	return cloudName{Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
 }
 
-// cloudLinks reports whether the bot can link to a file or a folder in p: the
-// web link of each is built from its id. TODO(#73): Yandex Disk has no confirmed
-// owner-only link format yet, so its files and folders get no "Открыть" buttons.
+// cloudLinks reports whether the bot can link to a file or a folder in p by its
+// id. Yandex Disk gives no owner-only link to a file without publishing it, so a
+// Yandex card links to the file's folder by path instead (yandexFolderURL).
 func cloudLinks(p docsbot.Provider) bool { return p == docsbot.ProviderGoogle }
 
 // fileURL is the web link to the file id in p, "" when there is none to give.
@@ -47,6 +50,29 @@ func folderURL(p docsbot.Provider, id string) string {
 		return ""
 	}
 	return "https://drive.google.com/drive/folders/" + id
+}
+
+// yandexAppsDir is Yandex Disk's system folder that holds the app folders.
+const yandexAppsDir = "Приложения"
+
+// yandexFolderURL is the owner-only web link to the folder that holds the file
+// remoteID inside the app folder on Yandex Disk; "" when Yandex is not
+// configured (empty appFolder) or remoteID names no folder. It links to the
+// folder, not the file: Yandex has no private link to a file short of
+// publishing it. The folder comes from remoteID, not the category: after a
+// category change the file may still sit in its old folder. The path was
+// checked on an account with the Russian interface; other locales may name
+// the apps folder differently (unverified).
+func yandexFolderURL(appFolder, remoteID string) string {
+	folder, ok := yadisk.FolderOf(remoteID)
+	if appFolder == "" || !ok {
+		return ""
+	}
+	segs := append([]string{yandexAppsDir, appFolder}, strings.Split(folder, "/")...)
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return "https://disk.yandex.ru/client/disk/" + strings.Join(segs, "/")
 }
 
 // trashKeeps30Days reports whether a file the bot trashes in provider can be

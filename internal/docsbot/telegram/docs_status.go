@@ -111,7 +111,7 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	if !view.Grouped {
 		return
 	}
-	text, kb := renderStatusMessage(view)
+	text, kb := renderStatusMessage(view, d.yandexFolder)
 	// A redraw replaces a rename prompt shown on this message; the armed rename
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.

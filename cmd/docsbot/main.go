@@ -120,11 +120,13 @@ func run() error {
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
 
 	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
+	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames)}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
+		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
 	}
 	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot}, tgOpts...)
-	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, telegram.WithNotifierRenames(renames))
+	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, notifierOpts...)
 
 	workers := river.NewWorkers()
 	purge := jobs.RegisterPurgeUsers(workers, pool, log)

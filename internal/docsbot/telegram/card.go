@@ -116,11 +116,29 @@ func humanSize(n int64) string {
 	return strings.ReplaceAll(fmt.Sprintf("%.1f", float64(n)/(1<<20)), ".", ",") + textSizeMBSuffix
 }
 
-// cardKeyboard renders a document's actions. "Открыть" appears only once the
-// file is backed up, the folder button only when the category folder exists;
-// both only for a cloud the bot can link to (cloudLinks).
-func cardKeyboard(card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
-	return cardKeyboardWith(card, orig, "")
+// cardKeyboard renders a document's actions. The open button appears only once
+// the file is backed up (openButton), the folder button only when the category
+// folder exists and the chosen cloud can be linked to by id (cloudLinks).
+// yandexFolder is the app folder on Yandex Disk, "" when Yandex is off.
+func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKeyboardMarkup {
+	return cardKeyboardWith(card, orig, "", yandexFolder)
+}
+
+// openButton is the top-row link to a backed-up document's file, or, on Yandex
+// Disk, to the folder that holds it. It is decided by the document's own cloud,
+// not the chosen one: the file stays where it was uploaded.
+func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
+	if !doc.InDrive() || doc.SyncStatus == docsbot.SyncMissing {
+		return models.InlineKeyboardButton{}, false
+	}
+	text, u := btnCardOpen, fileURL(doc.BackupProvider, doc.RemoteID)
+	if doc.BackupProvider == docsbot.ProviderYandex {
+		text, u = btnCardOpenFolder, yandexFolderURL(yandexFolder, doc.RemoteID)
+	}
+	if u == "" {
+		return models.InlineKeyboardButton{}, false
+	}
+	return models.InlineKeyboardButton{Text: text, URL: u}, true
 }
 
 // revoked reports a failed sync caused by revoked storage access: retrying cannot
@@ -132,12 +150,12 @@ func revoked(doc docsbot.Document) bool {
 // cardKeyboardWith is cardKeyboard with the consent link of the chosen cloud,
 // which replaces "Повторить" on a card whose sync failed because access was
 // revoked; without a link such a card has no retry button.
-func cardKeyboardWith(card docsbot.Card, orig, reconnectURL string) *models.InlineKeyboardMarkup {
+func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string) *models.InlineKeyboardMarkup {
 	doc := card.Doc
 	// At most two buttons per row, short labels: more are cut off on narrow screens.
 	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
-	if url := fileURL(doc.BackupProvider, doc.RemoteID); doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing && url != "" {
-		top = append(top, models.InlineKeyboardButton{Text: btnCardOpen, URL: url})
+	if btn, ok := openButton(doc, yandexFolder); ok {
+		top = append(top, btn)
 	}
 	rows := [][]models.InlineKeyboardButton{top}
 	if doc.InDrive() {

@@ -68,7 +68,7 @@ func (d *docs) connectScreen(provider docsbot.Provider) (Authorizer, string, boo
 	case provider == docsbot.ProviderGoogle:
 		return d.connectAuth, fmt.Sprintf(textConnectIntro, d.driveFolder), true
 	case provider == docsbot.ProviderYandex && d.yandexAuth != nil:
-		return d.yandexAuth, fmt.Sprintf(textConnectIntroYandex, d.yandexFolder), true
+		return d.yandexAuth, fmt.Sprintf(textConnectIntroYandex, yandexAppsDir, d.yandexFolder), true
 	}
 	return nil, "", false
 }
