@@ -204,7 +204,7 @@ func TestSchemaApplyRejectsUnknownAlterAction(t *testing.T) {
 }
 
 func TestLoadSchemaParsesRealMigrations(t *testing.T) {
-	s, err := loadSchema("../../migrations")
+	s, err := loadSchema("../../migrations/docsbot")
 	require.NoError(t, err)
 
 	users, ok := s.tables["users"]

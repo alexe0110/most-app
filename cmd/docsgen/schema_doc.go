@@ -9,28 +9,42 @@ import (
 	"strings"
 )
 
-func renderSchemaDoc(_ context.Context, root string) (string, error) {
-	s, err := loadSchema(filepath.Join(root, "migrations"))
-	if err != nil {
-		return "", err
-	}
-	return renderSchema(s), nil
-}
+// schemaSet is one bot's migration directory, relative to the repository root.
+type schemaSet struct{ title, dir string }
 
-func renderSchema(s *schema) string {
+func renderSchemaDoc(_ context.Context, root string) (string, error) {
+	// Each bot applies only its own set, so each gets its own section.
+	sets := []schemaSet{
+		{"Most Files", "migrations/docsbot"},
+		{"Most Stickers", "migrations/stickerbot"},
+	}
 	var b strings.Builder
 	b.WriteString("# Схема базы данных\n\n")
-	b.WriteString("Таблицы и колонки после всех миграций `migrations/` (секции `-- +goose Up`). " +
-		"Полная справочная схема; правило 5–12 блоков относится к рукописным схемам.\n")
-	b.WriteString("Таблицы очереди River создаются её собственными миграциями и здесь не показаны.\n\n")
+	b.WriteString("Таблицы и колонки после всех миграций бота (секции `-- +goose Up`): у каждого бота свой набор " +
+		"миграций и своя таблица версий goose. Полная справочная схема; правило 5–12 блоков относится к рукописным схемам.\n")
+	b.WriteString("Таблицы очереди River создаются её собственными миграциями и здесь не показаны.\n")
+	for _, set := range sets {
+		s, err := loadSchema(filepath.Join(root, set.dir))
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", set.dir, err)
+		}
+		fmt.Fprintf(&b, "\n## %s\n\nМиграции `%s/`.\n\n%s", set.title, set.dir, renderSchema(s))
+	}
+	return b.String(), nil
+}
 
+// renderSchema renders one bot's tables: a diagram, the columns and the
+// composite keys. Diagram names go through mermaidID, which turns the dot of a
+// schema-qualified name such as stickers.packs into an underscore.
+func renderSchema(s *schema) string {
+	var b strings.Builder
 	tables := s.sortedTables()
 	b.WriteString("```mermaid\nerDiagram\n")
 	for _, r := range relations(tables) {
 		fmt.Fprintf(&b, "    %s\n", r)
 	}
 	for _, t := range tables {
-		fmt.Fprintf(&b, "    %s {\n", t.Name)
+		fmt.Fprintf(&b, "    %s {\n", mermaidID(t.Name))
 		for _, c := range t.Columns {
 			fmt.Fprintf(&b, "        %s %s%s\n", c.Type, c.Name, prefixed(" ", strings.Join(t.keys(c), ", ")))
 		}
@@ -38,7 +52,7 @@ func renderSchema(s *schema) string {
 	}
 	b.WriteString("```\n\n")
 
-	b.WriteString("## Колонки\n\n| Таблица | Колонка | Тип | Null | Ключ |\n|---|---|---|---|---|\n")
+	b.WriteString("### Колонки\n\n| Таблица | Колонка | Тип | Null | Ключ |\n|---|---|---|---|---|\n")
 	for _, t := range tables {
 		for _, c := range t.Columns {
 			null := "да"
@@ -54,16 +68,19 @@ func renderSchema(s *schema) string {
 		}
 	}
 
-	b.WriteString("\n## Составные ключи\n\n")
+	var composite []string
 	for _, t := range tables {
 		if len(t.PrimaryKey) > 1 {
-			fmt.Fprintf(&b, "- `%s`: PK (%s)\n", t.Name, strings.Join(t.PrimaryKey, ", "))
+			composite = append(composite, fmt.Sprintf("- `%s`: PK (%s)\n", t.Name, strings.Join(t.PrimaryKey, ", ")))
 		}
 		for _, u := range t.Uniques {
 			if len(u) > 1 {
-				fmt.Fprintf(&b, "- `%s`: UNIQUE (%s)\n", t.Name, strings.Join(u, ", "))
+				composite = append(composite, fmt.Sprintf("- `%s`: UNIQUE (%s)\n", t.Name, strings.Join(u, ", ")))
 			}
 		}
+	}
+	if len(composite) > 0 {
+		b.WriteString("\n### Составные ключи\n\n" + strings.Join(composite, ""))
 	}
 	return b.String()
 }
@@ -101,7 +118,8 @@ func relations(tables []*table) []string {
 			if t.uniqueAlone(c.Name) {
 				child = "o|"
 			}
-			lines = append(lines, fmt.Sprintf("%s %s--%s %s : %s", c.Ref, parent, child, t.Name, mermaidLabel(c.Name)))
+			lines = append(lines, fmt.Sprintf("%s %s--%s %s : %s",
+				mermaidID(c.Ref), parent, child, mermaidID(t.Name), mermaidLabel(c.Name)))
 		}
 	}
 	sort.Strings(lines)

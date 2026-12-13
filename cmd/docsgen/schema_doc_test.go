@@ -12,7 +12,9 @@ func TestRenderSchemaMarksCardinalityAndKeys(t *testing.T) {
 create table users (id uuid primary key);
 create table docs (id uuid primary key, user_id uuid not null references users (id), folder_id uuid references users (id));
 create table profiles (user_id uuid primary key references users (id));
-create table links (a uuid not null references users (id), b uuid not null, unique (a, b));`))
+create table links (a uuid not null references users (id), b uuid not null, unique (a, b));
+create table stickers.users (id uuid primary key);
+create table stickers.packs (id uuid primary key, user_id uuid not null references stickers.users (id));`))
 	out := renderSchema(s)
 
 	tests := []struct {
@@ -28,6 +30,9 @@ create table links (a uuid not null references users (id), b uuid not null, uniq
 		{name: "PK column is not null in the table", want: "| profiles | user_id | uuid | нет | PK, FK → users |"},
 		{name: "nullable FK column", want: "| docs | folder_id | uuid | да | FK → users |"},
 		{name: "composite unique listed", want: "- `links`: UNIQUE (a, b)"},
+		{name: "schema-qualified diagram names", want: `stickers_users ||--o{ stickers_packs : "user_id"`},
+		{name: "schema-qualified diagram entity", want: "    stickers_packs {\n"},
+		{name: "schema-qualified names kept in the table", want: "| stickers.packs | user_id | uuid | нет | FK → stickers.users |"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

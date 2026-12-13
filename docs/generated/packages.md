@@ -51,6 +51,7 @@ flowchart LR
     p_cmd_docsbot --> p_platform_oauth
     p_cmd_docsbot --> p_platform_tg
     p_cmd_docsbot --> p_platform_yadisk
+    p_cmd_docsbot --> p_migrations
     p_cmd_stickerbot --> p_platform_config
     p_cmd_stickerbot --> p_platform_db
     p_cmd_stickerbot --> p_platform_logging
@@ -59,6 +60,7 @@ flowchart LR
     p_cmd_stickerbot --> p_stickerbot_imaging
     p_cmd_stickerbot --> p_stickerbot_postgres
     p_cmd_stickerbot --> p_stickerbot_telegram
+    p_cmd_stickerbot --> p_migrations
     p_docsbot_jobs --> p_docsbot
     p_docsbot_jobs --> p_platform_jobs
     p_docsbot_postgres --> p_docsbot

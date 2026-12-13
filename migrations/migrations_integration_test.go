@@ -27,17 +27,93 @@ const (
 // TestMain shares one Postgres container across the package's tests.
 func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }
 
-// newProvider returns a goose provider over a fresh, fully migrated database.
-// The tests roll back with DownTo(storageFirst-1), which also rolls back every
-// later migration: an irreversible 0019+ would need these tests adjusted.
+// newProvider returns a goose provider of the Most Files set over a fresh, fully
+// migrated database. The tests roll back with DownTo(storageFirst-1), which also
+// rolls back every later migration: an irreversible 0019+ would need these tests
+// adjusted.
 func newProvider(t *testing.T) (*pgxpool.Pool, *goose.Provider) {
 	t.Helper()
 	pool := dbtest.New(t)
+	return pool, setProvider(t, pool, migrations.Docsbot())
+}
+
+// setProvider returns a goose provider of one bot's set, recording versions in
+// the set's own table.
+func setProvider(t *testing.T, pool *pgxpool.Pool, set migrations.Set) *goose.Provider {
+	t.Helper()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, set.FS, goose.WithTableName(set.Table))
 	require.NoError(t, err)
-	return pool, provider
+	return provider
+}
+
+// lastVersion is the newest migration of the provider's set.
+func lastVersion(t *testing.T, provider *goose.Provider) int64 {
+	t.Helper()
+	sources := provider.ListSources()
+	require.NotEmpty(t, sources)
+	return sources[len(sources)-1].Version
+}
+
+// Both sets on one database keep apart: each table records only its own set, so
+// one bot's deploy never sees or applies the other's migrations.
+func TestSets_recordVersionsInOwnTables(t *testing.T) {
+	pool := dbtest.New(t)
+	tests := []struct {
+		name string
+		set  migrations.Set
+	}{
+		{"most files", migrations.Docsbot()},
+		{"most stickers", migrations.Stickerbot()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := setProvider(t, pool, tt.set)
+			got, err := provider.GetDBVersion(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, lastVersion(t, provider), got)
+
+			var applied int
+			require.NoError(t, pool.QueryRow(t.Context(),
+				`select count(*) from `+tt.set.Table+` where version_id > 0`).Scan(&applied))
+			require.Len(t, provider.ListSources(), applied)
+		})
+	}
+}
+
+// The Most Stickers set rolls back to nothing and applies again, without
+// touching the Most Files schema.
+func TestStickerbotSet_downToZeroAndUpAgain(t *testing.T) {
+	pool := dbtest.New(t)
+	provider := setProvider(t, pool, migrations.Stickerbot())
+	docsbot := setProvider(t, pool, migrations.Docsbot())
+	ctx := t.Context()
+	docsVersion := lastVersion(t, docsbot)
+
+	steps := []struct {
+		name        string
+		run         func() error
+		wantVersion int64
+		wantSchema  bool
+	}{
+		{"down to zero", func() error { _, err := provider.DownTo(ctx, 0); return err }, 0, false},
+		{"up again", func() error { _, err := provider.Up(ctx); return err }, lastVersion(t, provider), true},
+	}
+	for _, step := range steps {
+		require.NoError(t, step.run(), step.name)
+
+		got, err := provider.GetDBVersion(ctx)
+		require.NoError(t, err, step.name)
+		require.Equal(t, step.wantVersion, got, step.name)
+		var exists bool
+		require.NoError(t, pool.QueryRow(ctx, `select to_regclass('sticker_packs') is not null`).Scan(&exists))
+		require.Equal(t, step.wantSchema, exists, step.name)
+
+		docs, err := docsbot.GetDBVersion(ctx)
+		require.NoError(t, err, step.name)
+		require.Equal(t, docsVersion, docs, step.name)
+	}
 }
 
 // exec runs fixture SQL.
