@@ -35,6 +35,7 @@ func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (Mosai
 	if err != nil {
 		return MosaicOffer{}, err
 	}
+	defer release()
 	w, h, err := s.conv.Size(ctx, data)
 	release()
 	if err != nil {
@@ -69,6 +70,7 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	if err != nil {
 		return Mosaic{}, err
 	}
+	defer release()
 	tiles, err := s.conv.Tiles(ctx, data, g)
 	release()
 	if err != nil {

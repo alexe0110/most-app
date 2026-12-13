@@ -34,6 +34,7 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	if err != nil {
 		return Added{}, err
 	}
+	defer release()
 	img, err := s.conv.Sticker(ctx, data)
 	release()
 	if err != nil {

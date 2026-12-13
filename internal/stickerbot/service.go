@@ -226,16 +226,19 @@ func (l *userLocks) release(user UserID, ul *userLock) {
 // so without a bound a burst of users would spend memory without limit.
 const maxImageJobs = 4
 
-// download takes an image slot and downloads the file. The caller converts the
-// bytes and calls release right after, before talking to Telegram or the
-// database, so a slot is held only while the image is in memory.
+// download takes an image slot and downloads the file. The slot bounds the
+// source file and its decoding, the bulk of the memory; the derived bytes
+// (a sticker of at most 512 KB, 100×100 tiles) live outside it. The caller
+// defers release and also calls it right after the conversion, before talking
+// to Telegram or the database; release is idempotent, so the deferred call
+// returns the slot if the conversion panics.
 func (s *Service) download(ctx context.Context, fileID string) (data []byte, release func(), err error) {
 	select {
 	case s.images <- struct{}{}:
 	case <-ctx.Done():
 		return nil, nil, fmt.Errorf("wait for image slot: %w", ctx.Err())
 	}
-	release = func() { <-s.images }
+	release = sync.OnceFunc(func() { <-s.images })
 	data, err = s.files.Download(ctx, fileID)
 	if err != nil {
 		release()

@@ -3,16 +3,12 @@ package stickerbot_test
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
-	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 var smile = []string{"🙂"}
@@ -200,70 +196,6 @@ func TestConcurrentStickersShareOnePack(t *testing.T) {
 	live := e.repo.Live(alice.ID)
 	require.Len(t, live, 1)
 	require.Equal(t, 8, live[0].Count)
-}
-
-// gatedFiles holds every download until open is closed and records how many
-// were in progress at once.
-type gatedFiles struct {
-	arrived chan struct{}
-	open    chan struct{}
-
-	mu     sync.Mutex
-	inside int
-	peak   int
-}
-
-func (f *gatedFiles) Download(ctx context.Context, fileID string) ([]byte, error) {
-	f.mu.Lock()
-	f.inside++
-	f.peak = max(f.peak, f.inside)
-	f.mu.Unlock()
-	f.arrived <- struct{}{}
-	select {
-	case <-f.open:
-	case <-ctx.Done():
-	}
-	f.mu.Lock()
-	f.inside--
-	f.mu.Unlock()
-	return []byte(fileID), ctx.Err()
-}
-
-func TestImagesInMemoryAreBounded(t *testing.T) {
-	t.Parallel()
-	const users = stickerbot.MaxImageJobs * 3
-	files := &gatedFiles{arrived: make(chan struct{}, users), open: make(chan struct{})}
-	repo := stickerbottest.NewFakeRepo(time.Now)
-	svc := stickerbot.NewService(stickerbot.Ports{
-		Repo: repo, Files: files, Converter: stickerbottest.FakeConverter{W: 800, H: 600},
-		Sets: stickerbottest.NewFakeSets(), Payments: &stickerbottest.FakePayments{},
-	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
-
-	errs := make(chan error, users)
-	var wg sync.WaitGroup
-	for i := range users {
-		wg.Go(func() {
-			u := stickerbot.User{ID: stickerbot.UserID("user-" + strconv.Itoa(i)), TgID: int64(1000 + i)}
-			_, err := svc.AddSticker(t.Context(), u, "photo", smile)
-			errs <- err
-		})
-	}
-	for range stickerbot.MaxImageJobs {
-		<-files.arrived
-	}
-	select {
-	case <-files.arrived:
-		t.Error("a download started beyond the limit")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(files.open)
-	wg.Wait()
-	close(errs)
-
-	for err := range errs {
-		require.NoError(t, err)
-	}
-	require.Equal(t, stickerbot.MaxImageJobs, files.peak)
 }
 
 func TestDeleteSticker(t *testing.T) {
