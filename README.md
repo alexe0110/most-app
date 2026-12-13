@@ -49,8 +49,8 @@ make run      # бот; миграции применяются при стар�
 |---|---|
 | `make help` | список целей |
 | `make run` | запустить бота |
-| `make test` | unit-тесты, `-race` и случайный порядок, без Docker |
-| `make test-int` | integration-тесты (нужен Docker) |
+| `make test` | unit-тесты, `-race` и случайный порядок, без Docker; `SCOPE=shared\|docsbot\|stickerbot` — только эта часть |
+| `make test-int` | integration-тесты (нужен Docker); `SCOPE` — так же |
 | `make test-cover` | покрытие unit + integration по пакетам (нужен Docker) |
 | `make test-e2e` | e2e-тесты (заготовка) |
 | `make lint` | `golangci-lint`, включая `depguard` |

@@ -1,4 +1,16 @@
-.PHONY: help run run-stickers test test-int test-cover test-e2e lint db-up migrate sqlc docs
+.PHONY: help run run-stickers build test test-int test-cover test-e2e test-scopes lint db-up migrate sqlc docs
+
+# Packages by scope: code shared by the bots, and each bot. CI tests each scope in
+# its own job, and a bot's deploy waits only for shared and its own tests.
+# SCOPE=all (the default) is every package; test-scopes checks the three cover it.
+SCOPE_shared     := ./cmd/docsgen/... ./internal/platform/... ./migrations/... ./tests/...
+SCOPE_docsbot    := ./cmd/docsbot/... ./internal/docsbot/...
+SCOPE_stickerbot := ./cmd/stickerbot/... ./internal/stickerbot/...
+SCOPE ?= all
+PKGS := $(if $(filter all,$(SCOPE)),./...,$(SCOPE_$(SCOPE)))
+ifeq ($(PKGS),)
+$(error unknown SCOPE=$(SCOPE): use all, shared, docsbot or stickerbot)
+endif
 
 
 help:  ## список команд
@@ -10,11 +22,18 @@ run:    ## Запуск сервиса
 run-stickers:  ## Запуск Most Stickers
 	go run ./cmd/stickerbot
 
-test:       ## unit-тесты: -race и случайный порядок (без Docker)
-	go test -race -shuffle=on -count=1 ./...
+build:      ## собрать пакеты; SCOPE=shared|docsbot|stickerbot
+	go build $(PKGS)
 
-test-int:   ## integration-тесты (нужен Docker)
-	go test -tags=integration -count=1 ./...
+test:       ## unit-тесты: -race и случайный порядок (без Docker); SCOPE=shared|docsbot|stickerbot
+	go test -race -shuffle=on -count=1 $(PKGS)
+
+test-int:   ## integration-тесты (нужен Docker); SCOPE=shared|docsbot|stickerbot
+	go test -tags=integration -count=1 $(PKGS)
+
+test-scopes:  ## проверить, что каждый пакет ровно в одном SCOPE_*
+	@test "$$(go list ./... | sort)" = "$$({ go list $(SCOPE_shared); go list $(SCOPE_docsbot); go list $(SCOPE_stickerbot); } | sort)" \
+		|| { echo "every package must be in exactly one SCOPE_* (makefile)"; exit 1; }
 
 # Coverage of internal/ by unit and integration tests together: go test merges the
 # blocks of all test binaries into one profile. Generated and test-support code is left out.

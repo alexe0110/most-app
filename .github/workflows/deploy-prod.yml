@@ -8,6 +8,11 @@ on:
         type: string
         required: true
         default: main
+      bot:
+        description: Which bot to deploy
+        type: choice
+        options: [docsbot, stickerbot, all]
+        default: docsbot
 
 permissions:
   contents: read
@@ -17,25 +22,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tests:
+  tests_shared:
     uses: ./.github/workflows/tests.yml
     with:
       ref: ${{ inputs.ref }}
+      scope: shared
 
-  deploy:
-    needs: [tests]
-    runs-on: ubuntu-latest
-    environment: "Most / production"
-    env:
-      RAILWAY_CLI_VERSION: 5.71.0
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Install Railway CLI
-        run: npm install --global "@railway/cli@${RAILWAY_CLI_VERSION}"
-      - name: Deploy to Railway
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
-        run: railway up --service "$RAILWAY_SERVICE" --ci
+  tests_docsbot:
+    if: inputs.bot == 'docsbot' || inputs.bot == 'all'
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ inputs.ref }}
+      scope: docsbot
+
+  tests_stickerbot:
+    if: inputs.bot == 'stickerbot' || inputs.bot == 'all'
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ inputs.ref }}
+      scope: stickerbot
+
+  deploy_docsbot:
+    needs: [tests_shared, tests_docsbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / production"
+      bot: docsbot
+      ref: ${{ inputs.ref }}
+    secrets: inherit
+
+  deploy_stickerbot:
+    needs: [tests_shared, tests_stickerbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / production"
+      bot: stickerbot
+      ref: ${{ inputs.ref }}
+    secrets: inherit

@@ -11,22 +11,36 @@ concurrency:
   group: deploy-dev
   cancel-in-progress: true
 
+# Each bot deploys after the shared tests and its own; a failure in one bot does
+# not hold the other back.
 jobs:
-  tests:
+  tests_shared:
     uses: ./.github/workflows/tests.yml
+    with:
+      scope: shared
 
-  deploy:
-    needs: [tests]
-    runs-on: ubuntu-latest
-    environment: "Most / dev"
-    env:
-      RAILWAY_CLI_VERSION: 5.71.0
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Railway CLI
-        run: npm install --global "@railway/cli@${RAILWAY_CLI_VERSION}"
-      - name: Deploy to Railway
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
-        run: railway up --service "$RAILWAY_SERVICE" --ci
+  tests_docsbot:
+    uses: ./.github/workflows/tests.yml
+    with:
+      scope: docsbot
+
+  tests_stickerbot:
+    uses: ./.github/workflows/tests.yml
+    with:
+      scope: stickerbot
+
+  deploy_docsbot:
+    needs: [tests_shared, tests_docsbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / dev"
+      bot: docsbot
+    secrets: inherit
+
+  deploy_stickerbot:
+    needs: [tests_shared, tests_stickerbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / dev"
+      bot: stickerbot
+    secrets: inherit

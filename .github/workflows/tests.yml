@@ -8,19 +8,29 @@ on:
         description: Git ref to check out (empty = the triggering ref)
         type: string
         default: ""
+      scope:
+        description: "What to test: all, shared, docsbot or stickerbot (SCOPE in makefile)"
+        type: string
+        default: all
 
 permissions:
   contents: read
 
 # In a called workflow github.workflow is the caller's name, so the suffix keeps
-# Tests and Linters from cancelling each other inside one deploy run.
+# Tests and Linters, and the scopes of one deploy run, from cancelling each other.
 concurrency:
-  group: ${{ github.workflow }}-tests-${{ github.ref }}
+  group: ${{ github.workflow }}-tests-${{ inputs.scope }}-${{ github.ref }}
   cancel-in-progress: true
 
+# A pull request has no inputs: it tests every scope, each in its own job.
 jobs:
   unit_tests:
+    name: unit_tests (${{ matrix.scope }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["shared","docsbot","stickerbot"]' || format('["{0}"]', inputs.scope)) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,29 +38,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Check go.mod is tidy
+      - name: Check go.mod is tidy and every package has a scope
+        if: matrix.scope == 'shared'
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
-      - name: Build every command
-        run: go build ./...
+          make test-scopes
+      - name: Build
+        run: make build SCOPE=${{ matrix.scope }}
       - name: Run unit tests
-        run: make test
-
-  docker_build:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        bot: [docsbot, stickerbot]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Build the ${{ matrix.bot }} image
-        run: docker build --build-arg BOT=${{ matrix.bot }} -t most-${{ matrix.bot }} .
+        run: make test SCOPE=${{ matrix.scope }}
 
   integration_tests:
+    name: integration_tests (${{ matrix.scope }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["shared","docsbot","stickerbot"]' || format('["{0}"]', inputs.scope)) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,9 +64,23 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Run integration tests
-        run: make test-int
+        run: make test-int SCOPE=${{ matrix.scope }}
+
+  docker_build:
+    if: inputs.scope != 'shared'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        bot: ${{ fromJSON((inputs.scope == 'docsbot' || inputs.scope == 'stickerbot') && format('["{0}"]', inputs.scope) || '["docsbot","stickerbot"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Build the ${{ matrix.bot }} image
+        run: docker build --build-arg BOT=${{ matrix.bot }} -t most-${{ matrix.bot }} .
 
   codegen:
+    if: inputs.scope == '' || inputs.scope == 'all' || inputs.scope == 'shared'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

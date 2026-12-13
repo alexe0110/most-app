@@ -68,7 +68,7 @@ flowchart TD
 
 ## Запуск
 
-Отдельный сервис со своим ботом: тот же образ, `docker build --build-arg BOT=stickerbot`, та же БД. Локально — `make run-stickers`. Переменные — раздел «Most Stickers» в [generated/env.md](generated/env.md). Для Stars платёжный провайдер в BotFather не нужен.
+Отдельный сервис со своим ботом в том же проекте Railway: тот же образ (переменная сервиса `BOT=stickerbot`), та же БД; деплой — свои jobs в Deploy dev и Deploy prod ([operations.md](operations.md#ci-и-деплой)). Локально — `make run-stickers`. Переменные — раздел «Most Stickers» в [generated/env.md](generated/env.md). Для Stars платёжный провайдер в BotFather не нужен.
 
 Бот в одном экземпляре: блокировка «одна операция у пользователя за раз» живёт в памяти процесса (уникальный индекс в БД страхует от двух текущих паков).
 

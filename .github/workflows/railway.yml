@@ -1,0 +1,64 @@
+name: Railway deploy
+
+# One bot to one Railway service, called by Deploy dev and Deploy prod. Every bot
+# is its own service in the same Railway project; the environment holds the
+# token and the service names. Railway passes the service's BOT variable to the
+# Dockerfile, which picks the command to build.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment with RAILWAY_TOKEN and the service variables
+        type: string
+        required: true
+      bot:
+        description: docsbot or stickerbot
+        type: string
+        required: true
+      ref:
+        description: Git ref to deploy (empty = the triggering ref)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      RAILWAY_CLI_VERSION: 5.71.0
+    steps:
+      - name: Pick the service
+        id: service
+        env:
+          BOT: ${{ inputs.bot }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DOCSBOT_SERVICE: ${{ vars.RAILWAY_SERVICE }}
+          STICKERBOT_SERVICE: ${{ vars.RAILWAY_STICKER_SERVICE }}
+        run: |
+          case "$BOT" in
+            docsbot) var=RAILWAY_SERVICE; service="$DOCSBOT_SERVICE" ;;
+            stickerbot) var=RAILWAY_STICKER_SERVICE; service="$STICKERBOT_SERVICE" ;;
+            *) echo "::error::Unknown bot '$BOT'"; exit 1 ;;
+          esac
+          if [ -z "$service" ]; then
+            echo "::error::Set the variable $var in the environment '$ENVIRONMENT'"
+            exit 1
+          fi
+          if [ "$DOCSBOT_SERVICE" = "$STICKERBOT_SERVICE" ]; then
+            echo "::error::RAILWAY_SERVICE and RAILWAY_STICKER_SERVICE name the same service"
+            exit 1
+          fi
+          echo "name=$service" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Install Railway CLI
+        run: npm install --global "@railway/cli@${RAILWAY_CLI_VERSION}"
+      - name: Deploy to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          SERVICE: ${{ steps.service.outputs.name }}
+        run: railway up --service "$SERVICE" --ci
