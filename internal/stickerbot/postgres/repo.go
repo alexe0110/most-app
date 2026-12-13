@@ -22,7 +22,7 @@ var _ stickerbot.Repo = (*Repo)(nil)
 // NewRepo wires Repo around an existing pool.
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool, q: New(pool)} }
 
-func toPack(p StickerPack) stickerbot.Pack {
+func toPack(p StickersPack) stickerbot.Pack {
 	return stickerbot.Pack{
 		ID: stickerbot.PackID(p.ID.String()), User: stickerbot.UserID(p.UserID.String()),
 		Kind: stickerbot.Kind(p.Kind), Name: p.Name, Title: p.Title, Count: int(p.Count),
@@ -95,7 +95,7 @@ func (r *Repo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stickerbo
 		return stickerbot.Pack{}, err
 	}
 	stickers := np.Kind == stickerbot.KindStickers
-	var out StickerPack
+	var out StickersPack
 	err = inTx(ctx, r.pool, func(q *Queries) error {
 		if stickers {
 			if err := q.ClearCurrentPack(ctx, uid); err != nil {

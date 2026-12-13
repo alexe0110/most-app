@@ -12,7 +12,7 @@ import (
 )
 
 const clearCurrentPack = `-- name: ClearCurrentPack :exec
-update sticker_packs
+update stickers.packs
 set current = false
 where user_id = $1
   and current
@@ -25,7 +25,7 @@ func (q *Queries) ClearCurrentPack(ctx context.Context, userID pgtype.UUID) erro
 
 const countMosaicsSince = `-- name: CountMosaicsSince :one
 select count(*)
-from sticker_packs
+from stickers.packs
 where user_id = $1
   and kind = 'mosaic'
   and created_at >= $2
@@ -44,27 +44,16 @@ func (q *Queries) CountMosaicsSince(ctx context.Context, arg CountMosaicsSincePa
 	return count, err
 }
 
-const deleteUserPacks = `-- name: DeleteUserPacks :exec
-delete from sticker_packs
-where user_id = $1
-`
-
-// Hard delete, mosaics included: the user asked to delete their data.
-func (q *Queries) DeleteUserPacks(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteUserPacks, userID)
-	return err
-}
-
 const getCurrentPack = `-- name: GetCurrentPack :one
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
-from sticker_packs
+from stickers.packs
 where user_id = $1
   and current
 `
 
-func (q *Queries) GetCurrentPack(ctx context.Context, userID pgtype.UUID) (StickerPack, error) {
+func (q *Queries) GetCurrentPack(ctx context.Context, userID pgtype.UUID) (StickersPack, error) {
 	row := q.db.QueryRow(ctx, getCurrentPack, userID)
-	var i StickerPack
+	var i StickersPack
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -83,7 +72,7 @@ func (q *Queries) GetCurrentPack(ctx context.Context, userID pgtype.UUID) (Stick
 
 const getPack = `-- name: GetPack :one
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
-from sticker_packs
+from stickers.packs
 where user_id = $1
   and id = $2
   and deleted_at is null
@@ -94,9 +83,9 @@ type GetPackParams struct {
 	ID     pgtype.UUID
 }
 
-func (q *Queries) GetPack(ctx context.Context, arg GetPackParams) (StickerPack, error) {
+func (q *Queries) GetPack(ctx context.Context, arg GetPackParams) (StickersPack, error) {
 	row := q.db.QueryRow(ctx, getPack, arg.UserID, arg.ID)
-	var i StickerPack
+	var i StickersPack
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -115,7 +104,7 @@ func (q *Queries) GetPack(ctx context.Context, arg GetPackParams) (StickerPack, 
 
 const getPackByName = `-- name: GetPackByName :one
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
-from sticker_packs
+from stickers.packs
 where user_id = $1
   and name = $2
   and deleted_at is null
@@ -126,9 +115,9 @@ type GetPackByNameParams struct {
 	Name   string
 }
 
-func (q *Queries) GetPackByName(ctx context.Context, arg GetPackByNameParams) (StickerPack, error) {
+func (q *Queries) GetPackByName(ctx context.Context, arg GetPackByNameParams) (StickersPack, error) {
 	row := q.db.QueryRow(ctx, getPackByName, arg.UserID, arg.Name)
-	var i StickerPack
+	var i StickersPack
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -146,7 +135,7 @@ func (q *Queries) GetPackByName(ctx context.Context, arg GetPackByNameParams) (S
 }
 
 const insertPack = `-- name: InsertPack :one
-insert into sticker_packs (user_id, kind, name, title, count, cols, rows, current)
+insert into stickers.packs (user_id, kind, name, title, count, cols, rows, current)
 values ($1, $2, $3, $4, $5, $6, $7, $8)
 returning id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
 `
@@ -162,7 +151,7 @@ type InsertPackParams struct {
 	Current bool
 }
 
-func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (StickerPack, error) {
+func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (StickersPack, error) {
 	row := q.db.QueryRow(ctx, insertPack,
 		arg.UserID,
 		arg.Kind,
@@ -173,7 +162,7 @@ func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (Sticker
 		arg.Rows,
 		arg.Current,
 	)
-	var i StickerPack
+	var i StickersPack
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -192,7 +181,7 @@ func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (Sticker
 
 const listPacks = `-- name: ListPacks :many
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
-from sticker_packs
+from stickers.packs
 where user_id = $1
   and deleted_at is null
 order by created_at desc, id desc
@@ -205,15 +194,15 @@ type ListPacksParams struct {
 }
 
 // Newest first; deleted packs are hidden.
-func (q *Queries) ListPacks(ctx context.Context, arg ListPacksParams) ([]StickerPack, error) {
+func (q *Queries) ListPacks(ctx context.Context, arg ListPacksParams) ([]StickersPack, error) {
 	rows, err := q.db.Query(ctx, listPacks, arg.UserID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []StickerPack{}
+	items := []StickersPack{}
 	for rows.Next() {
-		var i StickerPack
+		var i StickersPack
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -238,7 +227,7 @@ func (q *Queries) ListPacks(ctx context.Context, arg ListPacksParams) ([]Sticker
 }
 
 const makePackCurrent = `-- name: MakePackCurrent :execrows
-update sticker_packs
+update stickers.packs
 set current = true
 where user_id = $1
   and id = $2
@@ -261,7 +250,7 @@ func (q *Queries) MakePackCurrent(ctx context.Context, arg MakePackCurrentParams
 }
 
 const setPackCount = `-- name: SetPackCount :exec
-update sticker_packs
+update stickers.packs
 set count = $1
 where user_id = $2
   and id = $3
@@ -279,7 +268,7 @@ func (q *Queries) SetPackCount(ctx context.Context, arg SetPackCountParams) erro
 }
 
 const softDeletePack = `-- name: SoftDeletePack :exec
-update sticker_packs
+update stickers.packs
 set deleted_at = now(),
     current    = false
 where user_id = $1

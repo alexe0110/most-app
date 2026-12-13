@@ -208,10 +208,10 @@ erDiagram
 
 ```mermaid
 erDiagram
-    users |o--o{ sticker_payments : "user_id"
-    users ||--o{ sticker_packs : "user_id"
-    users ||--o| sticker_settings : "user_id"
-    sticker_packs {
+    stickers_users |o--o{ stickers_payments : "user_id"
+    stickers_users ||--o{ stickers_packs : "user_id"
+    stickers_users ||--o| stickers_settings : "user_id"
+    stickers_packs {
         uuid id PK
         uuid user_id FK
         text kind
@@ -224,7 +224,7 @@ erDiagram
         timestamptz created_at
         timestamptz deleted_at
     }
-    sticker_payments {
+    stickers_payments {
         uuid id PK
         uuid user_id FK
         bigint tg_user_id
@@ -234,11 +234,17 @@ erDiagram
         timestamptz created_at
         timestamptz refunded_at
     }
-    sticker_settings {
+    stickers_settings {
         uuid user_id PK, FK
         timestamptz pro_until
         text next_title
         timestamptz updated_at
+    }
+    stickers_users {
+        uuid id PK
+        bigint tg_user_id UK
+        text lang
+        timestamptz created_at
     }
 ```
 
@@ -246,26 +252,30 @@ erDiagram
 
 | Таблица | Колонка | Тип | Null | Ключ |
 |---|---|---|---|---|
-| sticker_packs | id | uuid | нет | PK |
-| sticker_packs | user_id | uuid | нет | FK → users |
-| sticker_packs | kind | text | нет | — |
-| sticker_packs | name | text | нет | UK |
-| sticker_packs | title | text | нет | — |
-| sticker_packs | count | integer | нет | — |
-| sticker_packs | cols | integer | нет | — |
-| sticker_packs | rows | integer | нет | — |
-| sticker_packs | current | boolean | нет | — |
-| sticker_packs | created_at | timestamptz | нет | — |
-| sticker_packs | deleted_at | timestamptz | да | — |
-| sticker_payments | id | uuid | нет | PK |
-| sticker_payments | user_id | uuid | да | FK → users |
-| sticker_payments | tg_user_id | bigint | нет | — |
-| sticker_payments | charge_id | text | нет | UK |
-| sticker_payments | payload | text | нет | — |
-| sticker_payments | amount | integer | нет | — |
-| sticker_payments | created_at | timestamptz | нет | — |
-| sticker_payments | refunded_at | timestamptz | да | — |
-| sticker_settings | user_id | uuid | нет | PK, FK → users |
-| sticker_settings | pro_until | timestamptz | да | — |
-| sticker_settings | next_title | text | да | — |
-| sticker_settings | updated_at | timestamptz | нет | — |
+| stickers.packs | id | uuid | нет | PK |
+| stickers.packs | user_id | uuid | нет | FK → stickers.users |
+| stickers.packs | kind | text | нет | — |
+| stickers.packs | name | text | нет | UK |
+| stickers.packs | title | text | нет | — |
+| stickers.packs | count | integer | нет | — |
+| stickers.packs | cols | integer | нет | — |
+| stickers.packs | rows | integer | нет | — |
+| stickers.packs | current | boolean | нет | — |
+| stickers.packs | created_at | timestamptz | нет | — |
+| stickers.packs | deleted_at | timestamptz | да | — |
+| stickers.payments | id | uuid | нет | PK |
+| stickers.payments | user_id | uuid | да | FK → stickers.users |
+| stickers.payments | tg_user_id | bigint | нет | — |
+| stickers.payments | charge_id | text | нет | UK |
+| stickers.payments | payload | text | нет | — |
+| stickers.payments | amount | integer | нет | — |
+| stickers.payments | created_at | timestamptz | нет | — |
+| stickers.payments | refunded_at | timestamptz | да | — |
+| stickers.settings | user_id | uuid | нет | PK, FK → stickers.users |
+| stickers.settings | pro_until | timestamptz | да | — |
+| stickers.settings | next_title | text | да | — |
+| stickers.settings | updated_at | timestamptz | нет | — |
+| stickers.users | id | uuid | нет | PK |
+| stickers.users | tg_user_id | bigint | нет | UK |
+| stickers.users | lang | text | нет | — |
+| stickers.users | created_at | timestamptz | нет | — |

@@ -11,7 +11,7 @@ sql:
         sql_package: pgx/v5
         emit_empty_slices: true
   - engine: postgresql
-    schema: [migrations/docsbot, migrations/stickerbot]
+    schema: migrations/stickerbot
     queries: internal/stickerbot/postgres/queries
     gen:
       go:

@@ -110,7 +110,7 @@ flowchart LR
 | `internal/platform/yadisk` | Package yadisk is a minimal Yandex Disk client (scope cloud_api:disk.app_folder) built on the REST API — no SDK. |
 | `internal/stickerbot` | Package stickerbot is the domain of Most Stickers: it turns a user's images into stickers in their own sticker packs and into custom-emoji mosaics, and sells Pro for Telegram Stars. |
 | `internal/stickerbot/imaging` | Package imaging is the stickerbot.Converter: it makes stickers and mosaic tiles with the shared image code of platform/convert, which caps how many images are decoded at once across the process. |
-| `internal/stickerbot/postgres` | Package postgres is the outbound adapter that persists stickerbot packs, settings and payments, and the shared users rows for the tg middleware. |
+| `internal/stickerbot/postgres` | Package postgres is the outbound adapter that persists stickerbot users, packs, settings and payments in the bot's own schema, stickers. |
 | `internal/stickerbot/stickerbottest` | Package stickerbottest holds in-memory fakes of the stickerbot ports, shared by the tests of the domain and of its adapters. |
 | `internal/stickerbot/telegram` | Package telegram is the Telegram adapter of Most Stickers: the inbound handlers that turn updates into stickerbot.Service calls, and the outbound adapters (Files, Sets, Payments) over the Bot API. |
-| `migrations` | Package migrations embeds the goose SQL migration files so they can be applied at startup and from integration tests without depending on the working directory. |
+| `migrations` | Package migrations embeds each bot's goose SQL migrations (docsbot/, stickerbot/) so they can be applied at startup and from integration tests without depending on the working directory. |

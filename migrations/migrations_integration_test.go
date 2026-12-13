@@ -107,7 +107,7 @@ func TestStickerbotSet_downToZeroAndUpAgain(t *testing.T) {
 		require.NoError(t, err, step.name)
 		require.Equal(t, step.wantVersion, got, step.name)
 		var exists bool
-		require.NoError(t, pool.QueryRow(ctx, `select to_regclass('sticker_packs') is not null`).Scan(&exists))
+		require.NoError(t, pool.QueryRow(ctx, `select to_regnamespace('stickers') is not null`).Scan(&exists))
 		require.Equal(t, step.wantSchema, exists, step.name)
 
 		docs, err := docsbot.GetDBVersion(ctx)

@@ -13,13 +13,13 @@ import (
 
 const getPayment = `-- name: GetPayment :one
 select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
-from sticker_payments
+from stickers.payments
 where charge_id = $1
 `
 
-func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickerPayment, error) {
+func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPayment, error) {
 	row := q.db.QueryRow(ctx, getPayment, chargeID)
-	var i StickerPayment
+	var i StickersPayment
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -34,7 +34,7 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickerPayme
 }
 
 const insertPayment = `-- name: InsertPayment :one
-insert into sticker_payments (user_id, tg_user_id, charge_id, payload, amount)
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
 values ($1, $2, $3, $4, $5)
 on conflict (charge_id) do nothing
 returning id
@@ -64,7 +64,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 }
 
 const markPaymentRefunded = `-- name: MarkPaymentRefunded :execrows
-update sticker_payments
+update stickers.payments
 set refunded_at = now()
 where charge_id = $1
   and refunded_at is null
@@ -76,16 +76,4 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const unlinkPayments = `-- name: UnlinkPayments :exec
-update sticker_payments
-set user_id = null
-where user_id = $1
-`
-
-// The payment stays for refunds (charge id and payer), without the user.
-func (q *Queries) UnlinkPayments(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, unlinkPayments, userID)
-	return err
 }

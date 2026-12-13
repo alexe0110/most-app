@@ -11,8 +11,8 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// Users persists Telegram users in the table shared by the series; it
-// implements the platform/tg Users port.
+// Users persists the bot's Telegram users (stickers.users); it implements the
+// platform/tg Users port.
 type Users struct{ q *Queries }
 
 var _ tg.Users = (*Users)(nil)
@@ -20,7 +20,7 @@ var _ tg.Users = (*Users)(nil)
 // NewUsers wires Users around an existing pool.
 func NewUsers(pool *pgxpool.Pool) *Users { return &Users{q: New(pool)} }
 
-// defaultLang matches the users.lang column default.
+// defaultLang matches the stickers.users.lang column default.
 const defaultLang = "ru"
 
 // Ensure upserts a user by Telegram id and returns the internal id.
@@ -35,7 +35,7 @@ func (r *Users) Ensure(ctx context.Context, tgUserID int64, lang string) (string
 	return id.String(), nil
 }
 
-// Lookup finds an active user without creating one.
+// Lookup finds a user without creating one.
 func (r *Users) Lookup(ctx context.Context, tgUserID int64) (string, bool, error) {
 	id, err := r.q.GetUserByTgID(ctx, tgUserID)
 	if errors.Is(err, pgx.ErrNoRows) {

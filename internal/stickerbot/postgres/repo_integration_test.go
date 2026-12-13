@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
@@ -44,7 +43,8 @@ func uniqueName(prefix string) string {
 }
 
 func TestUsersEnsureLookup(t *testing.T) {
-	f := newFixture(t)
+	pool := newPool(t)
+	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
 	ctx := t.Context()
 	tgID := newTgID()
 	_, found, err := f.users.Lookup(ctx, tgID)
@@ -59,6 +59,10 @@ func TestUsersEnsureLookup(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, id, got)
+
+	var shared int
+	require.NoError(t, pool.QueryRow(ctx, `select count(*) from public.users where tg_user_id = $1`, tgID).Scan(&shared))
+	require.Zero(t, shared, "the bot keeps its users in its own schema")
 }
 
 func TestPacksLifecycle(t *testing.T) {
@@ -196,33 +200,16 @@ func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
 	return out
 }
 
-// TestOtherBotCannotPurgeStickers covers: deleting data is per bot, so the shared
-// users row cannot be purged while the user has packs or settings here.
-func TestOtherBotCannotPurgeStickers(t *testing.T) {
-	pool := newPool(t)
-	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
-	ctx := t.Context()
-	for _, hold := range []func(u stickerbot.UserID) error{
-		func(u stickerbot.UserID) error {
-			_, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: u, Kind: stickerbot.KindStickers, Name: uniqueName("p"), Title: "P", Count: 1})
-			return err
-		},
-		func(u stickerbot.UserID) error { return f.repo.SetNextTitle(ctx, u, "T") },
-	} {
-		u := f.user(t)
-		require.NoError(t, hold(u))
-		_, err := pool.Exec(ctx, `delete from users where id = $1::uuid`, string(u))
-		var pgErr *pgconn.PgError
-		require.ErrorAs(t, err, &pgErr)
-		require.Equal(t, "23503", pgErr.Code, "foreign key violation")
-	}
-}
-
+// Deleting data deletes the user: packs and settings go with them, payments
+// stay unlinked for refunds, and a returning user starts afresh.
 func TestDeleteUserData(t *testing.T) {
 	pool := newPool(t)
 	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
 	ctx := t.Context()
-	u, other := f.user(t), f.user(t)
+	tgID := newTgID()
+	id, err := f.users.Ensure(ctx, tgID, "")
+	require.NoError(t, err)
+	u, other := stickerbot.UserID(id), f.user(t)
 	for _, owner := range []stickerbot.UserID{u, other} {
 		_, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: owner, Kind: stickerbot.KindStickers, Name: uniqueName("p"), Title: "P", Count: 1})
 		require.NoError(t, err)
@@ -230,22 +217,28 @@ func TestDeleteUserData(t *testing.T) {
 		require.NoError(t, err)
 	}
 	charge := uniqueName("ch")
-	_, _, err := f.repo.AddPayment(ctx, stickerbot.Payment{User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.ProPayload, Amount: stickerbot.ProPrice}, stickerbot.ProPeriod)
+	_, _, err = f.repo.AddPayment(ctx, stickerbot.Payment{User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.ProPayload, Amount: stickerbot.ProPrice}, stickerbot.ProPeriod)
 	require.NoError(t, err)
 	require.NoError(t, f.repo.SetNextTitle(ctx, u, "T"))
 
 	require.NoError(t, f.repo.DeleteUserData(ctx, u))
 	require.NoError(t, f.repo.DeleteUserData(ctx, u), "twice is fine")
 
-	ps, err := f.repo.Packs(ctx, u, 10)
-	require.NoError(t, err)
-	require.Empty(t, ps)
-	n, err := f.repo.MosaicsSince(ctx, u, time.Now().Add(-time.Hour))
-	require.NoError(t, err)
-	require.Zero(t, n, "deleted, not hidden")
-	set, err := f.repo.Settings(ctx, u)
-	require.NoError(t, err)
-	require.Equal(t, stickerbot.Settings{}, set)
+	left := []struct {
+		name  string
+		query string
+	}{
+		{"no user row", `select count(*) from stickers.users where id = $1::uuid`},
+		{"no packs, mosaics included", `select count(*) from stickers.packs where user_id = $1::uuid`},
+		{"no settings", `select count(*) from stickers.settings where user_id = $1::uuid`},
+	}
+	for _, tt := range left {
+		t.Run(tt.name, func(t *testing.T) {
+			var n int
+			require.NoError(t, pool.QueryRow(ctx, tt.query, string(u)).Scan(&n))
+			require.Zero(t, n)
+		})
+	}
 	p, err := f.repo.Payment(ctx, charge)
 	require.NoError(t, err)
 	require.Empty(t, p.User, "unlinked")
@@ -255,7 +248,17 @@ func TestDeleteUserData(t *testing.T) {
 	theirs, err := f.repo.Packs(ctx, other, 10)
 	require.NoError(t, err)
 	require.Len(t, theirs, 2, "another user keeps theirs")
-	var alive bool
-	require.NoError(t, pool.QueryRow(ctx, `select deleted_at is null from users where id = $1::uuid`, string(u)).Scan(&alive))
-	require.True(t, alive, "the shared user row stays")
+
+	again, err := f.users.Ensure(ctx, tgID, "")
+	require.NoError(t, err)
+	require.NotEqual(t, id, again, "a returning user gets a fresh id")
+	ps, err := f.repo.Packs(ctx, stickerbot.UserID(again), 10)
+	require.NoError(t, err)
+	require.Empty(t, ps)
+	n, err := f.repo.MosaicsSince(ctx, stickerbot.UserID(again), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, n, "the free mosaic count starts over")
+	set, err := f.repo.Settings(ctx, stickerbot.UserID(again))
+	require.NoError(t, err)
+	require.Equal(t, stickerbot.Settings{}, set, "no Pro")
 }

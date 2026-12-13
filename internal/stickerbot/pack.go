@@ -2,7 +2,8 @@ package stickerbot
 
 import "time"
 
-// UserID is the internal id of a Most user (users.id), shared by the series.
+// UserID is the bot's internal id of a user (stickers.users.id); the id shared
+// across the series is the Telegram one.
 type UserID string
 
 // User is who a use case acts for: the internal id for the database and the
@@ -12,7 +13,7 @@ type User struct {
 	TgID int64
 }
 
-// PackID identifies a pack row (sticker_packs.id).
+// PackID identifies a pack row (stickers.packs.id).
 type PackID string
 
 // Kind is what a pack holds.
