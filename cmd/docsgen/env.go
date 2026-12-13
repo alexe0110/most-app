@@ -6,18 +6,31 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// configFile is where the application reads its environment.
-const configFile = "internal/platform/config/config.go"
+// configDir holds the code that reads the environment.
+const configDir = "internal/platform/config"
 
-// envVar is one environment variable read by config.Load. Default values are
-// deliberately not kept: the docs are public and say only whether one exists.
+// envSpec is one bot's settings: its Load function, the struct it fills and
+// the receiver types whose validate methods state the requirements.
+type envSpec struct {
+	Title, Load, Type string
+	Validators        []string
+}
+
+// envSpecs are the bots of the series, in the order of the docs.
+var envSpecs = []envSpec{
+	{Title: "Most Files (`cmd/docsbot`)", Load: "Load", Type: "Config", Validators: []string{"Config", "common"}},
+	{Title: "Most Stickers (`cmd/stickerbot`)", Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common"}},
+}
+
+// envVar is one environment variable read by a Load function. Default values
+// are deliberately not kept: the docs are public and say only whether one exists.
 type envVar struct {
 	Key         string
 	Required    string
@@ -26,21 +39,47 @@ type envVar struct {
 }
 
 func renderEnvDoc(_ context.Context, root string) (string, error) {
-	src, err := os.ReadFile(filepath.Join(root, configFile))
-	if err != nil {
-		return "", fmt.Errorf("read config: %w", err)
-	}
-	vars, err := parseEnv(string(src))
+	files, err := parseDir(filepath.Join(root, configDir))
 	if err != nil {
 		return "", err
 	}
-	return renderEnv(vars), nil
+	var b strings.Builder
+	b.WriteString("# Переменные окружения\n\n")
+	fmt.Fprintf(&b, "Что читают функции `Load*` пакета `%s`; у каждого бота свой сервис и своё окружение. "+
+		"Значения по умолчанию не выводятся — только есть ли они.\n", configDir)
+	for _, spec := range envSpecs {
+		vars, err := parseEnvSpec(files, spec)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "\n## %s\n\nФункция `config.%s`.\n\n%s", spec.Title, spec.Load, renderEnv(vars))
+	}
+	return b.String(), nil
+}
+
+// parseDir parses the non-test Go files of dir.
+func parseDir(dir string) ([]*ast.File, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", name, err)
+		}
+		files = append(files, f)
+	}
+	return files, nil
 }
 
 func renderEnv(vars []envVar) string {
 	var b strings.Builder
-	b.WriteString("# Переменные окружения\n\n")
-	fmt.Fprintf(&b, "Что читает `config.Load` (`%s`). Значения по умолчанию не выводятся — только есть ли они.\n\n", configFile)
 	b.WriteString("| Переменная | Обязательна | По умолчанию | Описание |\n|---|---|---|---|\n")
 	for _, v := range vars {
 		def := "—"
@@ -52,27 +91,41 @@ func renderEnv(vars []envVar) string {
 	return b.String()
 }
 
-// parseEnv finds the env keys behind the Config fields set in Load, the field
-// comments and the requirements stated by validate. A field comment that speaks
-// of a default is an error: it would print the value into the public docs.
+// parseEnv reads the Config of one source file, see parseEnvSpec.
 func parseEnv(src string) ([]envVar, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, configFile, src, parser.ParseComments)
+	f, err := parser.ParseFile(token.NewFileSet(), "config.go", src, parser.ParseComments)
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
-	load, validate := funcDecl(f, "Load"), funcDecl(f, "validate")
-	if load == nil || validate == nil {
-		return nil, fmt.Errorf("config: Load or validate not found")
+	return parseEnvSpec([]*ast.File{f}, envSpecs[0])
+}
+
+// parseEnvSpec finds the env keys behind the struct fields set in the spec's
+// Load, the field comments and the requirements stated by the validate methods.
+// A field comment that speaks of a default is an error: it would print the
+// value into the public docs.
+func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
+	load := funcDecl(files, "", spec.Load)
+	var validators []*ast.FuncDecl
+	for _, recv := range spec.Validators {
+		if fn := funcDecl(files, recv, "validate"); fn != nil {
+			validators = append(validators, fn)
+		}
 	}
-	comments := fieldComments(f, "Config")
-	required := requirements(validate)
+	if load == nil || len(validators) == 0 {
+		return nil, fmt.Errorf("config: %s or %s.validate not found", spec.Load, spec.Type)
+	}
+	comments := fieldComments(files, spec.Type)
+	required := map[string]string{}
+	for _, fn := range validators {
+		maps.Copy(required, requirements(fn))
+	}
 	locals := localAssignments(load)
 
 	var vars []envVar
 	ast.Inspect(load.Body, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
-		if !ok || !isIdent(lit.Type, "Config") {
+		if !ok || !isIdent(lit.Type, spec.Type) {
 			return true
 		}
 		for _, elt := range lit.Elts {
@@ -106,13 +159,27 @@ func parseEnv(src string) ([]envVar, error) {
 	return vars, nil
 }
 
-func funcDecl(f *ast.File, name string) *ast.FuncDecl {
-	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == name {
-			return fn
+// funcDecl finds a function (recv "") or a method of the receiver type recv.
+func funcDecl(files []*ast.File, recv, name string) *ast.FuncDecl {
+	for _, f := range files {
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if ok && fn.Name.Name == name && receiver(fn) == recv {
+				return fn
+			}
 		}
 	}
 	return nil
+}
+
+func receiver(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	if id, ok := fn.Recv.List[0].Type.(*ast.Ident); ok {
+		return id.Name
+	}
+	return "?"
 }
 
 func isIdent(e ast.Expr, name string) bool {
@@ -122,8 +189,15 @@ func isIdent(e ast.Expr, name string) bool {
 
 // fieldComments maps the fields of struct typeName to their line comment, or
 // to their doc comment when there is no line comment.
-func fieldComments(f *ast.File, typeName string) map[string]string {
+func fieldComments(files []*ast.File, typeName string) map[string]string {
 	out := map[string]string{}
+	for _, f := range files {
+		fieldCommentsOf(f, typeName, out)
+	}
+	return out
+}
+
+func fieldCommentsOf(f *ast.File, typeName string, out map[string]string) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		spec, ok := n.(*ast.TypeSpec)
 		if !ok || spec.Name.Name != typeName {
@@ -145,7 +219,6 @@ func fieldComments(f *ast.File, typeName string) map[string]string {
 		}
 		return false
 	})
-	return out
 }
 
 // localAssignments maps each variable assigned in fn to the call that produced

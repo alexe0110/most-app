@@ -1,0 +1,147 @@
+package telegram_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
+)
+
+// rawAPI answers every call with body and status, recording the multipart form.
+type rawAPI struct {
+	mu     sync.Mutex
+	status int
+	body   string
+	form   map[string]string
+	files  map[string]string
+}
+
+func (a *rawAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseMultipartForm(1 << 20)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.form, a.files = map[string]string{}, map[string]string{}
+	for k, v := range r.Form {
+		a.form[k] = v[0]
+	}
+	if r.MultipartForm != nil {
+		for k, fs := range r.MultipartForm.File {
+			f, _ := fs[0].Open()
+			data, _ := io.ReadAll(f)
+			a.files[k] = string(data)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(a.status)
+	_, _ = io.WriteString(w, a.body)
+}
+
+func newRawAPI(t *testing.T, status int, body string) (*rawAPI, *bot.Bot) {
+	t.Helper()
+	a := &rawAPI{status: status, body: body}
+	ts := httptest.NewServer(a)
+	t.Cleanup(ts.Close)
+	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe())
+	require.NoError(t, err)
+	return a, b
+}
+
+func TestSetsCreateMosaicUploadsTiles(t *testing.T) {
+	a, b := newRawAPI(t, 200, `{"ok":true,"result":true}`)
+	sets := telegram.NewSets(b, slog.New(slog.DiscardHandler))
+	err := sets.Create(t.Context(), stickerbot.NewSet{
+		User: 7, Kind: stickerbot.KindMosaic, Name: "e1_by_bot", Title: "Мозаика",
+		Stickers: []stickerbot.InputSticker{{PNG: []byte("t0"), Emoji: []string{"🧩"}}, {PNG: []byte("t1"), Emoji: []string{"🧩"}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "custom_emoji", a.form["sticker_type"])
+	var stickers []models.InputSticker
+	require.NoError(t, json.Unmarshal([]byte(a.form["stickers"]), &stickers))
+	require.Len(t, stickers, 2)
+	require.Equal(t, "attach://tile1", stickers[1].Sticker)
+	require.Equal(t, "static", stickers[1].Format)
+	require.Equal(t, map[string]string{"tile0": "t0", "tile1": "t1"}, a.files)
+}
+
+func TestSetsUploadAndAdd(t *testing.T) {
+	a, b := newRawAPI(t, 200, `{"ok":true,"result":{"file_id":"F1"}}`)
+	sets := telegram.NewSets(b, slog.New(slog.DiscardHandler))
+	id, err := sets.Upload(t.Context(), 7, []byte("png"))
+	require.NoError(t, err)
+	require.Equal(t, "F1", id)
+	require.Equal(t, "static", a.form["sticker_format"])
+	require.Equal(t, "png", a.files["sticker"])
+
+	a.body = `{"ok":true,"result":true}`
+	require.NoError(t, sets.Add(t.Context(), 7, "s_by_bot", stickerbot.InputSticker{FileID: "F1", Emoji: []string{"😎"}}))
+	var st models.InputSticker
+	require.NoError(t, json.Unmarshal([]byte(a.form["sticker"]), &st))
+	require.Equal(t, models.InputSticker{Sticker: "F1", Format: "static", EmojiList: []string{"😎"}}, st)
+	require.Error(t, sets.Add(t.Context(), 7, "s_by_bot", stickerbot.InputSticker{PNG: []byte("x")}), "add takes uploaded files only")
+}
+
+func TestSetsErrorsBecomeDomainErrors(t *testing.T) {
+	for _, tc := range []struct {
+		desc string
+		want error
+	}{
+		{"Bad Request: STICKERSET_INVALID", stickerbot.ErrSetGone},
+		{"Bad Request: STICKERS_TOO_MUCH", stickerbot.ErrSetFull},
+		{"Bad Request: sticker set name is already occupied", stickerbot.ErrNameTaken},
+		{"Bad Request: STICKER_EMOJI_INVALID", stickerbot.ErrBadEmoji},
+		{"Bad Request: invalid sticker emojis", stickerbot.ErrBadEmoji},
+		{"Bad Request: STICKER_PNG_DIMENSIONS", stickerbot.ErrUnsupportedImage},
+		{"Bad Request: STICKER_INVALID", stickerbot.ErrStickerGone},
+	} {
+		_, b := newRawAPI(t, 400, fmt.Sprintf(`{"ok":false,"error_code":400,"description":%q}`, tc.desc))
+		sets := telegram.NewSets(b, slog.New(slog.DiscardHandler))
+		err := sets.DeleteSet(t.Context(), "s")
+		require.ErrorIs(t, err, tc.want, tc.desc)
+		require.NotContains(t, err.Error(), "123:ABC")
+	}
+
+	_, b := newRawAPI(t, 400, `{"ok":false,"error_code":400,"description":"Bad Request: wrong file identifier/HTTP URL specified"}`)
+	err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).DeleteSticker(t.Context(), "F1")
+	require.ErrorIs(t, err, stickerbot.ErrStickerGone, "a stale sticker, not a bad image")
+
+	_, b = newRawAPI(t, 429, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 7","parameters":{"retry_after":7}}`)
+	_, err = telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "s")
+	var rl *stickerbot.RateLimitedError
+	require.True(t, errors.As(err, &rl), "%v", err)
+	require.Equal(t, 7.0, rl.RetryAfter.Seconds())
+
+	_, b = newRawAPI(t, 400, `{"ok":false,"error_code":400,"description":"Bad Request: something new"}`)
+	err = telegram.NewSets(b, slog.New(slog.DiscardHandler)).DeleteSet(t.Context(), "s")
+	require.Error(t, err)
+	require.True(t, strings.HasPrefix(err.Error(), "deleteStickerSet"), err.Error())
+}
+
+func TestSetsGet(t *testing.T) {
+	_, b := newRawAPI(t, 200, `{"ok":true,"result":{"name":"e","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`)
+	set, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "e")
+	require.NoError(t, err)
+	require.Equal(t, []stickerbot.SetSticker{{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"}}, set.Stickers)
+}
+
+func TestPaymentsRefund(t *testing.T) {
+	a, b := newRawAPI(t, 200, `{"ok":true,"result":true}`)
+	pay := telegram.NewPayments(b, slog.New(slog.DiscardHandler))
+	require.NoError(t, pay.Refund(t.Context(), 7, "ch1"))
+	require.Equal(t, "ch1", a.form["telegram_payment_charge_id"])
+
+	a.status, a.body = 400, `{"ok":false,"error_code":400,"description":"Bad Request: CHARGE_ALREADY_REFUNDED"}`
+	require.ErrorIs(t, pay.Refund(t.Context(), 7, "ch1"), stickerbot.ErrAlreadyRefunded)
+}

@@ -85,8 +85,9 @@ type leaveFunc func(ctx context.Context, b *bot.Bot, chatID int64)
 // privateOnly lets only private-chat updates through, so documents never leak
 // into a group. In a group or supergroup it calls leave (notice + leave the
 // chat); channel posts and updates without a chat are dropped silently. It runs
-// before ensureUser, so nothing is stored for them. Inline queries and chosen
-// inline results pass: they carry no chat and concern only the sender.
+// before ensureUser, so nothing is stored for them. Inline queries, chosen
+// inline results and pre-checkout queries (a payment about to be charged) pass:
+// they carry no chat and concern only the sender.
 //
 // The feedback chat, when it is a group, is the exception: the bot never leaves
 // it and lets through only replies (the team answering a user); everything else
@@ -95,8 +96,8 @@ type leaveFunc func(ctx context.Context, b *bot.Bot, chatID int64)
 func privateOnly(feedbackChat int64, leave leaveFunc, log *slog.Logger) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			if isInline(update) {
-				// An inline update has no chat: the user is typing in some other chat.
+			if isInline(update) || update.PreCheckoutQuery != nil {
+				// No chat: the user is typing in some other chat, or paying.
 				next(ctx, b, update)
 				return
 			}
@@ -259,6 +260,8 @@ func sender(update *models.Update) *models.User {
 		return update.Message.From
 	case update.CallbackQuery != nil:
 		return &update.CallbackQuery.From
+	case update.PreCheckoutQuery != nil:
+		return update.PreCheckoutQuery.From
 	default:
 		return nil
 	}
@@ -275,6 +278,8 @@ func updateKind(update *models.Update) string {
 		return "inline_query"
 	case update.ChosenInlineResult != nil:
 		return "chosen_inline_result"
+	case update.PreCheckoutQuery != nil:
+		return "pre_checkout_query"
 	default:
 		return "other"
 	}

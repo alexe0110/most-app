@@ -41,7 +41,12 @@ type msgOpts struct {
 	toast     string
 	hasKB     bool // WithKeyboard was given, even with a nil keyboard
 	kb        *models.InlineKeyboardMarkup
+	entities  []models.MessageEntity
 }
+
+// WithEntities sends the text with these entities instead of a parse mode, for
+// what HTML cannot express in every client, such as custom emoji.
+func WithEntities(e []models.MessageEntity) MsgOpt { return func(o *msgOpts) { o.entities = e } }
 
 // WithHTML sends the text with HTML parse mode.
 func WithHTML() MsgOpt { return func(o *msgOpts) { o.html = true } }
@@ -101,7 +106,7 @@ func (s Sender) Send(ctx context.Context, chatID int64, text string, opts ...Msg
 // TrySend is Send that returns the error instead of logging it.
 func (s Sender) TrySend(ctx context.Context, chatID int64, text string, opts ...MsgOpt) (int, error) {
 	o := collect(opts)
-	params := &bot.SendMessageParams{ChatID: chatID, Text: text, LinkPreviewOptions: o.linkPreview()}
+	params := &bot.SendMessageParams{ChatID: chatID, Text: text, LinkPreviewOptions: o.linkPreview(), Entities: o.entities}
 	if o.html {
 		params.ParseMode = models.ParseModeHTML
 	}
@@ -269,6 +274,17 @@ func (s Sender) IgnoreBlocked(ctx context.Context, err error) error {
 	}
 	s.LogFailure(ctx, slog.LevelInfo, "notify user", err)
 	return nil
+}
+
+// APIError wraps a failed call to a Bot API method that Sender does not cover,
+// with the same rules as Sender's: a 403 is IsBlocked, and the bot token never
+// reaches the error. The cause stays matchable (bot.ErrorBadRequest,
+// *bot.TooManyRequestsError).
+func APIError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return apiError(op, err)
 }
 
 // apiError wraps a failed call. A 403 becomes errBlocked. The SDK puts the bot

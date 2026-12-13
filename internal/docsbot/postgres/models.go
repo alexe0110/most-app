@@ -100,6 +100,38 @@ type StatusMessage struct {
 	Kind      string
 }
 
+type StickerPack struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Kind      string
+	Name      string
+	Title     string
+	Count     int32
+	Cols      int32
+	Rows      int32
+	Current   bool
+	CreatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+}
+
+type StickerPayment struct {
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	TgUserID   int64
+	ChargeID   string
+	Payload    string
+	Amount     int32
+	CreatedAt  pgtype.Timestamptz
+	RefundedAt pgtype.Timestamptz
+}
+
+type StickerSetting struct {
+	UserID    pgtype.UUID
+	ProUntil  pgtype.Timestamptz
+	NextTitle pgtype.Text
+	UpdatedAt pgtype.Timestamptz
+}
+
 type User struct {
 	ID           pgtype.UUID
 	TgUserID     int64

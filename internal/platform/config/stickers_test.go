@@ -1,0 +1,65 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestLoadStickers(t *testing.T) {
+	valid := map[string]string{
+		"TELEGRAM_TOKEN": "t", "TELEGRAM_BOT_USERNAME": "most_stickers_bot", "STICKER_SUPPORT": "@help",
+	}
+	tests := []struct {
+		name    string
+		extra   map[string]string
+		want    Stickers
+		wantErr string
+	}{
+		{
+			name: "defaults",
+			want: Stickers{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				PublicURL: "http://localhost:8080", Support: "@help",
+			},
+		},
+		{
+			name:  "optional values",
+			extra: map[string]string{"STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "true"},
+			want: Stickers{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				PublicURL: "http://localhost:8080", Support: "@help", AdminTgID: 42, MosaicMessage: true,
+			},
+		},
+		{name: "no username", extra: map[string]string{"TELEGRAM_BOT_USERNAME": ""}, wantErr: "TELEGRAM_BOT_USERNAME"},
+		{name: "no support", extra: map[string]string{"STICKER_SUPPORT": ""}, wantErr: "STICKER_SUPPORT"},
+		{name: "bad admin", extra: map[string]string{"STICKER_ADMIN_TG_ID": "me"}, wantErr: "STICKER_ADMIN_TG_ID"},
+		{name: "bad flag", extra: map[string]string{"STICKER_MOSAIC_MESSAGE": "yes please"}, wantErr: "STICKER_MOSAIC_MESSAGE"},
+		{name: "webhook needs secret", extra: map[string]string{"TELEGRAM_MODE": "webhook"}, wantErr: "TELEGRAM_WEBHOOK_SECRET"},
+		{name: "prod needs public url", extra: map[string]string{"APP_ENV": "prod"}, wantErr: "PUBLIC_URL"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, k := range []string{"APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE"} {
+				t.Setenv(k, "")
+			}
+			for k, v := range valid {
+				t.Setenv(k, v)
+			}
+			for k, v := range tc.extra {
+				t.Setenv(k, v)
+			}
+			got, err := LoadStickers()
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

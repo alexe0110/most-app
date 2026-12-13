@@ -1,0 +1,35 @@
+package stickerbot
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Domain errors. The adapters translate their failures into these, and the
+// Telegram adapter picks what to tell the user by them.
+var (
+	ErrNotFound         = errors.New("stickerbot: not found")
+	ErrFileTooLarge     = errors.New("stickerbot: file too large to download")
+	ErrUnsupportedImage = errors.New("stickerbot: not an image the bot can read")
+	ErrImageTooLarge    = errors.New("stickerbot: image has too many pixels")
+	ErrSetFull          = errors.New("stickerbot: sticker set is full")
+	ErrSetGone          = errors.New("stickerbot: sticker set no longer exists")
+	ErrNameTaken        = errors.New("stickerbot: sticker set name is taken")
+	ErrBadEmoji         = errors.New("stickerbot: not an emoji")
+	ErrStickerGone      = errors.New("stickerbot: sticker no longer exists")
+	ErrBadTitle         = errors.New("stickerbot: bad pack title")
+	ErrBadGrid          = errors.New("stickerbot: mosaic grid out of bounds")
+	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
+	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
+	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
+)
+
+// RateLimitedError means Telegram asked to wait before the next sticker call.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("stickerbot: rate limited, retry after %s", e.RetryAfter)
+}

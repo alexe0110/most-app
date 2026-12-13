@@ -127,3 +127,13 @@ func TestParseEnvFails(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderEnvDocCoversEveryBot(t *testing.T) {
+	out, err := renderEnvDoc(t.Context(), "../..")
+	require.NoError(t, err)
+	require.Contains(t, out, "## Most Files")
+	require.Contains(t, out, "| `GOOGLE_CLIENT_ID` | да |")
+	require.Contains(t, out, "## Most Stickers")
+	require.Contains(t, out, "| `STICKER_SUPPORT` | да |")
+	require.Contains(t, out, "| `TELEGRAM_TOKEN` | да |", "requirements of the shared validate are read")
+}

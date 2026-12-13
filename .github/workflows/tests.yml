@@ -32,8 +32,22 @@ jobs:
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
+      - name: Build every command
+        run: go build ./...
       - name: Run unit tests
         run: make test
+
+  docker_build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        bot: [docsbot, stickerbot]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Build the ${{ matrix.bot }} image
+        run: docker build --build-arg BOT=${{ matrix.bot }} -t most-${{ matrix.bot }} .
 
   integration_tests:
     runs-on: ubuntu-latest

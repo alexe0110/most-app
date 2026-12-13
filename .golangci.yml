@@ -19,6 +19,10 @@ linters:
         linters:
           - revive
         text: "exported"
+      - path: internal/stickerbot/stickerbottest/
+        linters:
+          - revive
+        text: "exported"
   settings:
     depguard:
       rules:
@@ -67,12 +71,49 @@ linters:
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot/docsbottest
               desc: "docsbottest holds test fakes; import it from _test.go files only"
+        stickerdomain:
+          list-mode: lax
+          files:
+            - "**/internal/stickerbot/*.go"
+          allow:
+            - github.com/alexe0110/most-app/internal/stickerbot/stickerbottest # test fakes, guarded by the stickerbottest rule
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot/
+              desc: "domain must not import its adapters"
+            - pkg: github.com/alexe0110/most-app/internal/platform
+              desc: "domain must not depend on Telegram, the database or the converter"
+            - pkg: github.com/go-telegram/bot
+              desc: "domain must not depend on the Telegram SDK"
+        stickerbottest:
+          list-mode: lax
+          files:
+            - "**/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot/stickerbottest
+              desc: "stickerbottest holds test fakes; import it from _test.go files only"
+        docsbotalone:
+          list-mode: lax
+          files:
+            - "**/internal/docsbot/**"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot
+              desc: "bots never import each other"
+        stickerbotalone:
+          list-mode: lax
+          files:
+            - "**/internal/stickerbot/**"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/docsbot
+              desc: "bots never import each other"
         platform:
           list-mode: lax
           files:
             - "**/internal/platform/**"
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot
+              desc: "platform must not import bots"
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot
               desc: "platform must not import bots"
 
 formatters:

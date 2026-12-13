@@ -2,7 +2,11 @@
 
 # Переменные окружения
 
-Что читает `config.Load` (`internal/platform/config/config.go`). Значения по умолчанию не выводятся — только есть ли они.
+Что читают функции `Load*` пакета `internal/platform/config`; у каждого бота свой сервис и своё окружение. Значения по умолчанию не выводятся — только есть ли они.
+
+## Most Files (`cmd/docsbot`)
+
+Функция `config.Load`.
 
 | Переменная | Обязательна | По умолчанию | Описание |
 |---|---|---|---|
@@ -22,3 +26,22 @@
 | `TOKEN_ENC_KEY` | да | — | base64-encoded 32-byte key, required |
 | `YANDEX_CLIENT_ID` | парой (оба или ни одного) | — | Yandex OAuth: both empty turns Yandex Disk off, see YandexEnabled. |
 | `YANDEX_CLIENT_SECRET` | парой (оба или ни одного) | — | — |
+
+## Most Stickers (`cmd/stickerbot`)
+
+Функция `config.LoadStickers`.
+
+| Переменная | Обязательна | По умолчанию | Описание |
+|---|---|---|---|
+| `APP_ENV` | нет | есть | dev \| prod |
+| `DATABASE_URL` | да | есть | Postgres DSN |
+| `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
+| `PORT` | нет | есть | listen address, ":" + PORT |
+| `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook. |
+| `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |
+| `STICKER_MOSAIC_MESSAGE` | нет | — | MosaicMessage sends a finished mosaic as a message of custom emoji. It works only when the bot's owner has Telegram Premium. |
+| `STICKER_SUPPORT` | да | — | Support is who users write to about payments (/paysupport, required by Telegram for bots that take payments), e.g. "@most_support". |
+| `TELEGRAM_BOT_USERNAME` | да | — | TelegramBotUsername ends every sticker set name ("..._by_<bot>"), required. |
+| `TELEGRAM_MODE` | нет | есть | polling \| webhook |
+| `TELEGRAM_TOKEN` | да | — | bot API token, required |
+| `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | required in webhook mode |

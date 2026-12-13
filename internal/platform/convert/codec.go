@@ -37,6 +37,20 @@ func ImageSize(data []byte) (width, height int, ok bool) {
 	return cfg.Width, cfg.Height, true
 }
 
+// UprightSize is ImageSize as the picture is shown: a JPEG whose EXIF
+// orientation turns it on its side (5 to 8) has width and height swapped, as
+// the decoders of this package return it.
+func UprightSize(data []byte) (width, height int, ok bool) {
+	w, h, ok := ImageSize(data)
+	if !ok {
+		return 0, 0, false
+	}
+	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "jpeg" && exifOrientation(data) >= 5 {
+		return h, w, true
+	}
+	return w, h, true
+}
+
 // decodeUpright decodes bytes, checks the pixel limit, and applies EXIF
 // rotation. A decode failure (e.g. HEIC) maps to ErrUnsupportedFormat.
 func decodeUpright(data []byte) (image.Image, error) {

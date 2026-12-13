@@ -1,0 +1,103 @@
+package stickerbot
+
+import (
+	"context"
+	"time"
+)
+
+// Repo stores packs, settings and payments.
+type Repo interface {
+	// CurrentPack is the sticker pack new stickers go to; ErrNotFound if none.
+	CurrentPack(ctx context.Context, user UserID) (Pack, error)
+	// Packs lists the user's live packs, newest first, at most limit.
+	Packs(ctx context.Context, user UserID, limit int) ([]Pack, error)
+	Pack(ctx context.Context, user UserID, id PackID) (Pack, error)
+	PackByName(ctx context.Context, user UserID, name string) (Pack, error)
+	// CreatePack stores a pack. A sticker pack replaces the current one and
+	// clears the pending title, in one transaction.
+	CreatePack(ctx context.Context, p NewPack) (Pack, error)
+	SetPackCount(ctx context.Context, user UserID, id PackID, count int) error
+	// SetCurrentPack makes a live sticker pack current and clears the pending
+	// title, in one transaction; ErrNotFound if there is no such pack.
+	SetCurrentPack(ctx context.Context, user UserID, id PackID) error
+	DeletePack(ctx context.Context, user UserID, id PackID) error
+	// MosaicsSince counts the mosaics made since t, deleted ones included.
+	MosaicsSince(ctx context.Context, user UserID, t time.Time) (int, error)
+	Settings(ctx context.Context, user UserID) (Settings, error)
+	// SetNextTitle stores the title of the next new pack; "" clears it.
+	SetNextTitle(ctx context.Context, user UserID, title string) error
+	// AddPayment records a payment and extends Pro by period, in one transaction.
+	// A charge recorded before changes nothing and reports added=false.
+	AddPayment(ctx context.Context, p Payment, period time.Duration) (proUntil time.Time, added bool, err error)
+	// Payment finds a payment by its Telegram charge id; ErrNotFound if none.
+	Payment(ctx context.Context, chargeID string) (Payment, error)
+	// RefundPayment marks the payment refunded and takes period off the payer's
+	// Pro, in one transaction; ErrAlreadyRefunded if it was marked before.
+	RefundPayment(ctx context.Context, chargeID string, period time.Duration) error
+}
+
+// Files downloads a Telegram file by id; ErrFileTooLarge above the Bot API limit.
+type Files interface {
+	Download(ctx context.Context, fileID string) ([]byte, error)
+}
+
+// Converter turns images into what Telegram accepts. It is CPU-heavy and bounds
+// its own concurrency.
+type Converter interface {
+	// Sticker makes a static sticker: PNG, the longer side 512 px, at most 512 KB.
+	Sticker(ctx context.Context, data []byte) ([]byte, error)
+	// Size reads the image's dimensions without decoding it.
+	Size(ctx context.Context, data []byte) (width, height int, err error)
+	// Tiles crops the image to the grid's proportions and cuts it into
+	// 100×100 PNG tiles, row by row.
+	Tiles(ctx context.Context, data []byte, g Grid) ([][]byte, error)
+}
+
+// Sets is Telegram's sticker set API.
+type Sets interface {
+	// Upload stores a static sticker file for later use in a set and returns its file id.
+	Upload(ctx context.Context, user int64, png []byte) (fileID string, err error)
+	// Create makes a set; ErrNameTaken if the name is in use.
+	Create(ctx context.Context, s NewSet) error
+	// Add appends a sticker; ErrSetFull, ErrSetGone, ErrBadEmoji.
+	Add(ctx context.Context, user int64, name string, st InputSticker) error
+	// Get reads a set; ErrSetGone if it no longer exists.
+	Get(ctx context.Context, name string) (Set, error)
+	// DeleteSticker removes a sticker from its set; ErrStickerGone if it is not there.
+	DeleteSticker(ctx context.Context, fileID string) error
+	// DeleteSet deletes a set; ErrSetGone if it no longer exists.
+	DeleteSet(ctx context.Context, name string) error
+}
+
+// Payments is Telegram's Stars API.
+type Payments interface {
+	// Refund returns a Stars payment; ErrAlreadyRefunded if Telegram did it before.
+	Refund(ctx context.Context, user int64, chargeID string) error
+}
+
+// NewSet is a sticker set to create.
+type NewSet struct {
+	User     int64
+	Kind     Kind
+	Name     string
+	Title    string
+	Stickers []InputSticker
+}
+
+// InputSticker is one sticker for a set: an uploaded file id or the PNG itself.
+type InputSticker struct {
+	FileID string
+	PNG    []byte
+	Emoji  []string
+}
+
+// Set is a sticker set as Telegram has it, stickers in order.
+type Set struct {
+	Stickers []SetSticker
+}
+
+// SetSticker is one sticker of a set.
+type SetSticker struct {
+	FileID        string
+	CustomEmojiID string
+}

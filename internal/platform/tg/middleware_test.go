@@ -238,6 +238,7 @@ func TestPrivateOnly(t *testing.T) {
 		{"callback without message", &models.Update{CallbackQuery: &models.CallbackQuery{From: models.User{ID: 1}}}, false, false},
 		{"inline query", &models.Update{InlineQuery: &models.InlineQuery{From: &models.User{ID: 1}}}, true, false},
 		{"chosen inline result", &models.Update{ChosenInlineResult: &models.ChosenInlineResult{From: models.User{ID: 1}}}, true, false},
+		{"pre-checkout query", &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{ID: "q", From: &models.User{ID: 1}}}, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -399,4 +400,21 @@ func TestWithTimeout_cancelsHungHandler(t *testing.T) {
 	})
 	h(t.Context(), nil, &models.Update{ID: 1})
 	require.True(t, cancelled)
+}
+
+func TestEnsureUser_preCheckoutQuery(t *testing.T) {
+	users := &fakeUsers{id: "user-1"}
+	var gotID string
+	chain := privateOnly(0, func(context.Context, *bot.Bot, int64) {}, discardLog())(
+		ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+			gotID, _ = UserIDFromContext(ctx)
+		}))
+
+	chain(context.Background(), nil, &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
+		ID: "q", From: &models.User{ID: 42, LanguageCode: "ru"},
+	}})
+
+	require.Equal(t, "user-1", gotID, "a payment reaches the handler with its payer")
+	require.Equal(t, int64(42), users.gotTgID)
+	require.Equal(t, "pre_checkout_query", updateKind(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{}}))
 }

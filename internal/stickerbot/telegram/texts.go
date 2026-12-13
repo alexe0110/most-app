@@ -1,0 +1,135 @@
+package telegram
+
+// User-facing texts of Most Stickers. Russian, in the voice of docs/texts.md:
+// «ты», the bot speaks in the first person, male; every error says what to do.
+// Plain text only (no HTML): pack titles are typed by users.
+
+// Commands menu.
+const (
+	cmdDescStart   = "Начать"
+	cmdDescPacks   = "Мои паки"
+	cmdDescNewPack = "Новый пак"
+	cmdDescPro     = "Most Stickers Pro"
+	cmdDescHelp    = "Что я умею"
+	cmdDescSupport = "Помощь с оплатой"
+	cmdDescTerms   = "Условия"
+)
+
+// Pack titles the bot gives by default (stickerbot.Titles).
+const (
+	TitleStickers = "Мои стикеры"
+	TitleMosaic   = "Мозаика"
+)
+
+const (
+	textStart = "Привет! Я Most Stickers — делаю стикеры из картинок.\n\n" +
+		"Пришли фото или картинку — сделаю стикер и добавлю в твой пак. " +
+		"Подпиши фото эмодзи, например 😎, — и стикер сразу получит его.\n\n" +
+		"А ещё режу картинку на эмодзи-мозаику: добавь набор — и картинка соберётся из эмодзи прямо в сообщении."
+	textHelp = "Что я умею:\n" +
+		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP.\n" +
+		"• Чужой стикер — в твой пак: перешли его мне.\n" +
+		"• 🧩 Мозаика — картинка из кастомных эмодзи (их видят все, отправлять можно с Telegram Premium).\n" +
+		"• /packs — твои паки: открыть, выбрать текущий, удалить.\n" +
+		"• /newpack — начать новый пак со своим названием.\n" +
+		"• /pro — мозаики без ограничений.\n\n" +
+		"Паки живут в Telegram и принадлежат тебе: их можно править в @Stickers."
+
+	textNotImage    = "Пришли картинку: фото, PNG, JPG или WEBP."
+	textAnimated    = "Пока делаю только обычные стикеры, без анимации и видео."
+	textAskEmoji    = "Какой эмодзи у стикера? Выбери или пришли свой."
+	textNotEmoji    = "Это не эмодзи. Пришли эмодзи, например 😎, или выбери кнопкой."
+	textNoDraft     = "Пришли картинку — сделаю из неё стикер."
+	textDraftGone   = "Эта картинка устарела — пришли её ещё раз."
+	textWorking     = "⏳ Делаю стикер…"
+	textAdded       = "✅ Добавил в пак «%s» (%d из %d)."                                  // title, count, max
+	textAddedNew    = "✅ Создал пак «%s» и добавил стикер. Открой пак и добавь его себе." // title
+	textForeign     = "Добавить этот стикер в твой пак?"
+	textOwn         = "Этот стикер из твоего пака «%s»."                  // title
+	textDeleted     = "🗑 Удалил стикер из пака «%s»."                     // title
+	textDeletedLast = "🗑 Удалил последний стикер — пака «%s» больше нет." // title
+	textStickerGone = "Этого стикера уже нет в паке."
+
+	textMosaicAsk   = "Какого размера мозаика? Чем больше эмодзи, тем подробнее картинка."
+	textMosaicLeft  = "\n\nБесплатных мозаик осталось: %d из %d за 30 дней."                    // left, total
+	textMosaicLimit = "Бесплатные мозаики закончились: %d за 30 дней. С Pro — без ограничений." // total
+	textMosaicWork  = "⏳ Режу картинку на %d эмодзи…"                                           // tiles
+	textMosaicDone  = "✅ Мозаика %s готова. Добавь набор — и картинка соберётся из эмодзи в любом чате. " +
+		"Отправлять кастомные эмодзи можно с Telegram Premium." // grid
+	textMosaicTooThin = "Картинка слишком вытянутая для мозаики. Пришли другую."
+
+	textNoPacks     = "Паков пока нет. Пришли картинку — сделаю первый стикер."
+	textPacks       = "Твои паки. Новые стикеры попадают в текущий — он отмечен ✅."
+	textPacksMore   = "\n\nПоказываю последние %d." // shown
+	textPack        = "📦 «%s»\n%s"                  // title, details
+	textPackCount   = "Стикеров: %d из %d."         // count, max
+	textPackEmoji   = "Мозаика %s, эмодзи: %d."     // grid, count
+	textPackCur     = "\nТекущий: новые стикеры попадают сюда."
+	textPackGone    = "Не нашёл этот пак — возможно, он уже удалён."
+	textMadeCur     = "✅ Теперь новые стикеры попадают в «%s»."                                             // title
+	textConfirmRm   = "Удалить пак «%s»? Он пропадёт из Telegram у всех, кто его добавил. Это не отменить." // title
+	textPackRm      = "🗑 Удалил пак «%s»."                                                                  // title
+	textAskTitle    = "Как назвать новый пак? Пришли название — до 64 символов."
+	textBadTitle    = "Название должно быть от 1 до 64 символов. Пришли другое."
+	textTitleSet    = "Следующий стикер начнёт пак «%s». Пришли картинку." // title
+	textTitleCancel = "Хорошо, новый пак не начинаю."
+
+	textProOn  = "⭐ Pro до %s: мозаики без ограничений, названия паков без @%s." // date, bot
+	textProOff = "Most Stickers Pro — %d ⭐ на 30 дней:\n" +
+		"• мозаики из эмодзи без ограничений (бесплатно — %d за 30 дней);\n" +
+		"• названия паков без @%s.\n\n" +
+		"Оплата разовая, без автопродления. Обычные стикеры бесплатны всегда." // price, free, bot
+	textInvoiceTitle = "Most Stickers Pro"
+	textInvoiceDesc  = "30 дней: мозаики без ограничений и названия паков без @бота. Без автопродления."
+	textInvoiceLabel = "Pro на 30 дней"
+	textOrderStale   = "Это предложение устарело. Открой /pro ещё раз."
+	textPaid         = "⭐ Спасибо! Pro активен до %s." // date
+	textPaidFailed   = "Оплата прошла, но я не смог её записать. Напиши в /paysupport — разберусь."
+	textSupport      = "По оплате пиши %s. Если что-то пошло не так, разберусь и верну звёзды." // contact
+	textTerms        = "Условия Most Stickers:\n" +
+		"• Стикеры и паки создаются в Telegram от твоего имени и принадлежат тебе.\n" +
+		"• Не присылай картинки, на которые у тебя нет прав, и запрещённое правилами Telegram.\n" +
+		"• Pro — разовая покупка на 30 дней за звёзды Telegram, без автопродления.\n" +
+		"• Если Pro не заработал, напиши в /paysupport — верну звёзды.\n" +
+		"• Картинки я не храню: после обработки они остаются только в Telegram."
+	textRefunded      = "Вернул звёзды за платёж, Pro сокращён на 30 дней."
+	textRefundTwice   = "Этот платёж уже возвращён."
+	textRefundedStars = "Вернул звёзды. Платежа не было в базе, так что Pro не трогал."
+	textRefundUnknown = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
+	textRefundUsage   = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
+
+	textFileTooLarge = "Файл больше 20 МБ — Telegram не даёт ботам скачивать такие. Пришли картинку поменьше."
+	textBadImage     = "Не смог прочитать картинку. Пришли JPG, PNG или WEBP — фото тоже подойдёт."
+	textHugeImage    = "Картинка слишком большая. Пришли поменьше — до 25 мегапикселей."
+	textBadEmojiTg   = "Telegram не принял этот эмодзи. Выбери другой."
+	textRateLimited  = "Telegram просит подождать %d с. Попробуй чуть позже." // seconds
+	textFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже."
+
+	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
+	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."
+)
+
+// Buttons: one per row up to 25 characters, two up to 15 (docs/texts.md).
+const (
+	btnMosaic     = "🧩 Мозаика из эмодзи"
+	btnAddToMine  = "➕ В мой пак"
+	btnDelete     = "🗑 Удалить из пака"
+	btnOpenPack   = "📦 Открыть пак"
+	btnOpenSet    = "🧩 Открыть набор"
+	btnMakeCur    = "✅ Сделать текущим"
+	btnRemovePack = "🗑 Удалить пак"
+	btnRemoveYes  = "🗑 Да, удалить"
+	btnCancel     = "Отмена"
+	btnBack       = "⬅️ Назад"
+	btnToList     = "⬅️ К списку"
+	btnBuy        = "⭐ Pro за %d звёзд" // price
+	btnExtend     = "⭐ Продлить за %d"  // price
+)
+
+// stickerEmoji are the emoji offered for a new sticker, two rows of four.
+func stickerEmoji() []string {
+	return []string{"😀", "😂", "😍", "😎", "👍", "❤️", "🔥", "😢"}
+}
+
+// defaultEmoji tags a copied sticker that came without one.
+const defaultEmoji = "🙂"

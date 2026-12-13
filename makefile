@@ -1,4 +1,4 @@
-.PHONY: help run test test-int test-cover test-e2e lint db-up migrate sqlc docs
+.PHONY: help run run-stickers test test-int test-cover test-e2e lint db-up migrate sqlc docs
 
 
 help:  ## список команд
@@ -6,6 +6,9 @@ help:  ## список команд
 
 run:    ## Запуск сервиса
 	go run ./cmd/docsbot
+
+run-stickers:  ## Запуск Most Stickers
+	go run ./cmd/stickerbot
 
 test:       ## unit-тесты: -race и случайный порядок (без Docker)
 	go test -race -shuffle=on -count=1 ./...

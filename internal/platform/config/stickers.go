@@ -1,0 +1,111 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+)
+
+// Stickers holds the settings of Most Stickers (cmd/stickerbot). It reads the
+// same common variables as Config; each bot is its own service with its own
+// environment.
+type Stickers struct {
+	Env         string // dev | prod
+	LogLevel    string // debug | info | warn | error
+	HTTPAddr    string // listen address, ":" + PORT
+	DatabaseURL string // Postgres DSN
+
+	TelegramToken         string // bot API token, required
+	TelegramMode          string // polling | webhook
+	TelegramWebhookSecret string // required in webhook mode
+	// TelegramBotUsername ends every sticker set name ("..._by_<bot>"), required.
+	TelegramBotUsername string
+
+	// PublicURL is the base for the webhook.
+	PublicURL string
+
+	// Support is who users write to about payments (/paysupport, required by
+	// Telegram for bots that take payments), e.g. "@most_support".
+	Support string
+	// AdminTgID is the Telegram user who may refund payments; zero: nobody.
+	AdminTgID int64
+	// MosaicMessage sends a finished mosaic as a message of custom emoji. It
+	// works only when the bot's owner has Telegram Premium.
+	MosaicMessage bool
+}
+
+// LoadStickers reads the Most Stickers settings from env and validates them.
+func LoadStickers() (Stickers, error) {
+	env := getenv("APP_ENV", "dev")
+	publicURL := os.Getenv("PUBLIC_URL")
+	if publicURL == "" && env == "dev" {
+		publicURL = devPublicURL
+	}
+	admin, err := optionalInt("STICKER_ADMIN_TG_ID", os.Getenv("STICKER_ADMIN_TG_ID"))
+	if err != nil {
+		return Stickers{}, err
+	}
+	mosaic, err := optionalBool("STICKER_MOSAIC_MESSAGE", os.Getenv("STICKER_MOSAIC_MESSAGE"))
+	if err != nil {
+		return Stickers{}, err
+	}
+	cfg := Stickers{
+		Env:         env,
+		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
+		HTTPAddr:    ":" + getenv("PORT", defaultPort),
+		DatabaseURL: getenv("DATABASE_URL", defaultDatabaseURL),
+
+		TelegramToken:         os.Getenv("TELEGRAM_TOKEN"),
+		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),
+		TelegramWebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
+		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
+
+		PublicURL: publicURL,
+
+		Support:       os.Getenv("STICKER_SUPPORT"),
+		AdminTgID:     admin,
+		MosaicMessage: mosaic,
+	}
+	if err := cfg.validate(); err != nil {
+		return Stickers{}, err
+	}
+	return cfg, nil
+}
+
+func (c Stickers) validate() error {
+	if err := (common{
+		env: c.Env, logLevel: c.LogLevel, databaseURL: c.DatabaseURL, token: c.TelegramToken,
+		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret, publicURL: c.PublicURL,
+	}).validate(); err != nil {
+		return err
+	}
+	if c.TelegramBotUsername == "" {
+		return fmt.Errorf("TELEGRAM_BOT_USERNAME: must not be empty")
+	}
+	if c.Support == "" {
+		return fmt.Errorf("STICKER_SUPPORT: must not be empty")
+	}
+	return nil
+}
+
+func optionalInt(key, raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: not a number", key)
+	}
+	return v, nil
+}
+
+func optionalBool(key, raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s: not true or false", key)
+	}
+	return v, nil
+}

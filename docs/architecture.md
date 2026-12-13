@@ -61,6 +61,8 @@ flowchart LR
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
 | `cmd/<bot>` | всё | — |
 
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Правила `stickerdomain`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам импортировать друг друга. Продукт и решения — [stickerbot.md](stickerbot.md).
+
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
 ### Путь апдейта

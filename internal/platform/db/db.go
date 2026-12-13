@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver for goose
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/alexe0110/most-app/migrations"
 )
@@ -27,7 +28,8 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 
 // Migrate applies pending migrations. goose needs a *sql.DB, so it opens a
 // short-lived connection via the pgx stdlib driver and closes it; the pool is
-// untouched.
+// untouched. Every bot migrates the shared database on start, so a Postgres
+// advisory lock makes services started together take turns.
 func Migrate(ctx context.Context, dsn string) error {
 	sqlDB, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -35,7 +37,11 @@ func Migrate(ctx context.Context, dsn string) error {
 	}
 	defer func() { _ = sqlDB.Close() }()
 
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return fmt.Errorf("goose locker: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("goose provider: %w", err)
 	}

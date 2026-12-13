@@ -107,3 +107,22 @@ func TestDecodeUpright_appliesExif(t *testing.T) {
 	require.Equal(t, 4, img.Bounds().Dx(), "orientation 6 swaps width and height")
 	require.Equal(t, 10, img.Bounds().Dy())
 }
+
+func TestUprightSize(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 40, 30))
+	for _, tc := range []struct {
+		orientation int
+		w, h        int
+	}{
+		{1, 40, 30}, {3, 40, 30}, {5, 30, 40}, {6, 30, 40}, {8, 30, 40},
+	} {
+		w, h, ok := UprightSize(jpegWithOrientation(t, img, tc.orientation))
+		require.True(t, ok)
+		require.Equal(t, [2]int{tc.w, tc.h}, [2]int{w, h}, "orientation %d", tc.orientation)
+		up, err := decodeUpright(jpegWithOrientation(t, img, tc.orientation))
+		require.NoError(t, err)
+		require.Equal(t, [2]int{w, h}, [2]int{up.Bounds().Dx(), up.Bounds().Dy()}, "matches what is decoded")
+	}
+	_, _, ok := UprightSize([]byte("nope"))
+	require.False(t, ok)
+}

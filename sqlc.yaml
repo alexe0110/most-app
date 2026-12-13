@@ -10,3 +10,12 @@ sql:
         out: internal/docsbot/postgres
         sql_package: pgx/v5
         emit_empty_slices: true
+  - engine: postgresql
+    schema: migrations
+    queries: internal/stickerbot/postgres/queries
+    gen:
+      go:
+        package: postgres
+        out: internal/stickerbot/postgres
+        sql_package: pgx/v5
+        emit_empty_slices: true
