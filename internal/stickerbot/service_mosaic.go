@@ -31,11 +31,12 @@ func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (Mosai
 	if left == 0 {
 		return MosaicOffer{}, ErrMosaicLimit
 	}
-	data, err := s.files.Download(ctx, fileID)
+	data, release, err := s.download(ctx, fileID)
 	if err != nil {
-		return MosaicOffer{}, fmt.Errorf("download image: %w", err)
+		return MosaicOffer{}, err
 	}
 	w, h, err := s.conv.Size(ctx, data)
+	release()
 	if err != nil {
 		return MosaicOffer{}, fmt.Errorf("image size: %w", err)
 	}
@@ -64,11 +65,12 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	if left == 0 {
 		return Mosaic{}, ErrMosaicLimit
 	}
-	data, err := s.files.Download(ctx, fileID)
+	data, release, err := s.download(ctx, fileID)
 	if err != nil {
-		return Mosaic{}, fmt.Errorf("download image: %w", err)
+		return Mosaic{}, err
 	}
 	tiles, err := s.conv.Tiles(ctx, data, g)
+	release()
 	if err != nil {
 		return Mosaic{}, fmt.Errorf("cut tiles: %w", err)
 	}

@@ -30,11 +30,12 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	}
 	defer unlock()
 
-	data, err := s.files.Download(ctx, fileID)
+	data, release, err := s.download(ctx, fileID)
 	if err != nil {
-		return Added{}, fmt.Errorf("download image: %w", err)
+		return Added{}, err
 	}
 	img, err := s.conv.Sticker(ctx, data)
+	release()
 	if err != nil {
 		return Added{}, fmt.Errorf("convert image: %w", err)
 	}
