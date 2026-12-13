@@ -5,7 +5,7 @@
 
 ## Таблицы
 
-Ссылки Most Files на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные. Таблицы стикер-бота ссылаются с `on delete restrict`, чтобы «Удалить мои данные» в Most Files их не трогало ([stickerbot.md](stickerbot.md)). Таблицы River создаёт её собственная миграция.
+Ссылки Most Files на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные. Удаление данных — в каждом боте своё: `sticker_packs` и `sticker_settings` ссылаются с `on delete restrict`, поэтому «Удалить мои данные» в Most Files их не трогает, а `purge_users` пропускает пользователя, пока у него есть данные стикер-бота. `sticker_payments` ссылается с `on delete set null`: платёж переживает пользователя, для возврата звёзд нужны charge id и `tg_user_id`. Таблицы River создаёт её собственная миграция.
 
 | Таблица | Смысл | Владелец |
 |---|---|---|
@@ -18,6 +18,9 @@
 | `status_messages` | Сообщение со статусом загрузки (одного документа или пачки); `closed_at` — больше не принимает документы | docs |
 | `drive_folders` | Кеш id папок категорий в облаке, ключ `(user_id, provider, category)` | docs (`postgres.FolderCache`) |
 | `docs_settings` | Настройки пользователя в боте: inline-режим, выбранное облако `storage_provider` | docs |
+| `sticker_packs` | Пак пользователя: `kind` (`stickers` или `mosaic`), имя и название в Telegram, число стикеров, сетка мозаики, текущий ли; `deleted_at` — удалён (строка остаётся для лимита мозаик) | stickers |
+| `sticker_settings` | `pro_until`, `next_title` (название для следующего пака); нет строки — нет Pro и названия | stickers |
+| `sticker_payments` | Платежи Stars: charge id, `tg_user_id`, сумма, `refunded_at` | stickers |
 
 ## Статусы документа
 
@@ -109,7 +112,7 @@ stateDiagram-v2
 | Документы без категории | 24 ч с создания | `purge_pending` |
 | Закрытые статус-сообщения | 24 ч после закрытия; с `failed`-документами остаются: их «Повторить» ищет строку | `purge_pending` |
 | `events`, `feedback_messages` | 180 дней | `purge_users` |
-| Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
+| Мягко удалённые пользователи | до ближайшего `purge_users`; с данными стикер-бота — пока они есть | `purge_users`, данные — каскадом |
 | `oauth_states` | 10 мин (`expires_at`); использованный удаляется сразу | callback (`TakeOAuthState`), `purge_oauth_states` |
 | Данные пользователя | по его запросу | `DeleteUserData` — одна транзакция |
 
