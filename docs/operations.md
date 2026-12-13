@@ -1,17 +1,22 @@
 # Эксплуатация
 
-Как бот выкатывается, мигрирует, откатывается и что настраивается руками.
+Как боты выкатываются, мигрирует, откатывается и что настраивается руками.
 Читать перед деплоем, сменой окружения или настройкой нового бота. Переменные окружения — [generated/env.md](generated/env.md).
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> CI["Tests и Linters"]
     CI --> M["Merge в main"]
-    M --> DD["Deploy dev: Tests"]
-    DD --> RD["railway up в dev"]
-    W["Ручной запуск Deploy prod с ref"] --> DP["Deploy prod: Tests"]
+    M --> TS["Tests: shared"]
+    M --> TD["Tests: docsbot"]
+    M --> TT["Tests: stickerbot"]
+    TS --> RD["railway up docsbot в dev"]
+    TD --> RD
+    TS --> RS["railway up stickerbot в dev"]
+    TT --> RS
+    W["Ручной запуск Deploy prod: ref и бот"] --> DP["Tests: shared и бота"]
     DP --> AP["Подтверждение в environment"]
-    AP --> RP["railway up в prod"]
+    AP --> RP["railway up бота в prod"]
 ```
 
 ## Как работает
@@ -20,19 +25,25 @@ flowchart TD
 
 Workflows — в `.github/workflows/`. Автодеплой платформы из GitHub не используется: выкатывают только GitHub Actions через Railway CLI (`railway up --ci`).
 
-- **Tests** (`tests.yml`) — на каждый pull request и как часть деплоя: unit-тесты (`make test`) и проверка, что `go.mod` в порядке; integration-тесты (`make test-int`); проверка генерации — `sqlc generate` и `make docs` не дают diff.
+- **Tests** (`tests.yml`) — на каждый pull request и как часть деплоя. Пакеты разбиты на части (`SCOPE_*` в `makefile`): `shared` (platform, миграции, docsgen), `docsbot`, `stickerbot`; у каждой свои jobs unit- и integration-тестов (`make test SCOPE=…`, `make test-int SCOPE=…`). Ещё: `go.mod` в порядке и у каждого пакета есть часть (`make test-scopes`), Docker-образ бота собирается, `sqlc generate` и `make docs` не дают diff. На pull request — все части; в деплое — вход `scope`.
 - **Linters** (`linters.yml`) — `golangci-lint`, только на pull request. Деплой их не запускает.
-- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: Tests, затем `railway up` в dev. Новый запуск отменяет предыдущий.
-- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входом `ref` (ветка, тег или SHA, по умолчанию `main`): Tests на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
+- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: тесты `shared`, `docsbot` и `stickerbot` параллельно; каждый бот выкатывается, когда прошли `shared` и его тесты, — падение одного бота не держит другой. Новый запуск отменяет предыдущий.
+- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`): тесты `shared` и выбранного бота на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
+- **Railway deploy** (`railway.yml`) — общий шаг деплоя одного бота: выбирает сервис по боту, без переменной сервиса падает с понятной ошибкой.
+
+Каждый бот — свой сервис в одном проекте Railway. Образ один (`Dockerfile`), команду выбирает переменная сервиса `BOT` (Railway передаёт её в `ARG BOT`). `BOT` обязателен у каждого сервиса: без него сборка падает, а не собирает чужого бота.
 
 Настройки в GitHub (Settings → Environments, у dev и prod свои значения):
 
 | Тип | Имя | Что это |
 |---|---|---|
 | secret | `RAILWAY_TOKEN` | токен Railway для окружения |
-| variable | `RAILWAY_SERVICE` | сервис, в который идёт `railway up` |
+| variable | `RAILWAY_SERVICE` | сервис Most Files |
+| variable | `RAILWAY_STICKER_SERVICE` | сервис Most Stickers |
 
-Образ собирается из `Dockerfile`: статический бинарь `cmd/docsbot` в distroless-образе.
+В Railway у сервиса Most Files — переменная `BOT=docsbot`, у сервиса Most Stickers — `BOT=stickerbot` и переменные из раздела «Most Stickers» в [generated/env.md](generated/env.md).
+
+Образ собирается из `Dockerfile`: статический бинарь `cmd/$BOT` в distroless-образе.
 
 ### Старт и миграции
 
@@ -41,13 +52,14 @@ sequenceDiagram
     participant A as docsbot
     participant DB as Postgres
     A->>A: config.Load, проверка env
-    A->>DB: goose: миграции migrations/
+    A->>DB: goose: миграции migrations/docsbot/
     A->>DB: River: миграции очереди
     A->>A: сборка сервиса и воркеров
     A->>A: HTTP: /healthz, OAuth, страницы, webhook
 ```
 
-- Миграции применяются при каждом старте (`cmd/docsbot/main.go`): сначала goose (`platform/db.Migrate`), затем River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
 - `GET /healthz` отвечает `ok`, когда HTTP-сервер поднят. База им не проверяется.
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
@@ -98,9 +110,9 @@ Telegram присылает выбор inline-результата, только
 
 ## Где в коде
 
-- `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`.
+- `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`.
 - `cmd/docsbot/main.go` — порядок старта, миграции, `/healthz`.
-- `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
+- `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.
 - `Dockerfile`, `docs/metrics.sql`.

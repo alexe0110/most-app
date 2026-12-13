@@ -1,0 +1,176 @@
+package stickerbot_test
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+)
+
+// gatedFiles holds every download until open is closed and records how many
+// were in progress at once.
+type gatedFiles struct {
+	arrived chan struct{}
+	open    chan struct{}
+
+	mu     sync.Mutex
+	inside int
+	peak   int
+}
+
+func (f *gatedFiles) Download(ctx context.Context, fileID string) ([]byte, error) {
+	f.mu.Lock()
+	f.inside++
+	f.peak = max(f.peak, f.inside)
+	f.mu.Unlock()
+	f.arrived <- struct{}{}
+	select {
+	case <-f.open:
+	case <-ctx.Done():
+	}
+	f.mu.Lock()
+	f.inside--
+	f.mu.Unlock()
+	return []byte(fileID), ctx.Err()
+}
+
+func TestImagesInMemoryAreBounded(t *testing.T) {
+	t.Parallel()
+	const users = stickerbot.MaxImageJobs * 3
+	files := &gatedFiles{arrived: make(chan struct{}, users), open: make(chan struct{})}
+	repo := stickerbottest.NewFakeRepo(time.Now)
+	svc := stickerbot.NewService(stickerbot.Ports{
+		Repo: repo, Files: files, Converter: stickerbottest.FakeConverter{W: 800, H: 600},
+		Sets: stickerbottest.NewFakeSets(), Payments: &stickerbottest.FakePayments{},
+	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+
+	errs := make(chan error, users)
+	var wg sync.WaitGroup
+	for i := range users {
+		wg.Go(func() {
+			u := stickerbot.User{ID: stickerbot.UserID("user-" + strconv.Itoa(i)), TgID: int64(1000 + i)}
+			_, err := svc.AddSticker(t.Context(), u, "photo", smile)
+			errs <- err
+		})
+	}
+	for range stickerbot.MaxImageJobs {
+		<-files.arrived
+	}
+	select {
+	case <-files.arrived:
+		t.Error("a download started beyond the limit")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(files.open)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Equal(t, stickerbot.MaxImageJobs, files.peak)
+}
+
+// faultyImages is the Files and Converter ports at once: the first left
+// downloads or conversions fail the way mode says, the rest work.
+type faultyImages struct {
+	mode string // "download", "convert" or "panic"
+	left atomic.Int32
+}
+
+var errImage = errors.New("image")
+
+func (f *faultyImages) fail() bool { return f.left.Add(-1) >= 0 }
+
+func (f *faultyImages) Download(_ context.Context, fileID string) ([]byte, error) {
+	if f.mode == "download" && f.fail() {
+		return nil, errImage
+	}
+	return []byte(fileID), nil
+}
+
+func (f *faultyImages) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+	if f.mode != "download" && f.fail() {
+		if f.mode == "panic" {
+			panic("decoder bug")
+		}
+		return nil, errImage
+	}
+	return stickerbottest.FakeConverter{}.Sticker(ctx, data)
+}
+
+func (f *faultyImages) Size(ctx context.Context, data []byte) (int, int, error) {
+	return stickerbottest.FakeConverter{W: 800, H: 600}.Size(ctx, data)
+}
+
+func (f *faultyImages) Tiles(ctx context.Context, data []byte, g stickerbot.Grid) ([][]byte, error) {
+	return stickerbottest.FakeConverter{}.Tiles(ctx, data, g)
+}
+
+func TestImageSlotIsReturned(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"download", "convert", "panic"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			images := &faultyImages{mode: mode}
+			images.left.Store(stickerbot.MaxImageJobs)
+			svc := stickerbot.NewService(stickerbot.Ports{
+				Repo: stickerbottest.NewFakeRepo(time.Now), Files: images, Converter: images,
+				Sets: stickerbottest.NewFakeSets(), Payments: &stickerbottest.FakePayments{},
+			}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+
+			// The handler's recoverPanic stands in for the recover here.
+			addSticker := func(ctx context.Context) (err error) {
+				defer func() {
+					if r := recover(); r != nil {
+						err = errImage
+					}
+				}()
+				_, err = svc.AddSticker(ctx, alice, "photo", smile)
+				return err
+			}
+			for range stickerbot.MaxImageJobs {
+				require.ErrorIs(t, addSticker(t.Context()), errImage)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			require.NoError(t, addSticker(ctx), "every failed image gave its slot back")
+		})
+	}
+}
+
+func TestImageSlotWaitRespectsContext(t *testing.T) {
+	t.Parallel()
+	files := &gatedFiles{arrived: make(chan struct{}, stickerbot.MaxImageJobs), open: make(chan struct{})}
+	svc := stickerbot.NewService(stickerbot.Ports{
+		Repo: stickerbottest.NewFakeRepo(time.Now), Files: files, Converter: stickerbottest.FakeConverter{W: 800, H: 600},
+		Sets: stickerbottest.NewFakeSets(), Payments: &stickerbottest.FakePayments{},
+	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+
+	var wg sync.WaitGroup
+	for i := range stickerbot.MaxImageJobs {
+		wg.Go(func() {
+			u := stickerbot.User{ID: stickerbot.UserID("user-" + strconv.Itoa(i)), TgID: int64(1000 + i)}
+			_, _ = svc.AddSticker(t.Context(), u, "photo", smile) // only holds a slot
+		})
+	}
+	for range stickerbot.MaxImageJobs {
+		<-files.arrived
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, err := svc.AddSticker(ctx, alice, "photo", smile)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	close(files.open)
+	wg.Wait()
+}

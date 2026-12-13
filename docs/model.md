@@ -5,11 +5,15 @@
 
 ## Таблицы
 
-Все ссылки на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные. Таблицы River создаёт её собственная миграция.
+Каждый бот владеет своими данными ([миграции](operations.md#старт-и-миграции)). Most Files и общие таблицы платформы живут в схеме `public`, Most Stickers — в своей схеме `stickers`. Между схемами нет ссылок; общий для серии ключ — `tg_user_id`. Таблицы River создаёт её собственная миграция.
+
+### Most Files и платформа (`public`)
+
+Все ссылки на `users` — `on delete cascade`: удаление пользователя насовсем уносит его данные.
 
 | Таблица | Смысл | Владелец |
 |---|---|---|
-| `users` | Пользователь Most: один Telegram-аккаунт — один пользователь на все боты. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
+| `users` | Пользователь Most Files: один Telegram-аккаунт — один пользователь. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
 | `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
 | `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру | platform (`platform/oauth`) |
 | `events` | Продуктовые события для метрик; `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
@@ -18,6 +22,17 @@
 | `status_messages` | Сообщение со статусом загрузки (одного документа или пачки); `closed_at` — больше не принимает документы | docs |
 | `drive_folders` | Кеш id папок категорий в облаке, ключ `(user_id, provider, category)` | docs (`postgres.FolderCache`) |
 | `docs_settings` | Настройки пользователя в боте: inline-режим, выбранное облако `storage_provider` | docs |
+
+### Most Stickers (`stickers`)
+
+«Удалить мои данные» удаляет строку `stickers.users` насовсем: `packs` и `settings` уходят с ней (`on delete cascade`), `payments` остаются без пользователя (`on delete set null`) — для возврата звёзд нужны charge id и `tg_user_id`. Вернувшийся пользователь получает новый id, без паков и Pro.
+
+| Таблица | Смысл |
+|---|---|
+| `stickers.users` | Пользователь Most Stickers: `tg_user_id`, `lang`; без мягкого удаления |
+| `stickers.packs` | Пак пользователя: `kind` (`stickers` или `mosaic`), имя и название в Telegram, число стикеров, сетка мозаики, текущий ли; `deleted_at` — удалён (строка остаётся для лимита мозаик) |
+| `stickers.settings` | `pro_until`, `next_title` (название для следующего пака); нет строки — нет Pro и названия |
+| `stickers.payments` | Платежи Stars: charge id, `tg_user_id`, сумма, `refunded_at` |
 
 ## Статусы документа
 
@@ -125,7 +140,7 @@ stateDiagram-v2
 
 ## Где в коде
 
-- Миграции: `migrations/*.sql`; запросы: `internal/docsbot/postgres/queries/*.sql` (`documents.sql`, `status_messages.sql`, `docs_settings.sql`, `integrations.sql`).
+- Миграции: `migrations/docsbot/*.sql`, `migrations/stickerbot/*.sql`; запросы: `internal/docsbot/postgres/queries/*.sql` (`documents.sql`, `status_messages.sql`, `docs_settings.sql`, `integrations.sql`).
 - Статусы в домене: `internal/docsbot/document.go` (`Status`, `BackupStatus`, `BackupReason`, `SyncStatus`); статусы интеграций: `internal/platform/oauth/oauth.go`.
 - Адаптеры: `internal/docsbot/postgres/documents_backup.go`, `documents_sync.go`, `settings.go` (`DeleteUserData`), `oauth.go` (`SaveIntegration`, `UpdateIntegrationStatus`).
 - Очистки: `internal/docsbot/jobs/purge_pending.go`, `internal/platform/jobs/purge.go`, `purge_oauth.go`.

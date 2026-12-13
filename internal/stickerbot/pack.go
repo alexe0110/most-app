@@ -1,0 +1,79 @@
+package stickerbot
+
+import "time"
+
+// UserID is the bot's internal id of a user (stickers.users.id); the id shared
+// across the series is the Telegram one.
+type UserID string
+
+// User is who a use case acts for: the internal id for the database and the
+// Telegram id that owns the sticker sets.
+type User struct {
+	ID   UserID
+	TgID int64
+}
+
+// PackID identifies a pack row (stickers.packs.id).
+type PackID string
+
+// Kind is what a pack holds.
+type Kind string
+
+// Pack kinds: a regular sticker pack and a custom-emoji set made from one picture.
+const (
+	KindStickers Kind = "stickers"
+	KindMosaic   Kind = "mosaic"
+)
+
+// Telegram limits the product is built around (docs/stickerbot.md).
+const (
+	// MaxPackStickers is the size of a regular sticker set.
+	MaxPackStickers = 120
+	// MaxTitleLen is the longest sticker set title, in characters.
+	MaxTitleLen = 64
+	// MaxListedPacks bounds /packs: the newest ones are shown.
+	MaxListedPacks = 20
+)
+
+// Pack is a sticker set the bot created for the user. Count is the number of
+// stickers as of the last change the bot made.
+type Pack struct {
+	ID        PackID
+	User      UserID
+	Kind      Kind
+	Name      string // the set's short name, unique in Telegram
+	Title     string
+	Count     int
+	Grid      Grid // mosaic only
+	Current   bool
+	CreatedAt time.Time
+}
+
+// Link is the t.me link that adds the set to the user's Telegram.
+func (p Pack) Link() string {
+	if p.Kind == KindMosaic {
+		return "https://t.me/addemoji/" + p.Name
+	}
+	return "https://t.me/addstickers/" + p.Name
+}
+
+// NewPack is a pack to store after Telegram created its set. A sticker pack
+// becomes the current one.
+type NewPack struct {
+	User  UserID
+	Kind  Kind
+	Name  string
+	Title string
+	Count int
+	Grid  Grid
+}
+
+// Settings are the user's settings in the bot; the zero value is a user without
+// Pro and without a pending title.
+type Settings struct {
+	ProUntil  time.Time
+	NextTitle string
+}
+
+// Pro reports whether Pro is active at now.
+func (s Settings) Pro(now time.Time) bool { return now.Before(s.ProUntil) }

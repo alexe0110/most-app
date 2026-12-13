@@ -98,6 +98,23 @@ func TestEnsureUser(t *testing.T) {
 		require.False(t, nextCalled, "handler must not run when the user cannot be ensured")
 		require.Equal(t, 1, users.calls)
 	})
+
+	t.Run("payment passes on when the store fails", func(t *testing.T) {
+		users := &fakeUsers{err: errors.New("db down")}
+		var nextCalled, gotOK bool
+		h := ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+			nextCalled = true
+			_, gotOK = UserIDFromContext(ctx)
+		})
+		paid := messageUpdate(7, "ru")
+		paid.Message.SuccessfulPayment = &models.SuccessfulPayment{TelegramPaymentChargeID: "ch1"}
+
+		h(context.Background(), nil, paid)
+
+		require.True(t, nextCalled, "a charged payment must reach the handler to be logged for a refund")
+		require.False(t, gotOK)
+		require.Equal(t, 1, users.calls)
+	})
 }
 
 func TestEnsureUser_inlineQuery(t *testing.T) {
@@ -238,6 +255,7 @@ func TestPrivateOnly(t *testing.T) {
 		{"callback without message", &models.Update{CallbackQuery: &models.CallbackQuery{From: models.User{ID: 1}}}, false, false},
 		{"inline query", &models.Update{InlineQuery: &models.InlineQuery{From: &models.User{ID: 1}}}, true, false},
 		{"chosen inline result", &models.Update{ChosenInlineResult: &models.ChosenInlineResult{From: models.User{ID: 1}}}, true, false},
+		{"pre-checkout query", &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{ID: "q", From: &models.User{ID: 1}}}, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -399,4 +417,23 @@ func TestWithTimeout_cancelsHungHandler(t *testing.T) {
 	})
 	h(t.Context(), nil, &models.Update{ID: 1})
 	require.True(t, cancelled)
+}
+
+func TestEnsureUser_preCheckoutQuery(t *testing.T) {
+	users := &fakeUsers{id: "user-1"}
+	var reached, gotOK bool
+	chain := privateOnly(0, func(context.Context, *bot.Bot, int64) {}, discardLog())(
+		ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+			reached = true
+			_, gotOK = UserIDFromContext(ctx)
+		}))
+
+	chain(context.Background(), nil, &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
+		ID: "q", From: &models.User{ID: 42, LanguageCode: "ru"},
+	}})
+
+	require.True(t, reached, "a payment about to be charged reaches the handler")
+	require.False(t, gotOK, "confirming a charge needs no account")
+	require.Zero(t, users.calls, "a slow store must not delay the answer to Telegram")
+	require.Equal(t, "pre_checkout_query", updateKind(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{}}))
 }

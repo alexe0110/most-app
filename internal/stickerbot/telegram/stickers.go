@@ -1,0 +1,98 @@
+package telegram
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/stickerbot"
+)
+
+// onSticker takes a sticker the user sent: one of their own packs gets a
+// delete button, any other static sticker is offered for their pack.
+func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update) {
+	m := upd.Message
+	s := m.Sticker
+	out := h.out(b)
+	if s.IsAnimated || s.IsVideo {
+		out.Send(ctx, m.Chat.ID, textAnimated)
+		return
+	}
+	u, ok := userOf(ctx, m.From)
+	if !ok {
+		return
+	}
+	d := draft{owner: u.TgID, fileID: s.FileID, emoji: s.Emoji, chat: m.Chat.ID}
+	text := textForeign
+	if s.SetName != "" {
+		p, err := h.Svc.OwnPack(ctx, u, s.SetName)
+		switch {
+		case err == nil:
+			d.setName = p.Name
+			text = fmt.Sprintf(textOwn, h.Svc.ShortTitle(p.Title))
+		case !errors.Is(err, stickerbot.ErrNotFound):
+			h.logFailure(ctx, "find own pack", err)
+			out.Send(ctx, m.Chat.ID, textFailed)
+			return
+		}
+	}
+	tok := h.st.put(d)
+	if _, err := out.TrySend(ctx, m.Chat.ID, text, tg.WithKeyboard(draftKeyboard(tok, d))); err != nil {
+		out.LogFailure(ctx, logLevel(err), "offer sticker", err)
+		h.st.drafts.Delete(tok)
+	}
+}
+
+// onCopy adds a foreign sticker to the user's pack, with its own emoji.
+func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
+	d, ok := h.st.take(tok, q.From.ID)
+	if !ok {
+		h.staleButton(ctx, b, q)
+		return
+	}
+	h.out(b).Answer(ctx, q.ID)
+	d.chat, d.msg = where(q)
+	h.show(ctx, b, d.chat, d.msg, textWorking)
+	emoji, err := stickerbot.ParseEmoji(d.emoji)
+	if err != nil {
+		emoji = []string{defaultEmoji}
+	}
+	h.addSticker(ctx, b, tok, d, emoji)
+}
+
+// onDeleteSticker removes the sticker from the user's pack. The button is on
+// a text prompt or under the sticker itself; a sticker message has no text to
+// edit, so the result then comes as a new message.
+func (h *handlers) onDeleteSticker(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
+	out := h.out(b)
+	d, ok := h.st.take(tok, q.From.ID)
+	if !ok {
+		h.staleButton(ctx, b, q)
+		return
+	}
+	out.Answer(ctx, q.ID)
+	d.chat, d.msg = where(q)
+	if m := q.Message.Message; m != nil && m.Sticker != nil {
+		out.ClearKeyboard(ctx, d.chat, d.msg)
+		d.msg = 0
+	}
+	u, ok := userOf(ctx, &q.From)
+	if !ok {
+		return
+	}
+	p, err := h.Svc.DeleteSticker(ctx, u, d.setName, d.fileID)
+	if err != nil {
+		h.logFailure(ctx, "delete sticker", err)
+		h.failDraft(ctx, b, tok, d, err)
+		return
+	}
+	if p.Count == 0 {
+		h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textDeletedLast, h.Svc.ShortTitle(p.Title)))
+		return
+	}
+	h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textDeleted, h.Svc.ShortTitle(p.Title)), tg.WithKeyboard(openKeyboard(p)))
+}

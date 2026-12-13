@@ -85,8 +85,9 @@ type leaveFunc func(ctx context.Context, b *bot.Bot, chatID int64)
 // privateOnly lets only private-chat updates through, so documents never leak
 // into a group. In a group or supergroup it calls leave (notice + leave the
 // chat); channel posts and updates without a chat are dropped silently. It runs
-// before ensureUser, so nothing is stored for them. Inline queries and chosen
-// inline results pass: they carry no chat and concern only the sender.
+// before ensureUser, so nothing is stored for them. Inline queries, chosen
+// inline results and pre-checkout queries (a payment about to be charged) pass:
+// they carry no chat and concern only the sender.
 //
 // The feedback chat, when it is a group, is the exception: the bot never leaves
 // it and lets through only replies (the team answering a user); everything else
@@ -95,8 +96,8 @@ type leaveFunc func(ctx context.Context, b *bot.Bot, chatID int64)
 func privateOnly(feedbackChat int64, leave leaveFunc, log *slog.Logger) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			if isInline(update) {
-				// An inline update has no chat: the user is typing in some other chat.
+			if isInline(update) || update.PreCheckoutQuery != nil {
+				// No chat: the user is typing in some other chat, or paying.
 				next(ctx, b, update)
 				return
 			}
@@ -194,9 +195,19 @@ func logUpdate(log *slog.Logger) bot.Middleware {
 // Senderless updates pass through; a storage error drops the update. An inline
 // update (query or chosen result) only looks the user up: a stranger is not
 // created, the handler just gets no id.
+//
+// Payments are the exceptions. A pre-checkout query skips the store: confirming
+// a charge needs no account, and a slow database must not eat the 10 seconds
+// Telegram waits for the answer. A successful payment reaches the handler even
+// when the store fails, without an id: the Stars are already charged, so the
+// handler must still log the charge id for a refund and tell the user.
 func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
+			if update.PreCheckoutQuery != nil {
+				next(ctx, b, update)
+				return
+			}
 			if isInline(update) {
 				from := inlineSender(update)
 				if from == nil {
@@ -228,6 +239,11 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			id, err := users.Ensure(ctx, from.ID, from.LanguageCode)
 			if err != nil {
 				log.ErrorContext(ctx, "ensure user", "err", err)
+				if update.Message != nil && update.Message.SuccessfulPayment != nil {
+					// Logged twice on purpose: this line has the cause, the
+					// handler's has the charge id needed for the refund.
+					next(ctx, b, update)
+				}
 				return
 			}
 			next(context.WithValue(ctx, userIDKey, id), b, update)
@@ -275,6 +291,8 @@ func updateKind(update *models.Update) string {
 		return "inline_query"
 	case update.ChosenInlineResult != nil:
 		return "chosen_inline_result"
+	case update.PreCheckoutQuery != nil:
+		return "pre_checkout_query"
 	default:
 		return "other"
 	}

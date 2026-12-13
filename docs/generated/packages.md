@@ -8,6 +8,7 @@
 flowchart LR
     subgraph sg_cmd["cmd"]
         p_cmd_docsbot["cmd/docsbot"]
+        p_cmd_stickerbot["cmd/stickerbot"]
     end
     subgraph sg_docsbot["internal/docsbot"]
         p_docsbot["docsbot"]
@@ -31,6 +32,11 @@ flowchart LR
     subgraph sg_migrations["migrations"]
         p_migrations["migrations"]
     end
+    p_stickerbot["stickerbot"]
+    p_stickerbot_imaging["stickerbot/imaging"]
+    p_stickerbot_postgres["stickerbot/postgres"]
+    p_stickerbot_stickerbottest["stickerbot/stickerbottest"]
+    p_stickerbot_telegram["stickerbot/telegram"]
     p_cmd_docsbot --> p_docsbot
     p_cmd_docsbot --> p_docsbot_jobs
     p_cmd_docsbot --> p_docsbot_postgres
@@ -45,6 +51,16 @@ flowchart LR
     p_cmd_docsbot --> p_platform_oauth
     p_cmd_docsbot --> p_platform_tg
     p_cmd_docsbot --> p_platform_yadisk
+    p_cmd_docsbot --> p_migrations
+    p_cmd_stickerbot --> p_platform_config
+    p_cmd_stickerbot --> p_platform_db
+    p_cmd_stickerbot --> p_platform_logging
+    p_cmd_stickerbot --> p_platform_tg
+    p_cmd_stickerbot --> p_stickerbot
+    p_cmd_stickerbot --> p_stickerbot_imaging
+    p_cmd_stickerbot --> p_stickerbot_postgres
+    p_cmd_stickerbot --> p_stickerbot_telegram
+    p_cmd_stickerbot --> p_migrations
     p_docsbot_jobs --> p_docsbot
     p_docsbot_jobs --> p_platform_jobs
     p_docsbot_postgres --> p_docsbot
@@ -61,14 +77,21 @@ flowchart LR
     p_docsbot_telegram_converter --> p_platform_convert
     p_docsbot_telegram_converter --> p_platform_tg
     p_platform_config --> p_platform_gdrive
-    p_platform_db --> p_migrations
     p_platform_gdrive --> p_platform_oauth
     p_platform_yadisk --> p_platform_oauth
+    p_stickerbot_imaging --> p_platform_convert
+    p_stickerbot_imaging --> p_stickerbot
+    p_stickerbot_postgres --> p_platform_tg
+    p_stickerbot_postgres --> p_stickerbot
+    p_stickerbot_stickerbottest --> p_stickerbot
+    p_stickerbot_telegram --> p_platform_tg
+    p_stickerbot_telegram --> p_stickerbot
 ```
 
 | Пакет | Назначение |
 |---|---|
 | `cmd/docsbot` | Command docsbot runs Most Files, the Telegram bot that keeps the user's documents in Telegram and, once a cloud is connected, in their Google Drive or Yandex Disk. |
+| `cmd/stickerbot` | Command stickerbot runs Most Stickers, the Telegram bot that turns pictures into stickers in the user's own packs and cuts a picture into a custom-emoji mosaic. |
 | `internal/docsbot` | Package docsbot is the Most Files domain: entities (Document, categories, statuses), the use cases as Service methods and the ports in ports.go that the adapters implement. |
 | `internal/docsbot/jobs` | Package jobs holds the Most Files background workers on River: upload a document to the cloud, sync its title, category or content, trash a deleted file, and the periodic sweep of stuck uploads and syncs and purge of documents left without a category. |
 | `internal/docsbot/postgres` | Package postgres is the outbound adapter that persists docsbot entities. |
@@ -84,4 +107,9 @@ flowchart LR
 | `internal/platform/oauth` | Package oauth runs an OAuth flow for one provider per Service (Google or Yandex, see Provider): build the consent URL (one-time state + PKCE), handle the callback, store an encrypted refresh token, hand out authenticated HTTP clients and revoke access. |
 | `internal/platform/tg` | Package tg is the shared Telegram entry point for every bot: it builds the client, wires the common middleware, and runs polling or webhook mode. |
 | `internal/platform/yadisk` | Package yadisk is a minimal Yandex Disk client (scope cloud_api:disk.app_folder) built on the REST API — no SDK. |
-| `migrations` | Package migrations embeds the goose SQL migration files so they can be applied at startup and from integration tests without depending on the working directory. |
+| `internal/stickerbot` | Package stickerbot is the domain of Most Stickers: it turns a user's images into stickers in their own sticker packs and into custom-emoji mosaics, and sells Pro for Telegram Stars. |
+| `internal/stickerbot/imaging` | Package imaging is the stickerbot.Converter: it makes stickers and mosaic tiles with the shared image code of platform/convert, which caps how many images are decoded at once across the process. |
+| `internal/stickerbot/postgres` | Package postgres is the outbound adapter that persists stickerbot users, packs, settings and payments in the bot's own schema, stickers. |
+| `internal/stickerbot/stickerbottest` | Package stickerbottest holds in-memory fakes of the stickerbot ports, shared by the tests of the domain and of its adapters. |
+| `internal/stickerbot/telegram` | Package telegram is the Telegram adapter of Most Stickers: the inbound handlers that turn updates into stickerbot.Service calls, and the outbound adapters (Files, Sets, Payments) over the Bot API. |
+| `migrations` | Package migrations embeds each bot's goose SQL migrations (docsbot/, stickerbot/) so they can be applied at startup and from integration tests without depending on the working directory. |

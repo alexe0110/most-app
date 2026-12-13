@@ -58,6 +58,7 @@ Reference: `docsbot.Service.Receive` and `internal/docsbot/telegram/docs_intake.
 ```bash
 make test         # unit tests, race + shuffle
 make test-int     # integration tests (needs Docker)
+                  # SCOPE=shared|docsbot|stickerbot limits both; a new package goes into a SCOPE_* (make test-scopes)
 make lint         # golangci-lint + depguard
 make sqlc         # regenerate queries
 make docs         # regenerate docs/generated (schema, env, commands, packages)

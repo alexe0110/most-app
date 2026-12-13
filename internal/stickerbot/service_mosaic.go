@@ -1,0 +1,152 @@
+package stickerbot
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// Mosaic is a custom-emoji set made from one picture.
+type Mosaic struct {
+	Pack Pack
+	// EmojiIDs are the tiles' custom emoji ids, row by row, to assemble the
+	// picture in a message; empty if Telegram did not return the set.
+	EmojiIDs []string
+}
+
+// MosaicOffer is what the user picks a mosaic size from.
+type MosaicOffer struct {
+	Grids []Grid
+	// FreeLeft is how many free mosaics remain; -1 with Pro.
+	FreeLeft int
+}
+
+// OfferMosaic reads the image's size and offers grids, after checking the
+// free quota, so the user learns about the limit before picking a size.
+func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (MosaicOffer, error) {
+	left, err := s.freeLeft(ctx, u)
+	if err != nil {
+		return MosaicOffer{}, err
+	}
+	if left == 0 {
+		return MosaicOffer{}, ErrMosaicLimit
+	}
+	data, release, err := s.download(ctx, fileID)
+	if err != nil {
+		return MosaicOffer{}, err
+	}
+	defer release()
+	w, h, err := s.conv.Size(ctx, data)
+	release()
+	if err != nil {
+		return MosaicOffer{}, fmt.Errorf("image size: %w", err)
+	}
+	grids := Grids(w, h)
+	if len(grids) == 0 {
+		return MosaicOffer{}, ErrBadGrid
+	}
+	return MosaicOffer{Grids: grids, FreeLeft: left}, nil
+}
+
+// MakeMosaic cuts the image into a grid of custom emoji and creates a set of them.
+func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid) (Mosaic, error) {
+	if !g.Valid() {
+		return Mosaic{}, ErrBadGrid
+	}
+	unlock, err := s.locks.lock(ctx, u.ID)
+	if err != nil {
+		return Mosaic{}, err
+	}
+	defer unlock()
+
+	left, err := s.freeLeft(ctx, u)
+	if err != nil {
+		return Mosaic{}, err
+	}
+	if left == 0 {
+		return Mosaic{}, ErrMosaicLimit
+	}
+	data, release, err := s.download(ctx, fileID)
+	if err != nil {
+		return Mosaic{}, err
+	}
+	defer release()
+	tiles, err := s.conv.Tiles(ctx, data, g)
+	release()
+	if err != nil {
+		return Mosaic{}, fmt.Errorf("cut tiles: %w", err)
+	}
+	stickers := make([]InputSticker, len(tiles))
+	for i, t := range tiles {
+		stickers[i] = InputSticker{PNG: t, Emoji: []string{MosaicEmoji}}
+	}
+	title := s.packTitle(s.titles.Mosaic, left < 0)
+	name, err := s.createSet(ctx, NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers})
+	if err != nil {
+		return Mosaic{}, err
+	}
+	p, err := s.repo.CreatePack(ctx, NewPack{
+		User: u.ID, Kind: KindMosaic, Name: name, Title: title, Count: len(tiles), Grid: g,
+	})
+	if err != nil {
+		s.dropSet(ctx, name)
+		return Mosaic{}, fmt.Errorf("store mosaic: %w", err)
+	}
+	return Mosaic{Pack: p, EmojiIDs: s.emojiIDs(ctx, name, len(tiles))}, nil
+}
+
+// emojiIDs reads the tiles' custom emoji ids; nil unless all are there.
+func (s *Service) emojiIDs(ctx context.Context, name string, n int) []string {
+	set, err := s.sets.Get(ctx, name)
+	if err != nil {
+		s.log.WarnContext(ctx, "read mosaic set", "err", err)
+		return nil
+	}
+	if len(set.Stickers) != n {
+		return nil
+	}
+	ids := make([]string, n)
+	for i, st := range set.Stickers {
+		if st.CustomEmojiID == "" {
+			return nil
+		}
+		ids[i] = st.CustomEmojiID
+	}
+	return ids
+}
+
+// freeLeft is how many free mosaics the user has left, -1 with Pro.
+func (s *Service) freeLeft(ctx context.Context, u User) (int, error) {
+	set, err := s.repo.Settings(ctx, u.ID)
+	if err != nil {
+		return 0, fmt.Errorf("settings: %w", err)
+	}
+	now := s.now()
+	if set.Pro(now) {
+		return -1, nil
+	}
+	used, err := s.repo.MosaicsSince(ctx, u.ID, now.Add(-FreeWindow))
+	if err != nil {
+		return 0, fmt.Errorf("count mosaics: %w", err)
+	}
+	return max(0, FreeMosaics-used), nil
+}
+
+// ProStatus is what /pro shows.
+type ProStatus struct {
+	Until    time.Time // zero without Pro
+	FreeLeft int       // -1 with Pro
+}
+
+// Status reports the user's plan.
+func (s *Service) Status(ctx context.Context, u User) (ProStatus, error) {
+	set, err := s.repo.Settings(ctx, u.ID)
+	if err != nil {
+		return ProStatus{}, fmt.Errorf("settings: %w", err)
+	}
+	if set.Pro(s.now()) {
+		return ProStatus{Until: set.ProUntil, FreeLeft: -1}, nil
+	}
+	left, err := s.freeLeft(ctx, u)
+	return ProStatus{FreeLeft: left}, err
+}

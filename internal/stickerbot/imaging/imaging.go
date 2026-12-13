@@ -1,0 +1,63 @@
+// Package imaging is the stickerbot.Converter: it makes stickers and mosaic
+// tiles with the shared image code of platform/convert, which caps how many
+// images are decoded at once across the process.
+package imaging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/stickerbot"
+)
+
+// Telegram's limits for a static sticker or custom emoji file.
+const (
+	stickerSide = 512
+	maxFileSize = 512 * 1024
+)
+
+// Converter implements stickerbot.Converter.
+type Converter struct{}
+
+var _ stickerbot.Converter = Converter{}
+
+// Sticker makes a static sticker PNG.
+func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+	out, err := convert.StickerPNG(ctx, data, stickerSide, maxFileSize)
+	if err != nil {
+		return nil, mapErr("make sticker", err)
+	}
+	return out, nil
+}
+
+// Size reads the image's dimensions from its header, as shown: a photo turned
+// by EXIF has them swapped, like the picture Tiles cuts.
+func (Converter) Size(_ context.Context, data []byte) (int, int, error) {
+	w, h, ok := convert.UprightSize(data)
+	if !ok {
+		return 0, 0, stickerbot.ErrUnsupportedImage
+	}
+	return w, h, nil
+}
+
+// Tiles cuts the mosaic tiles.
+func (Converter) Tiles(ctx context.Context, data []byte, g stickerbot.Grid) ([][]byte, error) {
+	out, err := convert.TilesPNG(ctx, data, g.Cols, g.Rows, stickerbot.TileSize, maxFileSize)
+	if err != nil {
+		return nil, mapErr("cut tiles", err)
+	}
+	return out, nil
+}
+
+func mapErr(op string, err error) error {
+	switch {
+	case errors.Is(err, convert.ErrUnsupportedFormat):
+		return fmt.Errorf("%s: %w", op, stickerbot.ErrUnsupportedImage)
+	case errors.Is(err, convert.ErrImageTooLarge):
+		return fmt.Errorf("%s: %w", op, stickerbot.ErrImageTooLarge)
+	default:
+		return fmt.Errorf("%s: %w", op, err)
+	}
+}

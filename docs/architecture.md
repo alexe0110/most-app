@@ -35,7 +35,7 @@ flowchart LR
 
 Один процесс: приём апдейтов Telegram (`TELEGRAM_MODE`: webhook или long polling), HTTP-сервер (OAuth callback каждого облака, публичные страницы `docsbot/web`, `GET /healthz`) и воркеры River. Всё состояние, включая очередь задач, — в Postgres. Файлы хранятся в Telegram (`tg_file_id`); при подключённом облаке воркер скачивает файл из Telegram и загружает его на Google Диск или Яндекс Диск пользователя.
 
-В webhook-режиме `platform/tg` сам проверяет секрет вебхука и отвечает 401 на чужой запрос. При старте применяются миграции (`goose` и River), публикуется меню команд (`setMyCommands`). Остановка по SIGTERM: сначала HTTP-сервер, потом очередь, общий бюджет 10 с.
+В webhook-режиме `platform/tg` сам проверяет секрет вебхука и отвечает 401 на чужой запрос. При старте применяются миграции (`goose` — только набор этого бота, и River), публикуется меню команд (`setMyCommands`). Остановка по SIGTERM: сначала HTTP-сервер, потом очередь, общий бюджет 10 с.
 
 ### Слои и пакеты
 
@@ -61,6 +61,8 @@ flowchart LR
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
 | `cmd/<bot>` | всё | — |
 
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам импортировать друг друга. Продукт и решения — [stickerbot.md](stickerbot.md).
+
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
 ### Путь апдейта
@@ -79,7 +81,7 @@ flowchart TD
     S --> RP --> RD --> SN
 ```
 
-1. **Middleware** (`tg.New`, по порядку): `recoverPanic` → `withTimeout` (2 мин на апдейт; без срока только экспорт — `/export` и кнопка «Прислать все», `telegram.IsExport`) → `privateOnly` (группа — уведомление и выход; в чате обратной связи пропускаются только реплаи не-команды; inline-апдейты проходят) → `logUpdate` (только id и вид апдейта) → `ensureUser` (upsert пользователя, внутренний id в `ctx`; для inline — только поиск, незнакомец не создаётся).
+1. **Middleware** (`tg.New`, по порядку): `recoverPanic` → `withTimeout` (2 мин на апдейт; без срока только экспорт — `/export` и кнопка «Прислать все», `telegram.IsExport`) → `privateOnly` (группа — уведомление и выход; в чате обратной связи пропускаются только реплаи не-команды; inline-апдейты проходят) → `logUpdate` (только id и вид апдейта) → `ensureUser` (upsert пользователя, внутренний id в `ctx`; для inline — только поиск, незнакомец не создаётся; `pre_checkout_query` идёт без пользователя, чтобы уложиться в 10 с Telegram; `successful_payment` при ошибке хранилища всё равно доходит до обработчика без id — звёзды уже списаны, нужен charge id для возврата).
 2. **Маршрутизация** (`telegram.Register`, выигрывает первый): команды ([меню](generated/commands.md) и `/export`) → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные inline-результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит пользователя из режима обратной связи (`leavingFeedback`).
 3. **Сценарий**: хендлер вызывает метод `docsbot.Service` (`Receive`, `ChooseCategory`, `OpenCard`, …). Сервис ходит только в порты.
 4. **Ответ**: сервис возвращает смысл (`NeedCategory`, `Saved`, `AlreadySaved`, `RateLimited`, `Card`, `Catalog`, …), адаптер выбирает текст из `texts.go` и клавиатуру (`render.go`, `card.go`, `keyboards.go`, `status_render.go`).

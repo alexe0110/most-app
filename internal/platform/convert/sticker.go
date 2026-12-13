@@ -1,0 +1,207 @@
+package convert
+
+import (
+	"context"
+	"image"
+	"image/color"
+	"image/draw"
+
+	xdraw "golang.org/x/image/draw"
+)
+
+// StickerPNG scales a JPEG, PNG or WEBP image so its longer side is exactly
+// side pixels (Telegram's rule for static stickers), keeps transparency and
+// encodes a PNG of at most maxBytes. A full-color PNG that is too big is
+// reduced to 256 colors with dithering, which always fits a side of 512 in
+// 512 KB, since one byte per pixel is 256 KB before compression.
+func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
+	if side <= 0 || maxBytes <= 0 {
+		return nil, ErrInvalidTarget
+	}
+	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
+		src, err := decodeUpright(img)
+		if err != nil {
+			return nil, err
+		}
+		b := src.Bounds()
+		w, h := side, side
+		if b.Dx() > b.Dy() {
+			h = max(1, b.Dy()*side/b.Dx())
+		} else {
+			w = max(1, b.Dx()*side/b.Dy())
+		}
+		return fitPNG(ctx, resize(src, b, w, h), maxBytes)
+	})
+}
+
+// TilesPNG crops the image's center to the proportions of a cols×rows grid,
+// scales it to tiles of size×size and returns them as PNGs, row by row.
+func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([][]byte, error) {
+	if cols <= 0 || rows <= 0 || size <= 0 || maxBytes <= 0 {
+		return nil, ErrInvalidTarget
+	}
+	var tiles [][]byte
+	err := run(ctx, func(ctx context.Context) error {
+		src, err := decodeUpright(img)
+		if err != nil {
+			return err
+		}
+		full := resize(src, centerCrop(src.Bounds(), cols, rows), cols*size, rows*size)
+		for r := range rows {
+			for c := range cols {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				tile := full.SubImage(image.Rect(c*size, r*size, (c+1)*size, (r+1)*size))
+				out, err := fitPNG(ctx, tile, maxBytes)
+				if err != nil {
+					return err
+				}
+				tiles = append(tiles, out)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tiles, nil
+}
+
+// centerCrop is the largest rectangle in the middle of b with proportions cols:rows.
+func centerCrop(b image.Rectangle, cols, rows int) image.Rectangle {
+	w, h := b.Dx(), b.Dy()
+	if w*rows > h*cols { // wider than the grid: cut the sides
+		cw := max(1, h*cols/rows)
+		x := b.Min.X + (w-cw)/2
+		return image.Rect(x, b.Min.Y, x+cw, b.Max.Y)
+	}
+	ch := max(1, w*rows/cols)
+	y := b.Min.Y + (h-ch)/2
+	return image.Rect(b.Min.X, y, b.Max.X, y+ch)
+}
+
+// resize scales the part r of src to w×h with a high-quality kernel.
+func resize(src image.Image, r image.Rectangle, w, h int) *image.NRGBA {
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, r, xdraw.Src, nil)
+	return dst
+}
+
+// fitPNG encodes img as PNG within maxBytes: full color if it fits, else 256
+// colors with Floyd–Steinberg dithering; ErrImageTooLarge if even that does
+// not fit.
+func fitPNG(ctx context.Context, img image.Image, maxBytes int) ([]byte, error) {
+	out, err := encodePNG(img)
+	if err != nil || len(out) <= maxBytes {
+		return out, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	pal := image.NewPaletted(b, medianCut(img, 256))
+	draw.FloydSteinberg.Draw(pal, b, img, b.Min)
+	out, err = encodePNG(pal)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxBytes {
+		return nil, ErrImageTooLarge
+	}
+	return out, nil
+}
+
+// medianCut builds a palette of at most n colors for img by splitting the box
+// of its colors along the widest channel, alpha included, until there are n
+// boxes. It samples about 256 pixels per side, so the cost does not grow with
+// the image.
+func medianCut(img image.Image, n int) color.Palette {
+	pixels := samplePixels(img)
+	boxes := [][]color.NRGBA{pixels}
+	for len(boxes) < n {
+		i, ch := widestBox(boxes)
+		if i < 0 {
+			break
+		}
+		box := boxes[i]
+		sortByChannel(box, ch)
+		mid := len(box) / 2
+		boxes[i] = box[:mid]
+		boxes = append(boxes, box[mid:])
+	}
+	pal := make(color.Palette, 0, len(boxes))
+	for _, box := range boxes {
+		pal = append(pal, average(box))
+	}
+	return pal
+}
+
+func samplePixels(img image.Image) []color.NRGBA {
+	b := img.Bounds()
+	step := max(1, max(b.Dx(), b.Dy())/256)
+	out := make([]color.NRGBA, 0, (b.Dx()/step+1)*(b.Dy()/step+1))
+	for y := b.Min.Y; y < b.Max.Y; y += step {
+		for x := b.Min.X; x < b.Max.X; x += step {
+			out = append(out, color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA))
+		}
+	}
+	return out
+}
+
+// widestBox finds the box with the largest channel range that can be split,
+// and that channel; -1 if none can.
+func widestBox(boxes [][]color.NRGBA) (int, int) {
+	best, bestCh, bestRange := -1, 0, 0
+	for i, box := range boxes {
+		if len(box) < 2 {
+			continue
+		}
+		for ch := range 4 {
+			lo, hi := 255, 0
+			for _, c := range box {
+				v := channel(c, ch)
+				lo, hi = min(lo, v), max(hi, v)
+			}
+			if hi-lo > bestRange {
+				best, bestCh, bestRange = i, ch, hi-lo
+			}
+		}
+	}
+	return best, bestCh
+}
+
+func channel(c color.NRGBA, ch int) int {
+	switch ch {
+	case 0:
+		return int(c.R)
+	case 1:
+		return int(c.G)
+	case 2:
+		return int(c.B)
+	default:
+		return int(c.A)
+	}
+}
+
+// sortByChannel orders the box by one channel with a counting sort.
+func sortByChannel(box []color.NRGBA, ch int) {
+	var buckets [256][]color.NRGBA
+	for _, c := range box {
+		v := channel(c, ch)
+		buckets[v] = append(buckets[v], c)
+	}
+	i := 0
+	for _, bucket := range buckets {
+		i += copy(box[i:], bucket)
+	}
+}
+
+func average(box []color.NRGBA) color.NRGBA {
+	var r, g, b, a int
+	for _, c := range box {
+		r, g, b, a = r+int(c.R), g+int(c.G), b+int(c.B), a+int(c.A)
+	}
+	n := max(1, len(box))
+	return color.NRGBA{R: uint8(r / n), G: uint8(g / n), B: uint8(b / n), A: uint8(a / n)}
+}

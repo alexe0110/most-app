@@ -43,10 +43,9 @@ type Config struct {
 // Load reads settings from env, applies defaults and validates them.
 func Load() (Config, error) {
 	env := getenv("APP_ENV", "dev")
-
 	publicURL := os.Getenv("PUBLIC_URL")
 	if publicURL == "" && env == "dev" {
-		publicURL = "http://localhost:8080"
+		publicURL = devPublicURL
 	}
 
 	feedbackChatID, err := parseFeedbackChatID(os.Getenv("FEEDBACK_CHAT_ID"))
@@ -56,14 +55,14 @@ func Load() (Config, error) {
 
 	cfg := Config{
 		Env:         env,
-		LogLevel:    getenv("LOG_LEVEL", "info"),
-		HTTPAddr:    ":" + getenv("PORT", "8080"),
-		DatabaseURL: getenv("DATABASE_URL", "postgres://most:most@localhost:5432/most?sslmode=disable"),
+		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
+		HTTPAddr:    ":" + getenv("PORT", defaultPort),
+		DatabaseURL: getenv("DATABASE_URL", defaultDatabaseURL),
 
 		DriveRootFolder: getenv("DRIVE_ROOT_FOLDER", gdrive.DefaultRootFolder),
 
 		TelegramToken:         os.Getenv("TELEGRAM_TOKEN"),
-		TelegramMode:          getenv("TELEGRAM_MODE", "polling"),
+		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),
 		TelegramWebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
 
@@ -86,39 +85,11 @@ func Load() (Config, error) {
 }
 
 func (c Config) validate() error {
-	switch c.Env {
-	case "dev", "prod":
-	default:
-		return fmt.Errorf("APP_ENV: unknown value %q", c.Env)
-	}
-
-	switch c.LogLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("LOG_LEVEL: unknown value %q", c.LogLevel)
-	}
-
-	if c.DatabaseURL == "" {
-		return fmt.Errorf("DATABASE_URL: must not be empty")
-	}
-
-	if c.TelegramToken == "" {
-		return fmt.Errorf("TELEGRAM_TOKEN: must not be empty")
-	}
-
-	switch c.TelegramMode {
-	case "polling":
-	case "webhook":
-		if c.TelegramWebhookSecret == "" {
-			return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET: required when TELEGRAM_MODE=webhook")
-		}
-	default:
-		return fmt.Errorf("TELEGRAM_MODE: unknown value %q", c.TelegramMode)
-	}
-
-	// PublicURL has a dev default; in prod it must be set explicitly.
-	if c.Env == "prod" && c.PublicURL == "" {
-		return fmt.Errorf("PUBLIC_URL: required in prod")
+	if err := (common{
+		env: c.Env, logLevel: c.LogLevel, databaseURL: c.DatabaseURL, token: c.TelegramToken,
+		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret, publicURL: c.PublicURL,
+	}).validate(); err != nil {
+		return err
 	}
 
 	if c.GoogleClientID == "" {
@@ -136,6 +107,58 @@ func (c Config) validate() error {
 
 	return nil
 }
+
+// common are the settings every bot of the series has.
+type common struct {
+	env, logLevel, databaseURL, token, mode, webhookSecret, publicURL string
+}
+
+func (c common) validate() error {
+	switch c.env {
+	case "dev", "prod":
+	default:
+		return fmt.Errorf("APP_ENV: unknown value %q", c.env)
+	}
+
+	switch c.logLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("LOG_LEVEL: unknown value %q", c.logLevel)
+	}
+
+	if c.databaseURL == "" {
+		return fmt.Errorf("DATABASE_URL: must not be empty")
+	}
+
+	if c.token == "" {
+		return fmt.Errorf("TELEGRAM_TOKEN: must not be empty")
+	}
+
+	switch c.mode {
+	case "polling":
+	case "webhook":
+		if c.webhookSecret == "" {
+			return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET: required when TELEGRAM_MODE=webhook")
+		}
+	default:
+		return fmt.Errorf("TELEGRAM_MODE: unknown value %q", c.mode)
+	}
+
+	// PublicURL has a dev default; in prod it must be set explicitly.
+	if c.env == "prod" && c.publicURL == "" {
+		return fmt.Errorf("PUBLIC_URL: required in prod")
+	}
+	return nil
+}
+
+// Defaults shared by every bot's config; devPublicURL is the base URL of a local run.
+const (
+	defaultLogLevel     = "info"
+	defaultPort         = "8080"
+	defaultDatabaseURL  = "postgres://most:most@localhost:5432/most?sslmode=disable"
+	defaultTelegramMode = "polling"
+	devPublicURL        = "http://localhost:" + defaultPort
+)
 
 // YandexEnabled reports whether Yandex Disk is configured; without it the bot
 // offers Google Drive only.

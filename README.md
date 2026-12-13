@@ -2,6 +2,8 @@
 
 Серия Telegram-ботов на общем Go-ядре. Первый бот — **Most Files** (`docsbot`): принимает документы в Telegram, раскладывает по категориям и находит их. Документы остаются в Telegram, а копии уходят на Google Диск или Яндекс Диск пользователя, если он подключил облако.
 
+Второй бот — **Most Stickers** (`stickerbot`): делает из картинок стикеры и мозаики из эмодзи, складывает в паки пользователя. Подробно — [docs/stickerbot.md](docs/stickerbot.md).
+
 ```mermaid
 flowchart LR
     U["Пользователь"] -->|"файл"| B["Most Files"]
@@ -47,13 +49,13 @@ make run      # бот; миграции применяются при стар�
 |---|---|
 | `make help` | список целей |
 | `make run` | запустить бота |
-| `make test` | unit-тесты, `-race` и случайный порядок, без Docker |
-| `make test-int` | integration-тесты (нужен Docker) |
+| `make test` | unit-тесты, `-race` и случайный порядок, без Docker; `SCOPE=shared\|docsbot\|stickerbot` — только эта часть |
+| `make test-int` | integration-тесты (нужен Docker); `SCOPE` — так же |
 | `make test-cover` | покрытие unit + integration по пакетам (нужен Docker) |
 | `make test-e2e` | e2e-тесты (заготовка) |
 | `make lint` | `golangci-lint`, включая `depguard` |
 | `make db-up` | поднять Postgres |
-| `make migrate` | применить миграции к `$DATABASE_URL` |
+| `make migrate` | применить миграции обоих ботов к `$DATABASE_URL` |
 | `make sqlc` | сгенерировать код из SQL |
 | `make docs` | сгенерировать `docs/generated/` |
 
