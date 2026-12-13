@@ -240,6 +240,8 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			if err != nil {
 				log.ErrorContext(ctx, "ensure user", "err", err)
 				if update.Message != nil && update.Message.SuccessfulPayment != nil {
+					// Logged twice on purpose: this line has the cause, the
+					// handler's has the charge id needed for the refund.
 					next(ctx, b, update)
 				}
 				return
