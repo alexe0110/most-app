@@ -55,7 +55,7 @@ make run      # бот; миграции применяются при стар�
 | `make test-e2e` | e2e-тесты (заготовка) |
 | `make lint` | `golangci-lint`, включая `depguard` |
 | `make db-up` | поднять Postgres |
-| `make migrate` | применить миграции к `$DATABASE_URL` |
+| `make migrate` | применить миграции обоих ботов к `$DATABASE_URL` |
 | `make sqlc` | сгенерировать код из SQL |
 | `make docs` | сгенерировать `docs/generated/` |
 

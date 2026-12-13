@@ -43,8 +43,6 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 
 В Railway у сервиса Most Files — переменная `BOT=docsbot`, у сервиса Most Stickers — `BOT=stickerbot` и переменные из раздела «Most Stickers» в [generated/env.md](generated/env.md).
 
-Миграции общие: их применяет любой бот при старте, поэтому новый бот может изменить схему под старым кодом соседа. Первый выкат Most Stickers в prod — сначала `bot=docsbot` с тем же `ref` (новый `purge_users` умеет пропускать пользователей, которых держит другой бот), потом `bot=stickerbot`. Иначе старый `purge_users` падает на первом таком пользователе и каждый день не чистит ни пользователей, ни старые события.
-
 Образ собирается из `Dockerfile`: статический бинарь `cmd/$BOT` в distroless-образе.
 
 ### Старт и миграции
@@ -54,13 +52,14 @@ sequenceDiagram
     participant A as docsbot
     participant DB as Postgres
     A->>A: config.Load, проверка env
-    A->>DB: goose: миграции migrations/
+    A->>DB: goose: миграции migrations/docsbot/
     A->>DB: River: миграции очереди
     A->>A: сборка сервиса и воркеров
     A->>A: HTTP: /healthz, OAuth, страницы, webhook
 ```
 
-- Миграции применяются при каждом старте (`cmd/docsbot/main.go`): сначала goose (`platform/db.Migrate`), затем River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
 - `GET /healthz` отвечает `ok`, когда HTTP-сервер поднят. База им не проверяется.
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
@@ -113,7 +112,7 @@ Telegram присылает выбор inline-результата, только
 
 - `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`.
 - `cmd/docsbot/main.go` — порядок старта, миграции, `/healthz`.
-- `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
+- `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.
 - `Dockerfile`, `docs/metrics.sql`.
