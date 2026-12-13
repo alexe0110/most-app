@@ -43,7 +43,8 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, cfg.DatabaseURL, migrations.Stickerbot()); err != nil {
+	set := migrations.Stickerbot()
+	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	log.Info("migrations applied")

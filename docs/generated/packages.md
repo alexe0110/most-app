@@ -77,7 +77,6 @@ flowchart LR
     p_docsbot_telegram_converter --> p_platform_convert
     p_docsbot_telegram_converter --> p_platform_tg
     p_platform_config --> p_platform_gdrive
-    p_platform_db --> p_migrations
     p_platform_gdrive --> p_platform_oauth
     p_platform_yadisk --> p_platform_oauth
     p_stickerbot_imaging --> p_platform_convert

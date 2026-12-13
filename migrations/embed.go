@@ -30,9 +30,14 @@ func Docsbot() Set {
 
 // Stickerbot is the migration set of Most Stickers. Its version table lives in
 // public: goose creates it before the first migration creates schema stickers.
+// The makefile's migrate target repeats the table name (make cannot import Go).
 func Stickerbot() Set {
 	return Set{FS: sub(stickerbotFS, "stickerbot"), Table: "goose_db_version_stickerbot"}
 }
+
+// All is every bot's set, for a database that holds them all, such as the test
+// template.
+func All() []Set { return []Set{Docsbot(), Stickerbot()} }
 
 // sub roots fsys at dir, so goose sees the migration files at the top level.
 func sub(fsys embed.FS, dir string) fs.FS {

@@ -51,7 +51,8 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := db.Migrate(ctx, cfg.DatabaseURL, migrations.Docsbot()); err != nil {
+	set := migrations.Docsbot()
+	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	if err := jobs.Migrate(ctx, pool); err != nil {

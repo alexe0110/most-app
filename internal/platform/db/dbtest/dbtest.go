@@ -181,8 +181,8 @@ func buildTemplate(ctx context.Context, admin *pgxpool.Pool, baseDSN string) err
 	}
 	// The template carries every bot's tables so any package can test against
 	// it; a production database gets only the sets its bots apply.
-	for _, set := range []migrations.Set{migrations.Docsbot(), migrations.Stickerbot()} {
-		if err := db.Migrate(ctx, dsn, set); err != nil {
+	for _, set := range migrations.All() {
+		if err := db.Migrate(ctx, dsn, set.FS, set.Table); err != nil {
 			return fmt.Errorf("migrate template (%s): %w", set.Table, err)
 		}
 	}
