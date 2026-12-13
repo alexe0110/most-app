@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,6 +154,7 @@ create unique index t_e on t (e) where e is not null;`,
 			name: "drop table and allow-listed statements",
 			sql: `-- +goose Up
 create extension if not exists pg_trgm;
+create schema s;
 create table t (id uuid primary key);
 create table old (id uuid);
 drop table old;
@@ -204,7 +206,7 @@ func TestSchemaApplyRejectsUnknownAlterAction(t *testing.T) {
 }
 
 func TestLoadSchemaParsesRealMigrations(t *testing.T) {
-	s, err := loadSchema("../../migrations")
+	s, err := loadSchema("../../migrations/docsbot")
 	require.NoError(t, err)
 
 	users, ok := s.tables["users"]
@@ -225,6 +227,15 @@ func TestLoadSchemaParsesRealMigrations(t *testing.T) {
 	out := renderSchema(s)
 	require.Contains(t, out, `users ||--o{ documents : "user_id"`)
 	require.Contains(t, out, `status_messages |o--o{ documents : "status_message_id"`)
+
+	stickers, err := loadSchema("../../migrations/stickerbot")
+	require.NoError(t, err)
+	packs, ok := stickers.tables["stickers.packs"]
+	require.True(t, ok)
+	i := slices.IndexFunc(packs.Columns, func(c *column) bool { return c.Name == "user_id" })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, "stickers.users", packs.Columns[i].Ref)
+	require.NotContains(t, stickers.tables, "users", "the bot keeps no table outside its schema")
 }
 
 // describeColumns flattens a table for comparison: name, type, not null, keys.

@@ -25,6 +25,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/jobs"
 	"github.com/alexe0110/most-app/internal/platform/logging"
 	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/migrations"
 )
 
 func main() {
@@ -50,7 +51,8 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
+	set := migrations.Docsbot()
+	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	if err := jobs.Migrate(ctx, pool); err != nil {

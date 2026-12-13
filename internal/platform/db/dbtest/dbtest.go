@@ -15,6 +15,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/platform/db"
 	"github.com/alexe0110/most-app/internal/platform/jobs"
+	"github.com/alexe0110/most-app/migrations"
 )
 
 const (
@@ -178,8 +179,12 @@ func buildTemplate(ctx context.Context, admin *pgxpool.Pool, baseDSN string) err
 	if err != nil {
 		return err
 	}
-	if err := db.Migrate(ctx, dsn); err != nil {
-		return fmt.Errorf("migrate template: %w", err)
+	// The template carries every bot's tables so any package can test against
+	// it; a production database gets only the sets its bots apply.
+	for _, set := range migrations.All() {
+		if err := db.Migrate(ctx, dsn, set.FS, set.Table); err != nil {
+			return fmt.Errorf("migrate template (%s): %w", set.Table, err)
+		}
 	}
 
 	pool, err := pgxpool.New(ctx, dsn)

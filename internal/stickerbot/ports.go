@@ -34,8 +34,8 @@ type Repo interface {
 	// RefundPayment marks the payment refunded and takes period off the payer's
 	// Pro, in one transaction; ErrAlreadyRefunded if it was marked before.
 	RefundPayment(ctx context.Context, chargeID string, period time.Duration) error
-	// DeleteUserData deletes the user's packs and settings and unlinks their
-	// payments, in one transaction. The shared user row stays: other bots own it.
+	// DeleteUserData deletes the user with their packs and settings and unlinks
+	// their payments, atomically. A later update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error
 }
 

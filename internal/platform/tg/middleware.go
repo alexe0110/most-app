@@ -195,9 +195,19 @@ func logUpdate(log *slog.Logger) bot.Middleware {
 // Senderless updates pass through; a storage error drops the update. An inline
 // update (query or chosen result) only looks the user up: a stranger is not
 // created, the handler just gets no id.
+//
+// Payments are the exceptions. A pre-checkout query skips the store: confirming
+// a charge needs no account, and a slow database must not eat the 10 seconds
+// Telegram waits for the answer. A successful payment reaches the handler even
+// when the store fails, without an id: the Stars are already charged, so the
+// handler must still log the charge id for a refund and tell the user.
 func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
+			if update.PreCheckoutQuery != nil {
+				next(ctx, b, update)
+				return
+			}
 			if isInline(update) {
 				from := inlineSender(update)
 				if from == nil {
@@ -229,6 +239,11 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			id, err := users.Ensure(ctx, from.ID, from.LanguageCode)
 			if err != nil {
 				log.ErrorContext(ctx, "ensure user", "err", err)
+				if update.Message != nil && update.Message.SuccessfulPayment != nil {
+					// Logged twice on purpose: this line has the cause, the
+					// handler's has the charge id needed for the refund.
+					next(ctx, b, update)
+				}
 				return
 			}
 			next(context.WithValue(ctx, userIDKey, id), b, update)
@@ -260,8 +275,6 @@ func sender(update *models.Update) *models.User {
 		return update.Message.From
 	case update.CallbackQuery != nil:
 		return &update.CallbackQuery.From
-	case update.PreCheckoutQuery != nil:
-		return update.PreCheckoutQuery.From
 	default:
 		return nil
 	}

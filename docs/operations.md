@@ -31,7 +31,7 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 - **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`): тесты `shared` и выбранного бота на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
 - **Railway deploy** (`railway.yml`) — общий шаг деплоя одного бота: выбирает сервис по боту, без переменной сервиса падает с понятной ошибкой.
 
-Каждый бот — свой сервис в одном проекте Railway. Образ один (`Dockerfile`), команду выбирает переменная сервиса `BOT` (Railway передаёт её в `ARG BOT`; без неё собирается `docsbot`).
+Каждый бот — свой сервис в одном проекте Railway. Образ один (`Dockerfile`), команду выбирает переменная сервиса `BOT` (Railway передаёт её в `ARG BOT`). `BOT` обязателен у каждого сервиса: без него сборка падает, а не собирает чужого бота.
 
 Настройки в GitHub (Settings → Environments, у dev и prod свои значения):
 
@@ -41,7 +41,7 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 | variable | `RAILWAY_SERVICE` | сервис Most Files |
 | variable | `RAILWAY_STICKER_SERVICE` | сервис Most Stickers |
 
-В Railway у сервиса Most Stickers — переменная `BOT=stickerbot` и переменные из раздела «Most Stickers» в [generated/env.md](generated/env.md).
+В Railway у сервиса Most Files — переменная `BOT=docsbot`, у сервиса Most Stickers — `BOT=stickerbot` и переменные из раздела «Most Stickers» в [generated/env.md](generated/env.md).
 
 Образ собирается из `Dockerfile`: статический бинарь `cmd/$BOT` в distroless-образе.
 
@@ -52,13 +52,14 @@ sequenceDiagram
     participant A as docsbot
     participant DB as Postgres
     A->>A: config.Load, проверка env
-    A->>DB: goose: миграции migrations/
+    A->>DB: goose: миграции migrations/docsbot/
     A->>DB: River: миграции очереди
     A->>A: сборка сервиса и воркеров
     A->>A: HTTP: /healthz, OAuth, страницы, webhook
 ```
 
-- Миграции применяются при каждом старте (`cmd/docsbot/main.go`): сначала goose (`platform/db.Migrate`), затем River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
+- Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
 - `GET /healthz` отвечает `ok`, когда HTTP-сервер поднят. База им не проверяется.
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
@@ -111,7 +112,7 @@ Telegram присылает выбор inline-результата, только
 
 - `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`.
 - `cmd/docsbot/main.go` — порядок старта, миграции, `/healthz`.
-- `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
+- `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.
 - `Dockerfile`, `docs/metrics.sql`.

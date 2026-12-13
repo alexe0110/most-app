@@ -19,13 +19,15 @@ func (e *env) preCheckout(payload, currency string, amount int) call {
 	return e.api.last(e.t, "answerPreCheckoutQuery")
 }
 
-func (e *env) paid(charge string) {
-	e.send(&models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
+func payment(charge string) *models.Update {
+	return &models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
 		SuccessfulPayment: &models.SuccessfulPayment{
 			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
 			InvoicePayload: stickerbot.ProPayload, TelegramPaymentChargeID: charge,
-		}}})
+		}}}
 }
+
+func (e *env) paid(charge string) { e.send(payment(charge)) }
 
 func TestBuyPro(t *testing.T) {
 	e := defaultEnv(t)
@@ -61,6 +63,15 @@ func TestBuyPro(t *testing.T) {
 
 	e.mosaic("ph1")
 	require.False(t, strings.Contains(e.repo.Live(userID)[0].Title, "@"), "Pro titles have no bot name")
+}
+
+func TestPaymentWithoutAccount(t *testing.T) {
+	e := defaultEnv(t)
+	// The user store failed: the middleware passes the payment on with no id.
+	e.b.ProcessUpdate(t.Context(), payment("ch1"))
+
+	require.Contains(t, e.api.lastText(t).form["text"], "Оплата прошла, но я не смог её записать")
+	require.True(t, e.repo.SettingsByUser[userID].ProUntil.IsZero())
 }
 
 func TestPaySupportAndTerms(t *testing.T) {

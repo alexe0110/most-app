@@ -18,6 +18,7 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot/imaging"
 	"github.com/alexe0110/most-app/internal/stickerbot/postgres"
 	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
+	"github.com/alexe0110/most-app/migrations"
 )
 
 func main() {
@@ -42,7 +43,8 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
+	set := migrations.Stickerbot()
+	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	log.Info("migrations applied")

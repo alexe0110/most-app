@@ -11,11 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteUser = `-- name: DeleteUser :exec
+delete from stickers.users
+where id = $1
+`
+
+// Packs and settings go with the user (on delete cascade); payments stay for
+// refunds, unlinked (on delete set null).
+func (q *Queries) DeleteUser(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUser, id)
+	return err
+}
+
 const ensureUser = `-- name: EnsureUser :one
-insert into users (tg_user_id, lang)
+insert into stickers.users (tg_user_id, lang)
 values ($1, $2)
 on conflict (tg_user_id) do update
-    set deleted_at = null
+    set tg_user_id = excluded.tg_user_id
 returning id
 `
 
@@ -24,10 +36,8 @@ type EnsureUserParams struct {
 	Lang     string
 }
 
-// The same upsert as docsbot's (users is shared by the series; bots cannot import
-// each other, so each adapter carries its copy). A returning user, even a
-// soft-deleted one, is revived; the stored lang is kept. Soft deletion comes from
-// "delete my data" in another bot, which deleted that bot's data only.
+// A returning user keeps their id and stored lang; the no-op update (not do
+// nothing) is what makes returning give the existing id.
 func (q *Queries) EnsureUser(ctx context.Context, arg EnsureUserParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, ensureUser, arg.TgUserID, arg.Lang)
 	var id pgtype.UUID
@@ -37,9 +47,8 @@ func (q *Queries) EnsureUser(ctx context.Context, arg EnsureUserParams) (pgtype.
 
 const getUserByTgID = `-- name: GetUserByTgID :one
 select id
-from users
+from stickers.users
 where tg_user_id = $1
-  and deleted_at is null
 `
 
 func (q *Queries) GetUserByTgID(ctx context.Context, tgUserID int64) (pgtype.UUID, error) {

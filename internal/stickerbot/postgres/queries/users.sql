@@ -1,16 +1,19 @@
 -- name: EnsureUser :one
--- The same upsert as docsbot's (users is shared by the series; bots cannot import
--- each other, so each adapter carries its copy). A returning user, even a
--- soft-deleted one, is revived; the stored lang is kept. Soft deletion comes from
--- "delete my data" in another bot, which deleted that bot's data only.
-insert into users (tg_user_id, lang)
+-- A returning user keeps their id and stored lang; the no-op update (not do
+-- nothing) is what makes returning give the existing id.
+insert into stickers.users (tg_user_id, lang)
 values ($1, $2)
 on conflict (tg_user_id) do update
-    set deleted_at = null
+    set tg_user_id = excluded.tg_user_id
 returning id;
 
 -- name: GetUserByTgID :one
 select id
-from users
-where tg_user_id = $1
-  and deleted_at is null;
+from stickers.users
+where tg_user_id = $1;
+
+-- name: DeleteUser :exec
+-- Packs and settings go with the user (on delete cascade); payments stay for
+-- refunds, unlinked (on delete set null).
+delete from stickers.users
+where id = @id;

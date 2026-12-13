@@ -35,6 +35,8 @@ type Service struct {
 	now    func() time.Time
 	log    *slog.Logger
 	locks  *userLocks
+	// images holds a slot per image between download and conversion.
+	images chan struct{}
 }
 
 // Option tunes a Service.
@@ -62,6 +64,7 @@ func NewService(p Ports, botUsername string, titles Titles, opts ...Option) *Ser
 		now:    time.Now,
 		log:    slog.New(slog.DiscardHandler),
 		locks:  newUserLocks(),
+		images: make(chan struct{}, maxImageJobs),
 	}
 	for _, o := range opts {
 		o(s)
@@ -216,6 +219,32 @@ func (l *userLocks) release(user UserID, ul *userLock) {
 	if ul.refs == 0 {
 		delete(l.m, user)
 	}
+}
+
+// maxImageJobs bounds the images held in memory at once. Telegram runs every
+// update in its own goroutine, and a file may be up to 20 MB before decoding,
+// so without a bound a burst of users would spend memory without limit.
+const maxImageJobs = 4
+
+// download takes an image slot and downloads the file. The slot bounds the
+// source file and its decoding, the bulk of the memory; the derived bytes
+// (a sticker of at most 512 KB, 100×100 tiles) live outside it. The caller
+// defers release and also calls it right after the conversion, before talking
+// to Telegram or the database; release is idempotent, so the deferred call
+// returns the slot if the conversion panics.
+func (s *Service) download(ctx context.Context, fileID string) (data []byte, release func(), err error) {
+	select {
+	case s.images <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, fmt.Errorf("wait for image slot: %w", ctx.Err())
+	}
+	release = sync.OnceFunc(func() { <-s.images })
+	data, err = s.files.Download(ctx, fileID)
+	if err != nil {
+		release()
+		return nil, nil, fmt.Errorf("download image: %w", err)
+	}
+	return data, release, nil
 }
 
 // ShortTitle is a pack title without the free plan's @bot suffix, for messages.

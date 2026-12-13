@@ -1,8 +1,8 @@
 version: "2"
 sql:
   - engine: postgresql
-    # Schema is read from the goose migrations — one source of truth.
-    schema: migrations
+    # Schema is read from the bot's own goose migrations — one source of truth.
+    schema: migrations/docsbot
     queries: internal/docsbot/postgres/queries
     gen:
       go:
@@ -11,7 +11,7 @@ sql:
         sql_package: pgx/v5
         emit_empty_slices: true
   - engine: postgresql
-    schema: migrations
+    schema: migrations/stickerbot
     queries: internal/stickerbot/postgres/queries
     gen:
       go:

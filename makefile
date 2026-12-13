@@ -59,9 +59,10 @@ lint:   ## Линтеры
 db-up:  ## Поднять postgres
 	docker compose up -d postgres
 
-migrate:  ## Применить миграции goose (нужен goose CLI и $DATABASE_URL)
+migrate:  ## Применить миграции goose обоих ботов, у каждого своя таблица версий (нужен goose CLI и $DATABASE_URL)
 	@test -n "$(DATABASE_URL)" || { echo "DATABASE_URL не задан — выполни: set -a; source .env; set +a"; exit 1; }
-	goose -dir migrations postgres "$(DATABASE_URL)" up
+	goose -dir migrations/docsbot postgres "$(DATABASE_URL)" up
+	goose -dir migrations/stickerbot -table goose_db_version_stickerbot postgres "$(DATABASE_URL)" up
 
 sqlc:  ## Сгенерировать код из SQL (нужен sqlc CLI)
 	sqlc generate

@@ -8,99 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type DocsSetting struct {
-	UserID          pgtype.UUID
-	InlineEnabled   bool
-	UpdatedAt       pgtype.Timestamptz
-	StorageProvider pgtype.Text
-}
-
-type Document struct {
-	ID              pgtype.UUID
-	UserID          pgtype.UUID
-	Status          string
-	Category        string
-	Title           string
-	TgFileID        string
-	TgFileUniqueID  string
-	RemoteID        pgtype.Text
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	Kind            string
-	BackupStatus    string
-	StatusMessageID pgtype.UUID
-	FileSize        pgtype.Int8
-	MimeType        pgtype.Text
-	MediaGroupID    pgtype.Text
-	SyncStatus      string
-	SyncReason      pgtype.Text
-	MetaVersion     int32
-	ContentDirty    bool
-	PageCount       pgtype.Int4
-	ImageWidth      pgtype.Int4
-	ImageHeight     pgtype.Int4
-	BackupReason    pgtype.Text
-	BackupProvider  pgtype.Text
-}
-
-type DriveFolder struct {
-	UserID        pgtype.UUID
-	Category      string
-	DriveFolderID string
-	CreatedAt     pgtype.Timestamptz
-	Provider      string
-}
-
-type Event struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	Bot       string
-	Name      string
-	Props     []byte
-	CreatedAt pgtype.Timestamptz
-}
-
-type FeedbackMessage struct {
-	ID            pgtype.UUID
-	FeedbackID    pgtype.UUID
-	UserID        pgtype.UUID
-	ChatID        int64
-	ChatMessageID int64
-	CreatedAt     pgtype.Timestamptz
-}
-
-type Integration struct {
-	ID              pgtype.UUID
-	UserID          pgtype.UUID
-	Bot             string
-	Provider        string
-	RefreshTokenEnc []byte
-	Status          string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-}
-
-type OauthState struct {
-	State     string
-	UserID    pgtype.UUID
-	Bot       string
-	Verifier  string
-	ExpiresAt pgtype.Timestamptz
-	CreatedAt pgtype.Timestamptz
-	Provider  string
-}
-
-type StatusMessage struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	ChatID    int64
-	MessageID int64
-	CreatedAt pgtype.Timestamptz
-	ClosedAt  pgtype.Timestamptz
-	Kind      string
-}
-
-type StickerPack struct {
+type StickersPack struct {
 	ID        pgtype.UUID
 	UserID    pgtype.UUID
 	Kind      string
@@ -114,7 +22,7 @@ type StickerPack struct {
 	DeletedAt pgtype.Timestamptz
 }
 
-type StickerPayment struct {
+type StickersPayment struct {
 	ID         pgtype.UUID
 	UserID     pgtype.UUID
 	TgUserID   int64
@@ -125,19 +33,16 @@ type StickerPayment struct {
 	RefundedAt pgtype.Timestamptz
 }
 
-type StickerSetting struct {
+type StickersSetting struct {
 	UserID    pgtype.UUID
 	ProUntil  pgtype.Timestamptz
 	NextTitle pgtype.Text
 	UpdatedAt pgtype.Timestamptz
 }
 
-type User struct {
-	ID           pgtype.UUID
-	TgUserID     int64
-	Lang         string
-	CreatedAt    pgtype.Timestamptz
-	DeletedAt    pgtype.Timestamptz
-	Source       pgtype.Text
-	FirstStartAt pgtype.Timestamptz
+type StickersUser struct {
+	ID        pgtype.UUID
+	TgUserID  int64
+	Lang      string
+	CreatedAt pgtype.Timestamptz
 }

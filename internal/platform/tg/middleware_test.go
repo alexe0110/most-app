@@ -98,6 +98,23 @@ func TestEnsureUser(t *testing.T) {
 		require.False(t, nextCalled, "handler must not run when the user cannot be ensured")
 		require.Equal(t, 1, users.calls)
 	})
+
+	t.Run("payment passes on when the store fails", func(t *testing.T) {
+		users := &fakeUsers{err: errors.New("db down")}
+		var nextCalled, gotOK bool
+		h := ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+			nextCalled = true
+			_, gotOK = UserIDFromContext(ctx)
+		})
+		paid := messageUpdate(7, "ru")
+		paid.Message.SuccessfulPayment = &models.SuccessfulPayment{TelegramPaymentChargeID: "ch1"}
+
+		h(context.Background(), nil, paid)
+
+		require.True(t, nextCalled, "a charged payment must reach the handler to be logged for a refund")
+		require.False(t, gotOK)
+		require.Equal(t, 1, users.calls)
+	})
 }
 
 func TestEnsureUser_inlineQuery(t *testing.T) {
@@ -404,17 +421,19 @@ func TestWithTimeout_cancelsHungHandler(t *testing.T) {
 
 func TestEnsureUser_preCheckoutQuery(t *testing.T) {
 	users := &fakeUsers{id: "user-1"}
-	var gotID string
+	var reached, gotOK bool
 	chain := privateOnly(0, func(context.Context, *bot.Bot, int64) {}, discardLog())(
 		ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
-			gotID, _ = UserIDFromContext(ctx)
+			reached = true
+			_, gotOK = UserIDFromContext(ctx)
 		}))
 
 	chain(context.Background(), nil, &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
 		ID: "q", From: &models.User{ID: 42, LanguageCode: "ru"},
 	}})
 
-	require.Equal(t, "user-1", gotID, "a payment reaches the handler with its payer")
-	require.Equal(t, int64(42), users.gotTgID)
+	require.True(t, reached, "a payment about to be charged reaches the handler")
+	require.False(t, gotOK, "confirming a charge needs no account")
+	require.Zero(t, users.calls, "a slow store must not delay the answer to Telegram")
 	require.Equal(t, "pre_checkout_query", updateKind(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{}}))
 }

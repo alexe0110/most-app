@@ -11,21 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteSettings = `-- name: DeleteSettings :exec
-delete from sticker_settings
-where user_id = $1
-`
-
-func (q *Queries) DeleteSettings(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSettings, userID)
-	return err
-}
-
 const extendPro = `-- name: ExtendPro :one
-insert into sticker_settings (user_id, pro_until)
+insert into stickers.settings (user_id, pro_until)
 values ($1, now() + $2::interval)
 on conflict (user_id) do update
-    set pro_until  = greatest(coalesce(sticker_settings.pro_until, now()), now()) + $2::interval,
+    set pro_until  = greatest(coalesce(settings.pro_until, now()), now()) + $2::interval,
         updated_at = now()
 returning pro_until::timestamptz
 `
@@ -45,7 +35,7 @@ func (q *Queries) ExtendPro(ctx context.Context, arg ExtendProParams) (pgtype.Ti
 
 const getSettings = `-- name: GetSettings :one
 select pro_until, next_title
-from sticker_settings
+from stickers.settings
 where user_id = $1
 `
 
@@ -62,7 +52,7 @@ func (q *Queries) GetSettings(ctx context.Context, userID pgtype.UUID) (GetSetti
 }
 
 const setNextTitle = `-- name: SetNextTitle :exec
-insert into sticker_settings (user_id, next_title)
+insert into stickers.settings (user_id, next_title)
 values ($1, $2)
 on conflict (user_id) do update
     set next_title = excluded.next_title,
@@ -81,7 +71,7 @@ func (q *Queries) SetNextTitle(ctx context.Context, arg SetNextTitleParams) erro
 }
 
 const shortenPro = `-- name: ShortenPro :exec
-update sticker_settings
+update stickers.settings
 set pro_until  = pro_until - $1::interval,
     updated_at = now()
 where user_id = $2

@@ -119,23 +119,16 @@ func (r *Repo) RefundPayment(ctx context.Context, chargeID string, period time.D
 	})
 }
 
-// DeleteUserData deletes the user's packs and settings and unlinks their
-// payments, in one transaction; the users row stays.
+// DeleteUserData deletes the user; the schema's foreign keys take their packs
+// and settings with them and keep their payments, unlinked. One statement, so
+// it is atomic without a transaction.
 func (r *Repo) DeleteUserData(ctx context.Context, user stickerbot.UserID) error {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return err
 	}
-	return inTx(ctx, r.pool, func(q *Queries) error {
-		if err := q.DeleteUserPacks(ctx, uid); err != nil {
-			return fmt.Errorf("delete packs: %w", err)
-		}
-		if err := q.DeleteSettings(ctx, uid); err != nil {
-			return fmt.Errorf("delete settings: %w", err)
-		}
-		if err := q.UnlinkPayments(ctx, uid); err != nil {
-			return fmt.Errorf("unlink payments: %w", err)
-		}
-		return nil
-	})
+	if err := r.q.DeleteUser(ctx, uid); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return nil
 }
