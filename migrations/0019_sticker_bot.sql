@@ -1,14 +1,16 @@
 -- +goose Up
 -- Tables of Most Stickers (stickerbot). The packs themselves live in Telegram and
 -- belong to the user; the bot keeps only what it needs to add to them and to list
--- them.
+-- them. Deleting data is per bot: "delete my data" in Most Files soft-deletes the
+-- shared user, and ON DELETE RESTRICT keeps the purge from taking the packs and Pro
+-- with it (the purge skips such a user).
 
 -- A sticker set the bot created for the user: a regular sticker pack or a
 -- custom-emoji mosaic. A deleted pack keeps its row (deleted_at) because the free
 -- mosaic limit counts mosaics made, not mosaics kept.
 create table sticker_packs (
     id         uuid        primary key default uuid_generate_v7(),
-    user_id    uuid        not null references users (id) on delete cascade,
+    user_id    uuid        not null references users (id) on delete restrict,
     kind       text        not null
         constraint sticker_packs_kind_check check (kind in ('stickers', 'mosaic')),
     name       text        not null unique,
@@ -29,7 +31,7 @@ create index sticker_packs_user_created_at on sticker_packs (user_id, created_at
 
 -- Per-user settings of the bot. A missing row means: no Pro, no pending title.
 create table sticker_settings (
-    user_id    uuid        primary key references users (id) on delete cascade,
+    user_id    uuid        primary key references users (id) on delete restrict,
     pro_until  timestamptz,
     -- Title for the next new sticker pack, set by /newpack; null means none.
     next_title text,

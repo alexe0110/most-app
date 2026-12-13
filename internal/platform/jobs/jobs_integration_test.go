@@ -225,7 +225,8 @@ func TestClient_restartDoesNotLoseJobs(t *testing.T) {
 }
 
 // TestPurgeUsers covers: purge_users deletes a soft-deleted user and cascades
-// to its documents, while leaving other users and their documents intact.
+// to its documents, while leaving other users and their documents intact, and
+// skips a soft-deleted user another bot holds with ON DELETE RESTRICT.
 func TestPurgeUsers(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := t.Context()
@@ -241,6 +242,11 @@ func TestPurgeUsers(t *testing.T) {
 	insertEvent(t, pool, "", "fresh_anonymous", "1 day")
 	insertFeedback(t, pool, keptID, 1, "181 days")
 	insertFeedback(t, pool, keptID, 2, "179 days")
+	heldID := insertUser(t, pool, 3, true)
+	_, err := pool.Exec(ctx, `create table other_bot (user_id uuid not null references users (id) on delete restrict)`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `insert into other_bot (user_id) values ($1::uuid)`, heldID)
+	require.NoError(t, err)
 
 	workers := river.NewWorkers()
 	purge := jobs.RegisterPurgeUsers(workers, pool, discardLog())
@@ -258,11 +264,14 @@ func TestPurgeUsers(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		var n int
-		if err := pool.QueryRow(ctx, `select count(*) from users where deleted_at is not null`).Scan(&n); err != nil {
+		if err := pool.QueryRow(ctx, `select count(*) from users where id = $1::uuid`, delID).Scan(&n); err != nil {
 			return false
 		}
 		return n == 0
 	}, 10*time.Second, 100*time.Millisecond, "soft-deleted user must be purged")
+
+	require.Equal(t, 1, countRows(t, pool, `select count(*) from users where id = $1::uuid`, heldID), "a user another bot holds stays")
+	require.Equal(t, 1, countRows(t, pool, `select count(*) from other_bot where user_id = $1::uuid`, heldID))
 
 	require.Equal(t, 1, countRows(t, pool, `select count(*) from users where id = $1::uuid`, keptID), "kept user survives")
 	require.Equal(t, 1, countRows(t, pool, `select count(*) from documents where user_id = $1::uuid`, keptID), "kept user's document survives")

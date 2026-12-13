@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
@@ -193,4 +194,26 @@ func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
 		out[i] = p.ID
 	}
 	return out
+}
+
+// TestOtherBotCannotPurgeStickers covers: deleting data is per bot, so the shared
+// users row cannot be purged while the user has packs or settings here.
+func TestOtherBotCannotPurgeStickers(t *testing.T) {
+	pool := newPool(t)
+	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
+	ctx := t.Context()
+	for _, hold := range []func(u stickerbot.UserID) error{
+		func(u stickerbot.UserID) error {
+			_, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: u, Kind: stickerbot.KindStickers, Name: uniqueName("p"), Title: "P", Count: 1})
+			return err
+		},
+		func(u stickerbot.UserID) error { return f.repo.SetNextTitle(ctx, u, "T") },
+	} {
+		u := f.user(t)
+		require.NoError(t, hold(u))
+		_, err := pool.Exec(ctx, `delete from users where id = $1::uuid`, string(u))
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		require.Equal(t, "23503", pgErr.Code, "foreign key violation")
+	}
 }

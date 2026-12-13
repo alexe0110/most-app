@@ -26,7 +26,8 @@ type EnsureUserParams struct {
 
 // The same upsert as docsbot's (users is shared by the series; bots cannot import
 // each other, so each adapter carries its copy). A returning user, even a
-// soft-deleted one, is revived; the stored lang is kept.
+// soft-deleted one, is revived; the stored lang is kept. Soft deletion comes from
+// "delete my data" in another bot, which deleted that bot's data only.
 func (q *Queries) EnsureUser(ctx context.Context, arg EnsureUserParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, ensureUser, arg.TgUserID, arg.Lang)
 	var id pgtype.UUID
