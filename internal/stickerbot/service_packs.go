@@ -72,3 +72,20 @@ func (s *Service) StartNewPack(ctx context.Context, u User, title string) (strin
 	}
 	return title, nil
 }
+
+// DeleteData forgets the user in this bot only: the pack list, the pending
+// title and Pro. The packs stay in Telegram, they are the user's. Payments stay,
+// unlinked, because a refund needs them. A new pack list starts the free mosaic
+// count over: losing control of every pack costs more than three mosaics.
+func (s *Service) DeleteData(ctx context.Context, u User) error {
+	unlock, err := s.locks.lock(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := s.repo.DeleteUserData(ctx, u.ID); err != nil {
+		return fmt.Errorf("delete user data: %w", err)
+	}
+	return nil
+}

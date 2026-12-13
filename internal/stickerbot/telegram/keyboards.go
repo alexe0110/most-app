@@ -28,6 +28,9 @@ const (
 	cbList        = "st:list"
 	cbBuy         = "st:buy"
 	cbTitleCancel = "st:tc"
+	cbWipeAsk     = "st:wa"
+	cbWipeYes     = "st:wy"
+	cbWipeNo      = "st:wn"
 )
 
 func button(text, data string) models.InlineKeyboardButton {
@@ -141,6 +144,10 @@ func confirmRemoveKeyboard(id stickerbot.PackID) *models.InlineKeyboardMarkup {
 		button(btnRemoveYes, cbRemoveYes+string(id)),
 		button(btnCancel, cbPack+string(id)),
 	})
+}
+
+func wipeKeyboard() *models.InlineKeyboardMarkup {
+	return keyboard([]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes), button(btnCancel, cbWipeNo)})
 }
 
 // cut shortens s to n characters with an ellipsis.

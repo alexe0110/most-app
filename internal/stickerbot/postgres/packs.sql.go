@@ -44,6 +44,17 @@ func (q *Queries) CountMosaicsSince(ctx context.Context, arg CountMosaicsSincePa
 	return count, err
 }
 
+const deleteUserPacks = `-- name: DeleteUserPacks :exec
+delete from sticker_packs
+where user_id = $1
+`
+
+// Hard delete, mosaics included: the user asked to delete their data.
+func (q *Queries) DeleteUserPacks(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserPacks, userID)
+	return err
+}
+
 const getCurrentPack = `-- name: GetCurrentPack :one
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
 from sticker_packs

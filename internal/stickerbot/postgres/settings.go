@@ -118,3 +118,24 @@ func (r *Repo) RefundPayment(ctx context.Context, chargeID string, period time.D
 		return nil
 	})
 }
+
+// DeleteUserData deletes the user's packs and settings and unlinks their
+// payments, in one transaction; the users row stays.
+func (r *Repo) DeleteUserData(ctx context.Context, user stickerbot.UserID) error {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return err
+	}
+	return inTx(ctx, r.pool, func(q *Queries) error {
+		if err := q.DeleteUserPacks(ctx, uid); err != nil {
+			return fmt.Errorf("delete packs: %w", err)
+		}
+		if err := q.DeleteSettings(ctx, uid); err != nil {
+			return fmt.Errorf("delete settings: %w", err)
+		}
+		if err := q.UnlinkPayments(ctx, uid); err != nil {
+			return fmt.Errorf("unlink payments: %w", err)
+		}
+		return nil
+	})
+}

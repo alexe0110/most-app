@@ -116,7 +116,7 @@ func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 }
 
 func (h *handlers) help(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.out(b).Send(ctx, u.Message.Chat.ID, textHelp)
+	h.out(b).Send(ctx, u.Message.Chat.ID, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
 }
 
 func (h *handlers) terms(ctx context.Context, b *bot.Bot, u *models.Update) {
@@ -144,6 +144,7 @@ func (h *handlers) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},
+		{cbWipeAsk, h.onWipeAsk}, {cbWipeYes, h.onWipeYes}, {cbWipeNo, h.onWipeNo},
 	}
 	for _, r := range routes {
 		if rest, ok := strings.CutPrefix(data, r.prefix); ok {

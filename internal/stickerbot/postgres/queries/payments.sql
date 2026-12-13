@@ -16,3 +16,9 @@ update sticker_payments
 set refunded_at = now()
 where charge_id = @charge_id
   and refunded_at is null;
+
+-- name: UnlinkPayments :exec
+-- The payment stays for refunds (charge id and payer), without the user.
+update sticker_payments
+set user_id = null
+where user_id = @user_id;

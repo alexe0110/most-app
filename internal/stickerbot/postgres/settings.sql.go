@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteSettings = `-- name: DeleteSettings :exec
+delete from sticker_settings
+where user_id = $1
+`
+
+func (q *Queries) DeleteSettings(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSettings, userID)
+	return err
+}
+
 const extendPro = `-- name: ExtendPro :one
 insert into sticker_settings (user_id, pro_until)
 values ($1, now() + $2::interval)

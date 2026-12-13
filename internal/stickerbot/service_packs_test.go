@@ -78,3 +78,44 @@ func ids(ps []stickerbot.Pack) []stickerbot.PackID {
 	}
 	return out
 }
+
+func TestDeleteData(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	ctx := context.Background()
+	bob := stickerbot.User{ID: "user-2", TgID: 202}
+	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	require.NoError(t, err)
+	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1})
+	require.NoError(t, err)
+	_, err = e.svc.AddSticker(ctx, bob, "c", smile)
+	require.NoError(t, err)
+	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "ch1"))
+	require.NoError(t, err)
+
+	require.NoError(t, e.svc.DeleteData(ctx, alice))
+
+	ps, err := e.svc.Packs(ctx, alice)
+	require.NoError(t, err)
+	require.Empty(t, ps)
+	st, err := e.svc.Status(ctx, alice)
+	require.NoError(t, err)
+	require.True(t, st.Until.IsZero(), "Pro is gone")
+	require.NotNil(t, e.sets.Set(a.Pack.Name), "the pack stays in Telegram")
+	require.Len(t, e.repo.Live(bob.ID), 1, "another user keeps theirs")
+
+	// The payment stays for a refund, without the user: a refund then changes no one's Pro.
+	_, err = e.svc.CompletePayment(ctx, proPayment(bob, "ch2"))
+	require.NoError(t, err)
+	_, err = e.svc.Refund(ctx, "ch1", 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ch1"}, e.pay.Refunded)
+	bobSt, err := e.svc.Status(ctx, bob)
+	require.NoError(t, err)
+	require.False(t, bobSt.Until.IsZero())
+
+	// The bot works for the user again from scratch.
+	got, err := e.svc.AddSticker(ctx, alice, "d", smile)
+	require.NoError(t, err)
+	require.True(t, got.NewPack)
+}

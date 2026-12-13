@@ -217,3 +217,45 @@ func TestOtherBotCannotPurgeStickers(t *testing.T) {
 		require.Equal(t, "23503", pgErr.Code, "foreign key violation")
 	}
 }
+
+func TestDeleteUserData(t *testing.T) {
+	pool := newPool(t)
+	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
+	ctx := t.Context()
+	u, other := f.user(t), f.user(t)
+	for _, owner := range []stickerbot.UserID{u, other} {
+		_, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: owner, Kind: stickerbot.KindStickers, Name: uniqueName("p"), Title: "P", Count: 1})
+		require.NoError(t, err)
+		_, err = f.repo.CreatePack(ctx, stickerbot.NewPack{User: owner, Kind: stickerbot.KindMosaic, Name: uniqueName("m"), Title: "M", Count: 2})
+		require.NoError(t, err)
+	}
+	charge := uniqueName("ch")
+	_, _, err := f.repo.AddPayment(ctx, stickerbot.Payment{User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.ProPayload, Amount: stickerbot.ProPrice}, stickerbot.ProPeriod)
+	require.NoError(t, err)
+	require.NoError(t, f.repo.SetNextTitle(ctx, u, "T"))
+
+	require.NoError(t, f.repo.DeleteUserData(ctx, u))
+	require.NoError(t, f.repo.DeleteUserData(ctx, u), "twice is fine")
+
+	ps, err := f.repo.Packs(ctx, u, 10)
+	require.NoError(t, err)
+	require.Empty(t, ps)
+	n, err := f.repo.MosaicsSince(ctx, u, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, n, "deleted, not hidden")
+	set, err := f.repo.Settings(ctx, u)
+	require.NoError(t, err)
+	require.Equal(t, stickerbot.Settings{}, set)
+	p, err := f.repo.Payment(ctx, charge)
+	require.NoError(t, err)
+	require.Empty(t, p.User, "unlinked")
+	require.Equal(t, int64(7), p.TgUserID, "the payer stays for a refund")
+	require.NoError(t, f.repo.RefundPayment(ctx, charge, stickerbot.ProPeriod))
+
+	theirs, err := f.repo.Packs(ctx, other, 10)
+	require.NoError(t, err)
+	require.Len(t, theirs, 2, "another user keeps theirs")
+	var alive bool
+	require.NoError(t, pool.QueryRow(ctx, `select deleted_at is null from users where id = $1::uuid`, string(u)).Scan(&alive))
+	require.True(t, alive, "the shared user row stays")
+}

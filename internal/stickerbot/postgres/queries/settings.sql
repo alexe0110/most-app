@@ -26,3 +26,7 @@ set pro_until  = pro_until - @period::interval,
     updated_at = now()
 where user_id = @user_id
   and pro_until is not null;
+
+-- name: DeleteSettings :exec
+delete from sticker_settings
+where user_id = @user_id;

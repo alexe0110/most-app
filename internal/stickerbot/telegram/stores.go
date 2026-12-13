@@ -50,6 +50,14 @@ func newStores() *stores {
 	}
 }
 
+// forget drops everything held for the user: drafts, the newest prompt and a
+// title wait.
+func (s *stores) forget(user int64) {
+	s.drafts.DeleteFunc(func(_ string, d draft) bool { return d.owner == user })
+	s.last.Delete(user)
+	s.titles.Delete(user)
+}
+
 // put stores a draft under a new token.
 func (s *stores) put(d draft) string {
 	tok := tg.NewToken()

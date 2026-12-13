@@ -249,6 +249,26 @@ func (r *FakeRepo) RefundPayment(_ context.Context, chargeID string, period time
 	return nil
 }
 
+func (r *FakeRepo) DeleteUserData(_ context.Context, user stickerbot.UserID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.packs[:0]
+	for _, p := range r.packs {
+		if p.User != user {
+			kept = append(kept, p)
+		}
+	}
+	r.packs = kept
+	delete(r.SettingsByUser, user)
+	for id, p := range r.PaymentsByCharge {
+		if p.User == user {
+			p.User = ""
+			r.PaymentsByCharge[id] = p
+		}
+	}
+	return nil
+}
+
 // PackNames lists every pack name ever stored, sorted, for assertions.
 func (r *FakeRepo) PackNames() []string {
 	r.mu.Lock()

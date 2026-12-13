@@ -68,3 +68,8 @@ from sticker_packs
 where user_id = @user_id
   and kind = 'mosaic'
   and created_at >= @since;
+
+-- name: DeleteUserPacks :exec
+-- Hard delete, mosaics included: the user asked to delete their data.
+delete from sticker_packs
+where user_id = @user_id;

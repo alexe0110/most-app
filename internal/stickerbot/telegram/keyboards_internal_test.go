@@ -35,6 +35,7 @@ func TestKeyboardsFit(t *testing.T) {
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), cbBuy),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
 		oneButton(btnCancel, cbTitleCancel), oneButton(btnToList, cbList),
+		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
 	}
 	limits := map[int]int{1: 25, 2: 15, 3: 10, 4: 2}
 	for _, kb := range kbs {

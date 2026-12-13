@@ -77,3 +77,15 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (int
 	}
 	return result.RowsAffected(), nil
 }
+
+const unlinkPayments = `-- name: UnlinkPayments :exec
+update sticker_payments
+set user_id = null
+where user_id = $1
+`
+
+// The payment stays for refunds (charge id and payer), without the user.
+func (q *Queries) UnlinkPayments(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, unlinkPayments, userID)
+	return err
+}
