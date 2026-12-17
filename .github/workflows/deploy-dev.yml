@@ -11,13 +11,13 @@ concurrency:
   group: deploy-dev
   cancel-in-progress: true
 
-# Each bot deploys after the shared tests and its own; a failure in one bot does
+# Each bot deploys after the core tests and its own; a failure in one bot does
 # not hold the other back.
 jobs:
-  tests_shared:
+  tests_core:
     uses: ./.github/workflows/tests.yml
     with:
-      scope: shared
+      scope: core
 
   tests_docsbot:
     uses: ./.github/workflows/tests.yml
@@ -30,7 +30,7 @@ jobs:
       scope: stickerbot
 
   deploy_docsbot:
-    needs: [tests_shared, tests_docsbot]
+    needs: [tests_core, tests_docsbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / dev"
@@ -38,7 +38,7 @@ jobs:
     secrets: inherit
 
   deploy_stickerbot:
-    needs: [tests_shared, tests_stickerbot]
+    needs: [tests_core, tests_stickerbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / dev"

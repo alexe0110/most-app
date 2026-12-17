@@ -7,14 +7,14 @@
 flowchart TD
     PR["Pull request"] --> CI["Tests и Linters"]
     CI --> M["Merge в main"]
-    M --> TS["Tests: shared"]
+    M --> TS["Tests: core"]
     M --> TD["Tests: docsbot"]
     M --> TT["Tests: stickerbot"]
     TS --> RD["railway up docsbot в dev"]
     TD --> RD
     TS --> RS["railway up stickerbot в dev"]
     TT --> RS
-    W["Ручной запуск Deploy prod: ref и бот"] --> DP["Tests: shared и бота"]
+    W["Ручной запуск Deploy prod: ref и бот"] --> DP["Tests: core и бота"]
     DP --> AP["Подтверждение в environment"]
     AP --> RP["railway up бота в prod"]
 ```
@@ -25,10 +25,10 @@ flowchart TD
 
 Workflows — в `.github/workflows/`. Автодеплой платформы из GitHub не используется: выкатывают только GitHub Actions через Railway CLI (`railway up --ci`).
 
-- **Tests** (`tests.yml`) — на каждый pull request и как часть деплоя. Пакеты разбиты на части (`SCOPE_*` в `makefile`): `shared` (platform, миграции, docsgen), `docsbot`, `stickerbot`. У каждой части два job: `unit_tests` (сборка, `make test SCOPE=…`, у ботов ещё Docker-образ) и `integration_tests` (`make test-int SCOPE=…`). Проверки всего репо идут в `unit_tests (shared)`: `go.mod` в порядке, у каждого пакета есть часть (`make test-scopes`), `sqlc generate` и `make docs` не дают diff. Такие проверки оформлены шагами, а не отдельными job: пропущенный job всё равно виден на графе запуска. На pull request тестируются все части, в деплое — та, что передана во входе `scope`.
+- **Tests** (`tests.yml`) — на каждый pull request и как часть деплоя. Пакеты разбиты на части (`SCOPE_*` в `makefile`): `core` (platform, миграции, docsgen), `docsbot`, `stickerbot`. У каждой части два job: `unit_tests` (сборка, `make test SCOPE=…`, у ботов ещё Docker-образ) и `integration_tests` (`make test-int SCOPE=…`). Проверки всего репо идут в `unit_tests (core)`: `go.mod` в порядке, у каждого пакета есть часть (`make test-scopes`), `sqlc generate` и `make docs` не дают diff. Такие проверки оформлены шагами, а не отдельными job: пропущенный job всё равно виден на графе запуска. На pull request тестируются все части, в деплое — та, что передана во входе `scope`.
 - **Linters** (`linters.yml`) — `golangci-lint` на pull request и на push в `main` (для бейджа). Деплой линтеры не ждёт.
-- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: тесты `shared`, `docsbot` и `stickerbot` параллельно; каждый бот выкатывается, когда прошли `shared` и его тесты, — падение одного бота не держит другой. Новый запуск отменяет предыдущий.
-- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`): тесты `shared` и выбранного бота на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
+- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: тесты `core`, `docsbot` и `stickerbot` параллельно; каждый бот выкатывается, когда прошли `core` и его тесты, — падение одного бота не держит другой. Новый запуск отменяет предыдущий.
+- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`): тесты `core` и выбранного бота на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
 - **_Reusable / Railway deploy** (`railway.yml`) — не отдельный пайплайн, а общий шаг деплоя одного бота, его вызывают Deploy dev и Deploy prod. В списке workflows GitHub показывает его как обычный. Выбирает сервис по боту; если переменная сервиса не задана или у обоих ботов один сервис, падает с понятной ошибкой.
 
 Каждый бот — свой сервис в одном проекте Railway. Образ один (`Dockerfile`), команду выбирает переменная сервиса `BOT` (Railway передаёт её в `ARG BOT`). `BOT` обязателен у каждого сервиса: без него сборка падает, а не собирает чужого бота.

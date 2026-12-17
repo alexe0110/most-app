@@ -22,11 +22,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tests_shared:
+  tests_core:
     uses: ./.github/workflows/tests.yml
     with:
       ref: ${{ inputs.ref }}
-      scope: shared
+      scope: core
 
   tests_docsbot:
     if: inputs.bot == 'docsbot' || inputs.bot == 'all'
@@ -43,7 +43,7 @@ jobs:
       scope: stickerbot
 
   deploy_docsbot:
-    needs: [tests_shared, tests_docsbot]
+    needs: [tests_core, tests_docsbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / production"
@@ -52,7 +52,7 @@ jobs:
     secrets: inherit
 
   deploy_stickerbot:
-    needs: [tests_shared, tests_stickerbot]
+    needs: [tests_core, tests_stickerbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / production"
