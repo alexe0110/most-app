@@ -16,13 +16,14 @@ on:
 permissions:
   contents: read
 
-# In a called workflow github.workflow is the caller's name, so the suffix keeps
-# Tests and Linters, and the scopes of one deploy run, from cancelling each other.
+# In a called workflow github.workflow is the caller's name, so the scope keeps
+# the scopes of one deploy run from cancelling each other.
 concurrency:
   group: ${{ github.workflow }}-tests-${{ inputs.scope }}-${{ github.ref }}
   cancel-in-progress: true
 
-# A pull request has no inputs: it tests every scope, each in its own job.
+# A pull request has no inputs and tests every scope. Per-scope checks are steps,
+# not jobs: a skipped job still shows up in the run graph.
 jobs:
   unit_tests:
     name: unit_tests (${{ matrix.scope }})
@@ -44,10 +45,21 @@ jobs:
           go mod tidy
           git diff --exit-code go.mod go.sum
           make test-scopes
+      - name: Check generated code and docs are up to date
+        if: matrix.scope == 'shared'
+        run: |
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0
+          "$(go env GOPATH)/bin/sqlc" generate
+          make docs
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
       - name: Build
         run: make build SCOPE=${{ matrix.scope }}
       - name: Run unit tests
         run: make test SCOPE=${{ matrix.scope }}
+      - name: Build the Docker image
+        if: matrix.scope != 'shared'
+        run: docker build --build-arg BOT=${{ matrix.scope }} -t most-${{ matrix.scope }} .
 
   integration_tests:
     name: integration_tests (${{ matrix.scope }})
@@ -65,34 +77,3 @@ jobs:
           go-version-file: go.mod
       - name: Run integration tests
         run: make test-int SCOPE=${{ matrix.scope }}
-
-  docker_build:
-    if: inputs.scope != 'shared'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        bot: ${{ fromJSON((inputs.scope == 'docsbot' || inputs.scope == 'stickerbot') && format('["{0}"]', inputs.scope) || '["docsbot","stickerbot"]') }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Build the ${{ matrix.bot }} image
-        run: docker build --build-arg BOT=${{ matrix.bot }} -t most-${{ matrix.bot }} .
-
-  codegen:
-    if: inputs.scope == '' || inputs.scope == 'all' || inputs.scope == 'shared'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Check generated code and docs are up to date
-        run: |
-          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0
-          "$(go env GOPATH)/bin/sqlc" generate
-          make docs
-          git diff --exit-code
-          test -z "$(git status --porcelain)"

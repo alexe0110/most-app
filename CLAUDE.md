@@ -64,7 +64,7 @@ make sqlc         # regenerate queries
 make docs         # regenerate docs/generated (schema, env, commands, packages)
 ```
 
-Full list — [README.md](README.md#команды).
+Full list — `make help`.
 
 Before "done": `make lint && make test` pass; `make docs` leaves no diff. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
 

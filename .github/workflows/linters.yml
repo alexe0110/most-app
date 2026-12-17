@@ -1,21 +1,16 @@
 name: Linters
 
+# Lint does not gate deploys; push to main keeps the README badge on main.
 on:
   pull_request:
-  workflow_call:
-    inputs:
-      ref:
-        description: Git ref to check out (empty = the triggering ref)
-        type: string
-        default: ""
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
-# In a called workflow github.workflow is the caller's name, so the suffix keeps
-# Tests and Linters from cancelling each other inside one deploy run.
 concurrency:
-  group: ${{ github.workflow }}-linters-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,8 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

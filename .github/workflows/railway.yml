@@ -1,9 +1,8 @@
-name: Railway deploy
+name: _Reusable / Railway deploy
 
-# One bot to one Railway service, called by Deploy dev and Deploy prod. Every bot
-# is its own service in the same Railway project; the environment holds the
-# token and the service names. Railway passes the service's BOT variable to the
-# Dockerfile, which picks the command to build.
+# Not a pipeline of its own: Deploy dev and Deploy prod call it to ship one bot
+# to its Railway service. The environment holds the token and the service names;
+# Railway passes the service's BOT variable to the Dockerfile.
 on:
   workflow_call:
     inputs:
@@ -29,29 +28,23 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       RAILWAY_CLI_VERSION: 5.71.0
+      SERVICE: ${{ inputs.bot == 'docsbot' && vars.RAILWAY_SERVICE || inputs.bot == 'stickerbot' && vars.RAILWAY_STICKER_SERVICE || '' }}
     steps:
-      - name: Pick the service
-        id: service
+      # A wrong service would ship one bot over the other, so fail loudly instead.
+      - name: Check the service
         env:
+          OTHER_SERVICE: ${{ inputs.bot == 'docsbot' && vars.RAILWAY_STICKER_SERVICE || vars.RAILWAY_SERVICE }}
           BOT: ${{ inputs.bot }}
           ENVIRONMENT: ${{ inputs.environment }}
-          DOCSBOT_SERVICE: ${{ vars.RAILWAY_SERVICE }}
-          STICKERBOT_SERVICE: ${{ vars.RAILWAY_STICKER_SERVICE }}
         run: |
-          case "$BOT" in
-            docsbot) var=RAILWAY_SERVICE; service="$DOCSBOT_SERVICE" ;;
-            stickerbot) var=RAILWAY_STICKER_SERVICE; service="$STICKERBOT_SERVICE" ;;
-            *) echo "::error::Unknown bot '$BOT'"; exit 1 ;;
-          esac
-          if [ -z "$service" ]; then
-            echo "::error::Set the variable $var in the environment '$ENVIRONMENT'"
+          if [ -z "$SERVICE" ]; then
+            echo "::error::No Railway service for bot '$BOT' in '$ENVIRONMENT': set RAILWAY_SERVICE or RAILWAY_STICKER_SERVICE"
             exit 1
           fi
-          if [ "$DOCSBOT_SERVICE" = "$STICKERBOT_SERVICE" ]; then
+          if [ "$SERVICE" = "$OTHER_SERVICE" ]; then
             echo "::error::RAILWAY_SERVICE and RAILWAY_STICKER_SERVICE name the same service"
             exit 1
           fi
-          echo "name=$service" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -60,5 +53,4 @@ jobs:
       - name: Deploy to Railway
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          SERVICE: ${{ steps.service.outputs.name }}
         run: railway up --service "$SERVICE" --ci
