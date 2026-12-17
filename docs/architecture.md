@@ -37,6 +37,19 @@ flowchart LR
 
 В webhook-режиме `platform/tg` сам проверяет секрет вебхука и отвечает 401 на чужой запрос. При старте применяются миграции (`goose` — только набор этого бота, и River), публикуется меню команд (`setMyCommands`). Остановка по SIGTERM: сначала HTTP-сервер, потом очередь, общий бюджет 10 с.
 
+### Стек
+
+| Что | Чем |
+|---|---|
+| Telegram | `github.com/go-telegram/bot` |
+| БД | PostgreSQL, `pgx`, запросы через `sqlc`, миграции `goose` |
+| Очередь задач | River (на той же Postgres) |
+| OAuth | `golang.org/x/oauth2` |
+| PDF и изображения | `pdfcpu`, `go-pdf/fpdf`, `golang.org/x/image`, `bep/imagemeta` |
+| Тесты | `testify`, `testcontainers-go` |
+
+Google Диск и Яндекс Диск вызываются по HTTP своими клиентами (`internal/platform/gdrive`, `internal/platform/yadisk`), без SDK.
+
 ### Слои и пакеты
 
 Полный граф импортов — [generated/packages.md](generated/packages.md).

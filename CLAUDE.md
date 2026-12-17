@@ -58,13 +58,13 @@ Reference: `docsbot.Service.Receive` and `internal/docsbot/telegram/docs_intake.
 ```bash
 make test         # unit tests, race + shuffle
 make test-int     # integration tests (needs Docker)
-                  # SCOPE=shared|docsbot|stickerbot limits both; a new package goes into a SCOPE_* (make test-scopes)
+                  # SCOPE=core|docsbot|stickerbot limits both; a new package goes into a SCOPE_* (make test-scopes)
 make lint         # golangci-lint + depguard
 make sqlc         # regenerate queries
 make docs         # regenerate docs/generated (schema, env, commands, packages)
 ```
 
-Full list — [README.md](README.md#команды).
+Full list — `make help`.
 
 Before "done": `make lint && make test` pass; `make docs` leaves no diff. If SQL changed: `make sqlc` leaves no diff. If an adapter or SQL changed: integration tests written and `go vet -tags integration ./...` passes; `make test-int` runs in CI (locally only with Docker).
 

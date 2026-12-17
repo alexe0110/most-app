@@ -15,7 +15,7 @@ Compare (which doc owns what — CLAUDE.md Code rule 10):
 - `docs/model.md` ↔ `migrations/` and the status constants and transitions in `internal/docsbot/`.
 - `docs/generated/` freshness: `d=$(mktemp -d) && go run ./cmd/docsgen -out "$d" && diff -r "$d" docs/generated` (writes outside the repo, so `make docs` is not run). Any diff is a finding.
 - `docs/security.md`, `docs/operations.md` ↔ code: what is stored, encryption, logging, OAuth, deletion, deploy and migrations at start.
-- `README.md` ↔ makefile targets, `go.mod`, docs map.
+- `README.md` ↔ quick start commands, docs map.
 
 Duplicates (CLAUDE.md Code rule 11): the same fact retold in several docs instead of a link, or a hand-written schema, env, command or package list duplicating `docs/generated/`.
 
