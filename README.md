@@ -45,24 +45,6 @@ make run                      # Most Files; Most Stickers: make run-stickers
 
 Миграции применяются при старте. Список команд выводит `make help`. Перед push выполните шаги из раздела «Before done» в [CLAUDE.md](CLAUDE.md#commands).
 
-## AI-разработка
-
-Claude Code и Codex используют общие правила [CLAUDE.md](CLAUDE.md).
-Конфигурация Claude Code остаётся в `.claude/`; Codex читает
-[AGENTS.md](AGENTS.md), роли из `.codex/agents/` и навыки из `.agents/skills/`.
-
-Для Codex CLI (из корня репозитория) или IDE с открытым репозиторием:
-
-- `$most-task <номер issue> [уточнения]` — план, реализация через go-dev,
-  тесты через go-qa, ревью через go-reviewer и PR после проверок.
-- `$most-docs-check [файл или область]` — аудит документации без правок.
-- `/subagents` в CLI — посмотреть работу сабагентов.
-
-Нужна актуальная версия Codex; для workflow с PR — доступ к GitHub.
-Модель, sandbox и подтверждения выбираются в родительской сессии.
-Подробнее: [Subagents](https://developers.openai.com/codex/subagents),
-[Skills](https://developers.openai.com/codex/skills).
-
 ## Документация
 
 - [CLAUDE.md](CLAUDE.md): правила кода и архитектуры.
