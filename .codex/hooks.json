@@ -1,0 +1,30 @@
+{
+  "description": "Most development guardrails and lightweight final checks.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$(git rev-parse --show-toplevel)/.codex/hooks/most_hooks.py\"",
+            "timeout": 5,
+            "statusMessage": "Checking Most edit and Git policy"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$(git rev-parse --show-toplevel)/.codex/hooks/most_hooks.py\"",
+            "timeout": 25,
+            "statusMessage": "Checking Most working tree"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -30,5 +30,22 @@ commands or agent tooling. Follow the shared rules even for standalone tasks.
 - If a command/tool is unavailable, report what was not verified. Do not
   bypass permissions or claim a check passed without running it.
 
+## Local Codex hooks
+
+The project hooks in `.codex/hooks.json` require Python 3.9+ (standard
+library), Git, and Go's `gofmt`. Review and trust them with `/hooks`.
+`PreToolUse` rejects direct apply_patch edits to generated docs/SQL queries
+and common destructive direct Git commands; it is a guardrail, not a sandbox
+or a complete shell parser. Shell scripts, command wrappers and non-hooked tools
+can bypass these checks. Use the normal generators, keep existing edits,
+and leave intentionally destructive Git operations to the user.
+`Stop` gives advisory whitespace feedback for staged/unstaged diffs and gofmt
+feedback for changed and new non-ignored Go files
+without edits, retries or full test runs. It does not replace Before done,
+CI, sandbox permissions or human review.
+
+Run hook tests: `python3 -B -m unittest discover -s .codex/hooks`.
+See [Codex Hooks](https://learn.chatgpt.com/docs/hooks) for the event contract.
+
 Talk to the user in Russian. Code, code comments, commit messages and PR
 titles are in English; PR descriptions are in Russian.
