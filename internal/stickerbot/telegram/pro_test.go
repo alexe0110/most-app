@@ -24,7 +24,7 @@ func payment(charge string) *models.Update {
 	return &models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
 		SuccessfulPayment: &models.SuccessfulPayment{
 			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
-			InvoicePayload: stickerbot.ProPayload, TelegramPaymentChargeID: charge,
+			InvoicePayload: stickerbot.InvoicePayload(userTg), TelegramPaymentChargeID: charge,
 		}}}
 }
 
@@ -39,23 +39,21 @@ func TestBuyPro(t *testing.T) {
 
 	inv := e.api.last(t, "sendInvoice")
 	require.Equal(t, "XTR", inv.form["currency"])
-	require.Equal(t, stickerbot.ProPayload, inv.form["payload"])
+	require.Equal(t, stickerbot.InvoicePayload(userTg), inv.form["payload"], "the invoice is bound to the buyer")
 	require.Empty(t, inv.form["provider_token"])
 	var prices []models.LabeledPrice
 	require.NoError(t, json.Unmarshal([]byte(inv.form["prices"]), &prices))
 	require.Equal(t, []models.LabeledPrice{{Label: "Pro на 30 дней", Amount: 99}}, prices)
 
-	require.Equal(t, "true", e.preCheckout(stickerbot.ProPayload, "XTR", 99).form["ok"])
-	stale := e.preCheckout("old", "XTR", 99)
-	require.Equal(t, "false", stale.form["ok"])
-	require.Contains(t, stale.form["error_message"], "устарело")
-	require.Equal(t, "false", e.preCheckout(stickerbot.ProPayload, "XTR", 1).form["ok"])
+	require.Equal(t, "true", e.preCheckout(inv.form["payload"], "XTR", 99).form["ok"])
 
 	e.paid("ch1")
 	until := e.now.Add(stickerbot.ProPeriod)
-	require.Equal(t, "⭐ Спасибо! Pro активен до "+until.Format("02.01.2006")+".", e.api.lastText(t).form["text"])
+	paid := "⭐ Спасибо! Pro активен до " + until.Format("02.01.2006") + "."
+	require.Equal(t, paid, e.api.lastText(t).form["text"])
 	e.paid("ch1") // Telegram may repeat an update
 	require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil)
+	require.Equal(t, paid, e.api.lastText(t).form["text"], "the repeat shows the same date")
 
 	e.text("/pro")
 	on := e.api.last(t, "sendMessage")
@@ -64,6 +62,74 @@ func TestBuyPro(t *testing.T) {
 
 	e.mosaic("ph1")
 	require.False(t, strings.Contains(e.repo.Live(userID)[0].Title, "@"), "Pro titles have no bot name")
+}
+
+func TestPreCheckoutRefusesStaleInvoice(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		amount  int
+	}{
+		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice},
+		{"another payer's invoice", stickerbot.InvoicePayload(userTg + 1), stickerbot.ProPrice},
+		{"unknown payload", "old", stickerbot.ProPrice},
+		{"price changed", stickerbot.InvoicePayload(userTg), 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			answer := e.preCheckout(tt.payload, "XTR", tt.amount)
+			require.Equal(t, "false", answer.form["ok"])
+			require.Equal(t, "Это предложение устарело. Открой /pro ещё раз.", answer.form["error_message"])
+		})
+	}
+}
+
+func TestPaymentReplies(t *testing.T) {
+	tests := []struct {
+		name string
+		// before runs ahead of the delivery of ch1, if set.
+		before  func(e *env)
+		payment func(sp *models.SuccessfulPayment)
+		want    string
+		pro     bool
+	}{
+		{
+			name:    "legacy unbound invoice",
+			payment: func(sp *models.SuccessfulPayment) { sp.InvoicePayload = stickerbot.ProProduct },
+			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+		{
+			name:    "charge off the offer waits for support",
+			payment: func(sp *models.SuccessfulPayment) { sp.TotalAmount = 149 },
+			want:    "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды.",
+		},
+		{
+			name: "delivered again after the user's data was deleted",
+			before: func(e *env) {
+				e.paid("ch1")
+				require.NoError(e.t, e.repo.DeleteUserData(e.t.Context(), userID))
+			},
+			want: "Этот платёж уже учтён.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			if tt.before != nil {
+				tt.before(e)
+			}
+			upd := payment("ch1")
+			if tt.payment != nil {
+				tt.payment(upd.Message.SuccessfulPayment)
+			}
+
+			e.send(upd)
+
+			require.Equal(t, tt.want, e.api.lastText(t).form["text"])
+			require.Equal(t, tt.pro, !e.repo.SettingsByUser[userID].ProUntil.IsZero())
+		})
+	}
 }
 
 func TestPaymentNotRecordedUntilRedelivered(t *testing.T) {

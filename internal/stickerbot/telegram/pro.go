@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -48,7 +47,7 @@ func (h *handlers) pro(ctx context.Context, b *bot.Bot, upd *models.Update) {
 func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, _ string) {
 	out := h.out(b)
 	err := out.TrySendStarsInvoice(ctx, q.From.ID, tg.StarsInvoice{
-		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.ProPayload,
+		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.InvoicePayload(q.From.ID),
 		Label: textInvoiceLabel, Amount: stickerbot.ProPrice,
 	})
 	if err != nil {
@@ -59,12 +58,16 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 	out.Answer(ctx, q.ID)
 }
 
-// onPreCheckout confirms a payment about to be charged if it is still the
-// current offer; Telegram waits for the answer up to 10 seconds.
+// onPreCheckout confirms a payment about to be charged if it is the current
+// offer issued to this payer; Telegram waits for the answer up to 10 seconds.
 func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	q := upd.PreCheckoutQuery
+	var payer int64
+	if q.From != nil {
+		payer = q.From.ID
+	}
 	reason := ""
-	if err := stickerbot.CheckOrder(q.InvoicePayload, q.Currency, q.TotalAmount); err != nil {
+	if err := stickerbot.CheckCheckout(q.InvoicePayload, q.Currency, q.TotalAmount, payer); err != nil {
 		reason = textOrderStale
 	}
 	h.out(b).AnswerPreCheckout(ctx, q.ID, reason)
@@ -78,26 +81,29 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 	sp := m.SuccessfulPayment
 	out := h.out(b)
 	u, ok := userOf(ctx, m.From)
-	var until time.Time
+	var st stickerbot.Settlement
 	err := errors.New("no user in context")
 	if ok {
-		until, err = h.Svc.CompletePayment(ctx, stickerbot.Payment{
+		st, err = h.Svc.CompletePayment(ctx, stickerbot.Payment{
 			User: u.ID, TgUserID: u.TgID, ChargeID: sp.TelegramPaymentChargeID,
 			Payload: sp.InvoicePayload, Currency: sp.Currency, Amount: sp.TotalAmount,
 		})
 	}
-	if errors.Is(err, stickerbot.ErrAlreadyRefunded) {
+	switch {
+	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
 		out.Send(ctx, m.Chat.ID, textRefundTwice)
-		return
-	}
-	if err != nil {
+	case err != nil:
 		// The admin refunds it with /refund <charge_id> <tg_user_id>.
 		h.Log.ErrorContext(ctx, "record payment", "err", err,
 			"charge_id", sp.TelegramPaymentChargeID, "tg_user_id", m.From.ID)
 		out.Send(ctx, m.Chat.ID, textPaidFailed)
-		return
+	case st.Payment.Issue != "":
+		out.Send(ctx, m.Chat.ID, textPaidCase)
+	case st.ProUntil.IsZero():
+		out.Send(ctx, m.Chat.ID, textPaidAgain)
+	default:
+		out.Send(ctx, m.Chat.ID, fmt.Sprintf(textPaid, st.ProUntil.UTC().Format(dateLayout)))
 	}
-	out.Send(ctx, m.Chat.ID, fmt.Sprintf(textPaid, until.UTC().Format(dateLayout)))
 }
 
 // support is /paysupport, which Telegram requires of bots that take payments.

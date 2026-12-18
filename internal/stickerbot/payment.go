@@ -1,13 +1,19 @@
 package stickerbot
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+)
 
 // The Pro offer: one purchase for a fixed period, not a subscription, so there
-// is nothing to cancel or renew behind the user's back. Change the price here.
+// is nothing to cancel or renew behind the user's back. An offer once sold never
+// changes: a new price or period is a new product, and offerOf keeps the old one
+// with its own terms, so its charges still settle as they were paid.
 const (
+	ProProduct = "pro30"
 	ProPrice   = 99 // Telegram Stars
 	ProPeriod  = 30 * 24 * time.Hour
-	ProPayload = "pro30"
 	// StarsCurrency is the only currency Telegram allows for digital goods.
 	StarsCurrency = "XTR"
 )
@@ -18,22 +24,118 @@ const (
 	FreeWindow  = 30 * 24 * time.Hour
 )
 
-// Payment is a Stars payment for Pro.
+// Offer is a product on its terms: the price and the Pro period it buys.
+type Offer struct {
+	Product string
+	Price   int
+	Period  time.Duration
+}
+
+// ProOffer is the offer /pro sells now.
+func ProOffer() Offer { return Offer{Product: ProProduct, Price: ProPrice, Period: ProPeriod} }
+
+// offerOf finds a product among every one ever sold, on its historical terms.
+func offerOf(product string) (Offer, bool) {
+	switch product {
+	case ProProduct:
+		return ProOffer(), true
+	default:
+		return Offer{}, false
+	}
+}
+
+// InvoicePayload binds an invoice for the current offer to its payer, so the
+// charge says what it bought and for whom.
+func InvoicePayload(payer int64) string {
+	return ProProduct + ":" + strconv.FormatInt(payer, 10)
+}
+
+// parsePayload reads an invoice payload: the offer and the payer it is bound
+// to. Payer 0 is a legacy invoice, issued before invoices were bound. ok is
+// false for anything else: an unknown product, a bad payer, extra parts.
+func parsePayload(payload string) (offer Offer, payer int64, ok bool) {
+	product, id, bound := strings.Cut(payload, ":")
+	offer, ok = offerOf(product)
+	if !ok || !bound {
+		return offer, 0, ok
+	}
+	payer, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || payer <= 0 {
+		return Offer{}, 0, false
+	}
+	return offer, payer, true
+}
+
+// PaymentIssue is why a settled charge granted nothing and waits for support.
+type PaymentIssue string
+
+// Payment issues; "" is none.
+const (
+	// IssueUnknownOffer: the charge matches no offer ever sold.
+	IssueUnknownOffer PaymentIssue = "unknown_offer"
+	// IssuePayerMismatch: the invoice was bound to another user than the payer.
+	IssuePayerMismatch PaymentIssue = "payer_mismatch"
+	// IssueNoProfile: the payer had no profile to grant Pro to.
+	IssueNoProfile PaymentIssue = "no_profile"
+)
+
+// Grant is the Pro period one charge bought.
+type Grant struct {
+	Start, End time.Time
+}
+
+// IsZero reports that the charge bought no period.
+func (g Grant) IsZero() bool { return g.Start.IsZero() && g.End.IsZero() }
+
+// Payment is a Stars charge as the bot records it.
 type Payment struct {
-	User       UserID // empty once the user is purged
-	TgUserID   int64
-	ChargeID   string // telegram_payment_charge_id
-	Payload    string
-	Currency   string // checked, not stored
-	Amount     int
+	// User is the profile the charge is linked to; empty once the user is
+	// purged, for a payer without a profile at replay, or for a refund marker.
+	User     UserID
+	TgUserID int64
+	ChargeID string // telegram_payment_charge_id
+	Payload  string
+	// Currency is checked, not stored: Telegram charges digital goods in Stars only.
+	Currency string
+	Amount   int // as charged
+	// Product is the offer the charge settled for; empty if it matched none
+	// or was recorded before offers were stored.
+	Product    string
+	Grant      Grant        // zero if the charge granted no Pro
+	Issue      PaymentIssue // "" unless the charge waits for support
 	RefundedAt time.Time
 }
 
-// CheckOrder validates an invoice before Telegram charges the user (the
-// pre-checkout query) and again when the payment arrives.
-func CheckOrder(payload, currency string, amount int) error {
-	if payload != ProPayload || currency != StarsCurrency || amount != ProPrice {
+// Settlement is what recording a charge did.
+type Settlement struct {
+	Payment Payment // as recorded
+	// ProUntil is the end of Pro of the user the charge is linked to; zero
+	// when the charge is unlinked or granted nothing, never a date to show.
+	ProUntil time.Time
+	Added    bool // false: the charge was recorded before and nothing changed
+}
+
+// CheckCheckout validates an invoice before Telegram charges the user (the
+// pre-checkout query): only the current offer, bound to this payer, at its
+// exact price. A legacy unbound invoice is stale: /pro issues a new one.
+func CheckCheckout(payload, currency string, amount int, payer int64) error {
+	offer := ProOffer()
+	if payer <= 0 || payload != InvoicePayload(payer) || currency != StarsCurrency || amount != offer.Price {
 		return ErrBadOrder
 	}
 	return nil
+}
+
+// settle decides what a charge Telegram has already taken buys: its own
+// offer, ever sold, on that offer's terms, or the issue it waits on support
+// for. A legacy unbound invoice settles for whoever paid it.
+func settle(p Payment) (Offer, PaymentIssue) {
+	offer, payer, ok := parsePayload(p.Payload)
+	if !ok || p.Currency != StarsCurrency || p.Amount != offer.Price {
+		return Offer{}, IssueUnknownOffer
+	}
+	if payer != 0 && payer != p.TgUserID {
+		return offer, IssuePayerMismatch
+	}
+	return offer, ""
 }

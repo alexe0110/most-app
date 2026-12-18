@@ -65,7 +65,7 @@ func parallel(n int, fn func(i int)) {
 
 func proPayment(u stickerbot.User, charge string) stickerbot.Payment {
 	return stickerbot.Payment{
-		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.ProPayload,
+		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID),
 		Currency: stickerbot.StarsCurrency, Amount: stickerbot.ProPrice,
 	}
 }

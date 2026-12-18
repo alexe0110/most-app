@@ -6,7 +6,8 @@
 -- from another purchase.
 alter table stickers.payments
     -- Offer (product and its version) the charge settled for; null for rows
-    -- recorded before offers were stored, refund markers and support cases.
+    -- recorded before offers were stored, refund markers and charges that
+    -- match no offer.
     add column product      text,
     -- The Pro period this charge granted; null when it granted none. A refund
     -- cuts period_end; a refund of an earlier grant moves both back.

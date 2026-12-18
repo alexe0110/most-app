@@ -7,33 +7,48 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration) (time.Time, bool, error) {
+func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration, at time.Time) (stickerbot.Settlement, error) {
 	if err := r.before(ctx, "AddPayment"); err != nil {
-		return time.Time{}, false, err
+		return stickerbot.Settlement{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.SettingsByUser[p.User]
+	var out stickerbot.Settlement
 	if existing, ok := r.PaymentsByCharge[p.ChargeID]; ok {
 		if !existing.RefundedAt.IsZero() {
-			return time.Time{}, false, stickerbot.ErrAlreadyRefunded
+			return stickerbot.Settlement{}, stickerbot.ErrAlreadyRefunded
 		}
-		if err := r.after("AddPayment"); err != nil {
-			return time.Time{}, false, err
+		out.Payment = existing
+		if existing.User != "" && !existing.Grant.IsZero() {
+			out.ProUntil = r.SettingsByUser[existing.User].ProUntil
 		}
-		return s.ProUntil, false, nil
+	} else {
+		out = r.addPayment(p, period, at)
+	}
+	if err := r.after("AddPayment"); err != nil {
+		return stickerbot.Settlement{}, err
+	}
+	return out, nil
+}
+
+// addPayment records a new charge and grants its period like the Postgres
+// GrantPro: from the later of at and the current end. r.mu is held.
+func (r *FakeRepo) addPayment(p stickerbot.Payment, period time.Duration, at time.Time) stickerbot.Settlement {
+	out := stickerbot.Settlement{Added: true}
+	if period > 0 && p.User != "" {
+		s := r.SettingsByUser[p.User]
+		start := at
+		if s.ProUntil.After(start) {
+			start = s.ProUntil
+		}
+		s.ProUntil = start.Add(period)
+		r.SettingsByUser[p.User] = s
+		p.Grant = stickerbot.Grant{Start: start, End: s.ProUntil}
+		out.ProUntil = s.ProUntil
 	}
 	r.PaymentsByCharge[p.ChargeID] = p
-	from := r.Now()
-	if s.ProUntil.After(from) {
-		from = s.ProUntil
-	}
-	s.ProUntil = from.Add(period)
-	r.SettingsByUser[p.User] = s
-	if err := r.after("AddPayment"); err != nil {
-		return time.Time{}, false, err
-	}
-	return s.ProUntil, true, nil
+	out.Payment = p
+	return out
 }
 
 func (r *FakeRepo) Payment(ctx context.Context, chargeID string) (stickerbot.Payment, error) {

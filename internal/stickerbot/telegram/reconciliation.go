@@ -25,7 +25,8 @@ type Reconciliation struct {
 	Service *stickerbot.Service
 }
 
-// Reconcile restores valid Pro payments missed by the update handler.
+// Reconcile records invoice charges missed by the update handler: a valid one
+// grants Pro, any other waits for support.
 func (p Payments) Reconcile(ctx context.Context, d Reconciliation) error {
 	history, err := p.scanHistory(ctx, d.Repo)
 	if err != nil {
@@ -91,7 +92,7 @@ func (h *starHistory) addPage(ctx context.Context, repo stickerbot.Repo, page []
 		if tx.ID != "" && tx.Receiver != nil && tx.Receiver.User != nil {
 			h.refunds[tx.ID] = struct{}{}
 			ids = append(ids, tx.ID)
-		} else if payment, ok := proTransaction(tx); ok {
+		} else if payment, ok := invoiceCharge(tx); ok {
 			purchases = append(purchases, payment)
 			ids = append(ids, payment.ChargeID)
 		}
@@ -129,19 +130,27 @@ func (d Reconciliation) recordRefund(ctx context.Context, charge string, payer i
 	return nil
 }
 
-func proTransaction(tx models.StarTransaction) (stickerbot.Payment, bool) {
-	if tx.Source == nil || tx.Source.User == nil || tx.Receiver != nil || tx.ID == "" || tx.NanostarAmount != 0 {
+// invoiceCharge reads a user's payment of one of the bot's invoices. Every one
+// is settled, so a charge that matches no offer is recorded for support rather
+// than skipped.
+func invoiceCharge(tx models.StarTransaction) (stickerbot.Payment, bool) {
+	if tx.Source == nil || tx.Source.User == nil || tx.Receiver != nil || tx.ID == "" {
 		return stickerbot.Payment{}, false
 	}
 	source := tx.Source.User
-	if source.TransactionType != "invoice_payment" || source.SubscriptionPeriod != 0 || source.User.ID <= 0 {
+	if source.TransactionType != "invoice_payment" || source.User.ID <= 0 {
 		return stickerbot.Payment{}, false
 	}
 	payment := stickerbot.Payment{
 		TgUserID: source.User.ID, ChargeID: tx.ID, Payload: source.InvoicePayload,
 		Currency: stickerbot.StarsCurrency, Amount: tx.Amount,
 	}
-	return payment, stickerbot.CheckOrder(payment.Payload, payment.Currency, payment.Amount) == nil
+	if tx.NanostarAmount != 0 || source.SubscriptionPeriod != 0 {
+		// The bot sells only one-time charges in whole Stars. Without a
+		// currency, settlement records this one as an unknown offer.
+		payment.Currency = ""
+	}
+	return payment, true
 }
 
 func (d Reconciliation) restore(ctx context.Context, payment stickerbot.Payment) error {

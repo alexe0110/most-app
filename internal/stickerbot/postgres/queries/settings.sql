@@ -11,12 +11,15 @@ on conflict (user_id) do update
     set next_title = excluded.next_title,
         updated_at = now();
 
--- name: ExtendPro :one
--- Pro runs from now if it has lapsed, otherwise from its current end.
+-- name: GrantPro :one
+-- Pro runs from at if it has lapsed, otherwise from its current end. The upsert
+-- locks the user's settings row, so grants to one user apply one at a time.
+-- sqlc.arg: "at" is a keyword, so @at does not parse.
 insert into stickers.settings (user_id, pro_until)
-values (@user_id, now() + @period::interval)
+values (@user_id, sqlc.arg(at)::timestamptz + @period::interval)
 on conflict (user_id) do update
-    set pro_until  = greatest(coalesce(settings.pro_until, now()), now()) + @period::interval,
+    set pro_until  = greatest(coalesce(settings.pro_until, sqlc.arg(at)::timestamptz), sqlc.arg(at)::timestamptz)
+                     + @period::interval,
         updated_at = now()
 returning pro_until::timestamptz;
 

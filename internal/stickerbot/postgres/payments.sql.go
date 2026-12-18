@@ -77,8 +77,8 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 }
 
 const insertPayment = `-- name: InsertPayment :one
-insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
-values ($1, $2, $3, $4, $5)
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
+values ($1, $2, $3, $4, $5, $6, $7)
 on conflict (charge_id) do nothing
 returning id
 `
@@ -89,6 +89,8 @@ type InsertPaymentParams struct {
 	ChargeID string
 	Payload  string
 	Amount   int32
+	Product  pgtype.Text
+	Issue    pgtype.Text
 }
 
 // A charge id seen before inserts nothing (no rows): Telegram may deliver the
@@ -100,6 +102,8 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 		arg.ChargeID,
 		arg.Payload,
 		arg.Amount,
+		arg.Product,
+		arg.Issue,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -165,4 +169,23 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (Sti
 		&i.Issue,
 	)
 	return i, err
+}
+
+const setPaymentGrant = `-- name: SetPaymentGrant :exec
+update stickers.payments
+set period_start = $1,
+    period_end   = $2
+where charge_id = $3
+`
+
+type SetPaymentGrantParams struct {
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+	ChargeID    string
+}
+
+// The Pro period a charge just inserted granted, in the same transaction.
+func (q *Queries) SetPaymentGrant(ctx context.Context, arg SetPaymentGrantParams) error {
+	_, err := q.db.Exec(ctx, setPaymentGrant, arg.PeriodStart, arg.PeriodEnd, arg.ChargeID)
+	return err
 }

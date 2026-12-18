@@ -82,13 +82,13 @@ type blockingPaymentRepo struct {
 	release <-chan struct{}
 }
 
-func (r *blockingPaymentRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration) (time.Time, bool, error) {
+func (r *blockingPaymentRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration, at time.Time) (stickerbot.Settlement, error) {
 	close(r.entered)
 	select {
 	case <-r.release:
-		return r.Repo.AddPayment(ctx, p, period)
+		return r.Repo.AddPayment(ctx, p, period, at)
 	case <-ctx.Done():
-		return time.Time{}, false, ctx.Err()
+		return stickerbot.Settlement{}, ctx.Err()
 	}
 }
 

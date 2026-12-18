@@ -29,9 +29,9 @@ func TestReconcilePaymentHistory(t *testing.T) {
 	clock := func() time.Time { return now }
 	laterPayment := stickerbot.Payment{ChargeID: "concurrent", TgUserID: 600, User: "late-user"}
 	repo := &ledgerRepo{FakeRepo: stickerbottest.NewFakeRepo(clock), concurrent: laterPayment}
-	_, _, err := repo.AddPayment(ctx, stickerbot.Payment{ChargeID: "unlinked", TgUserID: 200}, stickerbot.ProPeriod)
+	_, err := repo.AddPayment(ctx, stickerbot.Payment{ChargeID: "unlinked", TgUserID: 200}, stickerbot.ProPeriod, now)
 	require.NoError(t, err)
-	activeUntil, _, err := repo.AddPayment(ctx, stickerbot.Payment{ChargeID: "active", TgUserID: 500, User: "active-user"}, stickerbot.ProPeriod)
+	activePaid, err := repo.AddPayment(ctx, stickerbot.Payment{ChargeID: "active", TgUserID: 500, User: "active-user"}, stickerbot.ProPeriod, now)
 	require.NoError(t, err)
 
 	// A purchase may be returned on a later page of the ledger.
@@ -45,9 +45,14 @@ func TestReconcilePaymentHistory(t *testing.T) {
 	}
 	invalid := invoicePayment("wrong-price", 400)
 	invalid["amount"] = 1
+	subscription := invoicePayment("subscription", 700)
+	subscription["source"].(map[string]any)["subscription_period"] = 2592000
 	payments := ledgerAPI(t, map[int][]ledgerRow{
-		0:   first,
-		100: {invoicePayment("missing", 100), invoicePayment("refunded", 300), invoicePayment("concurrent", 600), invalid},
+		0: first,
+		100: {
+			invoicePayment("missing", 100), invoicePayment("refunded", 300), invoicePayment("concurrent", 600),
+			invalid, subscription,
+		},
 	})
 	users := &ledgerUsers{accounts: map[int64]string{}}
 	deps := telegram.Reconciliation{Users: users, Repo: repo, Service: stickerbot.NewService(
@@ -56,7 +61,7 @@ func TestReconcilePaymentHistory(t *testing.T) {
 	for range 2 {
 		require.NoError(t, payments.Reconcile(ctx, deps))
 	}
-	require.Equal(t, map[int64]string{100: "100"}, users.accounts)
+	require.Equal(t, map[int64]string{100: "100", 400: "400", 700: "700"}, users.accounts)
 	payment, err := repo.Payment(ctx, "missing")
 	require.NoError(t, err)
 	require.Equal(t, stickerbot.UserID("100"), payment.User)
@@ -77,13 +82,20 @@ func TestReconcilePaymentHistory(t *testing.T) {
 	require.Equal(t, now, active.RefundedAt)
 	activeSettings, err := repo.Settings(ctx, active.User)
 	require.NoError(t, err)
-	require.Equal(t, activeUntil.Add(-stickerbot.ProPeriod), activeSettings.ProUntil)
+	require.Equal(t, activePaid.ProUntil.Add(-stickerbot.ProPeriod), activeSettings.ProUntil)
 	concurrent, err := repo.Payment(ctx, "concurrent")
 	require.NoError(t, err)
 	require.Equal(t, now, concurrent.RefundedAt)
 	require.Equal(t, 4, repo.lookups)
-	_, err = repo.Payment(ctx, "wrong-price")
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+	for _, charge := range []string{"wrong-price", "subscription"} {
+		recorded, err := repo.Payment(ctx, charge)
+		require.NoError(t, err)
+		require.Equal(t, stickerbot.IssueUnknownOffer, recorded.Issue, "%s waits for support", charge)
+		require.True(t, recorded.Grant.IsZero())
+		payer, err := repo.Settings(ctx, recorded.User)
+		require.NoError(t, err)
+		require.True(t, payer.ProUntil.IsZero(), "%s grants no Pro", charge)
+	}
 }
 
 func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
@@ -160,7 +172,7 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			ctx := t.Context()
 			repo := &ledgerRepo{FakeRepo: stickerbottest.NewFakeRepo(clock)}
 			for _, p := range tt.paid {
-				_, _, err := repo.AddPayment(ctx, p, stickerbot.ProPeriod)
+				_, err := repo.AddPayment(ctx, p, stickerbot.ProPeriod, now)
 				require.NoError(t, err)
 			}
 			payments := ledgerAPI(t, tt.ledger)
@@ -210,7 +222,7 @@ func (r *ledgerRepo) Payments(ctx context.Context, chargeIDs []string) ([]sticke
 		return nil, r.failSecond
 	}
 	if r.lookups == 2 && r.concurrent.ChargeID != "" {
-		if _, _, err := r.AddPayment(ctx, r.concurrent, stickerbot.ProPeriod); err != nil {
+		if _, err := r.AddPayment(ctx, r.concurrent, stickerbot.ProPeriod, r.Now()); err != nil {
 			return nil, fmt.Errorf("record concurrent payment: %w", err)
 		}
 	}
@@ -260,7 +272,7 @@ func invoicePayment(charge string, payer int) ledgerRow {
 	return ledgerRow{
 		"id": charge, "amount": stickerbot.ProPrice,
 		"source": map[string]any{
-			"type": "user", "transaction_type": "invoice_payment", "invoice_payload": stickerbot.ProPayload,
+			"type": "user", "transaction_type": "invoice_payment", "invoice_payload": stickerbot.InvoicePayload(int64(payer)),
 			"user": map[string]int{"id": payer},
 		},
 	}

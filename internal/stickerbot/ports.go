@@ -26,9 +26,13 @@ type Repo interface {
 	Settings(ctx context.Context, user UserID) (Settings, error)
 	// SetNextTitle stores the title of the next new pack; "" clears it.
 	SetNextTitle(ctx context.Context, user UserID, title string) error
-	// AddPayment records a payment and extends Pro by period, in one transaction.
-	// A charge recorded before changes nothing and reports added=false, or ErrAlreadyRefunded.
-	AddPayment(ctx context.Context, p Payment, period time.Duration) (proUntil time.Time, added bool, err error)
+	// AddPayment records a charge once and, when period > 0 and the charge is
+	// linked to a user, extends their Pro by period from the later of at and
+	// its current end and stores that interval as the charge's grant, in one
+	// transaction. A charge recorded before changes nothing: Added is false,
+	// Payment is the recorded one, ProUntil is its user's only if it has a
+	// grant; ErrAlreadyRefunded if it was refunded, a refund marker included.
+	AddPayment(ctx context.Context, p Payment, period time.Duration, at time.Time) (Settlement, error)
 	// Payment finds a payment by its Telegram charge id; ErrNotFound if none.
 	Payment(ctx context.Context, chargeID string) (Payment, error)
 	// Payments returns existing records for the given charge IDs.
