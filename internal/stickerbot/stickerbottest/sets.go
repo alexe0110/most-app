@@ -3,6 +3,7 @@ package stickerbottest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -12,20 +13,18 @@ import (
 // maxEmojiSet is Telegram's size of a custom-emoji set.
 const maxEmojiSet = 200
 
-// FakeSets is Telegram's sticker set API in memory, with its limits.
+// FakeSets is Telegram's sticker set API in memory, with its limits. Its Script
+// scripts the methods "Upload", "Create", "Add", "Get", "DeleteSticker" and
+// "DeleteSet".
 type FakeSets struct {
-	mu   sync.Mutex // guards every field
+	Script
+	mu   sync.Mutex // guards every field below
 	seq  int
 	Sets map[string]*FakeSet
 	// Taken are names Telegram reports as occupied by someone else.
 	Taken map[string]bool
 	// TakeNext makes this many next Create calls report a taken name.
 	TakeNext int
-	// Err fails the named method ("Upload", "Create", "Add", "Get",
-	// "DeleteSticker", "DeleteSet") with the error.
-	Err map[string]error
-	// Calls counts calls by method name.
-	Calls map[string]int
 }
 
 // FakeSet is one set as Telegram stores it.
@@ -41,7 +40,7 @@ var _ stickerbot.Sets = (*FakeSets)(nil)
 
 // NewFakeSets returns an empty Telegram.
 func NewFakeSets() *FakeSets {
-	return &FakeSets{Sets: map[string]*FakeSet{}, Taken: map[string]bool{}, Err: map[string]error{}, Calls: map[string]int{}}
+	return &FakeSets{Sets: map[string]*FakeSet{}, Taken: map[string]bool{}}
 }
 
 // Set returns a copy of a set, nil if it does not exist.
@@ -57,30 +56,41 @@ func (f *FakeSets) Set(name string) *FakeSet {
 	return &c
 }
 
-func (f *FakeSets) call(op string) error {
-	f.Calls[op]++
-	return f.Err[op]
-}
-
-func (f *FakeSets) Upload(_ context.Context, _ int64, png []byte) (string, error) {
+// Sizes lists how many stickers each set holds, smallest first; nil when
+// there are no sets.
+func (f *FakeSets) Sizes() []int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.call("Upload"); err != nil {
+	var out []int
+	for _, s := range f.Sets {
+		out = append(out, len(s.Stickers))
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (f *FakeSets) Upload(ctx context.Context, _ int64, png []byte) (string, error) {
+	if err := f.before(ctx, "Upload"); err != nil {
 		return "", err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if len(png) == 0 {
 		return "", fmt.Errorf("empty file")
 	}
 	f.seq++
+	if err := f.after("Upload"); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("upload-%d", f.seq), nil
 }
 
-func (f *FakeSets) Create(_ context.Context, s stickerbot.NewSet) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("Create"); err != nil {
+func (f *FakeSets) Create(ctx context.Context, s stickerbot.NewSet) error {
+	if err := f.before(ctx, "Create"); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.TakeNext > 0 {
 		f.TakeNext--
 		return stickerbot.ErrNameTaken
@@ -99,7 +109,7 @@ func (f *FakeSets) Create(_ context.Context, s stickerbot.NewSet) error {
 		f.appendLocked(set, st)
 	}
 	f.Sets[s.Name] = set
-	return nil
+	return f.after("Create")
 }
 
 func (f *FakeSets) appendLocked(set *FakeSet, st stickerbot.InputSticker) {
@@ -112,12 +122,12 @@ func (f *FakeSets) appendLocked(set *FakeSet, st stickerbot.InputSticker) {
 	set.Emoji = append(set.Emoji, st.Emoji)
 }
 
-func (f *FakeSets) Add(_ context.Context, user int64, name string, st stickerbot.InputSticker) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("Add"); err != nil {
+func (f *FakeSets) Add(ctx context.Context, user int64, name string, st stickerbot.InputSticker) error {
+	if err := f.before(ctx, "Add"); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	set, ok := f.Sets[name]
 	if !ok || set.Owner != user {
 		return stickerbot.ErrSetGone
@@ -130,28 +140,31 @@ func (f *FakeSets) Add(_ context.Context, user int64, name string, st stickerbot
 		return stickerbot.ErrSetFull
 	}
 	f.appendLocked(set, st)
-	return nil
+	return f.after("Add")
 }
 
-func (f *FakeSets) Get(_ context.Context, name string) (stickerbot.Set, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("Get"); err != nil {
+func (f *FakeSets) Get(ctx context.Context, name string) (stickerbot.Set, error) {
+	if err := f.before(ctx, "Get"); err != nil {
 		return stickerbot.Set{}, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	set, ok := f.Sets[name]
 	if !ok {
 		return stickerbot.Set{}, stickerbot.ErrSetGone
 	}
+	if err := f.after("Get"); err != nil {
+		return stickerbot.Set{}, err
+	}
 	return stickerbot.Set{Stickers: append([]stickerbot.SetSticker(nil), set.Stickers...)}, nil
 }
 
-func (f *FakeSets) DeleteSticker(_ context.Context, fileID string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("DeleteSticker"); err != nil {
+func (f *FakeSets) DeleteSticker(ctx context.Context, fileID string) error {
+	if err := f.before(ctx, "DeleteSticker"); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for name, set := range f.Sets {
 		for i, st := range set.Stickers {
 			if st.FileID != fileID {
@@ -162,23 +175,23 @@ func (f *FakeSets) DeleteSticker(_ context.Context, fileID string) error {
 			if len(set.Stickers) == 0 {
 				delete(f.Sets, name) // Telegram deletes an emptied set
 			}
-			return nil
+			return f.after("DeleteSticker")
 		}
 	}
 	return stickerbot.ErrStickerGone
 }
 
-func (f *FakeSets) DeleteSet(_ context.Context, name string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("DeleteSet"); err != nil {
+func (f *FakeSets) DeleteSet(ctx context.Context, name string) error {
+	if err := f.before(ctx, "DeleteSet"); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if _, ok := f.Sets[name]; !ok {
 		return stickerbot.ErrSetGone
 	}
 	delete(f.Sets, name)
-	return nil
+	return f.after("DeleteSet")
 }
 
 // Fill adds n stickers to a set directly, as if the user did it in @Stickers.

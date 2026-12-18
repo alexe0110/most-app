@@ -12,9 +12,11 @@ import (
 
 // FakeRepo is an in-memory stickerbot.Repo with the same rules as the
 // Postgres one: one current sticker pack per user, soft-deleted packs still
-// count toward the mosaic quota, payments are idempotent by charge id.
+// count toward the mosaic quota, payments are idempotent by charge id. Its
+// Script scripts every Repo method by its name.
 type FakeRepo struct {
-	mu               sync.Mutex // guards every field; fakes are used by parallel tests
+	Script
+	mu               sync.Mutex // guards every field below; fakes are used by parallel tests
 	seq              int
 	packs            []packRow
 	SettingsByUser   map[stickerbot.UserID]stickerbot.Settings
@@ -62,17 +64,26 @@ func (r *FakeRepo) find(user stickerbot.UserID, match func(stickerbot.Pack) bool
 	return nil, stickerbot.ErrNotFound
 }
 
-func (r *FakeRepo) CurrentPack(_ context.Context, user stickerbot.UserID) (stickerbot.Pack, error) {
+func (r *FakeRepo) CurrentPack(ctx context.Context, user stickerbot.UserID) (stickerbot.Pack, error) {
+	if err := r.before(ctx, "CurrentPack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.Current })
 	if err != nil {
 		return stickerbot.Pack{}, err
 	}
+	if err := r.after("CurrentPack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	return p.Pack, nil
 }
 
-func (r *FakeRepo) Packs(_ context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Pack, error) {
+func (r *FakeRepo) Packs(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Pack, error) {
+	if err := r.before(ctx, "Packs"); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []stickerbot.Pack
@@ -81,30 +92,48 @@ func (r *FakeRepo) Packs(_ context.Context, user stickerbot.UserID, limit int) (
 			out = append(out, p.Pack)
 		}
 	}
+	if err := r.after("Packs"); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
-func (r *FakeRepo) Pack(_ context.Context, user stickerbot.UserID, id stickerbot.PackID) (stickerbot.Pack, error) {
+func (r *FakeRepo) Pack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) (stickerbot.Pack, error) {
+	if err := r.before(ctx, "Pack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.ID == id })
 	if err != nil {
 		return stickerbot.Pack{}, err
 	}
+	if err := r.after("Pack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	return p.Pack, nil
 }
 
-func (r *FakeRepo) PackByName(_ context.Context, user stickerbot.UserID, name string) (stickerbot.Pack, error) {
+func (r *FakeRepo) PackByName(ctx context.Context, user stickerbot.UserID, name string) (stickerbot.Pack, error) {
+	if err := r.before(ctx, "PackByName"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.Name == name })
 	if err != nil {
 		return stickerbot.Pack{}, err
 	}
+	if err := r.after("PackByName"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	return p.Pack, nil
 }
 
-func (r *FakeRepo) CreatePack(_ context.Context, np stickerbot.NewPack) (stickerbot.Pack, error) {
+func (r *FakeRepo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stickerbot.Pack, error) {
+	if err := r.before(ctx, "CreatePack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range r.packs {
@@ -129,10 +158,16 @@ func (r *FakeRepo) CreatePack(_ context.Context, np stickerbot.NewPack) (sticker
 		r.SettingsByUser[np.User] = s
 	}
 	r.packs = append(r.packs, packRow{Pack: p})
+	if err := r.after("CreatePack"); err != nil {
+		return stickerbot.Pack{}, err
+	}
 	return p, nil
 }
 
-func (r *FakeRepo) SetPackCount(_ context.Context, user stickerbot.UserID, id stickerbot.PackID, n int) error {
+func (r *FakeRepo) SetPackCount(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID, n int) error {
+	if err := r.before(ctx, "SetPackCount"); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.ID == id })
@@ -140,10 +175,13 @@ func (r *FakeRepo) SetPackCount(_ context.Context, user stickerbot.UserID, id st
 		return err
 	}
 	p.Count = n
-	return nil
+	return r.after("SetPackCount")
 }
 
-func (r *FakeRepo) SetCurrentPack(_ context.Context, user stickerbot.UserID, id stickerbot.PackID) error {
+func (r *FakeRepo) SetCurrentPack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) error {
+	if err := r.before(ctx, "SetCurrentPack"); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	target, err := r.find(user, func(p stickerbot.Pack) bool {
@@ -161,10 +199,13 @@ func (r *FakeRepo) SetCurrentPack(_ context.Context, user stickerbot.UserID, id 
 	s := r.SettingsByUser[user]
 	s.NextTitle = ""
 	r.SettingsByUser[user] = s
-	return nil
+	return r.after("SetCurrentPack")
 }
 
-func (r *FakeRepo) DeletePack(_ context.Context, user stickerbot.UserID, id stickerbot.PackID) error {
+func (r *FakeRepo) DeletePack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) error {
+	if err := r.before(ctx, "DeletePack"); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.ID == id })
@@ -172,10 +213,13 @@ func (r *FakeRepo) DeletePack(_ context.Context, user stickerbot.UserID, id stic
 		return err
 	}
 	p.deleted, p.Current = true, false
-	return nil
+	return r.after("DeletePack")
 }
 
-func (r *FakeRepo) MosaicsSince(_ context.Context, user stickerbot.UserID, t time.Time) (int, error) {
+func (r *FakeRepo) MosaicsSince(ctx context.Context, user stickerbot.UserID, t time.Time) (int, error) {
+	if err := r.before(ctx, "MosaicsSince"); err != nil {
+		return 0, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
@@ -184,87 +228,40 @@ func (r *FakeRepo) MosaicsSince(_ context.Context, user stickerbot.UserID, t tim
 			n++
 		}
 	}
+	if err := r.after("MosaicsSince"); err != nil {
+		return 0, err
+	}
 	return n, nil
 }
 
-func (r *FakeRepo) Settings(_ context.Context, user stickerbot.UserID) (stickerbot.Settings, error) {
+func (r *FakeRepo) Settings(ctx context.Context, user stickerbot.UserID) (stickerbot.Settings, error) {
+	if err := r.before(ctx, "Settings"); err != nil {
+		return stickerbot.Settings{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.after("Settings"); err != nil {
+		return stickerbot.Settings{}, err
+	}
 	return r.SettingsByUser[user], nil
 }
 
-func (r *FakeRepo) SetNextTitle(_ context.Context, user stickerbot.UserID, title string) error {
+func (r *FakeRepo) SetNextTitle(ctx context.Context, user stickerbot.UserID, title string) error {
+	if err := r.before(ctx, "SetNextTitle"); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.SettingsByUser[user]
 	s.NextTitle = title
 	r.SettingsByUser[user] = s
-	return nil
+	return r.after("SetNextTitle")
 }
 
-func (r *FakeRepo) AddPayment(_ context.Context, p stickerbot.Payment, period time.Duration) (time.Time, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s := r.SettingsByUser[p.User]
-	if existing, ok := r.PaymentsByCharge[p.ChargeID]; ok {
-		if !existing.RefundedAt.IsZero() {
-			return time.Time{}, false, stickerbot.ErrAlreadyRefunded
-		}
-		return s.ProUntil, false, nil
+func (r *FakeRepo) DeleteUserData(ctx context.Context, user stickerbot.UserID) error {
+	if err := r.before(ctx, "DeleteUserData"); err != nil {
+		return err
 	}
-	r.PaymentsByCharge[p.ChargeID] = p
-	from := r.Now()
-	if s.ProUntil.After(from) {
-		from = s.ProUntil
-	}
-	s.ProUntil = from.Add(period)
-	r.SettingsByUser[p.User] = s
-	return s.ProUntil, true, nil
-}
-
-func (r *FakeRepo) Payment(_ context.Context, chargeID string) (stickerbot.Payment, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p, ok := r.PaymentsByCharge[chargeID]
-	if !ok {
-		return stickerbot.Payment{}, stickerbot.ErrNotFound
-	}
-	return p, nil
-}
-
-func (r *FakeRepo) Payments(_ context.Context, chargeIDs []string) ([]stickerbot.Payment, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var payments []stickerbot.Payment
-	for _, id := range chargeIDs {
-		if p, ok := r.PaymentsByCharge[id]; ok {
-			payments = append(payments, p)
-		}
-	}
-	return payments, nil
-}
-
-func (r *FakeRepo) RefundPayment(_ context.Context, chargeID string, payer int64, period time.Duration) (stickerbot.Payment, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p, ok := r.PaymentsByCharge[chargeID]
-	if !ok {
-		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stickerbot.StarsCurrency}
-	}
-	if !p.RefundedAt.IsZero() {
-		return p, stickerbot.ErrAlreadyRefunded
-	}
-	p.RefundedAt = r.Now()
-	r.PaymentsByCharge[chargeID] = p
-	if p.User != "" {
-		s := r.SettingsByUser[p.User]
-		s.ProUntil = s.ProUntil.Add(-period)
-		r.SettingsByUser[p.User] = s
-	}
-	return p, nil
-}
-
-func (r *FakeRepo) DeleteUserData(_ context.Context, user stickerbot.UserID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	kept := r.packs[:0]
@@ -281,7 +278,7 @@ func (r *FakeRepo) DeleteUserData(_ context.Context, user stickerbot.UserID) err
 			r.PaymentsByCharge[id] = p
 		}
 	}
-	return nil
+	return r.after("DeleteUserData")
 }
 
 // PackNames lists every pack name ever stored, sorted, for assertions.

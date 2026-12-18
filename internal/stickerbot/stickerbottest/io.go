@@ -3,6 +3,7 @@ package stickerbottest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
@@ -52,21 +53,26 @@ func (c FakeConverter) Tiles(_ context.Context, _ []byte, g stickerbot.Grid) ([]
 	return out, nil
 }
 
-// FakePayments records refunds; Err fails them.
+// FakePayments records refunds. Like Telegram, it refunds a charge once and
+// answers a repeated refund with ErrAlreadyRefunded. Its Script scripts the
+// method "Refund".
 type FakePayments struct {
+	Script
 	mu       sync.Mutex
 	Refunded []string
-	Err      error
 }
 
 var _ stickerbot.Payments = (*FakePayments)(nil)
 
-func (p *FakePayments) Refund(_ context.Context, _ int64, chargeID string) error {
+func (p *FakePayments) Refund(ctx context.Context, _ int64, chargeID string) error {
+	if err := p.before(ctx, "Refund"); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.Err != nil {
-		return p.Err
+	if slices.Contains(p.Refunded, chargeID) {
+		return stickerbot.ErrAlreadyRefunded
 	}
 	p.Refunded = append(p.Refunded, chargeID)
-	return nil
+	return p.after("Refund")
 }

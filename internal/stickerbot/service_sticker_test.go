@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 var smile = []string{"🙂"}
@@ -130,34 +131,153 @@ func TestAddStickerFreeLongTitleIsCut(t *testing.T) {
 
 func TestAddStickerFailures(t *testing.T) {
 	t.Parallel()
-	boom := errors.New("boom")
+	boom, limited := errors.New("boom"), &stickerbot.RateLimitedError{RetryAfter: 5}
 	tests := []struct {
 		name  string
 		emoji []string
+		added int // stickers the user added before the failing one
 		setup func(e *env)
 		want  error
+		after outcome
 	}{
-		{"no emoji", nil, func(*env) {}, stickerbot.ErrBadEmoji},
-		{"bad emoji in telegram", smile, func(e *env) { e.sets.Err["Create"] = stickerbot.ErrBadEmoji }, stickerbot.ErrBadEmoji},
-		{"upload fails", smile, func(e *env) { e.sets.Err["Upload"] = boom }, boom},
-		{"rate limited", smile, func(e *env) {
-			e.sets.Err["Create"] = &stickerbot.RateLimitedError{RetryAfter: 5}
-		}, &stickerbot.RateLimitedError{}},
+		{name: "no emoji", setup: func(*env) {}, want: stickerbot.ErrBadEmoji},
+		{
+			name: "bad emoji in telegram", emoji: smile,
+			setup: func(e *env) { e.sets.Fail("Create", stickerbot.ErrBadEmoji) }, want: stickerbot.ErrBadEmoji,
+		},
+		{name: "upload fails", emoji: smile, setup: func(e *env) { e.sets.Fail("Upload", boom) }, want: boom},
+		{name: "rate limited", emoji: smile, setup: func(e *env) { e.sets.Fail("Create", limited) }, want: limited},
+		{
+			name: "count not stored after telegram added", emoji: smile, added: 1,
+			setup: func(e *env) { e.repo.Fail("SetPackCount", boom) },
+			// TODO(#172): the sticker counts as added: no error and a count of 2,
+			// so no retry adds it twice.
+			want:  boom,
+			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "pack not stored after telegram created", emoji: smile,
+			setup: func(e *env) { e.repo.Fail("CreatePack", boom) },
+			want:  boom,
+			after: outcome{calls: map[string]int{"Create": 1, "DeleteSet": 1}},
+		},
+		{
+			name: "pack not stored and the cleanup fails", emoji: smile,
+			setup: func(e *env) {
+				e.repo.Fail("CreatePack", boom)
+				e.sets.Fail("DeleteSet", errors.New("cleanup failed"))
+			},
+			// TODO(#172): the unresolved cleanup is exposed, not only logged:
+			// the error reports the orphan set.
+			want:  boom,
+			after: outcome{sets: []int{1}, calls: map[string]int{"DeleteSet": 1}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := defaultEnv()
+			e.addStickers(t, tt.added)
 			tt.setup(e)
+
 			_, err := e.svc.AddSticker(context.Background(), alice, "a", tt.emoji)
-			var rl *stickerbot.RateLimitedError
-			if errors.As(tt.want, &rl) {
-				require.ErrorAs(t, err, &rl)
-			} else {
-				require.ErrorIs(t, err, tt.want)
-			}
-			require.Empty(t, e.repo.Live(alice.ID))
+
+			require.ErrorIs(t, err, tt.want)
+			requireOutcome(t, e, tt.after)
 		})
+	}
+}
+
+func TestAddStickerRetryAfterLostAnswer(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		method  string  // the FakeSets call that takes effect but loses its answer
+		added   int     // stickers the user added before the failing one
+		after   outcome // after the failed attempt
+		retried outcome // after the same sticker is added again
+	}{
+		{
+			name: "telegram created but the answer was lost", method: "Create",
+			after: outcome{sets: []int{1}, calls: map[string]int{"Create": 1}},
+			// TODO(#172): the retry picks up the first set by its name: one set.
+			retried: outcome{sets: []int{1, 1}, live: []int{1}, calls: map[string]int{"Create": 2}},
+		},
+		{
+			name: "telegram added but the answer was lost", method: "Add", added: 1,
+			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+			// TODO(#172): the retry does not add the sticker again: the set
+			// holds 2, Add is called once.
+			retried: outcome{sets: []int{3}, live: []int{3}, calls: map[string]int{"Add": 2}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			ctx := context.Background()
+			e.addStickers(t, tt.added)
+			e.sets.Lose(tt.method, context.DeadlineExceeded)
+
+			_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			requireOutcome(t, e, tt.after)
+
+			e.sets.Lose(tt.method, nil)
+			_, err = e.svc.AddSticker(ctx, alice, "a", smile)
+			require.NoError(t, err)
+			requireOutcome(t, e, tt.retried)
+		})
+	}
+}
+
+func TestAddStickerExpiresWhilePackIsStored(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	gate := e.repo.Block("CreatePack")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() {
+		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		errs <- err
+	}()
+	gate.RequireEntered(t)
+
+	cancel()
+
+	require.ErrorIs(t, stickerbottest.RequireReturn(t, errs), context.Canceled)
+	// The cleanup runs on the expired request, so Telegram never gets it.
+	// TODO(#172): the cleanup runs on its own bounded context: no set is left.
+	requireOutcome(t, e, outcome{sets: []int{1}, calls: map[string]int{"DeleteSet": 1}})
+}
+
+// addStickers adds n stickers for alice, as the user did before the test.
+func (e *env) addStickers(t *testing.T, n int) {
+	t.Helper()
+	for range n {
+		_, err := e.svc.AddSticker(context.Background(), alice, "before", smile)
+		require.NoError(t, err)
+	}
+}
+
+// outcome is what a user is left with after adding stickers.
+type outcome struct {
+	sets  []int          // stickers in each set in Telegram, smallest first
+	live  []int          // stored count of each live pack, oldest first
+	calls map[string]int // FakeSets calls by method so far, for the methods listed
+}
+
+func requireOutcome(t *testing.T, e *env, want outcome) {
+	t.Helper()
+	var live []int // nil when empty, like an outcome that lists none
+	for _, p := range e.repo.Live(alice.ID) {
+		live = append(live, p.Count)
+	}
+	require.Equal(t, want.sets, e.sets.Sizes(), "sets in Telegram")
+	require.Equal(t, want.live, live, "stored counts of live packs")
+	for method, n := range want.calls {
+		require.Equal(t, n, e.sets.Count(method), "%s calls", method)
 	}
 }
 
@@ -177,7 +297,7 @@ func TestAddStickerRetriesTakenName(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.True(t, got.NewPack)
-		require.Equal(t, 3, e.sets.Calls["Create"])
+		require.Equal(t, 3, e.sets.Count("Create"))
 	}
 }
 
