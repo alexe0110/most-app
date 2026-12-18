@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -65,13 +66,35 @@ func TestBuyPro(t *testing.T) {
 	require.False(t, strings.Contains(e.repo.Live(userID)[0].Title, "@"), "Pro titles have no bot name")
 }
 
-func TestPaymentWithoutAccount(t *testing.T) {
-	e := defaultEnv(t)
-	// The user store failed: the middleware passes the payment on with no id.
-	e.b.ProcessUpdate(t.Context(), payment("ch1"))
+func TestPaymentNotRecordedUntilRedelivered(t *testing.T) {
+	tests := []struct {
+		name string
+		// deliver delivers ch1 so that it is not recorded, then repairs the bot.
+		deliver func(e *env)
+	}{
+		{"no account", func(e *env) {
+			// The user store failed: the middleware passes the payment on with no id.
+			e.b.ProcessUpdate(e.t.Context(), payment("ch1"))
+		}},
+		{"write fails", func(e *env) {
+			e.repo.Fail("AddPayment", errors.New("db down"))
+			e.paid("ch1")
+			e.repo.Fail("AddPayment", nil)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			tt.deliver(e)
+			require.Contains(t, e.api.lastText(t).form["text"], "Оплата прошла, но я не смог её записать")
+			require.True(t, e.repo.SettingsByUser[userID].ProUntil.IsZero())
 
-	require.Contains(t, e.api.lastText(t).form["text"], "Оплата прошла, но я не смог её записать")
-	require.True(t, e.repo.SettingsByUser[userID].ProUntil.IsZero())
+			e.paid("ch1") // Telegram delivers the update again
+			until := e.now.Add(stickerbot.ProPeriod)
+			require.Equal(t, "⭐ Спасибо! Pro активен до "+until.Format("02.01.2006")+".", e.api.lastText(t).form["text"])
+			require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil)
+		})
+	}
 }
 
 func TestPaySupportAndTerms(t *testing.T) {
@@ -109,4 +132,26 @@ func TestRefund(t *testing.T) {
 	e.paid("lost")
 	require.Contains(t, e.api.lastText(t).form["text"], "платёж уже возвращён")
 	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now))
+}
+
+func TestRefundRecordFailsAfterStarsReturned(t *testing.T) {
+	e := defaultEnv(t)
+	e.paid("ch1")
+	until := e.repo.SettingsByUser[userID].ProUntil
+	e.repo.Fail("RefundPayment", errors.New("db down"))
+
+	e.textFrom(adminTg, "/refund ch1")
+
+	// The Stars are back, the database missed it: the admin sees a failure
+	// and repeats the command, which catches the database up.
+	require.Contains(t, e.api.lastText(t).form["text"], "Что-то пошло не так")
+	require.Equal(t, []string{"ch1"}, e.pay.Refunded)
+	require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil, "Pro is still on")
+
+	e.repo.Fail("RefundPayment", nil)
+	e.textFrom(adminTg, "/refund ch1")
+	require.Contains(t, e.api.lastText(t).form["text"], "Вернул звёзды за платёж")
+	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now), "Pro taken back")
+	require.Equal(t, 2, e.pay.Count("Refund"))
+	require.Equal(t, []string{"ch1"}, e.pay.Refunded, "the Stars are returned once")
 }
