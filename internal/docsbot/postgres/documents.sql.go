@@ -230,6 +230,31 @@ func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumen
 	return i, err
 }
 
+const deletePendingAlbumDocuments = `-- name: DeletePendingAlbumDocuments :execrows
+delete
+from documents
+where user_id = $1
+  and media_group_id = $2
+  and media_group_id <> ''
+  and status = 'pending'
+  and id = any($3::uuid[])
+`
+
+type DeletePendingAlbumDocumentsParams struct {
+	UserID       pgtype.UUID
+	MediaGroupID pgtype.Text
+	DocumentIds  []pgtype.UUID
+}
+
+// Recheck pending under the row lock to preserve originals already categorized.
+func (q *Queries) DeletePendingAlbumDocuments(ctx context.Context, arg DeletePendingAlbumDocumentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePendingAlbumDocuments, arg.UserID, arg.MediaGroupID, arg.DocumentIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteStalePending = `-- name: DeleteStalePending :execrows
 delete
 from documents

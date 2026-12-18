@@ -8,12 +8,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/jobs"
+	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 )
 
 func TestChooseCategory_savesAndQueuesInOneTransaction(t *testing.T) {
@@ -158,4 +163,128 @@ func TestSaveChosen_guards(t *testing.T) {
 			require.Equal(t, tt.wantJobs, e.jobCount(t, ""))
 		})
 	}
+}
+
+func TestChooseCategory_racesWithAlbumDiscard(t *testing.T) {
+	t.Run("category save commits first", func(t *testing.T) {
+		e := newTxEnv(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		id := e.albumOriginal(t)
+		locked := make(chan uint32, 1)
+		commit := make(chan struct{})
+		svc := e.service(holdUploadCommit{JobInserter: e.jq, locked: locked, commit: commit}, true)
+		saved := make(chan error, 1)
+		go func() {
+			_, err := svc.ChooseCategory(ctx, e.user, id, docsbot.CatReceipts)
+			saved <- err
+		}()
+		var pid uint32
+		select {
+		case pid = <-locked:
+		case err := <-saved:
+			t.Fatalf("save returned before acquiring the row lock: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		type discardResult struct {
+			count int
+			err   error
+		}
+		discarded := make(chan discardResult, 1)
+		go func() {
+			n, err := svc.DiscardAlbum(ctx, e.user, "alb", []docsbot.DocumentID{id})
+			discarded <- discardResult{n, err}
+		}()
+		waitForRowLock(t, ctx, e.pool, pid)
+		close(commit)
+
+		require.NoError(t, <-saved)
+		got := <-discarded
+		require.NoError(t, got.err)
+		require.Zero(t, got.count)
+		row, _ := e.state(t, id)
+		require.Equal(t, state{"saved", "receipts", "pending"}, row)
+		require.Equal(t, 1, e.jobCount(t, ""))
+		require.Equal(t, 1, e.jobCount(t, (jobs.UploadDocumentArgs{}).Kind()))
+	})
+
+	t.Run("discard commits first", func(t *testing.T) {
+		e := newTxEnv(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		id := e.albumOriginal(t)
+		tx, err := e.pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(t.Context()) }() // no-op after commit
+		var uid, docID pgtype.UUID
+		require.NoError(t, uid.Scan(string(e.user)))
+		require.NoError(t, docID.Scan(string(id)))
+		// Hold the real discard statement uncommitted until the save is blocked.
+		n, err := postgres.New(tx).DeletePendingAlbumDocuments(ctx, postgres.DeletePendingAlbumDocumentsParams{
+			UserID: uid, MediaGroupID: pgtype.Text{String: "alb", Valid: true}, DocumentIds: []pgtype.UUID{docID},
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+		svc := e.service(e.jq, true)
+		type saveResult struct {
+			saved docsbot.Saved
+			err   error
+		}
+		saved := make(chan saveResult, 1)
+		go func() {
+			got, err := svc.ChooseCategory(ctx, e.user, id, docsbot.CatReceipts)
+			saved <- saveResult{got, err}
+		}()
+		waitForRowLock(t, ctx, e.pool, tx.Conn().PgConn().PID())
+		require.NoError(t, tx.Commit(ctx))
+
+		got := <-saved
+		require.ErrorIs(t, got.err, docsbot.ErrNotFound)
+		require.Empty(t, got.saved.Doc.ID)
+		require.Equal(t, "gone", e.snapshot(t, id))
+		require.Zero(t, e.jobCount(t, ""))
+	})
+}
+
+func (e txEnv) albumOriginal(t *testing.T) docsbot.DocumentID {
+	t.Helper()
+	doc, err := e.docs(e.jq).CreateDocument(t.Context(), docsbot.IncomingFile{
+		UserID: e.user, Kind: docsbot.KindPhoto, FileID: "a", FileUniqueID: "a", MediaGroupID: "alb",
+	})
+	require.NoError(t, err)
+	return doc.ID
+}
+
+type holdUploadCommit struct {
+	postgres.JobInserter
+	locked chan<- uint32
+	commit <-chan struct{}
+}
+
+func (h holdUploadCommit) InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+	skipped, err := h.JobInserter.InsertUpload(ctx, tx, user, id)
+	if err != nil {
+		return false, err
+	}
+	h.locked <- tx.Conn().PgConn().PID()
+	select {
+	case <-h.commit:
+		return skipped, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func waitForRowLock(t *testing.T, ctx context.Context, pool *pgxpool.Pool, blocker uint32) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var blocked bool
+		require.NoError(c, pool.QueryRow(ctx, `
+			select exists (
+				select from pg_stat_activity
+				where datname = current_database() and $1::int = any(pg_blocking_pids(pid))
+			)`, int64(blocker)).Scan(&blocked))
+		require.True(c, blocked, "the second transaction must wait for the first")
+	}, 5*time.Second, 10*time.Millisecond)
 }

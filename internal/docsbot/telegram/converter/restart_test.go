@@ -5,7 +5,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // The sessions and result tokens are empty after a restart. These tests press old
@@ -49,5 +52,28 @@ func TestRestart_infoCallbacksWithoutState(t *testing.T) {
 			require.Empty(t, h.downloads)
 			require.Empty(t, h.repo.Events)
 		})
+	}
+}
+
+func TestRestart_albumOfferWithoutTokenKeepsOriginals(t *testing.T) {
+	t.Parallel()
+	h := newConvHarness(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	originals := make([]docsbot.Document, 0, 2)
+	for _, uid := range []string{"p1", "p2"} {
+		originals = append(originals, h.repo.Seed(docsbot.Document{
+			UserID: docsbottest.TestUserID, Status: docsbot.StatusPending,
+			MediaGroupID: "alb", TgFileUniqueID: uid,
+		}))
+	}
+
+	h.bot.ProcessUpdate(ctx, callbackOn("conv:alb:aa00000000000000", 5))
+
+	require.Contains(t, h.lastText(), "Эта кнопка уже не работает.")
+	require.Empty(t, h.docs)
+	require.Empty(t, h.downloads)
+	require.Len(t, h.repo.Docs, len(originals))
+	for _, original := range originals {
+		require.Equal(t, original, h.repo.Docs[original.ID])
 	}
 }
