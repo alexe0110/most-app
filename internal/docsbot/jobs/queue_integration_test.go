@@ -4,6 +4,7 @@ package jobs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
@@ -148,8 +149,8 @@ func (f failAfterInsert) InsertSync(ctx context.Context, tx pgx.Tx, u docsbot.Us
 	return f.err
 }
 
-func (f failAfterInsert) InsertTrash(ctx context.Context, tx pgx.Tx, u docsbot.UserID, provider docsbot.Provider, remoteID string) error {
-	if err := f.JobInserter.InsertTrash(ctx, tx, u, provider, remoteID); err != nil {
+func (f failAfterInsert) InsertTrash(ctx context.Context, tx pgx.Tx, u docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
+	if err := f.JobInserter.InsertTrash(ctx, tx, u, provider, file); err != nil {
 		return err
 	}
 	return f.err
@@ -258,6 +259,35 @@ func TestRequeue_dedupsUploadsAndLeavesTheDocumentAlone(t *testing.T) {
 	require.Equal(t, before, e.snapshot(t, id), "requeue keeps the stuck clock and every status")
 }
 
+func TestDeleteDocument_trashArgsPreserveOwnerProviderAndDocument(t *testing.T) {
+	for _, provider := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
+		t.Run(string(provider), func(t *testing.T) {
+			e := newTxEnv(t)
+			id := e.seed(t, "saved", "backed_up", "ok")
+			ctx := t.Context()
+			remote := "object-id"
+			if provider == docsbot.ProviderYandex {
+				remote = "app:/category/file.pdf"
+			}
+			_, err := e.pool.Exec(ctx, "update documents set backup_provider = $1, remote_id = $2 where id = $3::uuid", string(provider), remote, string(id))
+			require.NoError(t, err)
+
+			_, err = e.docs(e.jq).DeleteDocument(ctx, e.user, id, provider)
+			require.NoError(t, err)
+
+			require.Equal(t, "gone", e.snapshot(t, id))
+			require.Equal(t, 1, e.jobCount(t, ""))
+			var raw []byte
+			require.NoError(t, e.pool.QueryRow(ctx, "select args from river_job where kind = $1", (jobs.StorageTrashArgs{}).Kind()).Scan(&raw))
+			var got jobs.StorageTrashArgs
+			require.NoError(t, json.Unmarshal(raw, &got))
+			require.Equal(t, jobs.StorageTrashArgs{
+				UserID: string(e.user), Provider: string(provider), RemoteID: remote, DocumentID: string(id),
+			}, got)
+		})
+	}
+}
+
 // Deleting a user's data must stop everything queued for them, whatever the
 // kind, without touching another user's jobs.
 func TestQueue_cancelUserJobsRemovesOnlyTheUsersPendingJobs(t *testing.T) {
@@ -273,7 +303,7 @@ func TestQueue_cancelUserJobsRemovesOnlyTheUsersPendingJobs(t *testing.T) {
 		_, err = e.jq.InsertUpload(ctx, tx, owner, id)
 		require.NoError(t, err)
 		require.NoError(t, e.jq.InsertSync(ctx, tx, owner, id))
-		require.NoError(t, e.jq.InsertTrash(ctx, tx, owner, docsbot.ProviderGoogle, "remote-1"))
+		require.NoError(t, e.jq.InsertTrash(ctx, tx, owner, docsbot.ProviderGoogle, docsbot.RemoteRef{RemoteID: "remote-1"}))
 		require.NoError(t, tx.Commit(ctx))
 	}
 	require.Equal(t, 3, e.jobCount(t, ""))

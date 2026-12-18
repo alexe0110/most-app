@@ -252,7 +252,8 @@ func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool 
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
 	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing
-	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) {
+	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) ||
+		(r.Chosen == docsbot.ProviderYandex && d.BackupReason.Manual()) {
 		return false
 	}
 	if missing {
@@ -370,7 +371,8 @@ func (r *FakeRepo) CountNotBackedUp(_ context.Context, user docsbot.UserID) (int
 	defer r.mu.Unlock()
 	n := 0
 	for _, d := range r.SavedFor(user) {
-		if !d.InDrive() && d.BackupStatus != docsbot.BackupTooLarge { // mirrors the SQL
+		if !d.InDrive() && d.BackupStatus != docsbot.BackupTooLarge &&
+			(r.Chosen != docsbot.ProviderYandex || !d.BackupReason.Manual()) {
 			n++
 		}
 	}

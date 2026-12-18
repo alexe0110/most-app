@@ -2,8 +2,11 @@ package telegram
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
@@ -65,19 +68,48 @@ const yandexAppsDir = "Приложения"
 // the apps folder differently (unverified).
 func yandexFolderURL(appFolder, remoteID string) string {
 	folder, ok := yadisk.FolderOf(remoteID)
-	if appFolder == "" || !ok {
+	if !ok {
 		return ""
 	}
-	segs := append([]string{yandexAppsDir, appFolder}, strings.Split(folder, "/")...)
+	return yandexURL(appFolder, strings.Split(folder, "/")...)
+}
+
+func yandexURL(appFolder string, folders ...string) string {
+	if appFolder == "" {
+		return ""
+	}
+	segs := append([]string{yandexAppsDir, appFolder}, folders...)
 	for i, seg := range segs {
 		segs[i] = url.PathEscape(seg)
 	}
 	return "https://disk.yandex.ru/client/disk/" + strings.Join(segs, "/")
 }
 
-// trashKeeps30Days reports whether a file the bot trashes in provider can be
-// restored for 30 days. TODO(#73): Yandex Disk's trash period is not confirmed.
-func trashKeeps30Days(p docsbot.Provider) bool { return p == docsbot.ProviderGoogle }
+func yandexManualCopyText(doc docsbot.Document) string {
+	if doc.BackupReason == docsbot.BackupReasonIndependent {
+		return fmt.Sprintf(textIndependentCopy, doc.ID, yadisk.CopiesFolder)
+	}
+	return fmt.Sprintf(textUnconfirmedCopy, yadisk.CopiesFolder, doc.ID)
+}
+
+func deletedRemoteText(provider docsbot.Provider) string {
+	if provider == docsbot.ProviderYandex {
+		return textDeletedYandex
+	}
+	return fmt.Sprintf(textDeletedRemoteKept, cloudOf(provider).Loc)
+}
+
+func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard *models.InlineKeyboardMarkup) *models.InlineKeyboardMarkup {
+	url := yandexURL(appFolder)
+	if provider != docsbot.ProviderYandex || url == "" {
+		return keyboard
+	}
+	if keyboard == nil {
+		keyboard = &models.InlineKeyboardMarkup{}
+	}
+	keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, []models.InlineKeyboardButton{{Text: btnCardOpenFolder, URL: url}})
+	return keyboard
+}
 
 // docCloud is the cloud a document is about: the one its file was uploaded to,
 // else chosen, where its upload goes.

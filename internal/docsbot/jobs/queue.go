@@ -65,8 +65,8 @@ func (q *Queue) InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, 
 }
 
 // InsertTrash enqueues moving the cloud file remoteID to provider's trash in tx.
-func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, remoteID string) error {
-	args := StorageTrashArgs{UserID: string(user), RemoteID: remoteID, Provider: string(provider)}
+func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
+	args := StorageTrashArgs{UserID: string(user), RemoteID: file.RemoteID, Provider: string(provider), DocumentID: string(file.DocID)}
 	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: UploadQueue}); err != nil {
 		return fmt.Errorf("insert trash job: %w", err)
 	}

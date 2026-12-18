@@ -81,11 +81,12 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 			BackupProvider: pgtype.Text{String: string(up.Provider), Valid: true},
 			StartVersion:   int32(up.StartVersion),
 			PageCount:      pgtype.Int4{Int32: int32(up.Pages), Valid: up.Pages > 0},
+			NeedsPlacement: up.NeedsPlacement,
 		})
 		if err != nil {
 			return notFoundOr(err, "mark document backed up")
 		}
-		queued = int(version) != up.StartVersion
+		queued = up.NeedsPlacement || int(version) != up.StartVersion
 		if !queued {
 			return nil
 		}
@@ -192,6 +193,10 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		if err != nil {
 			return notFoundOr(err, "delete document")
 		}
+		if docsbot.BackupReason(row.BackupReason.String).Manual() {
+			deleted = docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderYandex}
+			return nil
+		}
 		// remote_id and backup_provider are set together (a check constraint), so
 		// a remote id implies its cloud.
 		live := row.BackupStatus == string(docsbot.BackupBackedUp) && row.RemoteID.Valid &&
@@ -204,7 +209,8 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider}
 			return nil
 		}
-		return r.jobs.InsertTrash(ctx, tx, user, provider, row.RemoteID.String)
+		file := docsbot.RemoteRef{DocID: id, RemoteID: row.RemoteID.String}
+		return r.jobs.InsertTrash(ctx, tx, user, provider, file)
 	})
 	if err != nil {
 		return docsbot.Deleted{}, err

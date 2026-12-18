@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 )
 
 type fakeTrasher struct {
@@ -19,8 +21,8 @@ type fakeTrasher struct {
 	remoteID string
 }
 
-func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, provider docsbot.Provider, remoteID string) error {
-	t.user, t.provider, t.remoteID = user, provider, remoteID
+func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
+	t.user, t.provider, t.remoteID = user, provider, file.RemoteID
 	return t.err
 }
 
@@ -43,7 +45,7 @@ func TestTrashWorker_work(t *testing.T) {
 		wantKept int
 		wantLog  string
 	}{
-		{"trashed", nil, 1, nil, 0, "remote file trashed"},
+		{"trashed", nil, 1, nil, 0, "remote trash completed"},
 		{"revoked access: file stays, not retried", docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"disconnected by user: file stays, not retried", docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"early failure is retried silently", boom, 1, boom, 0, "trash retry"},
@@ -92,4 +94,21 @@ func TestTrashWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 	out := buf.String()
 	require.Contains(t, out, `"msg":"notify user failed"`)
 	require.Contains(t, out, `"notice":"RemoteKept"`)
+}
+
+func TestTrashWorker_legacyYandexArgsFinishWithoutCloudAccess(t *testing.T) {
+	log, buf := debugJSONLog()
+	repo := docsbottest.NewFakeRepo()
+	svc := docsbot.NewService(docsbot.Ports{Repo: repo})
+	notify := &spyReconnect{}
+	w := &trashWorker{svc: svc, notify: notify, log: log}
+	job := trashJob(1, 3)
+	require.NoError(t, json.Unmarshal([]byte(`{"UserID":"u1","Provider":"yandex","RemoteID":"app:/a/b.pdf"}`), &job.Args))
+
+	require.NoError(t, w.Work(t.Context(), job))
+
+	require.Empty(t, job.Args.DocumentID)
+	require.Equal(t, 1, notify.kept)
+	require.Equal(t, docsbot.ProviderYandex, notify.keptIn)
+	require.NotContains(t, buf.String(), "b.pdf")
 }

@@ -39,6 +39,9 @@ func (d *docs) onDeleteAsk(ctx context.Context, b *bot.Bot, p press) {
 // warns that the remote file goes to the trash. A failed storage status falls back
 // to the plain text.
 func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc docsbot.Document) string {
+	if doc.BackupProvider == docsbot.ProviderYandex || doc.BackupReason.Manual() {
+		return fmt.Sprintf(textDeleteConfirmYandex, doc.Title)
+	}
 	if !doc.InDrive() {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
@@ -46,10 +49,7 @@ func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc d
 	if err != nil || active == "" || active != doc.BackupProvider {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
-	if trashKeeps30Days(active) {
-		return fmt.Sprintf(textDeleteConfirmDrive, doc.Title, cloudOf(active).Loc)
-	}
-	return fmt.Sprintf(textDeleteConfirmTrash, doc.Title, cloudOf(active).Loc)
+	return fmt.Sprintf(textDeleteConfirmDrive, doc.Title, cloudOf(active).Loc)
 }
 
 func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
@@ -71,9 +71,10 @@ func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
 	// The message stops being a card; its origin is read once more below to return there.
 	defer d.origins.Delete(originKey{chatID, msgID})
 	if deleted.RemoteKept {
-		// The remote file stays: say so on the "deleted" note instead of returning to the list.
-		text := fmt.Sprintf(textDeletedRemoteKept, cloudOf(deleted.Provider).Loc)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(myDocsKeyboard()))
+		// Cloud recovery may still be needed after local deletion.
+		text := deletedRemoteText(deleted.Provider)
+		keyboard := deletedRemoteKeyboard(deleted.Provider, d.yandexFolder, myDocsKeyboard())
+		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(keyboard))
 		return
 	}
 	d.returnToOrigin(ctx, b, p)

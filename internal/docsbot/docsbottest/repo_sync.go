@@ -38,14 +38,15 @@ func (r *FakeRepo) SetRemoteID(_ context.Context, user docsbot.UserID, id docsbo
 }
 
 // TransitionSyncStatus mirrors the conditional UPDATE.
-func (r *FakeRepo) TransitionSyncStatus(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, remoteID string, from, to docsbot.SyncStatus) (bool, error) {
+func (r *FakeRepo) TransitionSyncStatus(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, change docsbot.SyncTransition) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || d.SyncStatus != from || d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID != remoteID {
+	if !ok || d.UserID != user || d.SyncStatus != change.From || d.BackupStatus != docsbot.BackupBackedUp ||
+		d.RemoteID != change.RemoteID || d.MetaVersion != change.MetaVersion || (change.To == docsbot.SyncOK && d.ContentDirty) {
 		return false, nil
 	}
-	d.SyncStatus, d.SyncReason = to, ""
+	d.SyncStatus, d.SyncReason = change.To, change.Reason
 	r.Docs[id] = d
 	return true, nil
 }
@@ -62,7 +63,7 @@ func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []do
 	defer r.mu.Unlock()
 	var docs []docsbot.Document
 	for _, d := range r.SavedFor(user) {
-		if slices.Contains(from, d.BackupStatus) {
+		if slices.Contains(from, d.BackupStatus) && (r.Chosen != docsbot.ProviderYandex || !d.BackupReason.Manual()) {
 			docs = append(docs, d)
 		}
 	}

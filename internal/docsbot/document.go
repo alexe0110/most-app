@@ -66,6 +66,8 @@ type BackedUp struct {
 	StartVersion int
 	// Pages is the PDF's page count; 0 means unknown, keep the stored one.
 	Pages int
+	// NeedsPlacement means the provider recovered a verified copy at a different name.
+	NeedsPlacement bool
 }
 
 // BackupReason says why a cloud upload failed.
@@ -79,7 +81,14 @@ const (
 	BackupReasonRevoked BackupReason = "revoked"
 	// BackupReasonUnavailable: any other failure (service down, retries exhausted, stuck).
 	BackupReasonUnavailable BackupReason = "unavailable"
+	// BackupReasonManual requires the user to inspect Yandex Disk before taking action.
+	BackupReasonManual BackupReason = "manual"
+	// BackupReasonIndependent records Yandex acknowledging a separate copy.
+	BackupReasonIndependent BackupReason = "independent"
 )
+
+// Manual reports that a backup cannot be recovered automatically on Yandex Disk.
+func (r BackupReason) Manual() bool { return r == BackupReasonManual || r == BackupReasonIndependent }
 
 // SyncStatus tracks whether the remote file matches the document's title, category
 // and content. It only matters for a backed-up document.
@@ -96,6 +105,9 @@ const (
 
 // SyncReasonRevoked is the SyncReason of a sync that failed because storage access was revoked.
 const SyncReasonRevoked = "revoked"
+
+// SyncReasonManual means the copy or intended change needs manual verification.
+const SyncReasonManual = "manual"
 
 // Kind records how the file was sent, so it can be resent with the right method.
 type Kind string

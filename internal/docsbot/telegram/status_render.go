@@ -53,6 +53,8 @@ type statusTally struct {
 	notDone int
 	// quota is set when some upload failed for lack of space in the cloud.
 	quota bool
+	// manual indicates that some Yandex copies need inspection.
+	manual bool
 	// lines holds the rendered line of every document per category (unknown
 	// categories fold into «Другое»), in upload order.
 	lines map[docsbot.Category][]string
@@ -68,7 +70,11 @@ func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
 		case docsbot.BackupBackedUp:
 			st.backedUp++
 		case docsbot.BackupFailed:
-			st.failed++
+			if d.BackupReason.Manual() {
+				st.manual = true
+			} else {
+				st.failed++
+			}
 			st.notDone++
 			st.quota = st.quota || failReason(d.BackupReason) == docsbot.BackupReasonQuota
 		case docsbot.BackupTooLarge:
@@ -107,6 +113,10 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 		return fmt.Sprintf(textReasonQuota, cloud.Loc)
 	case docsbot.BackupReasonRevoked:
 		return textReasonRevoked
+	case docsbot.BackupReasonIndependent:
+		return textReasonIndependent
+	case docsbot.BackupReasonManual:
+		return textReasonManual
 	default:
 		return fmt.Sprintf(textReasonUnavailable, cloud.Nom)
 	}
@@ -115,7 +125,7 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 // failReason normalizes a stored backup reason; unknown and empty read as unavailable.
 func failReason(r docsbot.BackupReason) docsbot.BackupReason {
 	switch r {
-	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked:
+	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonIndependent, docsbot.BackupReasonManual:
 		return r
 	}
 	return docsbot.BackupReasonUnavailable
@@ -126,6 +136,9 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, lineCap
 	parts := []string{statusHeader(st)}
 	if st.quota {
 		parts = append(parts, fmt.Sprintf(textStatusQuotaHint, st.cloud.Loc))
+	}
+	if st.manual {
+		parts = append(parts, textStatusManualHint)
 	}
 	for _, cat := range docsbot.AllCategories {
 		if lines := st.lines[cat]; len(lines) > 0 {
@@ -202,7 +215,7 @@ func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 func renderSingleStatus(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
 	doc := v.Lines[0]
 	kb := cardKeyboard(docsbot.Card{Doc: doc, CategoryFolderID: v.FolderByCat[doc.Category], Chosen: v.Chosen}, "", yandexFolder)
-	if doc.BackupStatus == docsbot.BackupFailed {
+	if doc.BackupStatus == docsbot.BackupFailed && !doc.BackupReason.Manual() {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(v.Message.ID).InlineKeyboard...)
 	}
 	return cardText(doc, v.Chosen), kb

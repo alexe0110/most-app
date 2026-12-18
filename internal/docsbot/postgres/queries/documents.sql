@@ -89,8 +89,11 @@ set backup_status   = 'pending',
     content_dirty   = false,
     updated_at      = now()
 where id = @id
-  and user_id = @user_id
-  and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'));
+  and documents.user_id = @user_id::uuid
+  and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
+  ));
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
@@ -125,7 +128,7 @@ delete
 from documents
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, remote_id, backup_provider;
+returning backup_status, sync_status, remote_id, backup_provider, backup_reason;
 
 -- name: CountSavedDocuments :one
 select count(*)
@@ -136,9 +139,12 @@ where user_id = @user_id
 -- name: CountDocumentsNotBackedUp :one
 select count(*)
 from documents
-where user_id = @user_id
+where documents.user_id = @user_id::uuid
   and status = 'saved'
-  and backup_status not in ('backed_up', 'too_large');
+  and backup_status not in ('backed_up', 'too_large')
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
+  ));
 
 -- name: DocumentCategoryCounts :many
 select category, count(*) as n
@@ -200,8 +206,8 @@ set backup_status   = 'backed_up',
     backup_reason   = null,
     remote_id       = @remote_id,
     backup_provider = @backup_provider,
-    sync_status     = case when meta_version <> @start_version then 'pending' else sync_status end,
-    sync_reason     = case when meta_version <> @start_version then null else sync_reason end,
+    sync_status     = case when meta_version <> @start_version or @needs_placement::boolean then 'pending' else sync_status end,
+    sync_reason     = case when meta_version <> @start_version or @needs_placement::boolean then null else sync_reason end,
     page_count      = coalesce(sqlc.narg(page_count)::integer, page_count),
     updated_at      = now()
 where id = @id
@@ -255,7 +261,8 @@ set sync_status = 'pending',
 where id = @id
   and user_id = @user_id
   and backup_status = 'backed_up'
-  and sync_status = 'failed';
+  and sync_status = 'failed'
+  and sync_reason is distinct from 'manual';
 
 -- name: MarkSynced :execrows
 -- Succeeds only if nothing changed since the worker read the document
@@ -299,12 +306,14 @@ where id = @id
 -- leaves updated_at alone (that clock belongs to uploads and the sweeper).
 update documents
 set sync_status = @to_status,
-    sync_reason = null
+    sync_reason = sqlc.narg(reason)
 where id = @id
   and user_id = @user_id
   and sync_status = @from_status
   and backup_status = 'backed_up'
-  and remote_id = @remote_id;
+  and remote_id = @remote_id
+  and meta_version = @meta_version
+  and (@to_status::text <> 'ok' or not content_dirty);
 
 -- name: ClaimTransferableDocuments :many
 -- Atomically takes every saved document not yet on Drive (none, failed) for
@@ -313,9 +322,12 @@ update documents
 set backup_status = 'pending',
     backup_reason = null,
     updated_at    = now()
-where user_id = @user_id
+where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
+  ))
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
@@ -331,9 +343,12 @@ update documents
 set backup_status = 'pending',
     backup_reason = null,
     updated_at    = now()
-where user_id = @user_id
+where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
+  ))
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many

@@ -7,16 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
@@ -26,78 +26,48 @@ type staticTokens struct{}
 
 func (staticTokens) AccessToken(context.Context, string) (string, error) { return "tok", nil }
 
-// fakeDisk is a Yandex Disk API in which the source file of a move is gone and
-// the target holds a file marked with markedDocID; it records label requests.
-type fakeDisk struct {
-	mu          sync.Mutex
-	markedDocID string
-	data        []byte
-	patched     []string
-	srv         *httptest.Server
-}
-
-func newFakeDisk(t *testing.T, markedDocID string, data []byte) *fakeDisk {
-	t.Helper()
-	d := &fakeDisk{markedDocID: markedDocID, data: data}
-	d.srv = httptest.NewServer(http.HandlerFunc(d.serve))
-	t.Cleanup(d.srv.Close)
-	return d
-}
-
-func (d *fakeDisk) serve(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	switch {
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/disk/resources/move":
-		w.WriteHeader(http.StatusNotFound)
-	case r.Method == http.MethodPut && r.URL.Path == "/v1/disk/resources":
-		w.WriteHeader(http.StatusCreated)
-	case r.Method == http.MethodGet && r.URL.Path == "/v1/disk/resources/upload":
-		_ = json.NewEncoder(w).Encode(map[string]string{"href": d.srv.URL + "/put"})
-	case r.URL.Path == "/put":
-		w.WriteHeader(http.StatusCreated)
-	case r.Method == http.MethodPatch:
-		body, _ := io.ReadAll(r.Body)
-		d.mu.Lock()
-		d.patched = append(d.patched, string(body))
-		d.mu.Unlock()
-		_, _ = io.WriteString(w, `{"name":"f"}`)
-	case r.Method == http.MethodGet:
-		sum := md5.Sum(d.data) //nolint:gosec // see import
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"name": "f", "md5": hex.EncodeToString(sum[:]), "size": len(d.data),
-			"custom_properties": map[string]string{"most_doc_id": d.markedDocID},
-		})
-	default:
-		w.WriteHeader(http.StatusInternalServerError)
-	}
-}
-
-// The document id reaches the Disk through both Storage methods that need it.
 func TestYadiskStorage_carriesDocID(t *testing.T) {
-	t.Run("place finds the file an interrupted move left", func(t *testing.T) {
-		disk := newFakeDisk(t, "doc-1", nil)
-		st := yadiskStorage{yd: yadisk.New(staticTokens{}, yadisk.WithBaseURL(disk.srv.URL))}
-		p := docsbot.Placement{RemoteID: "app:/old/a.pdf", Category: docsbot.CatPassport, Name: "a.pdf"}
+	data := []byte("known content")
+	sum := md5.Sum(data) //nolint:gosec // see import
+	var writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writes.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"name": "a.pdf", "type": "file", "md5": hex.EncodeToString(sum[:]), "size": len(data),
+			"custom_properties": map[string]string{"most_doc_id": "doc-1"},
+		})
+	}))
+	defer server.Close()
+	st := yadiskStorage{yd: yadisk.New(staticTokens{}, yadisk.WithBaseURL(server.URL))}
+	category := docsbot.CatPassport
+	locator := "app:/" + category.FolderName() + "/a.pdf"
+	p := docsbot.Placement{DocID: "doc-1", RemoteID: locator, Category: category, Name: "a.pdf"}
 
-		p.DocID = "doc-1"
-		got, err := st.Place(t.Context(), "u1", p)
-		require.NoError(t, err)
-		require.Contains(t, got, "a.pdf")
+	got, err := st.Place(t.Context(), "u1", p)
+	require.NoError(t, err)
+	require.Equal(t, locator, got)
+	exists, err := st.FileExists(t.Context(), "u1", p)
+	require.NoError(t, err)
+	require.True(t, exists)
+	r := docsbot.Replacement{DocID: p.DocID, RemoteID: locator, Category: category, Name: p.Name, Data: data}
+	replaced, err := st.Replace(t.Context(), "u1", r)
+	require.NoError(t, err)
+	require.Equal(t, docsbot.ReplacementResult{RemoteID: locator, Placed: true}, replaced)
 
-		p.DocID = ""
-		_, err = st.Place(t.Context(), "u1", p)
-		require.ErrorIs(t, err, docsbot.ErrRemoteMissing, "without the id the moved file cannot be recognised")
-	})
-	t.Run("replace labels the file with it", func(t *testing.T) {
-		data := []byte("new content")
-		disk := newFakeDisk(t, "", data)
-		st := yadiskStorage{yd: yadisk.New(staticTokens{}, yadisk.WithBaseURL(disk.srv.URL))}
-
-		require.NoError(t, st.Replace(t.Context(), "u1", docsbot.Replacement{DocID: "doc-9", RemoteID: "app:/x/a.pdf", MIME: "application/pdf", Data: data}))
-
-		require.Len(t, disk.patched, 1)
-		require.Contains(t, disk.patched[0], "doc-9")
-	})
+	p.DocID = "other"
+	_, err = st.Place(t.Context(), "u1", p)
+	require.ErrorIs(t, err, docsbot.ErrStorageManual)
+	_, err = st.FileExists(t.Context(), "u1", p)
+	require.ErrorIs(t, err, docsbot.ErrStorageManual)
+	r.DocID = p.DocID
+	_, err = st.Replace(t.Context(), "u1", r)
+	require.ErrorIs(t, err, docsbot.ErrStorageManual)
+	require.ErrorIs(t, st.Trash(t.Context(), "u1", docsbot.RemoteRef{DocID: "doc-1", RemoteID: locator}), docsbot.ErrStorageManual)
+	require.Zero(t, writes.Load())
 }
 
 func TestStorageErr(t *testing.T) {
@@ -115,6 +85,8 @@ func TestStorageErr(t *testing.T) {
 		{oauth.ErrAccessDisconnected, docsbot.ErrStorageDisconnected},
 		{gdrive.ErrStorageFull, docsbot.ErrStorageFull},
 		{yadisk.ErrStorageFull, docsbot.ErrStorageFull},
+		{yadisk.ErrManual, docsbot.ErrStorageManual},
+		{yadisk.ErrIndependentCopy, docsbot.ErrIndependentCopy},
 		{gdrive.ErrFileNotFound, docsbot.ErrRemoteMissing},
 		{fmt.Errorf("yadisk move: %w", yadisk.ErrFileNotFound), docsbot.ErrRemoteMissing},
 		{plain, plain},
@@ -128,4 +100,61 @@ func TestStorageErr(t *testing.T) {
 			require.ErrorIs(t, storageErr(tt.in), tt.want)
 		})
 	}
+}
+
+func TestYandexSyncKeepsLocatorVerifiedAgainstReplacementBytes(t *testing.T) {
+	const verifiedName, uncheckedName = "a.pdf", "a (1).pdf"
+	content := []byte("replacement")
+	sum := md5.Sum(content) //nolint:gosec // see import
+	repo := docsbottest.NewFakeRepo()
+	repo.Chosen = docsbot.ProviderYandex
+	doc := repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+		Category: docsbot.CatPassport, Title: "a", MIME: "application/pdf", BackupProvider: docsbot.ProviderYandex,
+		BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncPending, ContentDirty: true, RemoteID: "app:/old/a.pdf",
+	})
+	folder := "app:/" + doc.Category.FolderName()
+	marked := func(name, digest string, size int) map[string]any {
+		return map[string]any{
+			"name": name, "type": "file", "md5": digest, "size": size,
+			"custom_properties": map[string]string{"most_doc_id": string(doc.ID)},
+		}
+	}
+	verified := marked(verifiedName, hex.EncodeToString(sum[:]), len(content))
+	unchecked := marked(uncheckedName, "different", 2)
+	var lists atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var body any
+		switch r.URL.Query().Get("path") {
+		case folder:
+			candidate := verified
+			if lists.Add(1) > 1 {
+				candidate = unchecked
+			}
+			body = map[string]any{"type": "dir", "_embedded": map[string]any{"items": []any{candidate}}}
+		case folder + "/" + verifiedName:
+			body = verified
+		case folder + "/" + uncheckedName:
+			body = unchecked
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	defer server.Close()
+	st := yadiskStorage{yd: yadisk.New(staticTokens{}, yadisk.WithBaseURL(server.URL))}
+	svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderYandex: st},
+		docsbottest.Ports{Files: docsbottest.FakeFiles{Data: content, MIME: doc.MIME}})
+
+	result, err := svc.SyncRemote(t.Context(), doc.UserID, doc.ID)
+
+	require.NoError(t, err)
+	require.Equal(t, docsbot.SyncOK, result.Doc.SyncStatus)
+	require.Equal(t, folder+"/"+verifiedName, repo.Docs[doc.ID].RemoteID)
+	require.EqualValues(t, 1, lists.Load())
 }

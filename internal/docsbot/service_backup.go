@@ -43,6 +43,9 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	if provider == "" {
 		return s.backupDropped(ctx, user, id)
 	}
+	if provider == ProviderYandex && doc.BackupStatus == BackupFailed && doc.BackupReason.Manual() {
+		return BackupResult{Doc: doc, Noop: true}, nil
+	}
 	startVersion := doc.MetaVersion
 	// Do not bump updated_at here: a poisoned document that crashes every
 	// attempt must still age out to failed via the sweeper's 24h backstop.
@@ -80,13 +83,14 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	}
 
 	queued, err := s.syncs.MarkBackedUp(ctx, user, id, BackedUp{
-		Provider: provider, RemoteID: file.ID, StartVersion: startVersion, Pages: pages,
+		Provider: provider, RemoteID: file.ID, StartVersion: startVersion, Pages: pages, NeedsPlacement: file.NeedsPlacement,
 	})
 	if errors.Is(err, ErrNotFound) {
 		// Deleted while the file was uploading: nobody references the file, so
 		// trash it (best effort; a failure leaves an orphan the user can delete
 		// and is reported to the worker to log).
-		return BackupResult{Noop: true, OrphanTrashErr: storage.Trash(ctx, user, file.ID)}, nil
+		ref := RemoteRef{DocID: id, RemoteID: file.ID}
+		return BackupResult{Noop: true, OrphanTrashErr: s.TrashRemote(ctx, user, provider, ref)}, nil
 	}
 	if err != nil {
 		return BackupResult{}, fmt.Errorf("mark backed up: %w", err)

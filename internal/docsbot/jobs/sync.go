@@ -77,6 +77,9 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 		return fmt.Errorf("sync document: %w", err)
 	}
 	switch {
+	case res.Manual:
+		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
+		w.log.InfoContext(ctx, "storage sync requires manual recovery", "user_id", user, "doc_id", id)
 	case res.Missing:
 		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
 		w.log.WarnContext(ctx, "storage sync: remote file missing", "user_id", user, "doc_id", id)

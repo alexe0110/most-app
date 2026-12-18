@@ -19,6 +19,10 @@ var (
 	ErrStorageRevoked = errors.New("storage access revoked")
 	// ErrStorageFull means the user's cloud storage has no free space left; retrying will not help.
 	ErrStorageFull = errors.New("storage full")
+	// ErrStorageManual means an attempt needs manual recovery before further writes.
+	ErrStorageManual = errors.New("storage requires manual recovery")
+	// ErrIndependentCopy means storage acknowledged a copy without a verified link.
+	ErrIndependentCopy = errors.New("independent copy created")
 	// ErrStorageDisconnected means the user turned cloud storage off themselves; the document
 	// falls back to Telegram-only: no failure, no reconnect prompt.
 	ErrStorageDisconnected = errors.New("storage access disconnected by user")

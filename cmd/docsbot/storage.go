@@ -68,17 +68,17 @@ func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot
 	return id, nil
 }
 
-func (d gdriveStorage) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {
-	return storageErr(d.gd.Trash(ctx, string(user), remoteID))
+func (d gdriveStorage) Trash(ctx context.Context, user docsbot.UserID, file docsbot.RemoteRef) error {
+	return storageErr(d.gd.Trash(ctx, string(user), file.RemoteID))
 }
 
-func (d gdriveStorage) FileExists(ctx context.Context, user docsbot.UserID, remoteID string) (bool, error) {
-	ok, err := d.gd.Exists(ctx, string(user), remoteID)
+func (d gdriveStorage) FileExists(ctx context.Context, user docsbot.UserID, file docsbot.Placement) (bool, error) {
+	ok, err := d.gd.Exists(ctx, string(user), file.RemoteID)
 	return ok, storageErr(err)
 }
 
-func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) error {
-	return storageErr(d.gd.Replace(ctx, string(user), r.RemoteID, r.MIME, r.Data))
+func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) (docsbot.ReplacementResult, error) {
+	return docsbot.ReplacementResult{}, storageErr(d.gd.Replace(ctx, string(user), r.RemoteID, r.MIME, r.Data))
 }
 
 // yadiskTokens adapts oauth.Service to yadisk.Tokens, fixing the bot to docsbot.BotName.
@@ -106,7 +106,7 @@ func (d yadiskStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 	if err != nil {
 		return docsbot.RemoteFile{}, storageErr(err)
 	}
-	return docsbot.RemoteFile{ID: f.ID}, nil
+	return docsbot.RemoteFile{ID: f.ID, NeedsPlacement: f.NeedsPlacement}, nil
 }
 
 func (d yadiskStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
@@ -118,17 +118,23 @@ func (d yadiskStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot
 	return path, nil
 }
 
-func (d yadiskStorage) Trash(ctx context.Context, user docsbot.UserID, remoteID string) error {
-	return storageErr(d.yd.Trash(ctx, string(user), remoteID))
+func (d yadiskStorage) Trash(ctx context.Context, user docsbot.UserID, file docsbot.RemoteRef) error {
+	return storageErr(d.yd.Trash(ctx, string(user), file.RemoteID, string(file.DocID)))
 }
 
-func (d yadiskStorage) FileExists(ctx context.Context, user docsbot.UserID, remoteID string) (bool, error) {
-	ok, err := d.yd.Exists(ctx, string(user), remoteID)
+func (d yadiskStorage) FileExists(ctx context.Context, user docsbot.UserID, file docsbot.Placement) (bool, error) {
+	to := yadisk.Placement{FolderName: file.Category.FolderName(), Name: file.Name, DocID: file.DocID}
+	ok, err := d.yd.Exists(ctx, string(user), file.RemoteID, to)
 	return ok, storageErr(err)
 }
 
-func (d yadiskStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) error {
-	return storageErr(d.yd.Replace(ctx, string(user), r.RemoteID, yadisk.Replacement{MIME: r.MIME, Data: r.Data, DocID: r.DocID}))
+func (d yadiskStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) (docsbot.ReplacementResult, error) {
+	to := yadisk.Placement{FolderName: r.Category.FolderName(), Name: r.Name, DocID: r.DocID}
+	locator, err := d.yd.Replace(ctx, string(user), r.RemoteID, yadisk.Replacement{Placement: to, Data: r.Data})
+	if err != nil {
+		return docsbot.ReplacementResult{}, storageErr(err)
+	}
+	return docsbot.ReplacementResult{RemoteID: locator, Placed: true}, nil
 }
 
 // storageErr translates gdrive, yadisk and oauth errors into domain errors;
@@ -146,6 +152,10 @@ func storageErr(err error) error {
 		return docsbot.ErrStorageFull
 	case errors.Is(err, gdrive.ErrFileNotFound), errors.Is(err, yadisk.ErrFileNotFound):
 		return docsbot.ErrRemoteMissing
+	case errors.Is(err, yadisk.ErrIndependentCopy):
+		return docsbot.ErrIndependentCopy
+	case errors.Is(err, yadisk.ErrManual):
+		return docsbot.ErrStorageManual
 	}
 	return err
 }

@@ -30,6 +30,7 @@ type FakeStorage struct {
 	PlaceNoID  bool   // Place returns an empty id (a broken adapter)
 	PlaceErr   error
 	TrashErr   error
+	TrashRefs  *[]docsbot.RemoteRef
 	ReplaceErr error
 	UploadedAs *string // last Upload name, when set
 
@@ -59,13 +60,16 @@ func (d FakeStorage) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placem
 	return p.RemoteID, nil
 }
 
-func (d FakeStorage) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
-	d.record("trash:" + remoteID)
+func (d FakeStorage) Trash(_ context.Context, _ docsbot.UserID, file docsbot.RemoteRef) error {
+	d.record("trash:" + file.RemoteID)
+	if d.TrashRefs != nil {
+		*d.TrashRefs = append(*d.TrashRefs, file)
+	}
 	return d.TrashErr
 }
 
-func (d FakeStorage) FileExists(ctx context.Context, _ docsbot.UserID, remoteID string) (bool, error) {
-	d.record("exists:" + remoteID)
+func (d FakeStorage) FileExists(ctx context.Context, _ docsbot.UserID, file docsbot.Placement) (bool, error) {
+	d.record("exists:" + file.RemoteID)
 	if d.ExistsCalls != nil {
 		*d.ExistsCalls++
 	}
@@ -75,9 +79,9 @@ func (d FakeStorage) FileExists(ctx context.Context, _ docsbot.UserID, remoteID 
 	return d.ExistsRes, d.ExistsErr
 }
 
-func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, r docsbot.Replacement) error {
+func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, r docsbot.Replacement) (docsbot.ReplacementResult, error) {
 	d.record("replace:" + r.DocID + ":" + r.RemoteID)
-	return d.ReplaceErr
+	return docsbot.ReplacementResult{}, d.ReplaceErr
 }
 
 func (d FakeStorage) Connected(context.Context, docsbot.UserID) (bool, error) {

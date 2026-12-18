@@ -47,10 +47,10 @@ func (d *cloudDrive) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placem
 	return p.RemoteID, nil
 }
 
-func (d *cloudDrive) Trash(_ context.Context, _ docsbot.UserID, remoteID string) error {
+func (d *cloudDrive) Trash(_ context.Context, _ docsbot.UserID, file docsbot.RemoteRef) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.trashes = append(d.trashes, remoteID)
+	d.trashes = append(d.trashes, file.RemoteID)
 	return nil
 }
 
@@ -244,7 +244,7 @@ func TestStorageTrash_otherCloudIsLeftAlone(t *testing.T) {
 	e := setupSync(t, storage)
 	jq := jobs.NewQueue(e.queue.Inserter)
 	require.NoError(t, pgx.BeginFunc(t.Context(), e.pool, func(tx pgx.Tx) error {
-		return jq.InsertTrash(t.Context(), tx, e.user, "yandex", "remote-y")
+		return jq.InsertTrash(t.Context(), tx, e.user, "yandex", docsbot.RemoteRef{DocID: "doc-y", RemoteID: "remote-y"})
 	}))
 
 	startQueue(t, e.queue)

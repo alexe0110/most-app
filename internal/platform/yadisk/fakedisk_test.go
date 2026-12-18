@@ -30,6 +30,7 @@ func (f fakeTokens) AccessToken(context.Context, string) (string, error) {
 type fakeFile struct {
 	data  []byte
 	props map[string]any
+	kind  string
 }
 
 // fakeDisk is an in-memory Yandex Disk REST API. Overwrites drop
@@ -72,7 +73,7 @@ func (d *fakeDisk) addFile(p string, data []byte, docID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.folders[path.Dir(p)+"/"] = true
-	f := &fakeFile{data: data, props: map[string]any{}}
+	f := &fakeFile{data: data, props: map[string]any{}, kind: "file"}
 	if docID != "" {
 		f.props[docIDProperty] = docID
 	}
@@ -107,22 +108,6 @@ func (d *fakeDisk) count(key string) int {
 		}
 	}
 	return n
-}
-
-// putMarked returns the paths PUT to that now carry a most_doc_id mark.
-func (d *fakeDisk) putMarked() []string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var out []string
-	for _, c := range d.calls {
-		if c.method+" "+c.urlPath != "PUT /href" {
-			continue
-		}
-		if f := d.files[c.diskPath]; f != nil && f.props[docIDProperty] != nil {
-			out = append(out, c.diskPath)
-		}
-	}
-	return out
 }
 
 func (d *fakeDisk) callsTo(key string) []fakeCall {
@@ -192,7 +177,7 @@ func (d *fakeDisk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.putData != nil {
 			data = d.putData
 		}
-		f := &fakeFile{data: data, props: map[string]any{}}
+		f := &fakeFile{data: data, props: map[string]any{}, kind: "file"}
 		if d.put202 {
 			// Worst case for an overwrite: the old file is gone before the new one lands.
 			if !d.keepOld {
@@ -233,7 +218,7 @@ func (d *fakeDisk) get(w http.ResponseWriter, p string, q map[string][]string) {
 	for i := offset; i < len(names) && i < offset+limit; i++ {
 		items = append(items, resourceJSON(path.Base(names[i]), d.files[names[i]]))
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"_embedded": map[string]any{"items": items, "total": len(names)}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "dir", "_embedded": map[string]any{"items": items, "total": len(names)}})
 }
 
 func (d *fakeDisk) link(w http.ResponseWriter, p string, overwrite bool) {
@@ -241,7 +226,7 @@ func (d *fakeDisk) link(w http.ResponseWriter, p string, overwrite bool) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if _, ok := d.files[p]; ok && !overwrite {
+	if !overwrite && (d.files[p] != nil || d.pending[p] != nil) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
@@ -269,7 +254,7 @@ func md5hex(b []byte) string {
 
 func resourceJSON(name string, f *fakeFile) map[string]any {
 	return map[string]any{"name": name, "path": "disk:/Приложения/Most/" + name, "md5": md5hex(f.data),
-		"size": len(f.data), "custom_properties": f.props}
+		"size": len(f.data), "custom_properties": f.props, "type": f.kind}
 }
 
 func writeResource(w http.ResponseWriter, name string, f *fakeFile) {

@@ -154,13 +154,15 @@ func (r *Documents) SetSyncStatus(ctx context.Context, user docsbot.UserID, id d
 
 // TransitionSyncStatus moves sync_status from -> to for a backed-up document and
 // reports whether the row still had the from status and the checked remote file.
-func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, remoteID string, from, to docsbot.SyncStatus) (bool, error) {
+func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, change docsbot.SyncTransition) (bool, error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	n, err := r.q.TransitionSyncStatus(ctx, TransitionSyncStatusParams{
-		ID: docID, UserID: uid, FromStatus: string(from), ToStatus: string(to), RemoteID: pgtype.Text{String: remoteID, Valid: true},
+		ID: docID, UserID: uid, FromStatus: string(change.From), ToStatus: string(change.To),
+		RemoteID: pgtype.Text{String: change.RemoteID, Valid: true}, MetaVersion: int32(change.MetaVersion),
+		Reason: pgtype.Text{String: change.Reason, Valid: change.Reason != ""},
 	})
 	if err != nil {
 		return false, fmt.Errorf("transition sync status: %w", err)

@@ -1,5 +1,5 @@
 // Package yadisk is a minimal Yandex Disk client (scope cloud_api:disk.app_folder)
-// built on the REST API — no SDK. Files live in the app folder as
-// "app:/<category>/<name>"; that path is the file's remote id and changes with
-// a move or rename. The client keeps no state: folders are created before use.
+// built on the REST API — no SDK. A file path locates a resource inside the app folder.
+// A document mark and provider metadata establish its association. Writes use
+// a stable independent-copy locator with overwrite disabled.
 package yadisk

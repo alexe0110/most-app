@@ -76,6 +76,11 @@ func TestSyncWorker_work(t *testing.T) {
 			wantLog:     "storage sync: remote file missing",
 		},
 		{
+			name:   "manual recovery notifies without retrying",
+			syncer: fakeSyncer{res: docsbot.SyncResult{Manual: true}}, attempt: 1,
+			wantOutcome: 1, wantLog: "storage sync requires manual recovery",
+		},
+		{
 			name:   "nothing to do stays silent",
 			syncer: fakeSyncer{res: docsbot.SyncResult{Noop: true}}, attempt: 1,
 			wantLog: "sync noop",

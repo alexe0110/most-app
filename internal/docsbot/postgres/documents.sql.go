@@ -16,9 +16,12 @@ update documents
 set backup_status = 'pending',
     backup_reason = null,
     updated_at    = now()
-where user_id = $1
+where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
+  ))
 returning id, created_at
 `
 
@@ -59,8 +62,11 @@ set backup_status   = 'pending',
     content_dirty   = false,
     updated_at      = now()
 where id = $1
-  and user_id = $2
+  and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = $2::uuid and s.storage_provider = 'yandex'
+  ))
 `
 
 type ClaimFailedForRetryParams struct {
@@ -91,6 +97,7 @@ where id = $1
   and user_id = $2
   and backup_status = 'backed_up'
   and sync_status = 'failed'
+  and sync_reason is distinct from 'manual'
 `
 
 type ClaimSyncFailedParams struct {
@@ -112,9 +119,12 @@ update documents
 set backup_status = 'pending',
     backup_reason = null,
     updated_at    = now()
-where user_id = $1
+where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
+  ))
 returning id, created_at
 `
 
@@ -148,9 +158,12 @@ func (q *Queries) ClaimTransferableDocuments(ctx context.Context, userID pgtype.
 const countDocumentsNotBackedUp = `-- name: CountDocumentsNotBackedUp :one
 select count(*)
 from documents
-where user_id = $1
+where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status not in ('backed_up', 'too_large')
+  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
+    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
+  ))
 `
 
 func (q *Queries) CountDocumentsNotBackedUp(ctx context.Context, userID pgtype.UUID) (int64, error) {
@@ -202,7 +215,7 @@ delete
 from documents
 where id = $1
   and user_id = $2
-returning backup_status, sync_status, remote_id, backup_provider
+returning backup_status, sync_status, remote_id, backup_provider, backup_reason
 `
 
 type DeleteDocumentReturningParams struct {
@@ -215,6 +228,7 @@ type DeleteDocumentReturningRow struct {
 	SyncStatus     string
 	RemoteID       pgtype.Text
 	BackupProvider pgtype.Text
+	BackupReason   pgtype.Text
 }
 
 // Deletes and reports what the cloud copy was and where, decided under the row lock.
@@ -226,6 +240,7 @@ func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumen
 		&i.SyncStatus,
 		&i.RemoteID,
 		&i.BackupProvider,
+		&i.BackupReason,
 	)
 	return i, err
 }
@@ -823,12 +838,12 @@ set backup_status   = 'backed_up',
     backup_reason   = null,
     remote_id       = $1,
     backup_provider = $2,
-    sync_status     = case when meta_version <> $3 then 'pending' else sync_status end,
-    sync_reason     = case when meta_version <> $3 then null else sync_reason end,
-    page_count      = coalesce($4::integer, page_count),
+    sync_status     = case when meta_version <> $3 or $4::boolean then 'pending' else sync_status end,
+    sync_reason     = case when meta_version <> $3 or $4::boolean then null else sync_reason end,
+    page_count      = coalesce($5::integer, page_count),
     updated_at      = now()
-where id = $5
-  and user_id = $6
+where id = $6
+  and user_id = $7
 returning meta_version
 `
 
@@ -836,6 +851,7 @@ type MarkDocumentBackedUpSyncParams struct {
 	RemoteID       pgtype.Text
 	BackupProvider pgtype.Text
 	StartVersion   int32
+	NeedsPlacement bool
 	PageCount      pgtype.Int4
 	ID             pgtype.UUID
 	UserID         pgtype.UUID
@@ -850,6 +866,7 @@ func (q *Queries) MarkDocumentBackedUpSync(ctx context.Context, arg MarkDocument
 		arg.RemoteID,
 		arg.BackupProvider,
 		arg.StartVersion,
+		arg.NeedsPlacement,
 		arg.PageCount,
 		arg.ID,
 		arg.UserID,
@@ -1385,20 +1402,24 @@ func (q *Queries) TitleExistsInCategory(ctx context.Context, arg TitleExistsInCa
 const transitionSyncStatus = `-- name: TransitionSyncStatus :execrows
 update documents
 set sync_status = $1,
-    sync_reason = null
-where id = $2
-  and user_id = $3
-  and sync_status = $4
+    sync_reason = $2
+where id = $3
+  and user_id = $4
+  and sync_status = $5
   and backup_status = 'backed_up'
-  and remote_id = $5
+  and remote_id = $6
+  and meta_version = $7
+  and ($1::text <> 'ok' or not content_dirty)
 `
 
 type TransitionSyncStatusParams struct {
-	ToStatus   string
-	ID         pgtype.UUID
-	UserID     pgtype.UUID
-	FromStatus string
-	RemoteID   pgtype.Text
+	ToStatus    string
+	Reason      pgtype.Text
+	ID          pgtype.UUID
+	UserID      pgtype.UUID
+	FromStatus  string
+	RemoteID    pgtype.Text
+	MetaVersion int32
 }
 
 // Conditional: a concurrent edit that queued a sync (pending), or a re-upload that
@@ -1407,10 +1428,12 @@ type TransitionSyncStatusParams struct {
 func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncStatusParams) (int64, error) {
 	result, err := q.db.Exec(ctx, transitionSyncStatus,
 		arg.ToStatus,
+		arg.Reason,
 		arg.ID,
 		arg.UserID,
 		arg.FromStatus,
 		arg.RemoteID,
+		arg.MetaVersion,
 	)
 	if err != nil {
 		return 0, err

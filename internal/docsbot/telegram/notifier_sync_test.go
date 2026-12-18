@@ -77,7 +77,7 @@ func TestNotifier_RemoteKept(t *testing.T) {
 		{name: "tells the file stayed in Drive", provider: docsbot.ProviderGoogle, wantSends: 1,
 			wantText: "Документ удалён. Файл остался на Google Диске — удали его вручную."},
 		{name: "names Yandex Disk", provider: docsbot.ProviderYandex, wantSends: 1,
-			wantText: "Документ удалён. Файл остался на Яндекс Диске — удали его вручную."},
+			wantText: "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."},
 		{name: "blocked bot is not an error", provider: docsbot.ProviderGoogle, blocked: true, wantSends: 1,
 			wantText: fmt.Sprintf(telegram.TextDeletedRemoteKept, telegram.CloudGoogleLoc)},
 	}

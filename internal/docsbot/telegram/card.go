@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
 // cardText describes one document as HTML (every dynamic part is escaped):
@@ -58,12 +59,16 @@ func storageLine(doc docsbot.Document, chosen docsbot.Provider) string {
 		return fmt.Sprintf(textStorageSyncing, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked:
 		return fmt.Sprintf(textStorageSyncRevoked, cloud.Loc)
+	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonManual:
+		return textStorageSyncManual
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed:
 		return fmt.Sprintf(textStorageSyncFailed, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncMissing:
 		return fmt.Sprintf(textStorageMissing, cloud.Loc)
 	case doc.InDrive():
 		return fmt.Sprintf(textStorageInDrive, cloud.Title)
+	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual():
+		return yandexManualCopyText(doc)
 	case doc.BackupStatus == docsbot.BackupFailed:
 		return fmt.Sprintf(textStorageFailed, cloud.Acc)
 	case doc.BackupStatus == docsbot.BackupTooLarge:
@@ -128,12 +133,22 @@ func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKe
 // Disk, to the folder that holds it. It is decided by the document's own cloud,
 // not the chosen one: the file stays where it was uploaded.
 func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
+	if doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual() {
+		url := yandexURL(yandexFolder)
+		if doc.BackupReason == docsbot.BackupReasonIndependent {
+			url = yandexURL(yandexFolder, yadisk.CopiesFolder)
+		}
+		return models.InlineKeyboardButton{Text: btnCardOpenFolder, URL: url}, url != ""
+	}
 	if !doc.InDrive() || doc.SyncStatus == docsbot.SyncMissing {
 		return models.InlineKeyboardButton{}, false
 	}
 	text, u := btnCardOpen, fileURL(doc.BackupProvider, doc.RemoteID)
 	if doc.BackupProvider == docsbot.ProviderYandex {
 		text, u = btnCardOpenFolder, yandexFolderURL(yandexFolder, doc.RemoteID)
+		if u == "" && doc.SyncReason == docsbot.SyncReasonManual {
+			u = yandexURL(yandexFolder)
+		}
 	}
 	if u == "" {
 		return models.InlineKeyboardButton{}, false
@@ -162,6 +177,7 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 		switch doc.SyncStatus {
 		case docsbot.SyncFailed:
 			switch {
+			case doc.SyncReason == docsbot.SyncReasonManual:
 			case !revoked(doc):
 				rows = append(rows, []models.InlineKeyboardButton{{Text: btnRetryBackup, CallbackData: docCB(actRetrySync, doc.ID)}})
 			case reconnectURL != "":
