@@ -12,7 +12,7 @@ import (
 )
 
 const getPayment = `-- name: GetPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 from stickers.payments
 where charge_id = $1
 `
@@ -29,12 +29,16 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPaym
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
 }
 
 const getPayments = `-- name: GetPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 from stickers.payments
 where charge_id = any($1::text[])
 `
@@ -57,6 +61,10 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 			&i.Amount,
 			&i.CreatedAt,
 			&i.RefundedAt,
+			&i.Product,
+			&i.PeriodStart,
+			&i.PeriodEnd,
+			&i.Issue,
 		); err != nil {
 			return nil, err
 		}
@@ -102,7 +110,7 @@ const insertRefundMarker = `-- name: InsertRefundMarker :one
 insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
 values ($1, $2, '', 0, now())
 on conflict (charge_id) do nothing
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 `
 
 type InsertRefundMarkerParams struct {
@@ -123,6 +131,10 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
 }
@@ -132,7 +144,7 @@ update stickers.payments
 set refunded_at = now()
 where charge_id = $1
   and refunded_at is null
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 `
 
 func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (StickersPayment, error) {
@@ -147,6 +159,10 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (Sti
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
 }
