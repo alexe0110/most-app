@@ -117,7 +117,7 @@ type Gate struct {
 	once     sync.Once
 }
 
-// NewGate returns a closed gate.
+// NewGate returns a gate that holds calls until Release.
 func NewGate() *Gate {
 	return &Gate{entered: make(chan struct{}), released: make(chan struct{})}
 }
