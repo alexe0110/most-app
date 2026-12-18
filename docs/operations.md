@@ -61,7 +61,8 @@ sequenceDiagram
 - Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
 - Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
-- `GET /healthz` отвечает `ok`, когда HTTP-сервер поднят. База им не проверяется.
+- `GET /healthz` отвечает `ok` после успешного запуска. К этому моменту в webhook-режиме уже зарегистрирован webhook, а Most Stickers завершил [сверку платежей](stickerbot.md#решения). Ошибка запуска HTTP или регистрации webhook завершает процесс с ненулевым кодом.
+- Для обоих сервисов Railway задайте `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы после SIGTERM у процесса было время [обработать принятые апдейты](architecture.md#система). По умолчанию Railway посылает SIGKILL без задержки. [Документация Railway](https://docs.railway.com/deployments/reference).
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
 
 ### Логи

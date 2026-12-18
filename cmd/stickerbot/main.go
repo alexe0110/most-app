@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/db"
@@ -49,67 +49,47 @@ func run() error {
 	}
 	log.Info("migrations applied")
 
+	tgbot, err := wire(ctx, cfg, pool, log)
+	if err != nil {
+		return err
+	}
+
+	if err := tgbot.SetCommands(ctx, telegram.Commands()); err != nil {
+		log.Error("set bot commands", "err", err) // not fatal
+	}
+
+	return tgbot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env})
+}
+
+func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slog.Logger) (*tg.Bot, error) {
+	users, repo := postgres.NewUsers(pool), postgres.NewRepo(pool)
+
 	tgbot, err := tg.New(tg.Config{
 		Token:         cfg.TelegramToken,
 		Mode:          tg.Mode(cfg.TelegramMode),
 		PublicURL:     cfg.PublicURL,
 		WebhookSecret: cfg.TelegramWebhookSecret,
 		GroupNotice:   telegram.GroupNotice(),
-	}, postgres.NewUsers(pool), log)
+	}, users, log)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	api := tgbot.Client()
 
+	payments := telegram.NewPayments(api, log)
 	svc := stickerbot.NewService(stickerbot.Ports{
-		Repo:      postgres.NewRepo(pool),
+		Repo:      repo,
 		Files:     telegram.Files{D: tgbot},
 		Converter: imaging.Converter{},
 		Sets:      telegram.NewSets(api, log),
-		Payments:  telegram.NewPayments(api, log),
+		Payments:  payments,
 	}, cfg.TelegramBotUsername, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		stickerbot.WithLogger(log))
 	telegram.Register(api, telegram.Deps{
 		Log: log, Svc: svc, Support: cfg.Support, AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
 	})
-	if err := tgbot.SetCommands(ctx, telegram.Commands()); err != nil {
-		log.Error("set bot commands", "err", err) // not fatal
+	if err := payments.Reconcile(ctx, telegram.Reconciliation{Users: users, Repo: repo, Service: svc}); err != nil {
+		return nil, fmt.Errorf("reconcile stars: %w", err)
 	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	})
-	tgbot.RegisterRoutes(mux) // webhook route; no-op in polling mode
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-
-	go func() {
-		log.Info("server started", "addr", cfg.HTTPAddr, "env", cfg.Env)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			stop()
-		}
-	}()
-
-	botDone := make(chan struct{})
-	go func() {
-		defer close(botDone)
-		if err := tgbot.Run(ctx); err != nil {
-			log.Error("telegram bot failed", "err", err)
-			stop()
-		}
-	}()
-	log.Info("telegram bot started", "mode", cfg.TelegramMode)
-
-	<-ctx.Done()
-	log.Info("shutting down")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	srvErr := srv.Shutdown(shutdownCtx)
-	select {
-	case <-botDone:
-	case <-shutdownCtx.Done():
-	}
-	return srvErr
+	return tgbot, nil
 }

@@ -11,8 +11,21 @@ select *
 from stickers.payments
 where charge_id = @charge_id;
 
--- name: MarkPaymentRefunded :execrows
+-- name: GetPayments :many
+select *
+from stickers.payments
+where charge_id = any(@charge_ids::text[]);
+
+-- name: InsertRefundMarker :one
+-- A confirmed refund may arrive before the successful_payment update.
+insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
+values (@tg_user_id, @charge_id, '', 0, now())
+on conflict (charge_id) do nothing
+returning *;
+
+-- name: MarkPaymentRefunded :one
 update stickers.payments
 set refunded_at = now()
 where charge_id = @charge_id
-  and refunded_at is null;
+  and refunded_at is null
+returning *;

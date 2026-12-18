@@ -86,6 +86,10 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 			Payload: sp.InvoicePayload, Currency: sp.Currency, Amount: sp.TotalAmount,
 		})
 	}
+	if errors.Is(err, stickerbot.ErrAlreadyRefunded) {
+		out.Send(ctx, m.Chat.ID, textRefundTwice)
+		return
+	}
 	if err != nil {
 		// The admin refunds it with /refund <charge_id> <tg_user_id>.
 		h.Log.ErrorContext(ctx, "record payment", "err", err,

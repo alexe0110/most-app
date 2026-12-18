@@ -206,7 +206,10 @@ func (r *FakeRepo) AddPayment(_ context.Context, p stickerbot.Payment, period ti
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.SettingsByUser[p.User]
-	if _, ok := r.PaymentsByCharge[p.ChargeID]; ok {
+	if existing, ok := r.PaymentsByCharge[p.ChargeID]; ok {
+		if !existing.RefundedAt.IsZero() {
+			return time.Time{}, false, stickerbot.ErrAlreadyRefunded
+		}
 		return s.ProUntil, false, nil
 	}
 	r.PaymentsByCharge[p.ChargeID] = p
@@ -229,15 +232,27 @@ func (r *FakeRepo) Payment(_ context.Context, chargeID string) (stickerbot.Payme
 	return p, nil
 }
 
-func (r *FakeRepo) RefundPayment(_ context.Context, chargeID string, period time.Duration) error {
+func (r *FakeRepo) Payments(_ context.Context, chargeIDs []string) ([]stickerbot.Payment, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var payments []stickerbot.Payment
+	for _, id := range chargeIDs {
+		if p, ok := r.PaymentsByCharge[id]; ok {
+			payments = append(payments, p)
+		}
+	}
+	return payments, nil
+}
+
+func (r *FakeRepo) RefundPayment(_ context.Context, chargeID string, payer int64, period time.Duration) (stickerbot.Payment, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, ok := r.PaymentsByCharge[chargeID]
 	if !ok {
-		return stickerbot.ErrNotFound
+		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stickerbot.StarsCurrency}
 	}
 	if !p.RefundedAt.IsZero() {
-		return stickerbot.ErrAlreadyRefunded
+		return p, stickerbot.ErrAlreadyRefunded
 	}
 	p.RefundedAt = r.Now()
 	r.PaymentsByCharge[chargeID] = p
@@ -246,7 +261,7 @@ func (r *FakeRepo) RefundPayment(_ context.Context, chargeID string, period time
 		s.ProUntil = s.ProUntil.Add(-period)
 		r.SettingsByUser[p.User] = s
 	}
-	return nil
+	return p, nil
 }
 
 func (r *FakeRepo) DeleteUserData(_ context.Context, user stickerbot.UserID) error {
