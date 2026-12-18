@@ -26,6 +26,8 @@ type call struct {
 	form   map[string]string
 	// failed means Telegram rejected the call: the user never saw it.
 	failed bool
+	// held means the call waits at a gate: Telegram has not acted on it yet.
+	held bool
 }
 
 func (c call) markup(t *testing.T) models.InlineKeyboardMarkup {
@@ -131,9 +133,15 @@ func (a *api) script(method string, answers ...answer) {
 	a.answers[method] = append(a.answers[method], answers...)
 }
 
-// block holds later calls of method: each is recorded, waits at the gate until
-// it is released or the bot gives up, then is answered. newEnv releases every
-// gate before the server closes.
+// block holds later calls of method: each is recorded as held, waits at the
+// gate until it is released or the bot gives up, then is answered. Blocking
+// the method again releases its previous gate; newEnv releases every gate
+// before the server closes.
+//
+// A call the bot gives up on is abandoned: marked failed without taking a
+// scripted answer. The server learns of the bot's cancel asynchronously, so
+// an abandoned call's state is final only once its handler returns: wait for
+// settled before releasing the gate or reading the call.
 func (a *api) block(method string) *stickerbottest.Gate {
 	g := stickerbottest.NewGate()
 	a.mu.Lock()
@@ -141,8 +149,24 @@ func (a *api) block(method string) *stickerbottest.Gate {
 	if a.gates == nil {
 		a.gates = map[string]*stickerbottest.Gate{}
 	}
+	if old := a.gates[method]; old != nil {
+		old.Release()
+	}
 	a.gates[method] = g
 	return g
+}
+
+// settled reports whether no call is held at a gate: each was answered or
+// abandoned.
+func (a *api) settled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, c := range a.calls {
+		if c.held {
+			return false
+		}
+	}
+	return true
 }
 
 // releaseAll lets every held call through, so the server can close.
@@ -156,6 +180,8 @@ func (a *api) releaseAll() {
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	// Only a body that is not a form fails here; the call is still recorded,
+	// with the fields it has.
 	_ = r.ParseMultipartForm(1 << 20)
 	form := map[string]string{}
 	for k, v := range r.Form {
@@ -163,12 +189,14 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	i := len(a.calls)
-	a.calls = append(a.calls, call{method: method, form: form})
+	gate := a.gates[method]
+	a.calls = append(a.calls, call{method: method, form: form, held: gate != nil})
 	a.msgID++
 	id := a.msgID
-	gate := a.gates[method]
 	a.mu.Unlock()
-	if gate != nil && gate.Wait(r.Context()) != nil {
+	// Wait may report a release that came with the bot's cancel; a call the
+	// bot gave up on never reaches Telegram either way.
+	if gate != nil && (gate.Wait(r.Context()) != nil || r.Context().Err() != nil) {
 		a.abandon(i)
 		return
 	}
@@ -178,12 +206,12 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ans.write(w)
 		return
 	}
-	switch method {
-	case "sendMessage", "sendSticker":
-		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
-	default:
-		_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+	body := `{"ok":true,"result":true}`
+	if method == "sendMessage" || method == "sendSticker" {
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
 	}
+	// A failed write means the bot hung up; there is no one left to answer.
+	_, _ = io.WriteString(w, body)
 }
 
 // answerTo takes the next scripted answer of call i's method, the zero (ok)
@@ -196,15 +224,17 @@ func (a *api) answerTo(i int, method string) answer {
 		ans, a.answers[method] = q[0], q[1:]
 	}
 	a.calls[i].failed = ans.code != 0 && !ans.applied
+	a.calls[i].held = false
 	return ans
 }
 
 // abandon marks call i failed: the bot gave up while it was held, before
-// Telegram acted.
+// Telegram acted. It takes no scripted answer, so that goes to the next call.
 func (a *api) abandon(i int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls[i].failed = true
+	a.calls[i].held = false
 }
 
 // all returns the calls of a method, oldest first, every attempt included.
@@ -229,24 +259,20 @@ func (a *api) last(t *testing.T, method string) call {
 }
 
 // lastText is the newest text the user sees: a sent or edited message that
-// Telegram did not reject.
+// Telegram acted on and did not reject.
 func (a *api) lastText(t *testing.T) call {
 	t.Helper()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i := len(a.calls) - 1; i >= 0; i-- {
 		c := a.calls[i]
-		if (c.method == "sendMessage" || c.method == "editMessageText") && !c.failed {
+		if (c.method == "sendMessage" || c.method == "editMessageText") && !c.failed && !c.held {
 			return c
 		}
 	}
 	require.Fail(t, "nothing shown")
 	return call{}
 }
-
-// hangGuard only fails a test that would otherwise hang; nothing waits for it
-// to pass.
-const hangGuard = 5 * time.Second
 
 func TestAPIScriptedAnswers(t *testing.T) {
 	tests := []struct {
@@ -301,33 +327,49 @@ func TestAPIScriptedAnswers(t *testing.T) {
 	}
 }
 
-func TestAPIBlockedCallEndsWithCancel(t *testing.T) {
-	e := defaultEnv(t)
-	gate := e.api.block("sendMessage")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		e.sendCtx(ctx, textUpdate(userTg, "/help"))
-	}()
-	select {
-	case <-gate.Entered():
-	case <-time.After(hangGuard):
-		require.FailNow(t, "the reply never reached Telegram")
+func TestAPIBlockedCall(t *testing.T) {
+	tests := []struct {
+		name string
+		// free ends the wait of the held call: the bot gives up on it, or the
+		// test blocks the method again.
+		free func(e *env, cancel context.CancelFunc)
+		// answered means the held call took the scripted answer; an abandoned
+		// call leaves it to the next one.
+		answered bool
+	}{
+		{name: "cancel abandons it", free: func(_ *env, cancel context.CancelFunc) { cancel() }},
+		{
+			name: "a new block lets it through", answered: true,
+			free: func(e *env, _ context.CancelFunc) { e.api.block("sendMessage").Release() },
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.text("😎")
+			shown := e.api.lastText(t).form["text"]
+			gate := e.api.block("sendMessage")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			returned := make(chan error, 1)
+			go func() {
+				e.sendCtx(ctx, textUpdate(userTg, "/help"))
+				returned <- nil // an update reports no error; only its return matters
+			}()
+			gate.RequireEntered(t)
+			require.Equal(t, shown, e.api.lastText(t).form["text"], "a held call is not shown")
+			e.api.script("sendMessage", serverError())
 
-	cancel()
+			tt.free(e, cancel)
 
-	select {
-	case <-done:
-	case <-time.After(hangGuard):
-		require.FailNow(t, "the canceled update did not return")
+			require.NoError(t, stickerbottest.RequireReturn(t, returned))
+			require.Eventually(t, e.api.settled, stickerbottest.HangGuard, time.Millisecond, "the held call never ended")
+			gate.Release()
+			require.True(t, e.api.last(t, "sendMessage").failed, "the held call never reached the user")
+			e.text("/help")
+			require.Equal(t, !tt.answered, e.api.last(t, "sendMessage").failed, "the scripted answer is used once")
+		})
 	}
-	gate.Release()
-	e.text("/help")
-	require.Len(t, e.api.all("sendMessage"), 2)
-	require.False(t, e.api.last(t, "sendMessage").failed, "the bot answers again")
 }
 
 func TestAPIScriptIsolatedBetweenEnvs(t *testing.T) {

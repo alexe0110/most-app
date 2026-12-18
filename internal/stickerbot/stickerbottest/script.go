@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"testing"
+	"time"
 )
 
 // Script is opt-in behavior shared by the fakes: a method can fail, lose its
@@ -48,13 +50,18 @@ func scripted(m map[string]error, method string, err error) map[string]error {
 }
 
 // Block makes later calls of method wait at the returned gate until it is
-// released, so a test can act while a call is in flight.
+// released, so a test can act while a call is in flight. Blocking the method
+// again releases its previous gate, so no call stays held at a gate the test
+// no longer uses.
 func (s *Script) Block(method string) *Gate {
 	g := NewGate()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.gates == nil {
 		s.gates = map[string]*Gate{}
+	}
+	if old := s.gates[method]; old != nil {
+		old.Release()
 	}
 	s.gates[method] = g
 	return g
@@ -109,6 +116,10 @@ func (s *Script) after(method string) error {
 	return s.lose[method]
 }
 
+// HangGuard bounds a wait that only fails a test which would otherwise hang;
+// nothing waits for it to pass.
+const HangGuard = 5 * time.Second
+
 // Gate holds calls until it is released, so a test can act while a call is in
 // flight. Make it with NewGate or Script.Block.
 type Gate struct {
@@ -122,17 +133,12 @@ func NewGate() *Gate {
 	return &Gate{entered: make(chan struct{}), released: make(chan struct{})}
 }
 
-// Entered receives once for each call that reached the gate. A call waits to
-// be received until the gate is released or its ctx is done, so a test that
-// does not read it never hangs.
-func (g *Gate) Entered() <-chan struct{} { return g.entered }
-
 // Release lets held and later calls through. Calling it again does nothing.
 func (g *Gate) Release() { g.once.Do(func() { close(g.released) }) }
 
-// Wait holds a call at the gate: it reports the arrival on Entered, then
-// returns nil once the gate is released, or ctx.Err() if ctx is done first.
-// Fakes and fake servers call it where the real backend would be slow.
+// Wait holds a call at the gate: it reports the arrival to RequireEntered,
+// then returns nil once the gate is released, or ctx.Err() if ctx is done
+// first. Fakes and fake servers call it where the real backend would be slow.
 func (g *Gate) Wait(ctx context.Context) error {
 	select {
 	case g.entered <- struct{}{}:
@@ -146,5 +152,32 @@ func (g *Gate) Wait(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// RequireEntered waits for the next call to reach the gate and fails t if
+// none does within HangGuard. Call it from the test's goroutine. A call does
+// not wait to be seen once the gate is released or its ctx is done, so a test
+// that never calls this does not hang.
+func (g *Gate) RequireEntered(t testing.TB) {
+	t.Helper()
+	select {
+	case <-g.entered:
+	case <-time.After(HangGuard):
+		t.Fatal("the call never reached the gate")
+	}
+}
+
+// RequireReturn waits for a call running in another goroutine to send its
+// error on errs and returns it; it fails t if none comes within HangGuard.
+// Call it from the test's goroutine.
+func RequireReturn(t testing.TB, errs <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-errs:
+		return err
+	case <-time.After(HangGuard):
+		t.Fatal("the call did not return")
+		return nil
 	}
 }

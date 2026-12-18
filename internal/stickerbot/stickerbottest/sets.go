@@ -3,6 +3,7 @@ package stickerbottest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -53,6 +54,19 @@ func (f *FakeSets) Set(name string) *FakeSet {
 	c := *s
 	c.Stickers = append([]stickerbot.SetSticker(nil), s.Stickers...)
 	return &c
+}
+
+// Sizes lists how many stickers each set holds, smallest first; nil when
+// there are no sets.
+func (f *FakeSets) Sizes() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int
+	for _, s := range f.Sets {
+		out = append(out, len(s.Stickers))
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (f *FakeSets) Upload(ctx context.Context, _ int64, png []byte) (string, error) {

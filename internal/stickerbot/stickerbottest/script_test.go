@@ -13,10 +13,6 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
-// hangGuard only fails a test that would otherwise hang; nothing waits for it
-// to pass.
-const hangGuard = 5 * time.Second
-
 const setName = "pack_by_bot"
 
 var errBoom = errors.New("boom")
@@ -180,14 +176,25 @@ func TestFakePaymentsRefundsOnce(t *testing.T) {
 
 func TestGate(t *testing.T) {
 	t.Parallel()
+	// held is a Create call waiting at gate under a ctx that cancel ends.
+	type held struct {
+		sets   *stickerbottest.FakeSets
+		gate   *stickerbottest.Gate
+		cancel context.CancelFunc
+	}
 	tests := []struct {
 		name     string
-		release  bool // releases the held call; otherwise cancels its ctx
+		end      func(h held) // ends the wait
 		wantErr  error
 		wantDone bool
 	}{
-		{name: "release lets the call finish", release: true, wantDone: true},
-		{name: "cancel ends the wait", wantErr: context.Canceled},
+		{name: "release lets the call finish", wantDone: true, end: func(h held) {
+			h.gate.Release()
+			h.gate.Release()
+		}},
+		{name: "cancel ends the wait", wantErr: context.Canceled, end: func(h held) { h.cancel() }},
+		// No call reaches the new gate, so it is never released.
+		{name: "a new gate releases the old one", wantDone: true, end: func(h held) { h.sets.Block("Create") }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -200,22 +207,17 @@ func TestGate(t *testing.T) {
 			errc := make(chan error, 1)
 			go func() { errc <- sets.Create(ctx, newSet()) }()
 
-			waitEntered(t, gate)
+			gate.RequireEntered(t)
 			require.Nil(t, sets.Set(setName), "a held call has no effect yet")
 			upload := make(chan error, 1)
 			go func() {
 				_, err := sets.Upload(t.Context(), 1, []byte("png"))
 				upload <- err
 			}()
-			require.NoError(t, waitErr(t, upload), "a held call does not lock the fake")
-			if tt.release {
-				gate.Release()
-				gate.Release()
-			} else {
-				cancel()
-			}
+			require.NoError(t, stickerbottest.RequireReturn(t, upload), "a held call does not lock the fake")
+			tt.end(held{sets: sets, gate: gate, cancel: cancel})
 
-			err := waitErr(t, errc)
+			err := stickerbottest.RequireReturn(t, errc)
 			if tt.wantErr == nil {
 				require.NoError(t, err)
 			} else {
@@ -264,29 +266,11 @@ func TestScriptParallelCalls(t *testing.T) {
 			}
 			_ = sets.Count("Add") // racing reads are the point; the value is checked below
 			_ = sets.Calls()
+			_ = sets.Sizes()
 		})
 	}
 	wg.Wait()
 	require.Equal(t, n, sets.Count("Add"))
 	require.Len(t, sets.Set(setName).Stickers, n+1)
-}
-
-func waitEntered(t *testing.T, g *stickerbottest.Gate) {
-	t.Helper()
-	select {
-	case <-g.Entered():
-	case <-time.After(hangGuard):
-		require.FailNow(t, "the call never reached the gate")
-	}
-}
-
-func waitErr(t *testing.T, errc <-chan error) error {
-	t.Helper()
-	select {
-	case err := <-errc:
-		return err
-	case <-time.After(hangGuard):
-		require.FailNow(t, "the call did not return")
-		return nil
-	}
+	require.Equal(t, []int{n + 1}, sets.Sizes())
 }

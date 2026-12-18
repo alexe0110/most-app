@@ -95,60 +95,62 @@ func TestOtherMedia(t *testing.T) {
 }
 
 func TestFailureKeepsTheDraftForRetry(t *testing.T) {
-	failCreate := func(e *env, err error) { e.sets.Fail("Create", err) }
 	tests := []struct {
-		name  string
-		added int // stickers the user made before
-		// fault breaks making the sticker with err; a nil err repairs it.
-		fault func(e *env, err error)
-		err   error
-		want  string // the failure the user sees
-		// After the retry: what the user sees, the stickers in the set and how
-		// many times Telegram was asked to add one.
-		done     string
-		stickers int
-		adds     int
+		name string
+		err  error  // Telegram's answer to creating the pack
+		want string // the failure the user sees
 	}{
+		{name: "telegram down", err: errors.New("telegram is down"), want: "Что-то пошло не так"},
 		{
-			name: "telegram down", fault: failCreate, err: errors.New("telegram is down"),
-			want: "Что-то пошло не так", done: "Создал пак", stickers: 1,
-		},
-		{
-			name: "rate limited", fault: failCreate, err: &stickerbot.RateLimitedError{RetryAfter: 5 * time.Second},
-			want: "Telegram просит подождать 5 с.", done: "Создал пак", stickers: 1,
-		},
-		{
-			name: "count not stored", added: 1,
-			fault: func(e *env, err error) { e.repo.Fail("SetPackCount", err) }, err: errors.New("db down"),
-			// TODO(#172): the sticker counts as added: the user sees it added,
-			// with no retry buttons, and Add is called once.
-			want: "Что-то пошло не так", done: "Добавил в пак «Мои стикеры» (3 из 120)", stickers: 3, adds: 2,
+			name: "rate limited", err: &stickerbot.RateLimitedError{RetryAfter: 5 * time.Second},
+			want: "Telegram просит подождать 5 с.",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
-			for range tt.added {
-				e.photo("before", "🙂")
-			}
 			e.photo("ph1", "")
 			btn := e.api.last(t, "sendMessage").button(t, "st:e:")
 
-			tt.fault(e, tt.err)
+			e.sets.Fail("Create", tt.err)
 			e.press(btn)
 			failed := e.api.last(t, "editMessageText")
 			require.Contains(t, failed.form["text"], tt.want)
 			require.Contains(t, failed.data(t), btn, "the same buttons come back")
 
-			tt.fault(e, nil)
+			e.sets.Fail("Create", nil)
 			e.press(btn)
-			require.Contains(t, e.api.lastText(t).form["text"], tt.done)
+			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
 			packs := e.repo.Live(userID)
 			require.Len(t, packs, 1)
-			require.Len(t, e.sets.Set(packs[0].Name).Stickers, tt.stickers)
-			require.Equal(t, tt.adds, e.sets.Count("Add"))
+			require.Len(t, e.sets.Set(packs[0].Name).Stickers, 1)
 		})
 	}
+}
+
+func TestStickerAddedButCountNotStored(t *testing.T) {
+	e := defaultEnv(t)
+	e.photo("before", "🙂")
+	e.photo("ph1", "")
+	btn := e.api.last(t, "sendMessage").button(t, "st:e:")
+	e.repo.Fail("SetPackCount", errors.New("db down"))
+
+	e.press(btn)
+
+	// TODO(#172): the sticker counts as added: the user sees "Добавил в пак
+	// «Мои стикеры» (2 из 120)" with no retry buttons, and the second tap
+	// below adds nothing: the set holds 2, Add is called once.
+	failed := e.api.last(t, "editMessageText")
+	require.Contains(t, failed.form["text"], "Что-то пошло не так")
+	require.Contains(t, failed.data(t), btn, "retry buttons are offered")
+
+	e.repo.Fail("SetPackCount", nil)
+	e.press(btn)
+	require.Contains(t, e.api.lastText(t).form["text"], "Добавил в пак «Мои стикеры» (3 из 120)")
+	packs := e.repo.Live(userID)
+	require.Len(t, packs, 1)
+	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 3)
+	require.Equal(t, 2, e.sets.Count("Add"))
 }
 
 func TestStatusMessageFailures(t *testing.T) {

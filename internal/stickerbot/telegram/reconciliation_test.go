@@ -126,7 +126,7 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			calls: map[string]int{"AddPayment": 2},
 		},
 		{
-			name:    "payment write lost mid-restore",
+			name:    "payment answer lost after commit",
 			ledger:  map[int][]ledgerRow{0: {invoicePayment("a", 100), invoicePayment("b", 200)}},
 			fault:   func(r *ledgerRepo, err error) { r.Lose("AddPayment", err) },
 			wantErr: "restore stars payment",
