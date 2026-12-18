@@ -1,14 +1,10 @@
 package telegram_test
 
 import (
-	"encoding/json"
-	"fmt"
-	"io"
+	"context"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,107 +25,6 @@ const (
 	userID  = stickerbot.UserID("user-1")
 )
 
-// call is one request the bot made to the fake Bot API.
-type call struct {
-	method string
-	form   map[string]string
-}
-
-func (c call) markup(t *testing.T) models.InlineKeyboardMarkup {
-	t.Helper()
-	var kb models.InlineKeyboardMarkup
-	if raw := c.form["reply_markup"]; raw != "" {
-		require.NoError(t, json.Unmarshal([]byte(raw), &kb))
-	}
-	return kb
-}
-
-// data lists the callback data of the call's buttons, row by row.
-func (c call) data(t *testing.T) []string {
-	var out []string
-	for _, row := range c.markup(t).InlineKeyboard {
-		for _, b := range row {
-			out = append(out, b.CallbackData+b.URL)
-		}
-	}
-	return out
-}
-
-// button returns the data of the first button whose data starts with prefix.
-func (c call) button(t *testing.T, prefix string) string {
-	t.Helper()
-	for _, d := range c.data(t) {
-		if strings.HasPrefix(d, prefix) {
-			return d
-		}
-	}
-	require.Failf(t, "no button", "prefix %q in %v", prefix, c.data(t))
-	return ""
-}
-
-// api is the fake Bot API: it records calls and answers like Telegram.
-type api struct {
-	mu    sync.Mutex
-	calls []call
-	msgID int
-}
-
-func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-	_ = r.ParseMultipartForm(1 << 20)
-	form := map[string]string{}
-	for k, v := range r.Form {
-		form[k] = v[0]
-	}
-	a.mu.Lock()
-	a.calls = append(a.calls, call{method: method, form: form})
-	a.msgID++
-	id := a.msgID
-	a.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	switch method {
-	case "sendMessage", "sendSticker":
-		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
-	default:
-		_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
-	}
-}
-
-// all returns the calls of a method, oldest first.
-func (a *api) all(method string) []call {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	var out []call
-	for _, c := range a.calls {
-		if c.method == method {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// last returns the newest call of a method.
-func (a *api) last(t *testing.T, method string) call {
-	t.Helper()
-	cs := a.all(method)
-	require.NotEmpty(t, cs, "no %s call", method)
-	return cs[len(cs)-1]
-}
-
-// lastText is the newest text the user sees: a sent or edited message.
-func (a *api) lastText(t *testing.T) call {
-	t.Helper()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for i := len(a.calls) - 1; i >= 0; i-- {
-		if m := a.calls[i].method; m == "sendMessage" || m == "editMessageText" {
-			return a.calls[i]
-		}
-	}
-	require.Fail(t, "nothing shown")
-	return call{}
-}
-
 type env struct {
 	t    *testing.T
 	b    *bot.Bot
@@ -147,6 +42,7 @@ func newEnv(t *testing.T, conv stickerbottest.FakeConverter) *env {
 	e := &env{t: t, api: &api{}, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
 	ts := httptest.NewServer(e.api)
 	t.Cleanup(ts.Close)
+	t.Cleanup(e.api.releaseAll) // runs first: a held call would keep Close waiting
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
 	e.b = b
@@ -165,21 +61,27 @@ func newEnv(t *testing.T, conv stickerbottest.FakeConverter) *env {
 
 func defaultEnv(t *testing.T) *env { return newEnv(t, stickerbottest.FakeConverter{W: 800, H: 600}) }
 
-func (e *env) send(u *models.Update) {
-	e.b.ProcessUpdate(tg.ContextWithUserID(e.t.Context(), string(userID)), u)
+func (e *env) send(u *models.Update) { e.sendCtx(e.t.Context(), u) }
+
+// sendCtx processes u under ctx, so a test can cancel an update in flight.
+func (e *env) sendCtx(ctx context.Context, u *models.Update) {
+	e.b.ProcessUpdate(tg.ContextWithUserID(ctx, string(userID)), u)
 }
 
 func private() models.Chat { return models.Chat{ID: userTg, Type: models.ChatTypePrivate} }
 
 func (e *env) text(s string) { e.textFrom(userTg, s) }
 
-func (e *env) textFrom(from int64, s string) {
+func (e *env) textFrom(from int64, s string) { e.send(textUpdate(from, s)) }
+
+// textUpdate is a text message; one starting with "/" is a command.
+func textUpdate(from int64, s string) *models.Update {
 	m := &models.Message{ID: 1, From: &models.User{ID: from}, Chat: private(), Text: s}
 	if strings.HasPrefix(s, "/") {
 		cmd, _, _ := strings.Cut(s, " ")
 		m.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: len(cmd)}}
 	}
-	e.send(&models.Update{Message: m})
+	return &models.Update{Message: m}
 }
 
 func (e *env) photo(fileID, caption string) {
