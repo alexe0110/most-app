@@ -119,8 +119,8 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 	}{
 		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, ""},
 		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
-		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл остался на Яндекс Диске"},
-		{"in active yandex: trash period unknown", docsbot.ProviderYandex, true, docsbot.ProviderYandex, true, false, ""},
+		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл на Яндекс Диске не менял"},
+		{"active Yandex promises no remote change", docsbot.ProviderYandex, true, docsbot.ProviderYandex, false, false, ""},
 		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
 	}
 	for _, tt := range tests {
@@ -137,16 +137,36 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 
 			b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))
 
-			require.True(t, has(sent.edits, "Удалить «Паспорт»?"), "edits %q", sent.edits)
+			require.True(t, has(sent.edits, "Удалить «Паспорт»"), "edits %q", sent.edits)
 			require.Equal(t, tt.wantTrash, has(sent.edits, "попадёт в корзину"), "edits %q", sent.edits)
 			require.Equal(t, tt.want30, has(sent.edits, "30 дней"), "edits %q", sent.edits)
 
 			b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
 
-			require.Equal(t, tt.wantKept != "", has(sent.edits, "удали его вручную"), "edits %q", sent.edits)
+			require.Equal(t, tt.wantKept != "", has(sent.edits, "удали его вручную") || has(sent.edits, "Файл на Яндекс Диске не менял"), "edits %q", sent.edits)
 			if tt.wantKept != "" {
 				require.True(t, has(sent.edits, tt.wantKept), "edits %q", sent.edits)
 			}
 		})
 	}
+}
+
+func TestDeleteYes_linksToYandexAppWhenRemoteCopyNeedsChecking(t *testing.T) {
+	cloud := docsbottest.FakeStorage{IsConnected: true}
+	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud),
+		telegram.WithYandex(yandexAuth{}, "Most Files"))
+	repo.Chosen = docsbot.ProviderGoogle
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	doc := repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+		Category: docsbot.CatPassport, Title: "Документ", TgFileID: "f", TgFileUniqueID: "u",
+		BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent,
+	})
+
+	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))
+	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
+
+	require.NotContains(t, repo.Docs, doc.ID)
+	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл на Яндекс Диске не менял")
+	require.Contains(t, sent.editMarkups[len(sent.editMarkups)-1], "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files")
 }

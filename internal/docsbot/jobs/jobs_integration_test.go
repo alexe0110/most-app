@@ -30,13 +30,15 @@ func (fakeDrive) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placement)
 	return p.RemoteID, nil
 }
 
-func (fakeDrive) Trash(context.Context, docsbot.UserID, string) error { return nil }
+func (fakeDrive) Trash(context.Context, docsbot.UserID, docsbot.RemoteRef) error { return nil }
 
-func (fakeDrive) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (fakeDrive) FileExists(context.Context, docsbot.UserID, docsbot.Placement) (bool, error) {
 	return true, nil
 }
 
-func (fakeDrive) Replace(context.Context, docsbot.UserID, docsbot.Replacement) error { return nil }
+func (fakeDrive) Replace(context.Context, docsbot.UserID, docsbot.Replacement) (docsbot.ReplacementResult, error) {
+	return docsbot.ReplacementResult{}, nil
+}
 
 func (fakeDrive) Revoke(context.Context, docsbot.UserID) error { return nil }
 

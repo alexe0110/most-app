@@ -198,13 +198,15 @@ func (raceStorage) Place(_ context.Context, _ docsbot.UserID, p docsbot.Placemen
 	return p.RemoteID, nil
 }
 
-func (raceStorage) Trash(context.Context, docsbot.UserID, string) error { return nil }
+func (raceStorage) Trash(context.Context, docsbot.UserID, docsbot.RemoteRef) error { return nil }
 
-func (raceStorage) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (raceStorage) FileExists(context.Context, docsbot.UserID, docsbot.Placement) (bool, error) {
 	return true, nil
 }
 
-func (raceStorage) Replace(context.Context, docsbot.UserID, docsbot.Replacement) error { return nil }
+func (raceStorage) Replace(context.Context, docsbot.UserID, docsbot.Replacement) (docsbot.ReplacementResult, error) {
+	return docsbot.ReplacementResult{}, nil
+}
 
 func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }
 

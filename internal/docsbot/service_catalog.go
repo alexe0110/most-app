@@ -2,6 +2,7 @@ package docsbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -74,26 +75,31 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
 	defer cancel()
-	exists, err := s.storages[active].FileExists(checkCtx, user, doc.RemoteID)
-	if err != nil {
+	exists, err := s.storages[active].FileExists(checkCtx, user, remotePlacement(doc))
+	if err != nil && !errors.Is(err, ErrStorageManual) {
 		return card, nil
 	}
 
-	from, to := SyncOK, SyncMissing
-	if exists {
-		from, to = SyncMissing, SyncOK
+	change := SyncTransition{RemoteID: doc.RemoteID, MetaVersion: doc.MetaVersion, From: SyncOK, To: SyncMissing}
+	switch {
+	case errors.Is(err, ErrStorageManual):
+		change.From, change.To, change.Reason = doc.SyncStatus, SyncFailed, SyncReasonManual
+	case exists && doc.ContentDirty:
+		return card, nil
+	case exists:
+		change.From, change.To = SyncMissing, SyncOK
 	}
-	if doc.SyncStatus != from {
+	if doc.SyncStatus != change.From {
 		return card, nil
 	}
-	moved, err := s.repo.TransitionSyncStatus(ctx, user, doc.ID, doc.RemoteID, from, to)
+	moved, err := s.repo.TransitionSyncStatus(ctx, user, doc.ID, change)
 	if err != nil {
 		return card, fmt.Errorf("transition sync status: %w", err)
 	}
 	if !moved {
 		return card, nil
 	}
-	card.Doc.SyncStatus, card.Doc.SyncReason = to, ""
+	card.Doc.SyncStatus, card.Doc.SyncReason = change.To, change.Reason
 	return card, nil
 }
 

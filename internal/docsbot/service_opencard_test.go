@@ -18,7 +18,7 @@ type trueDrive struct {
 	onCheck func()
 }
 
-func (d *trueDrive) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (d *trueDrive) FileExists(context.Context, docsbot.UserID, docsbot.Placement) (bool, error) {
 	d.onCheck()
 	return true, nil
 }
@@ -68,6 +68,10 @@ func TestService_OpenCard(t *testing.T) {
 		{"file there: unchanged", true, nil, true, nil, docsbot.SyncOK, 1},
 		{"file deleted: ok -> missing", true, nil, false, nil, docsbot.SyncMissing, 1},
 		{"file back: missing -> ok", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, true, nil, docsbot.SyncOK, 1},
+		{"file present with dirty content stays missing", true, func(d *docsbot.Document) {
+			d.SyncStatus, d.ContentDirty = docsbot.SyncMissing, true
+		}, true, nil, docsbot.SyncMissing, 1},
+		{"uncertain identity gets manual recovery, distinct from missing", true, nil, false, docsbot.ErrStorageManual, docsbot.SyncFailed, 1},
 		{"still missing", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, false, nil, docsbot.SyncMissing, 1},
 		{"network error: unchanged", true, nil, false, errors.New("boom"), docsbot.SyncOK, 1},
 		{"timeout: unchanged", true, nil, false, context.DeadlineExceeded, docsbot.SyncOK, 1},
@@ -95,6 +99,10 @@ func TestService_OpenCard(t *testing.T) {
 			require.Equal(t, tt.wantChecks, calls)
 			require.Equal(t, tt.wantSync, card.Doc.SyncStatus, "card")
 			require.Equal(t, tt.wantSync, repo.Docs[doc.ID].SyncStatus, "row")
+			if errors.Is(tt.existsErr, docsbot.ErrStorageManual) {
+				require.Equal(t, docsbot.SyncReasonManual, card.Doc.SyncReason)
+				require.Equal(t, docsbot.SyncReasonManual, repo.Docs[doc.ID].SyncReason)
+			}
 			require.Empty(t, syncs.Jobs, "no re-upload or sync is queued")
 			if tt.wantChecks > 0 {
 				require.Positive(t, left)
@@ -175,7 +183,7 @@ type racingDrive struct {
 	onCheck func()
 }
 
-func (d *racingDrive) FileExists(context.Context, docsbot.UserID, string) (bool, error) {
+func (d *racingDrive) FileExists(context.Context, docsbot.UserID, docsbot.Placement) (bool, error) {
 	d.onCheck()
 	return false, nil
 }
@@ -183,7 +191,7 @@ func (d *racingDrive) FileExists(context.Context, docsbot.UserID, string) (bool,
 // failingTransitionRepo fails the conditional sync-status update.
 type failingTransitionRepo struct{ *docsbottest.FakeRepo }
 
-func (failingTransitionRepo) TransitionSyncStatus(context.Context, docsbot.UserID, docsbot.DocumentID, string, docsbot.SyncStatus, docsbot.SyncStatus) (bool, error) {
+func (failingTransitionRepo) TransitionSyncStatus(context.Context, docsbot.UserID, docsbot.DocumentID, docsbot.SyncTransition) (bool, error) {
 	return false, errors.New("db down")
 }
 

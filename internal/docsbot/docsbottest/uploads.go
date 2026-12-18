@@ -216,7 +216,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if up.Pages > 0 {
 		d.PageCount = up.Pages
 	}
-	queued := d.MetaVersion != up.StartVersion
+	queued := up.NeedsPlacement || d.MetaVersion != up.StartVersion
 	if queued {
 		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
 	}
@@ -268,7 +268,8 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	s.Repo.mu.Lock()
 	defer s.Repo.mu.Unlock()
 	d, ok := s.Repo.Docs[id]
-	if !ok || d.UserID != user || d.BackupStatus != docsbot.BackupBackedUp || d.SyncStatus != docsbot.SyncFailed {
+	if !ok || d.UserID != user || d.BackupStatus != docsbot.BackupBackedUp || d.SyncStatus != docsbot.SyncFailed ||
+		d.SyncReason == docsbot.SyncReasonManual {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
@@ -288,6 +289,9 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 		return docsbot.Deleted{}, docsbot.ErrNotFound
 	}
 	delete(s.Repo.Docs, id)
+	if d.BackupReason.Manual() {
+		return docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderYandex}, nil
+	}
 	if d.BackupStatus != docsbot.BackupBackedUp || d.RemoteID == "" || d.SyncStatus == docsbot.SyncMissing {
 		return docsbot.Deleted{}, nil
 	}

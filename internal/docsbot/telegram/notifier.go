@@ -137,7 +137,11 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc d
 	case docsbot.BackupBackedUp:
 		text, kb = fmt.Sprintf(textBackedUp, doc.Title, cloud.Loc), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		text, kb = fmt.Sprintf(textBackupFailed, doc.Title, cloud.Acc), retryKeyboard(doc.ID)
+		if doc.BackupReason.Manual() {
+			text, kb = yandexManualCopyText(doc), cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
+		} else {
+			text, kb = fmt.Sprintf(textBackupFailed, doc.Title, cloud.Acc), retryKeyboard(doc.ID)
+		}
 	default:
 		return nil
 	}
@@ -184,7 +188,8 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	_, err = n.out.TrySend(ctx, chatID, fmt.Sprintf(textDeletedRemoteKept, cloudOf(provider).Loc))
+	keyboard := deletedRemoteKeyboard(provider, n.yandexFolder, nil)
+	_, err = n.out.TrySend(ctx, chatID, deletedRemoteText(provider), tg.WithKeyboard(keyboard))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 

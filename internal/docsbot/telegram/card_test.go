@@ -410,6 +410,31 @@ func TestYandexFolderURL(t *testing.T) {
 	}
 }
 
+func TestCard_yandexManualRecovery(t *testing.T) {
+	for _, tt := range []struct {
+		reason docsbot.BackupReason
+		text   string
+	}{
+		{docsbot.BackupReasonIndependent, "подтвердил создание отдельной копии"},
+		{docsbot.BackupReasonManual, "Связанную копию на Яндекс Диске подтвердить не удалось"},
+	} {
+		doc := docsbot.Document{ID: "copy-id", Title: "Документ", BackupStatus: docsbot.BackupFailed, BackupReason: tt.reason}
+		require.Contains(t, cardText(doc, docsbot.ProviderYandex), tt.text)
+		require.Contains(t, cardText(doc, docsbot.ProviderYandex), "copy-id")
+		kb := cardKeyboard(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}, "", "Most")
+		require.Len(t, kb.InlineKeyboard[0], 2)
+		require.Contains(t, kb.InlineKeyboard[0][1].URL, "disk.yandex.ru/client/disk")
+	}
+	doc := docsbot.Document{ID: "saved", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed,
+		SyncReason: docsbot.SyncReasonManual, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/old/file.pdf"}
+	require.Contains(t, cardText(doc, docsbot.ProviderYandex), "Файл на Яндекс Диске не менял")
+	for _, row := range cardKeyboard(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}, "", "Most").InlineKeyboard {
+		for _, btn := range row {
+			require.NotEqual(t, btnRetryBackup, btn.Text)
+		}
+	}
+}
+
 func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
 	tests := []struct {
 		name         string

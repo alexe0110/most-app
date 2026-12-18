@@ -93,6 +93,8 @@ func TestUploadWorker_failureReasons(t *testing.T) {
 		wantRetry  bool
 	}{
 		{"drive full is terminal", docsbot.ErrStorageFull, 1, docsbot.BackupReasonQuota, false},
+		{"unconfirmed Yandex copy needs manual inspection", docsbot.ErrStorageManual, 1, docsbot.BackupReasonManual, false},
+		{"acknowledged Yandex creation is independent", docsbot.ErrIndependentCopy, 1, docsbot.BackupReasonIndependent, false},
 		{"last attempt is unavailable", errors.New("boom"), 3, docsbot.BackupReasonUnavailable, true},
 		{"early attempt is retried unmarked", errors.New("boom"), 1, "", true},
 	}

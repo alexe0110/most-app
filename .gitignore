@@ -7,6 +7,7 @@
 *.dll
 *.so
 *.dylib
+/docsbot
 
 # Test binary, built with `go test -c`
 *.test
@@ -33,7 +34,7 @@ go.work.sum
 # .vscode/
 /tmp/
 
-.DS_Store/
+.DS_Store
 .idea/
 
 tmp/

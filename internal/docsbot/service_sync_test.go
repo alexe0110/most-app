@@ -444,7 +444,7 @@ func TestService_TrashRemote(t *testing.T) {
 			}
 			var calls []string
 			svc, _ := syncService(repo, docsbottest.FakeStorage{TrashErr: tt.err, Calls: &calls}, docsbottest.FakeFiles{})
-			err := svc.TrashRemote(t.Context(), user, tt.provider, "remote-1")
+			err := svc.TrashRemote(t.Context(), user, tt.provider, docsbot.RemoteRef{DocID: "doc-1", RemoteID: "remote-1"})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 			} else {
@@ -534,6 +534,29 @@ func TestService_Backup_deletedDuringUploadTrashesFile(t *testing.T) {
 	require.Equal(t, []string{"trash:remote-9"}, calls)
 }
 
+func TestService_Backup_yandexOrphanCleanupCarriesExpectedDocument(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	repo.Chosen = docsbot.ProviderYandex
+	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
+	remote := "app:/category/file.pdf"
+	var refs []docsbot.RemoteRef
+	st := renamingDrive{
+		FakeStorage: docsbottest.FakeStorage{UploadFile: docsbot.RemoteFile{ID: remote}, TrashRefs: &refs, TrashErr: docsbot.ErrStorageManual},
+		onUpload:    func() { require.NoError(t, repo.DeleteDocument(t.Context(), user, doc.ID)) },
+	}
+	svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(docsbottest.Untouched{}, st), docsbottest.Ports{
+		Files: docsbottest.FakeFiles{Data: []byte("content")}, Syncs: &docsbottest.FakeSyncs{Repo: repo},
+	})
+
+	res, err := svc.Backup(t.Context(), user, doc.ID)
+
+	require.NoError(t, err)
+	require.True(t, res.Noop)
+	require.ErrorIs(t, res.OrphanTrashErr, docsbot.ErrStorageManual)
+	require.Equal(t, []docsbot.RemoteRef{{DocID: doc.ID, RemoteID: remote}}, refs)
+	require.Empty(t, repo.Docs)
+}
+
 // renamingDrive runs a hook while the upload is in flight.
 type renamingDrive struct {
 	docsbottest.FakeStorage
@@ -543,4 +566,43 @@ type renamingDrive struct {
 func (d renamingDrive) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	d.onUpload()
 	return d.FakeStorage.Upload(ctx, user, in)
+}
+
+func TestService_SyncRemote_staleManualOutcomeKeepsNewerEditPending(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	repo.Chosen = docsbot.ProviderYandex
+	doc := backedUpDoc(repo, func(d *docsbot.Document) {
+		d.BackupProvider = docsbot.ProviderYandex
+		d.SyncStatus = docsbot.SyncPending
+	})
+	syncs := &docsbottest.FakeSyncs{Repo: repo}
+	st := inspectingStore{
+		FakeStorage: docsbottest.FakeStorage{IsConnected: true},
+		inspect: func() error {
+			_, err := syncs.SetTitle(t.Context(), user, doc.ID, "New title", docsbot.ProviderYandex)
+			require.NoError(t, err)
+			return docsbot.ErrStorageManual
+		},
+	}
+	svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderYandex: st}, docsbottest.Ports{Syncs: syncs})
+
+	res, err := svc.SyncRemote(t.Context(), user, doc.ID)
+
+	require.NoError(t, err)
+	require.False(t, res.Manual)
+	got := repo.Docs[doc.ID]
+	require.Equal(t, "New title", got.Title)
+	require.Equal(t, doc.MetaVersion+1, got.MetaVersion)
+	require.Equal(t, docsbot.SyncPending, got.SyncStatus)
+	require.Empty(t, got.SyncReason)
+	require.Len(t, syncs.Jobs, 1)
+}
+
+type inspectingStore struct {
+	docsbottest.FakeStorage
+	inspect func() error
+}
+
+func (s inspectingStore) Place(_ context.Context, _ docsbot.UserID, _ docsbot.Placement) (string, error) {
+	return "", s.inspect()
 }

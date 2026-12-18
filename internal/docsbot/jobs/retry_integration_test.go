@@ -59,3 +59,60 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 	status, _ := backupState(t, pool, id)
 	require.Equal(t, "backed_up", status)
 }
+
+func TestYandexTerminalCopyOutcomesFollowChosenProvider(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*testing.T, *docsbot.Service, docsbot.UserID, docsbot.DocumentID) bool
+	}{
+		{"document retry", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, id docsbot.DocumentID) bool {
+			err := svc.RetryBackup(t.Context(), user, id)
+			if err != nil {
+				require.ErrorIs(t, err, docsbot.ErrNotRetryable)
+			}
+			return err == nil
+		}},
+		{"retry failed uploads", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
+			_, queued, err := svc.RetryFailed(t.Context(), user, 100, 42)
+			require.NoError(t, err)
+			return queued
+		}},
+		{"transfer saved documents", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
+			_, queued, err := svc.TransferSaved(t.Context(), user, 100, 42)
+			require.NoError(t, err)
+			return queued
+		}},
+	}
+	for _, tt := range tests {
+		for _, reason := range []docsbot.BackupReason{docsbot.BackupReasonManual, docsbot.BackupReasonIndependent} {
+			t.Run(tt.name+"/"+string(reason), func(t *testing.T) {
+				e := newTxEnv(t)
+				ctx := t.Context()
+				id := e.seed(t, "saved", "failed", "ok")
+				_, err := e.pool.Exec(ctx, `update documents set backup_reason = $1 where id = $2::uuid`, string(reason), string(id))
+				require.NoError(t, err)
+				_, err = e.pool.Exec(ctx, `update docs_settings set storage_provider = 'yandex' where user_id = $1::uuid`, string(e.user))
+				require.NoError(t, err)
+				svc := e.service(e.jq, true)
+				before := e.snapshot(t, id)
+
+				count, err := svc.NotBackedUpCount(ctx, e.user)
+				require.NoError(t, err)
+				require.Zero(t, count)
+				require.False(t, tt.run(t, svc, e.user, id))
+				require.Equal(t, before, e.snapshot(t, id))
+				require.Zero(t, e.jobCount(t, ""))
+
+				_, err = e.pool.Exec(ctx, `update docs_settings set storage_provider = 'google' where user_id = $1::uuid`, string(e.user))
+				require.NoError(t, err)
+				count, err = svc.NotBackedUpCount(ctx, e.user)
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				require.True(t, tt.run(t, svc, e.user, id))
+				got, _ := e.state(t, id)
+				require.Equal(t, "pending", got.Backup)
+				require.Equal(t, 1, e.jobCount(t, jobs.UploadDocumentArgs{}.Kind()))
+			})
+		}
+	}
+}

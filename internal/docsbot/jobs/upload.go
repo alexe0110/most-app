@@ -76,6 +76,19 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 
 	res, err := w.svc.Backup(ctx, user, id)
 	switch {
+	case errors.Is(err, docsbot.ErrStorageManual), errors.Is(err, docsbot.ErrIndependentCopy):
+		reason := docsbot.BackupReasonManual
+		if errors.Is(err, docsbot.ErrIndependentCopy) {
+			reason = docsbot.BackupReasonIndependent
+		}
+		// The remote write may have landed even if shutdown canceled the job.
+		resultCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := w.svc.MarkBackupFailed(resultCtx, user, id, reason); err != nil {
+			return fmt.Errorf("record cloud copy outcome: %w", err)
+		}
+		notifyWarn(resultCtx, w.log, "UploadOutcome", w.notify.UploadOutcome(resultCtx, user, id), user, id)
+		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)

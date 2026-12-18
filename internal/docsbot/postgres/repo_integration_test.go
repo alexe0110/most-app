@@ -203,7 +203,7 @@ func (noJobs) InsertSync(context.Context, pgx.Tx, docsbot.UserID, docsbot.Docume
 	return errUnexpectedJob
 }
 
-func (noJobs) InsertTrash(context.Context, pgx.Tx, docsbot.UserID, docsbot.Provider, string) error {
+func (noJobs) InsertTrash(context.Context, pgx.Tx, docsbot.UserID, docsbot.Provider, docsbot.RemoteRef) error {
 	return errUnexpectedJob
 }
 

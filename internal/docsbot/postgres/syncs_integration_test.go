@@ -115,8 +115,8 @@ func (m *marker) InsertSync(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, _ 
 	return m.insert(ctx, tx)
 }
 
-func (m *marker) InsertTrash(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, provider docsbot.Provider, remoteID string) error {
-	m.remote, m.provider = remoteID, provider
+func (m *marker) InsertTrash(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
+	m.remote, m.provider = file.RemoteID, provider
 	return m.insert(ctx, tx)
 }
 
@@ -699,7 +699,7 @@ func TestSyncs_transitionSyncStatusIsConditional(t *testing.T) {
 				remote = "remote-" + unique
 			}
 
-			moved, err := e.repo.TransitionSyncStatus(ctx, e.user, id, remote, tt.from, tt.to)
+			moved, err := e.repo.TransitionSyncStatus(ctx, e.user, id, docsbot.SyncTransition{RemoteID: remote, From: tt.from, To: tt.to})
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantMoved, moved)
@@ -708,7 +708,7 @@ func TestSyncs_transitionSyncStatusIsConditional(t *testing.T) {
 			require.Equal(t, before.Meta, got.Meta, "meta_version is not bumped")
 
 			// A foreign user never moves it.
-			moved, err = e.repo.TransitionSyncStatus(ctx, e.otherUser, id, remote, docsbot.SyncOK, docsbot.SyncMissing)
+			moved, err = e.repo.TransitionSyncStatus(ctx, e.otherUser, id, docsbot.SyncTransition{RemoteID: remote, From: docsbot.SyncOK, To: docsbot.SyncMissing})
 			require.NoError(t, err)
 			require.False(t, moved)
 		})

@@ -76,7 +76,7 @@ type Repo interface {
 	// reports false when the status moved on (e.g. an edit queued a sync), the
 	// row now points at another remote file than remoteID, or the document is gone,
 	// so a stale check never overwrites newer state.
-	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, remoteID string, from, to SyncStatus) (bool, error)
+	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, change SyncTransition) (bool, error)
 	// BackupStatusCounts returns the user's saved-document counts grouped by
 	// backup_status and backup_provider.
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
@@ -133,28 +133,34 @@ type Storage interface {
 	// disconnected-by-user, so later uploads fall back to Telegram silently.
 	Disconnect(ctx context.Context, user UserID) error
 	// Place puts the remote file into the category's folder under the name and
-	// returns its current remote id. The id is returned because on a path-based
-	// provider (Yandex Disk) it is the path and changes with a rename or move;
-	// Google Drive returns remoteID unchanged. A path-based adapter whose source
-	// path is missing must first look for the document's file (most_doc_id) at
-	// the target path and return it if found: a crash between Place and the
-	// database write leaves the row with the old path, and the retried sync must
-	// not turn that into SyncMissing. ErrRemoteMissing if the file is gone;
-	// ErrStorageRevoked / ErrStorageDisconnected as for Upload.
+	// returns its current remote id. Unsupported changes return ErrStorageManual.
 	Place(ctx context.Context, user UserID, p Placement) (string, error)
 	// Trash moves the remote file to the provider's trash, never deleting it for good.
-	Trash(ctx context.Context, user UserID, remoteID string) error
-	// FileExists reports whether the remote file is still there; a file in the
-	// provider's trash counts as gone. A revoked grant returns ErrStorageRevoked,
-	// a disconnect ErrStorageDisconnected.
-	FileExists(ctx context.Context, user UserID, remoteID string) (bool, error)
-	// Replace overwrites the remote file's content, keeping its id, name and folder.
-	Replace(ctx context.Context, user UserID, r Replacement) error
+	Trash(ctx context.Context, user UserID, file RemoteRef) error
+	// FileExists confirms the expected remote file. Uncertain identity returns
+	// ErrStorageManual, whereas a missing locator returns false.
+	FileExists(ctx context.Context, user UserID, file Placement) (bool, error)
+	// Replace applies or verifies the desired bytes. An adapter that verifies
+	// placement in the same operation returns the verified locator.
+	Replace(ctx context.Context, user UserID, r Replacement) (ReplacementResult, error)
 }
 
-// Placement is where Storage.Place puts a remote file. DocID is the document's
-// id: a path-based cloud (Yandex Disk) uses it to find a file a crash left at
-// the target path and to verify the file it overwrites; Google Drive ignores it.
+// RemoteRef identifies the document and the locator of its remote copy.
+type RemoteRef struct {
+	DocID    DocumentID
+	RemoteID string
+}
+
+// SyncTransition guards a remote check against a concurrent change or replacement.
+type SyncTransition struct {
+	RemoteID    string
+	MetaVersion int
+	From, To    SyncStatus
+	Reason      string
+}
+
+// Placement is where Storage.Place puts a remote file. Yandex Disk requires
+// the expected DocID for verification. Google Drive uses its own object ID.
 type Placement struct {
 	DocID    string
 	RemoteID string
@@ -169,6 +175,15 @@ type Replacement struct {
 	RemoteID string
 	MIME     string
 	Data     []byte
+	Category Category
+	Name     string
+}
+
+// ReplacementResult describes the placement already verified with the desired
+// bytes. If Placed is false, the caller still needs to call Place.
+type ReplacementResult struct {
+	RemoteID string
+	Placed   bool
 }
 
 // StorageUpload is a file to copy to the user's cloud storage.
@@ -182,7 +197,8 @@ type StorageUpload struct {
 
 // RemoteFile is a stored remote file.
 type RemoteFile struct {
-	ID string
+	ID             string
+	NeedsPlacement bool
 }
 
 // PageCounter counts the pages of a PDF; declared by the domain, implemented in

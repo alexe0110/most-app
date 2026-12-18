@@ -83,6 +83,8 @@ func TestStatusErr(t *testing.T) {
 		{http.StatusNotFound, errNotFound},
 		{http.StatusConflict, errConflict},
 		{http.StatusInsufficientStorage, ErrStorageFull},
+		{http.StatusBadRequest, ErrManual},
+		{http.StatusRequestEntityTooLarge, ErrManual},
 	}
 	for _, tt := range tests {
 		t.Run(strconv.Itoa(tt.code), func(t *testing.T) {
@@ -90,7 +92,7 @@ func TestStatusErr(t *testing.T) {
 			require.ErrorIs(t, statusErr(tt.code), tt.want)
 		})
 	}
-	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusLocked,
+	for _, code := range []int{http.StatusLocked,
 		http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable} {
 		require.EqualError(t, statusErr(code), "status "+strconv.Itoa(code))
 	}
@@ -217,7 +219,7 @@ func TestDo_contextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := d.svc().Upload(ctx, "u1", testUpload())
+	_, err := d.svc().Upload(ctx, "u1", sampleUpload())
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotContains(t, err.Error(), "Паспорт")

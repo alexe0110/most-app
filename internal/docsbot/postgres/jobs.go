@@ -18,5 +18,5 @@ type JobInserter interface {
 	// InsertSync enqueues a cloud sync of the document.
 	InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) error
 	// InsertTrash enqueues moving the cloud file remoteID to provider's trash.
-	InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, remoteID string) error
+	InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error
 }

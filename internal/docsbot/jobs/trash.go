@@ -11,13 +11,13 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// StorageTrashArgs is the River job that moves a deleted document's cloud file
-// to the provider's trash. The document row is already gone, so the job carries
-// the remote id.
+// StorageTrashArgs records the requested cloud cleanup. The document row is
+// already gone, so the job preserves both the expected document and its locator.
 type StorageTrashArgs struct {
-	UserID   string
-	RemoteID string
-	Provider string
+	UserID     string
+	RemoteID   string
+	Provider   string
+	DocumentID string `json:",omitempty"`
 }
 
 // Kind implements river.JobArgs.
@@ -25,7 +25,7 @@ func (StorageTrashArgs) Kind() string { return "storage_trash" }
 
 // Trasher is the subset of docsbot.Service the trash worker needs.
 type Trasher interface {
-	TrashRemote(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, remoteID string) error
+	TrashRemote(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error
 }
 
 // TrashNotifier tells the user the cloud file was left behind. Implemented by
@@ -46,10 +46,15 @@ type trashWorker struct {
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
 	user, provider := docsbot.UserID(job.Args.UserID), docsbot.Provider(job.Args.Provider)
 
-	err := w.svc.TrashRemote(ctx, user, provider, job.Args.RemoteID)
+	file := docsbot.RemoteRef{DocID: docsbot.DocumentID(job.Args.DocumentID), RemoteID: job.Args.RemoteID}
+	err := w.svc.TrashRemote(ctx, user, provider, file)
 	switch {
 	case err == nil:
-		w.log.InfoContext(ctx, "remote file trashed", "user_id", user, "provider", job.Args.Provider)
+		w.log.InfoContext(ctx, "remote trash completed", "user_id", user, "provider", job.Args.Provider)
+		return nil
+	case errors.Is(err, docsbot.ErrStorageManual), provider == docsbot.ProviderYandex && errors.Is(err, docsbot.ErrStorageFull):
+		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
+		w.log.InfoContext(ctx, "remote trash requires manual recovery", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
 		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked), errors.Is(err, docsbot.ErrStorageDisconnected):
 		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)

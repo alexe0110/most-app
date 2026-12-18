@@ -95,8 +95,9 @@ func New(tokens Tokens, opts ...Option) *Service {
 // resource is the part of a Disk resource the client reads.
 type resource struct {
 	Name             string         `json:"name"`
+	Type             string         `json:"type"`
 	MD5              string         `json:"md5"`
-	Size             int64          `json:"size"`
+	Size             *int64         `json:"size"`
 	CustomProperties map[string]any `json:"custom_properties"`
 }
 
@@ -136,11 +137,16 @@ func FolderOf(remoteID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	dir := path.Dir(rel)
-	if dir == "." || dir == "/" || strings.HasPrefix(dir, "/") {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 2 {
 		return "", false
 	}
-	return dir, true
+	for _, part := range parts {
+		if !validSegment(part) {
+			return "", false
+		}
+	}
+	return strings.Join(parts[:len(parts)-1], "/"), true
 }
 
 // nameVariant returns name for n == 0, else "name (n).ext". A copy of the
@@ -193,13 +199,19 @@ func writeErr(err error) error {
 	if errors.Is(err, errForbidden) {
 		return ErrStorageFull
 	}
+	if errors.Is(err, errConflict) || errors.Is(err, errNotFound) {
+		return fmt.Errorf("yadisk locator unavailable: %w", ErrManual)
+	}
 	return err
 }
 
 // fileErr maps the internal 404 signal to ErrFileNotFound and wraps the rest.
 func fileErr(msg string, err error) error {
-	if errors.Is(err, errNotFound) {
+	switch {
+	case errors.Is(err, errNotFound):
 		return ErrFileNotFound
+	case errors.Is(err, errForbidden), errors.Is(err, errConflict):
+		return fmt.Errorf("%s: %w", msg, ErrManual)
 	}
 	return fmt.Errorf("%s: %w", msg, err)
 }
@@ -261,16 +273,34 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 		// about the user's grant, so it stays a plain error.
 		return resp.StatusCode, fmt.Errorf("status %d", resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusLocked && r.op == "upload.link" && uploadTrafficLimit(resp.Body) {
+		return resp.StatusCode, fmt.Errorf("yadisk upload traffic limit: %w", ErrManual)
+	}
 	if err := statusErr(resp.StatusCode); err != nil {
 		return resp.StatusCode, err
 	}
-	if r.out == nil || resp.StatusCode == http.StatusNoContent {
+	if r.out == nil {
 		return resp.StatusCode, nil
 	}
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, fmt.Errorf("unexpected read status %d: %w", resp.StatusCode, ErrManual)
+	}
 	if err := json.NewDecoder(resp.Body).Decode(r.out); err != nil {
-		return resp.StatusCode, fmt.Errorf("decode response: %w", err)
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return resp.StatusCode, fmt.Errorf("read response: %w", err)
+		}
+		return resp.StatusCode, fmt.Errorf("invalid response metadata: %w", ErrManual)
 	}
 	return resp.StatusCode, nil
+}
+
+// Disk uses 423 for both maintenance and the monthly upload traffic limit.
+func uploadTrafficLimit(body io.Reader) bool {
+	var out struct {
+		Code string `json:"error"`
+	}
+	err := json.NewDecoder(io.LimitReader(body, maxDrain)).Decode(&out)
+	return err == nil && out.Code == "UPLOAD_TRAFFIC_LIMIT_EXCEEDED"
 }
 
 // redactURL hides the URL inside a *url.Error: it carries the file path (or a
@@ -283,8 +313,7 @@ func redactURL(err error) error {
 	return err
 }
 
-// statusErr maps a non-2xx status; 413, 423, 429 and 5xx stay plain errors so
-// the job queue retries them.
+// statusErr maps non-2xx statuses. Only temporary provider failures are retried.
 func statusErr(code int) error {
 	switch {
 	case code >= 200 && code <= 299:
@@ -299,7 +328,10 @@ func statusErr(code int) error {
 		return errNotFound
 	case code == http.StatusConflict:
 		return errConflict
-	default:
+	case code == http.StatusRequestTimeout || code == http.StatusLocked ||
+		code == http.StatusTooEarly || code == http.StatusTooManyRequests || code >= 500:
 		return fmt.Errorf("status %d", code)
+	default:
+		return fmt.Errorf("status %d: %w", code, ErrManual)
 	}
 }
