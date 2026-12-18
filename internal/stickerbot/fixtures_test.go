@@ -12,6 +12,10 @@ const bot = "most_stickers_bot"
 
 var alice = stickerbot.User{ID: "user-1", TgID: 101}
 
+// hangGuard only fails a test that would otherwise hang; nothing waits for it
+// to pass.
+const hangGuard = 5 * time.Second
+
 // env is a service over fakes with a movable clock.
 type env struct {
 	svc  *stickerbot.Service
