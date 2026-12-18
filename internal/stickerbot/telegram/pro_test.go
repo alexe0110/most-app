@@ -106,4 +106,7 @@ func TestRefund(t *testing.T) {
 	e.textFrom(adminTg, "/refund lost 555")
 	require.Contains(t, e.api.lastText(t).form["text"], "Платежа не было в базе")
 	require.Equal(t, []string{"ch1", "lost"}, e.pay.Refunded)
+	e.paid("lost")
+	require.Contains(t, e.api.lastText(t).form["text"], "платёж уже возвращён")
+	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now))
 }

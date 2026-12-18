@@ -31,32 +31,38 @@ func (s *Service) CompletePayment(ctx context.Context, p Payment) (time.Time, er
 // to payer, the payer's Telegram id from the log; payer 0 means "look it up".
 func (s *Service) Refund(ctx context.Context, chargeID string, payer int64) (Payment, error) {
 	p, err := s.repo.Payment(ctx, chargeID)
-	if errors.Is(err, ErrNotFound) && payer != 0 {
-		return s.refundUnrecorded(ctx, chargeID, payer)
-	}
-	if err != nil {
+	unrecorded := errors.Is(err, ErrNotFound) && payer != 0
+	if unrecorded {
+		p = Payment{TgUserID: payer, ChargeID: chargeID}
+	} else if err != nil {
 		return Payment{}, fmt.Errorf("payment: %w", err)
 	}
 	if !p.RefundedAt.IsZero() {
 		return p, ErrAlreadyRefunded
 	}
-	err = s.pay.Refund(ctx, p.TgUserID, chargeID)
-	if err != nil && !errors.Is(err, ErrAlreadyRefunded) {
-		return p, fmt.Errorf("refund stars: %w", err)
+	apiErr := s.pay.Refund(ctx, p.TgUserID, chargeID)
+	if apiErr != nil && !errors.Is(apiErr, ErrAlreadyRefunded) {
+		return p, fmt.Errorf("refund stars: %w", apiErr)
 	}
-	// Refunded in Telegram either way: make the database agree.
-	if err := s.repo.RefundPayment(ctx, chargeID, ProPeriod); err != nil && !errors.Is(err, ErrAlreadyRefunded) {
-		return p, fmt.Errorf("mark refunded: %w", err)
+
+	refunded, err := s.RecordRefund(ctx, p.ChargeID, p.TgUserID)
+	if errors.Is(err, ErrAlreadyRefunded) {
+		return p, err
 	}
-	return p, nil
+	if err != nil {
+		return p, err
+	}
+	if unrecorded && errors.Is(apiErr, ErrAlreadyRefunded) {
+		return refunded, ErrAlreadyRefunded
+	}
+	return refunded, nil
 }
 
-// refundUnrecorded returns Stars for a charge with no row: there is no Pro to
-// take back.
-func (s *Service) refundUnrecorded(ctx context.Context, chargeID string, payer int64) (Payment, error) {
-	p := Payment{TgUserID: payer, ChargeID: chargeID}
-	if err := s.pay.Refund(ctx, payer, chargeID); err != nil {
-		return p, fmt.Errorf("refund stars: %w", err)
+// RecordRefund applies a refund confirmed by Telegram without reissuing it.
+func (s *Service) RecordRefund(ctx context.Context, chargeID string, payer int64) (Payment, error) {
+	payment, err := s.repo.RefundPayment(ctx, chargeID, payer, ProPeriod)
+	if err != nil {
+		return Payment{}, fmt.Errorf("record refunded payment: %w", err)
 	}
-	return p, nil
+	return payment, nil
 }

@@ -2,7 +2,6 @@ package tg
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -24,9 +23,6 @@ const (
 	ModePolling Mode = "polling"
 	ModeWebhook Mode = "webhook"
 )
-
-// webhookPath is where the webhook handler lives on the shared HTTP mux.
-const webhookPath = "/tg/webhook"
 
 // MaxFileBytes is the Bot API download limit for a file (20 MB).
 const MaxFileBytes = 20 << 20
@@ -64,19 +60,17 @@ type Bot struct {
 // New builds the bot, installs the common middleware (panic recovery, private-only
 // filter, update logging, user upsert). The adapter adds its handlers afterwards
 // through Client.
-func New(cfg Config, users Users, log *slog.Logger) (*Bot, error) {
-	opts := []bot.Option{
+func New(cfg Config, users Users, log *slog.Logger, opts ...bot.Option) (*Bot, error) {
+	opts = append(opts,
+		bot.WithNotAsyncHandlers(),
+		bot.WithErrorsHandler(func(err error) { logErrorKind(log, "telegram sdk error", err) }),
 		bot.WithMiddlewares(recoverPanic(log), withTimeout(handlerTimeout, cfg.Unbounded, log), privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log), ensureUser(users, log)),
 		// Unmatched updates are already logged by the middleware; stay silent.
 		bot.WithDefaultHandler(func(context.Context, *bot.Bot, *models.Update) {}),
-	}
-	if cfg.Mode == ModeWebhook {
-		opts = append(opts, bot.WithWebhookSecretToken(cfg.WebhookSecret))
-	}
-
+	)
 	api, err := bot.New(cfg.Token, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("new telegram bot: %w", err)
+		return nil, PrivateAPIError("new telegram bot", err)
 	}
 
 	return &Bot{api: api, cfg: cfg, http: &http.Client{Timeout: downloadWait}, log: log}, nil
@@ -86,33 +80,6 @@ func New(cfg Config, users Users, log *slog.Logger) (*Bot, error) {
 // outside an update handler (e.g. upload notices, the OAuth return).
 func (b *Bot) Client() *bot.Bot { return b.api }
 
-// RegisterRoutes mounts the webhook handler on mux. It is a no-op in polling
-// mode, so callers can always call it.
-func (b *Bot) RegisterRoutes(mux *http.ServeMux) {
-	if b.cfg.Mode != ModeWebhook {
-		return
-	}
-	mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, b.api.WebhookHandler()))
-}
-
-// Run starts receiving updates until ctx is cancelled. In webhook mode it
-// registers the webhook with Telegram first.
-func (b *Bot) Run(ctx context.Context) error {
-	if b.cfg.Mode == ModeWebhook {
-		if _, err := b.api.SetWebhook(ctx, &bot.SetWebhookParams{
-			URL:         strings.TrimRight(b.cfg.PublicURL, "/") + webhookPath,
-			SecretToken: b.cfg.WebhookSecret,
-		}); err != nil {
-			return fmt.Errorf("set webhook: %w", err)
-		}
-		b.api.StartWebhook(ctx)
-		return nil
-	}
-
-	b.api.Start(ctx)
-	return nil
-}
-
 // SetCommands publishes the bot's command menu (setMyCommands). Called once at
 // startup so the menu is defined in code, the same for dev and prod.
 func (b *Bot) SetCommands(ctx context.Context, commands []models.BotCommand) error {
@@ -121,9 +88,9 @@ func (b *Bot) SetCommands(ctx context.Context, commands []models.BotCommand) err
 	}
 	start := time.Now()
 	_, err := b.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: commands})
-	b.trace(ctx, "setMyCommands", start, err)
+	TraceAPI(ctx, b.log, "setMyCommands", start)
 	if err != nil {
-		return fmt.Errorf("set my commands: %w", err)
+		return PrivateAPIError("set my commands", err)
 	}
 	return nil
 }
@@ -184,19 +151,4 @@ func (b *Bot) trace(ctx context.Context, op string, start time.Time, err error) 
 		attrs = append(attrs, "err", err)
 	}
 	b.log.DebugContext(ctx, "telegram api", attrs...)
-}
-
-// webhookHandler adds the secret-token check: the SDK only logs a bad secret
-// and still returns 200, so we enforce 401 before delegating. Config guarantees
-// the secret is non-empty in webhook mode.
-func webhookHandler(secret string, inner http.HandlerFunc) http.HandlerFunc {
-	want := []byte(secret)
-	return func(w http.ResponseWriter, r *http.Request) {
-		got := []byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"))
-		if subtle.ConstantTimeCompare(got, want) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		inner(w, r)
-	}
 }

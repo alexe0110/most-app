@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,8 +180,10 @@ func TestPaymentsAndPro(t *testing.T) {
 	require.Equal(t, u, got.User)
 	require.Equal(t, stickerbot.ProPrice, got.Amount)
 
-	require.NoError(t, f.repo.RefundPayment(ctx, charge, stickerbot.ProPeriod))
-	require.ErrorIs(t, f.repo.RefundPayment(ctx, charge, stickerbot.ProPeriod), stickerbot.ErrAlreadyRefunded)
+	_, err = f.repo.RefundPayment(ctx, charge, 7, stickerbot.ProPeriod)
+	require.NoError(t, err)
+	_, err = f.repo.RefundPayment(ctx, charge, 7, stickerbot.ProPeriod)
+	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
 	set, err = f.repo.Settings(ctx, u)
 	require.NoError(t, err)
 	require.WithinDuration(t, until, set.ProUntil, time.Second)
@@ -198,6 +201,44 @@ func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
 		out[i] = p.ID
 	}
 	return out
+}
+
+func TestConcurrentRefundAndPayment(t *testing.T) {
+	f := newFixture(t)
+	u := f.user(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const charge = "refund-race"
+	p := stickerbot.Payment{
+		User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.ProPayload, Amount: stickerbot.ProPrice,
+	}
+	start := make(chan struct{})
+	payErr := make(chan error, 1)
+	refundErr := make(chan error, 1)
+	go func() {
+		<-start
+		_, _, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod)
+		payErr <- err
+	}()
+	go func() {
+		<-start
+		_, err := f.repo.RefundPayment(ctx, charge, p.TgUserID, stickerbot.ProPeriod)
+		refundErr <- err
+	}()
+	close(start)
+	require.NoError(t, <-refundErr)
+	if err := <-payErr; err != nil {
+		require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+	}
+	recorded, err := f.repo.Payment(ctx, charge)
+	require.NoError(t, err)
+	require.False(t, recorded.RefundedAt.IsZero())
+	settings, err := f.repo.Settings(ctx, u)
+	require.NoError(t, err)
+	require.False(t, settings.ProUntil.After(time.Now().Add(time.Second)))
+
+	_, _, err = f.repo.AddPayment(ctx, p, stickerbot.ProPeriod)
+	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
 }
 
 // Deleting data deletes the user: packs and settings go with them, payments
@@ -243,7 +284,8 @@ func TestDeleteUserData(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, p.User, "unlinked")
 	require.Equal(t, int64(7), p.TgUserID, "the payer stays for a refund")
-	require.NoError(t, f.repo.RefundPayment(ctx, charge, stickerbot.ProPeriod))
+	_, err = f.repo.RefundPayment(ctx, charge, 7, stickerbot.ProPeriod)
+	require.NoError(t, err)
 
 	theirs, err := f.repo.Packs(ctx, other, 10)
 	require.NoError(t, err)

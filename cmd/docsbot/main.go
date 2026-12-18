@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 	_ "time/tzdata" // zone database for images without /usr/share/zoneinfo
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -51,30 +52,47 @@ func run() error {
 	}
 	defer pool.Close()
 
-	set := migrations.Docsbot()
-	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	if err := jobs.Migrate(ctx, pool); err != nil {
-		return fmt.Errorf("migrate river: %w", err)
+	if err := migrate(ctx, cfg.DatabaseURL, pool); err != nil {
+		return err
 	}
 	log.Info("migrations applied")
 
+	app, err := wire(cfg, pool, log)
+	if err != nil {
+		return err
+	}
+
+	if err := app.bot.SetCommands(ctx, telegram.Commands()); err != nil {
+		log.Error("set bot commands", "err", err) // not fatal
+	}
+
+	return app.bot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, Mux: app.mux, Queue: app.queue})
+}
+
+func migrate(ctx context.Context, databaseURL string, pool *pgxpool.Pool) error {
+	set := migrations.Docsbot()
+	if err := db.Migrate(ctx, databaseURL, set.FS, set.Table); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return jobs.Migrate(ctx, pool)
+}
+
+type application struct {
+	bot   *tg.Bot
+	queue *jobs.Client
+	mux   *http.ServeMux
+}
+
+func wire(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (application, error) {
 	// The inserter only enqueues, so the repositories can hold it before the
 	// workers exist; the working client is built last, once the service is ready.
 	inserter, err := jobs.NewInserter(pool, log)
 	if err != nil {
-		return err
+		return application{}, err
 	}
-	// Passing jobQueue to NewDocuments is also the compile-time check that it
-	// satisfies postgres.JobInserter (postgres cannot import the jobs adapter).
 	jobQueue := docjobs.NewQueue(inserter)
 	documents := postgres.NewDocuments(pool, jobQueue)
-	statusMessages := postgres.NewStatusMessages(pool)
 	users := postgres.NewUsers(pool)
-	oauthStore := postgres.NewOAuthStore(pool)
-	folders := postgres.NewFolderCache(pool)
-	events := postgres.NewEvents(pool)
 
 	tgbot, err := tg.New(tg.Config{
 		Token:         cfg.TelegramToken,
@@ -87,9 +105,48 @@ func run() error {
 		FeedbackChatID: cfg.FeedbackChatID,
 	}, users, log)
 	if err != nil {
-		return err
+		return application{}, err
 	}
 
+	connections, err := wireTelegram(cfg, botDeps{
+		bot: tgbot, log: log, users: users, documents: documents, queue: jobQueue, pool: pool,
+	})
+	if err != nil {
+		return application{}, err
+	}
+
+	queue, err := wireQueue(pool, log, connections)
+	if err != nil {
+		return application{}, err
+	}
+
+	pages, err := web.New()
+	if err != nil {
+		return application{}, fmt.Errorf("new web pages: %w", err)
+	}
+
+	mux := http.NewServeMux()
+	connections.clouds.registerCallbacks(mux)
+	pages.RegisterRoutes(mux)
+	return application{bot: tgbot, queue: queue, mux: mux}, nil
+}
+
+type botDeps struct {
+	bot       *tg.Bot
+	log       *slog.Logger
+	users     *postgres.Users
+	documents *postgres.Documents
+	queue     *docjobs.Queue
+	pool      *pgxpool.Pool
+}
+
+type telegramConnections struct {
+	svc      *docsbot.Service
+	notifier *telegram.Notifier
+	clouds   clouds
+}
+
+func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	// Same path the web package serves; it keeps its path constants private.
 	privacyURL := strings.TrimRight(cfg.PublicURL, "/") + "/privacy"
 
@@ -103,23 +160,25 @@ func run() error {
 		svc  *docsbot.Service
 		auth chosenAuth
 	)
+	folders := postgres.NewFolderCache(d.pool)
 	cl, err := newClouds(cfg, cloudDeps{
-		store:   oauthStore,
+		store:   postgres.NewOAuthStore(d.pool),
 		folders: folders,
 		onConnected: func(ctx context.Context, userID, provider string) error {
-			return telegram.NotifyConnected(tgbot, users, svc, log,
+			return telegram.NotifyConnected(d.bot, d.users, svc, d.log,
 				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())))(ctx, userID, provider)
 		},
-		log: log,
+		log: d.log,
 	})
 	if err != nil {
-		return err
+		return telegramConnections{}, err
 	}
-	auth = cl.auth(documents)
+	auth = cl.auth(d.documents)
 	svc = docsbot.NewService(docsbot.Ports{
-		Repo: documents, Storages: cl.storages, Files: tgFiles{bot: tgbot}, Uploads: documents, Jobs: jobQueue,
-		Folders: folders, Status: statusMessages, Syncs: documents, Events: events, Feedback: postgres.NewFeedback(pool),
-	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(log))
+		Repo: d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents, Jobs: d.queue,
+		Folders: folders, Status: postgres.NewStatusMessages(d.pool), Syncs: d.documents,
+		Events: postgres.NewEvents(d.pool), Feedback: postgres.NewFeedback(d.pool),
+	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
 	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
 	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames)}
@@ -127,77 +186,22 @@ func run() error {
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
 	}
-	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Auth: auth, Files: tgbot}, tgOpts...)
-	notifier := telegram.NewNotifier(tgbot, users, auth, svc, log, notifierOpts...)
+	telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot}, tgOpts...)
+	notifier := telegram.NewNotifier(d.bot, d.users, auth, svc, d.log, notifierOpts...)
 
+	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil
+}
+
+func wireQueue(pool *pgxpool.Pool, log *slog.Logger, c telegramConnections) (*jobs.Client, error) {
 	workers := river.NewWorkers()
 	purge := jobs.RegisterPurgeUsers(workers, pool, log)
 	purgeStates := jobs.RegisterPurgeOAuthStates(workers, pool, log)
-	docjobs.RegisterUploadDocument(workers, log, svc, notifier)
-	docjobs.RegisterStorageSync(workers, log, svc, notifier)
-	docjobs.RegisterStorageTrash(workers, log, svc, notifier)
-	sweepPeriodic := docjobs.RegisterSweepUploads(workers, log, svc, notifier)
-	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, log, svc)
-	queue, err := jobs.New(pool, log, workers, map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: 1}}, purge, purgeStates, sweepPeriodic, purgePendingPeriodic) // started below
-	if err != nil {
-		return err
-	}
-	if err := tgbot.SetCommands(ctx, telegram.Commands()); err != nil {
-		log.Error("set bot commands", "err", err) // not fatal
-	}
-
-	pages, err := web.New()
-	if err != nil {
-		return fmt.Errorf("new web pages: %w", err)
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	})
-	cl.registerCallbacks(mux)
-	pages.RegisterRoutes(mux)
-	tgbot.RegisterRoutes(mux) // webhook route; no-op in polling mode
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
-
-	if err := queue.Start(ctx); err != nil {
-		return fmt.Errorf("start queue: %w", err)
-	}
-	log.Info("job queue started")
-
-	go func() {
-		log.Info("server started", "addr", cfg.HTTPAddr, "env", cfg.Env)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			stop()
-		}
-	}()
-
-	botDone := make(chan struct{})
-	go func() {
-		defer close(botDone)
-		if err := tgbot.Run(ctx); err != nil {
-			log.Error("telegram bot failed", "err", err)
-			stop()
-		}
-	}()
-	log.Info("telegram bot started", "mode", cfg.TelegramMode)
-
-	<-ctx.Done()
-	log.Info("shutting down")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	// Stop intake first, then drain the workers, both within the same budget.
-	srvErr := srv.Shutdown(shutdownCtx)
-	queueErr := queue.Stop(shutdownCtx)
-	// The bot loop exits once ctx is cancelled; wait for it within the budget.
-	select {
-	case <-botDone:
-	case <-shutdownCtx.Done():
-	}
-	return errors.Join(srvErr, queueErr)
+	docjobs.RegisterUploadDocument(workers, log, c.svc, c.notifier)
+	docjobs.RegisterStorageSync(workers, log, c.svc, c.notifier)
+	docjobs.RegisterStorageTrash(workers, log, c.svc, c.notifier)
+	sweepPeriodic := docjobs.RegisterSweepUploads(workers, log, c.svc, c.notifier)
+	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, log, c.svc)
+	return jobs.New(pool, log, workers, map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: 1}}, purge, purgeStates, sweepPeriodic, purgePendingPeriodic)
 }
 
 // botURL builds the t.me deep link the user is redirected to after OAuth.

@@ -89,7 +89,14 @@ func TestRefundUnrecordedCharge(t *testing.T) {
 	require.Equal(t, alice.TgID, p.TgUserID)
 	require.Equal(t, []string{"lost"}, e.pay.Refunded)
 
-	e.pay.Err = stickerbot.ErrAlreadyRefunded
-	_, err = e.svc.Refund(ctx, "lost", alice.TgID)
+	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "lost"))
 	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+
+	e.pay.Err = stickerbot.ErrAlreadyRefunded
+	_, err = e.svc.Refund(ctx, "already-returned", alice.TgID)
+	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+	p, err = e.repo.Payment(ctx, "already-returned")
+	require.NoError(t, err)
+	require.False(t, p.RefundedAt.IsZero())
+	require.Empty(t, p.User)
 }

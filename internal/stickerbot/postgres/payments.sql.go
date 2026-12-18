@@ -33,6 +33,41 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPaym
 	return i, err
 }
 
+const getPayments = `-- name: GetPayments :many
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+from stickers.payments
+where charge_id = any($1::text[])
+`
+
+func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]StickersPayment, error) {
+	rows, err := q.db.Query(ctx, getPayments, chargeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StickersPayment{}
+	for rows.Next() {
+		var i StickersPayment
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TgUserID,
+			&i.ChargeID,
+			&i.Payload,
+			&i.Amount,
+			&i.CreatedAt,
+			&i.RefundedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertPayment = `-- name: InsertPayment :one
 insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
 values ($1, $2, $3, $4, $5)
@@ -63,17 +98,55 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 	return id, err
 }
 
-const markPaymentRefunded = `-- name: MarkPaymentRefunded :execrows
+const insertRefundMarker = `-- name: InsertRefundMarker :one
+insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
+values ($1, $2, '', 0, now())
+on conflict (charge_id) do nothing
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+`
+
+type InsertRefundMarkerParams struct {
+	TgUserID int64
+	ChargeID string
+}
+
+// A confirmed refund may arrive before the successful_payment update.
+func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarkerParams) (StickersPayment, error) {
+	row := q.db.QueryRow(ctx, insertRefundMarker, arg.TgUserID, arg.ChargeID)
+	var i StickersPayment
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TgUserID,
+		&i.ChargeID,
+		&i.Payload,
+		&i.Amount,
+		&i.CreatedAt,
+		&i.RefundedAt,
+	)
+	return i, err
+}
+
+const markPaymentRefunded = `-- name: MarkPaymentRefunded :one
 update stickers.payments
 set refunded_at = now()
 where charge_id = $1
   and refunded_at is null
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
 `
 
-func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (int64, error) {
-	result, err := q.db.Exec(ctx, markPaymentRefunded, chargeID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (StickersPayment, error) {
+	row := q.db.QueryRow(ctx, markPaymentRefunded, chargeID)
+	var i StickersPayment
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TgUserID,
+		&i.ChargeID,
+		&i.Payload,
+		&i.Amount,
+		&i.CreatedAt,
+		&i.RefundedAt,
+	)
+	return i, err
 }
