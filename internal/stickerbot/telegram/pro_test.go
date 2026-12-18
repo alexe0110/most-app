@@ -11,12 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
-func (e *env) preCheckout(payload, currency string, amount int) call {
-	e.send(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
+func preCheckout(payload, currency string, amount int) *models.Update {
+	return &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
 		ID: "pcq", From: &models.User{ID: userTg}, Currency: currency, TotalAmount: amount, InvoicePayload: payload,
-	}})
+	}}
+}
+
+func (e *env) preCheckout(payload, currency string, amount int) call {
+	e.send(preCheckout(payload, currency, amount))
 	return e.api.last(e.t, "answerPreCheckoutQuery")
 }
 
@@ -40,6 +46,7 @@ func TestBuyPro(t *testing.T) {
 	inv := e.api.last(t, "sendInvoice")
 	require.Equal(t, "XTR", inv.form["currency"])
 	require.Equal(t, stickerbot.InvoicePayload(userTg), inv.form["payload"], "the invoice is bound to the buyer")
+	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to the bot, not to paying")
 	require.Empty(t, inv.form["provider_token"])
 	var prices []models.LabeledPrice
 	require.NoError(t, json.Unmarshal([]byte(inv.form["prices"]), &prices))
@@ -64,23 +71,70 @@ func TestBuyPro(t *testing.T) {
 	require.False(t, strings.Contains(e.repo.Live(userID)[0].Title, "@"), "Pro titles have no bot name")
 }
 
-func TestPreCheckoutRefusesStaleInvoice(t *testing.T) {
+func TestPreCheckoutRefuses(t *testing.T) {
+	const (
+		stale = "Это предложение устарело. Открой /pro ещё раз."
+		busy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
+	)
+	bound := stickerbot.InvoicePayload(userTg)
 	tests := []struct {
 		name    string
 		payload string
 		amount  int
+		dbDown  bool // the database check fails
+		dbHangs bool // the database check waits at a gate before it fails
+		want    string
 	}{
-		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice},
-		{"another payer's invoice", stickerbot.InvoicePayload(userTg + 1), stickerbot.ProPrice},
-		{"unknown payload", "old", stickerbot.ProPrice},
-		{"price changed", stickerbot.InvoicePayload(userTg), 1},
+		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, false, false, stale},
+		{"another payer's invoice", stickerbot.InvoicePayload(userTg + 1), stickerbot.ProPrice, false, false, stale},
+		{"unknown payload", "old", stickerbot.ProPrice, false, false, stale},
+		{"price changed", bound, 1, false, false, stale},
+		{"database down", bound, stickerbot.ProPrice, true, false, busy},
+		{"database hangs: the wait is bounded", bound, stickerbot.ProPrice, true, true, busy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
-			answer := e.preCheckout(tt.payload, "XTR", tt.amount)
+			if tt.dbDown {
+				e.repo.Fail("Ready", errors.New("db down"))
+			}
+			var gate *stickerbottest.Gate
+			if tt.dbHangs {
+				gate = e.repo.Block("Ready")
+			}
+			done := make(chan error, 1)
+			go func() {
+				e.send(preCheckout(tt.payload, "XTR", tt.amount))
+				done <- nil
+			}()
+			if gate != nil {
+				deadline := gate.RequireEntered(t)
+				require.False(t, deadline.IsZero(), "the database check has a deadline")
+				require.LessOrEqual(t, time.Until(deadline), telegram.CheckoutTimeout)
+				gate.Release() // instead of waiting the deadline out
+			}
+			require.NoError(t, stickerbottest.RequireReturn(t, done))
+
+			answer := e.api.last(t, "answerPreCheckoutQuery")
 			require.Equal(t, "false", answer.form["ok"])
-			require.Equal(t, "Это предложение устарело. Открой /pro ещё раз.", answer.form["error_message"])
+			require.Equal(t, tt.want, answer.form["error_message"])
+		})
+	}
+}
+
+func TestStartDeepLink(t *testing.T) {
+	tests := []struct {
+		name, text, want string
+	}{
+		{"plain start", "/start", "Привет! Я Most Stickers"},
+		{"from a forwarded invoice", "/start pro", "Most Stickers Pro — 99 ⭐ на 30 дней"},
+		{"another parameter", "/start ads", "Привет! Я Most Stickers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.text(tt.text)
+			require.True(t, strings.HasPrefix(e.api.lastText(t).form["text"], tt.want), e.api.lastText(t).form["text"])
 		})
 	}
 }

@@ -41,6 +41,8 @@ func NewFakeRepo(now func() time.Time) *FakeRepo {
 	}
 }
 
+func (r *FakeRepo) Ready(ctx context.Context) error { return r.before(ctx, "Ready") }
+
 // Live lists the user's live packs, oldest first, for assertions.
 func (r *FakeRepo) Live(user stickerbot.UserID) []stickerbot.Pack {
 	r.mu.Lock()

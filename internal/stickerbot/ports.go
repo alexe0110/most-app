@@ -7,6 +7,8 @@ import (
 
 // Repo stores packs, settings and payments.
 type Repo interface {
+	// Ready answers whether the database takes queries now.
+	Ready(ctx context.Context) error
 	// CurrentPack is the sticker pack new stickers go to; ErrNotFound if none.
 	CurrentPack(ctx context.Context, user UserID) (Pack, error)
 	// Packs lists the user's live packs, newest first, at most limit.

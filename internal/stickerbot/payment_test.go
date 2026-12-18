@@ -32,7 +32,9 @@ func TestCheckCheckout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := stickerbot.CheckCheckout(tt.payload, tt.currency, tt.amount, alice.TgID)
+			err := stickerbot.CheckCheckout(stickerbot.Checkout{
+				Payload: tt.payload, Currency: tt.currency, Amount: tt.amount, Payer: alice.TgID,
+			})
 			if tt.ok {
 				require.NoError(t, err)
 			} else {

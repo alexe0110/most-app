@@ -145,12 +145,20 @@ type Refund struct {
 	ProUntil time.Time
 }
 
-// CheckCheckout validates an invoice before Telegram charges the user (the
-// pre-checkout query): only the current offer, bound to this payer, at its
-// exact price. A legacy unbound invoice is stale: /pro issues a new one.
-func CheckCheckout(payload, currency string, amount int, payer int64) error {
+// Checkout is a pre-checkout query: an invoice about to be charged and who
+// pays it.
+type Checkout struct {
+	Payload, Currency string
+	Amount            int
+	Payer             int64
+}
+
+// checkCheckout validates an invoice before Telegram charges the user: only
+// the current offer, bound to this payer, at its exact price. A legacy unbound
+// invoice is stale: /pro issues a new one.
+func checkCheckout(c Checkout) error {
 	offer := ProOffer()
-	if payer <= 0 || payload != InvoicePayload(payer) || currency != StarsCurrency || amount != offer.Price {
+	if c.Payer <= 0 || c.Payload != InvoicePayload(c.Payer) || c.Currency != StarsCurrency || c.Amount != offer.Price {
 		return ErrBadOrder
 	}
 	return nil

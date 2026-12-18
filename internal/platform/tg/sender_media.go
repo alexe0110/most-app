@@ -34,6 +34,10 @@ func (s Sender) TrySendSticker(ctx context.Context, chatID int64, fileID string,
 type StarsInvoice struct {
 	Title, Description, Payload, Label string
 	Amount                             int
+	// StartParameter, if set, turns the Pay button of a forwarded copy into a
+	// deep link to the bot with this /start parameter, so only the user the
+	// invoice was sent to can pay it.
+	StartParameter string
 }
 
 // TrySendStarsInvoice sends an invoice for Telegram Stars.
@@ -42,6 +46,7 @@ func (s Sender) TrySendStarsInvoice(ctx context.Context, chatID int64, inv Stars
 	_, err := s.api.SendInvoice(ctx, &bot.SendInvoiceParams{
 		ChatID: chatID, Title: inv.Title, Description: inv.Description, Payload: inv.Payload,
 		Currency: "XTR", Prices: []models.LabeledPrice{{Label: inv.Label, Amount: inv.Amount}},
+		StartParameter: inv.StartParameter,
 	})
 	TraceAPI(ctx, s.log, "sendInvoice", start)
 	if err != nil {

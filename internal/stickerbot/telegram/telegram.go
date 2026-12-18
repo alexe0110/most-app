@@ -110,8 +110,13 @@ func userOf(ctx context.Context, from *models.User) (stickerbot.User, bool) {
 
 func (h *handlers) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, h.Log) }
 
+// start greets the user; /start pro, from a forwarded invoice, opens /pro.
 func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	h.st.titles.Delete(u.Message.Chat.ID)
+	if _, arg, _ := strings.Cut(u.Message.Text, " "); strings.TrimSpace(arg) == startPro {
+		h.pro(ctx, b, u)
+		return
+	}
 	h.out(b).Send(ctx, u.Message.Chat.ID, textStart)
 }
 

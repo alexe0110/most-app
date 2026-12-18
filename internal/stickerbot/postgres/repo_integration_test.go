@@ -42,6 +42,14 @@ func uniqueName(prefix string) string {
 	return prefix + time.Now().Format("150405.000000000") + "_by_bot"
 }
 
+func TestRepoReady(t *testing.T) {
+	pool := newPool(t)
+	repo := postgres.NewRepo(pool)
+	require.NoError(t, repo.Ready(t.Context()))
+	pool.Close() // closing twice is safe, the fixture closes it again
+	require.Error(t, repo.Ready(t.Context()), "a closed pool takes no queries")
+}
+
 func TestUsersEnsureLookup(t *testing.T) {
 	pool := newPool(t)
 	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}

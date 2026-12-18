@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -18,6 +19,16 @@ import (
 // dateLayout shows when Pro ends. Dates are UTC: the bot does not know the
 // user's time zone, and a day either way does not matter for a 30-day period.
 const dateLayout = "02.01.2006"
+
+// checkoutTimeout bounds the checks before a payment is charged: Telegram
+// waits up to 10 s for the answer, and the rest is left for
+// answerPreCheckoutQuery.
+const checkoutTimeout = 2 * time.Second
+
+// startPro is the /start parameter of an invoice's Pay button in a forwarded
+// copy: an invoice is bound to its payer, so whoever presses it lands on /pro
+// and gets an invoice of their own.
+const startPro = "pro"
 
 // pro is /pro: the plan and the offer.
 func (h *handlers) pro(ctx context.Context, b *bot.Bot, upd *models.Update) {
@@ -48,7 +59,7 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 	out := h.out(b)
 	err := out.TrySendStarsInvoice(ctx, q.From.ID, tg.StarsInvoice{
 		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.InvoicePayload(q.From.ID),
-		Label: textInvoiceLabel, Amount: stickerbot.ProPrice,
+		Label: textInvoiceLabel, Amount: stickerbot.ProPrice, StartParameter: startPro,
 	})
 	if err != nil {
 		out.LogFailure(ctx, logLevel(err), "send invoice", err)
@@ -59,16 +70,26 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 }
 
 // onPreCheckout confirms a payment about to be charged if it is the current
-// offer issued to this payer; Telegram waits for the answer up to 10 seconds.
+// offer issued to this payer and the bot can record it now; Telegram waits
+// for the answer up to 10 seconds.
 func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	q := upd.PreCheckoutQuery
 	var payer int64
 	if q.From != nil {
 		payer = q.From.ID
 	}
+	checkCtx, cancel := context.WithTimeout(ctx, checkoutTimeout)
+	err := h.Svc.Checkout(checkCtx, stickerbot.Checkout{
+		Payload: q.InvoicePayload, Currency: q.Currency, Amount: q.TotalAmount, Payer: payer,
+	})
+	cancel()
 	reason := ""
-	if err := stickerbot.CheckCheckout(q.InvoicePayload, q.Currency, q.TotalAmount, payer); err != nil {
+	switch {
+	case errors.Is(err, stickerbot.ErrBadOrder):
 		reason = textOrderStale
+	case err != nil:
+		h.Log.WarnContext(ctx, "pre-checkout storage not ready", "err", err)
+		reason = textCheckoutBusy
 	}
 	h.out(b).AnswerPreCheckout(ctx, q.ID, reason)
 }
