@@ -133,14 +133,17 @@ func (h *handlers) refund(ctx context.Context, b *bot.Bot, upd *models.Update) {
 		out.Send(ctx, m.Chat.ID, textRefundUsage)
 		return
 	}
-	p, err := h.Svc.Refund(ctx, args[1], payer)
+	r, err := h.Svc.Refund(ctx, args[1], payer)
 	switch {
-	case err == nil && p.User == "":
+	case err == nil && r.Payment.User == "":
 		h.Log.InfoContext(ctx, "unrecorded payment refunded", "charge_id", args[1])
 		out.Send(ctx, m.Chat.ID, textRefundedStars)
+	case err == nil && r.ProUntil.IsZero():
+		h.Log.InfoContext(ctx, "payment refunded", "charge_id", args[1])
+		out.Send(ctx, m.Chat.ID, textRefundedOff)
 	case err == nil:
 		h.Log.InfoContext(ctx, "payment refunded", "charge_id", args[1])
-		out.Send(ctx, m.Chat.ID, textRefunded)
+		out.Send(ctx, m.Chat.ID, fmt.Sprintf(textRefunded, r.ProUntil.UTC().Format(dateLayout)))
 	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
 		out.Send(ctx, m.Chat.ID, textRefundTwice)
 	case errors.Is(err, stickerbot.ErrNotFound):

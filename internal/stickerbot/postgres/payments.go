@@ -137,37 +137,99 @@ func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	return out
 }
 
-// RefundPayment records a confirmed refund and retracts any granted Pro.
-func (r *Repo) RefundPayment(ctx context.Context, chargeID string, payer int64, period time.Duration) (stickerbot.Payment, error) {
-	var payment StickersPayment
+// RefundPayment records a confirmed refund once and retracts the unused rest
+// of the charge's grant, in one transaction.
+func (r *Repo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
+	var out stickerbot.Refund
 	err := inTx(ctx, r.pool, func(q *Queries) error {
-		var err error
 		// The unique charge ID serializes this with InsertPayment, regardless
 		// of which transaction got to the database first.
-		payment, err = q.InsertRefundMarker(ctx, InsertRefundMarkerParams{ChargeID: chargeID, TgUserID: payer})
+		marker, err := q.InsertRefundMarker(ctx, InsertRefundMarkerParams{ChargeID: chargeID, TgUserID: payer, At: ts(at)})
+		if err == nil {
+			out = stickerbot.Refund{Payment: paymentFromRow(marker)}
+			return nil
+		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			if err != nil {
-				return fmt.Errorf("insert refund marker: %w", err)
-			}
-			return nil
+			return fmt.Errorf("insert refund marker: %w", err)
 		}
-		payment, err = q.MarkPaymentRefunded(ctx, chargeID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return stickerbot.ErrAlreadyRefunded
-		}
-		if err != nil {
-			return fmt.Errorf("mark payment refunded: %w", err)
-		}
-		if !payment.UserID.Valid {
-			return nil
-		}
-		if err := q.ShortenPro(ctx, ShortenProParams{UserID: payment.UserID, Period: interval(period)}); err != nil {
-			return fmt.Errorf("shorten pro: %w", err)
-		}
-		return nil
+		out, err = refundRecorded(ctx, q, chargeID, at)
+		return err
 	})
 	if err != nil {
-		return stickerbot.Payment{}, err
+		return stickerbot.Refund{}, err
 	}
-	return paymentFromRow(payment), nil
+	return out, nil
+}
+
+// refundRecorded refunds a charge recorded before. It locks the payer's
+// settings row before the payment row: two refunds of one user queue on
+// settings and never wait for each other's payment rows, and a concurrent
+// grant holds only its own uncommitted payment row while it waits for
+// settings, a row the shift does not see.
+func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Time) (stickerbot.Refund, error) {
+	seen, err := q.GetPayment(ctx, chargeID)
+	if err != nil {
+		return stickerbot.Refund{}, fmt.Errorf("get payment: %w", err)
+	}
+	if seen.UserID.Valid {
+		_, err := q.LockSettings(ctx, seen.UserID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return stickerbot.Refund{}, fmt.Errorf("lock settings: %w", err)
+		}
+	}
+	// Read again under the lock: a concurrent data deletion may have
+	// unlinked the charge since.
+	row, err := q.GetPaymentForUpdate(ctx, chargeID)
+	if err != nil {
+		return stickerbot.Refund{}, fmt.Errorf("lock payment: %w", err)
+	}
+	if row.RefundedAt.Valid {
+		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
+	}
+	grant := paymentFromRow(row).Grant
+	end, shift := stickerbot.Retract(grant, at)
+	refunded, err := q.MarkPaymentRefunded(ctx, MarkPaymentRefundedParams{
+		ChargeID: chargeID, At: ts(at), PeriodEnd: pgtype.Timestamptz{Time: end, Valid: !grant.IsZero()},
+	})
+	if err != nil {
+		return stickerbot.Refund{}, fmt.Errorf("mark payment refunded: %w", err)
+	}
+	out := stickerbot.Refund{Payment: paymentFromRow(refunded)}
+	if !row.UserID.Valid {
+		return out, nil
+	}
+	out.ProUntil, err = retractPro(ctx, q, row, grant.End, shift)
+	if err != nil {
+		return stickerbot.Refund{}, err
+	}
+	return out, nil
+}
+
+// retractPro moves the payer's grants stacked from stackedFrom and their Pro
+// end back by shift, and returns the end of Pro.
+func retractPro(ctx context.Context, q *Queries, p StickersPayment, stackedFrom time.Time, shift time.Duration) (time.Time, error) {
+	if shift <= 0 {
+		settings, err := q.GetSettings(ctx, p.UserID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return time.Time{}, nil
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("get settings: %w", err)
+		}
+		return settings.ProUntil.Time, nil
+	}
+	err := q.ShiftGrants(ctx, ShiftGrantsParams{
+		UserID: p.UserID, ChargeID: p.ChargeID, StackedFrom: ts(stackedFrom), Shift: interval(shift),
+	})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("shift grants: %w", err)
+	}
+	until, err := q.ShortenPro(ctx, ShortenProParams{UserID: p.UserID, Shift: interval(shift)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("shorten pro: %w", err)
+	}
+	return until.Time, nil
 }

@@ -87,6 +87,28 @@ type Grant struct {
 // IsZero reports that the charge bought no period.
 func (g Grant) IsZero() bool { return g.Start.IsZero() && g.End.IsZero() }
 
+// Retract cuts the grant of a charge refunded at at. The refunded charge
+// loses only its unused rest: its grant ends at at, kept within the grant, and
+// a grant not yet started loses all of it. Grants stacked after it move back
+// by shift, so each later purchase keeps its full period. A grant used up
+// before the refund (January's, refunded in March) changes nothing. A charge
+// without a recorded grant (a legacy row, a support case, a refund marker)
+// changes nothing either: legacy history is ambiguous, so existing access is
+// kept.
+func Retract(g Grant, at time.Time) (end time.Time, shift time.Duration) {
+	if g.IsZero() {
+		return time.Time{}, 0
+	}
+	cut := at
+	if cut.Before(g.Start) {
+		cut = g.Start
+	}
+	if cut.After(g.End) {
+		cut = g.End
+	}
+	return cut, g.End.Sub(cut)
+}
+
 // Payment is a Stars charge as the bot records it.
 type Payment struct {
 	// User is the profile the charge is linked to; empty once the user is
@@ -113,6 +135,14 @@ type Settlement struct {
 	// when the charge is unlinked or granted nothing, never a date to show.
 	ProUntil time.Time
 	Added    bool // false: the charge was recorded before and nothing changed
+}
+
+// Refund is what recording a refund did.
+type Refund struct {
+	Payment Payment // as recorded after the refund
+	// ProUntil is the end of Pro of the user the charge is linked to, after
+	// the refund; zero when the charge is unlinked or Pro has ended.
+	ProUntil time.Time
 }
 
 // CheckCheckout validates an invoice before Telegram charges the user (the

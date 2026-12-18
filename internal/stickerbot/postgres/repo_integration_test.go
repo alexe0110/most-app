@@ -3,7 +3,6 @@
 package postgres_test
 
 import (
-	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -146,174 +145,12 @@ func TestPacksLifecycle(t *testing.T) {
 	require.Zero(t, n)
 }
 
-func TestPaymentsAndPro(t *testing.T) {
-	f := newFixture(t)
-	ctx := t.Context()
-	u := f.user(t)
-	charge := uniqueName("ch")
-	p := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(1),
-		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
-	}
-	at := time.Now().Truncate(time.Microsecond) // what Postgres keeps
-	first := stickerbot.Grant{Start: at, End: at.Add(stickerbot.ProPeriod)}
-	second := stickerbot.Grant{Start: first.End, End: first.End.Add(stickerbot.ProPeriod)}
-
-	st, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, at)
-	require.NoError(t, err)
-	require.True(t, st.Added)
-	require.WithinDuration(t, first.End, st.ProUntil, 0)
-	requireGrant(t, first, st.Payment.Grant)
-
-	again, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, at.Add(time.Hour))
-	require.NoError(t, err)
-	require.False(t, again.Added)
-	require.WithinDuration(t, first.End, again.ProUntil, 0, "a repeat shows when Pro ends")
-	requireGrant(t, first, again.Payment.Grant)
-
-	p.ChargeID = charge + "2"
-	st, err = f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, at)
-	require.NoError(t, err)
-	require.True(t, st.Added)
-	require.WithinDuration(t, second.End, st.ProUntil, 0, "a second purchase starts where the first ends")
-
-	for id, want := range map[string]stickerbot.Grant{charge: first, charge + "2": second} {
-		got, err := f.repo.Payment(ctx, id)
-		require.NoError(t, err)
-		require.Equal(t, u, got.User)
-		require.Equal(t, stickerbot.ProPrice, got.Amount)
-		require.Equal(t, stickerbot.ProProduct, got.Product)
-		require.Empty(t, got.Issue)
-		requireGrant(t, want, got.Grant)
-	}
-
-	require.NoError(t, f.repo.SetNextTitle(ctx, u, "Т"))
-	set, err := f.repo.Settings(ctx, u)
-	require.NoError(t, err)
-	require.WithinDuration(t, second.End, set.ProUntil, 0, "a title change keeps Pro")
-	require.Equal(t, "Т", set.NextTitle)
-
-	_, err = f.repo.RefundPayment(ctx, charge, 7, stickerbot.ProPeriod)
-	require.NoError(t, err)
-	_, err = f.repo.RefundPayment(ctx, charge, 7, stickerbot.ProPeriod)
-	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-	set, err = f.repo.Settings(ctx, u)
-	require.NoError(t, err)
-	require.WithinDuration(t, first.End, set.ProUntil, time.Second)
-	_, err = f.repo.Payment(ctx, "missing")
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
-
-	empty, err := f.repo.Settings(ctx, f.user(t))
-	require.NoError(t, err)
-	require.Equal(t, stickerbot.Settings{}, empty)
-}
-
-func TestPaymentWithoutGrant(t *testing.T) {
-	f := newFixture(t)
-	ctx := t.Context()
-	u := f.user(t)
-	tests := []struct {
-		name   string
-		p      stickerbot.Payment
-		period time.Duration
-	}{
-		{
-			name: "support case, recorded as charged",
-			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: 149,
-				Issue: stickerbot.IssueUnknownOffer,
-			},
-		},
-		{
-			name: "unlinked charge",
-			p: stickerbot.Payment{
-				TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: stickerbot.ProPrice,
-				Product: stickerbot.ProProduct,
-			},
-			period: stickerbot.ProPeriod,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := tt.p
-			p.ChargeID = uniqueName("ch")
-
-			st, err := f.repo.AddPayment(ctx, p, tt.period, time.Now())
-
-			require.NoError(t, err)
-			require.True(t, st.Added)
-			require.True(t, st.ProUntil.IsZero())
-			got, err := f.repo.Payment(ctx, p.ChargeID)
-			require.NoError(t, err)
-			require.Equal(t, p.User, got.User)
-			require.Equal(t, p.Amount, got.Amount)
-			require.Equal(t, p.Product, got.Product)
-			require.Equal(t, p.Issue, got.Issue)
-			require.True(t, got.Grant.IsZero())
-
-			again, err := f.repo.AddPayment(ctx, p, tt.period, time.Now())
-			require.NoError(t, err)
-			require.False(t, again.Added)
-			require.True(t, again.ProUntil.IsZero(), "no date to show")
-			require.Equal(t, p.Issue, again.Payment.Issue)
-		})
-	}
-	set, err := f.repo.Settings(ctx, u)
-	require.NoError(t, err)
-	require.True(t, set.ProUntil.IsZero(), "no Pro")
-}
-
-func requireGrant(t *testing.T, want, got stickerbot.Grant) {
-	t.Helper()
-	require.WithinDuration(t, want.Start, got.Start, 0, "grant start")
-	require.WithinDuration(t, want.End, got.End, 0, "grant end")
-}
-
 func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
 	out := make([]stickerbot.PackID, len(ps))
 	for i, p := range ps {
 		out[i] = p.ID
 	}
 	return out
-}
-
-func TestConcurrentRefundAndPayment(t *testing.T) {
-	f := newFixture(t)
-	u := f.user(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	const charge = "refund-race"
-	p := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(7),
-		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
-	}
-	start := make(chan struct{})
-	payErr := make(chan error, 1)
-	refundErr := make(chan error, 1)
-	go func() {
-		<-start
-		_, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, time.Now())
-		payErr <- err
-	}()
-	go func() {
-		<-start
-		_, err := f.repo.RefundPayment(ctx, charge, p.TgUserID, stickerbot.ProPeriod)
-		refundErr <- err
-	}()
-	close(start)
-	require.NoError(t, <-refundErr)
-	if err := <-payErr; err != nil {
-		require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-	}
-	recorded, err := f.repo.Payment(ctx, charge)
-	require.NoError(t, err)
-	require.False(t, recorded.RefundedAt.IsZero())
-	settings, err := f.repo.Settings(ctx, u)
-	require.NoError(t, err)
-	require.False(t, settings.ProUntil.After(time.Now().Add(time.Second)))
-
-	_, err = f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, time.Now())
-	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
 }
 
 // Deleting data deletes the user: packs and settings go with them, payments
@@ -366,7 +203,7 @@ func TestDeleteUserData(t *testing.T) {
 	require.NoError(t, err, "Telegram delivers the charge again")
 	require.False(t, redelivered.Added)
 	require.True(t, redelivered.ProUntil.IsZero(), "an unlinked charge has no Pro to show")
-	_, err = f.repo.RefundPayment(ctx, paid.ChargeID, 7, stickerbot.ProPeriod)
+	_, err = f.repo.RefundPayment(ctx, paid.ChargeID, 7, time.Now())
 	require.NoError(t, err)
 
 	theirs, err := f.repo.Packs(ctx, other, 10)

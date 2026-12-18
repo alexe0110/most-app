@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -158,39 +159,167 @@ func TestCompletePaymentAfterFailedWrite(t *testing.T) {
 	}
 }
 
-func TestRefund(t *testing.T) {
+// payStep is one event of a payment history, on a day since its start.
+type payStep struct {
+	day    int
+	pay    string                     // alice pays for this charge, or
+	refund string                     // the admin refunds this charge, or
+	do     func(t *testing.T, e *env) // something else happens
+	payer  int64                      // the refund's payer, for a charge never recorded
+	err    error                      // the step's error, if any
+}
+
+func TestRefundRetractsUnusedRest(t *testing.T) {
 	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	_, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
-	require.NoError(t, err)
-
-	p, err := e.svc.Refund(ctx, "ch-1", 0)
-	require.NoError(t, err)
-	require.Equal(t, alice.TgID, p.TgUserID)
-	require.Equal(t, []string{"ch-1"}, e.pay.Refunded)
-	st, err := e.svc.Status(ctx, alice)
-	require.NoError(t, err)
-	require.True(t, st.Until.IsZero(), "Pro is taken back")
-
-	_, err = e.svc.Refund(ctx, "ch-1", 0)
-	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-	_, err = e.svc.Refund(ctx, "nope", 0)
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+	again := stickerbot.User{ID: "user-1-again", TgID: alice.TgID} // alice's account after a data deletion
+	type pro = map[stickerbot.UserID]int
+	tests := []struct {
+		name  string
+		steps []payStep
+		// grants are the charges' grants and pro each user's Pro end, in days.
+		grants map[string][2]int
+		pro    pro
+		shown  int // the end of Pro the last refund showed, in days; 0: none
+	}{
+		{
+			name:   "January grant refunded during March's",
+			steps:  []payStep{{day: 0, pay: "jan"}, {day: 59, pay: "mar"}, {day: 65, refund: "jan"}},
+			grants: map[string][2]int{"jan": {0, 30}, "mar": {59, 89}},
+			pro:    pro{alice.ID: 89}, shown: 89,
+		},
+		{
+			name:   "running grant: the next one moves back and keeps its period",
+			steps:  []payStep{{day: 0, pay: "a"}, {day: 1, pay: "b"}, {day: 10, refund: "a"}},
+			grants: map[string][2]int{"a": {0, 10}, "b": {10, 40}},
+			pro:    pro{alice.ID: 40}, shown: 40,
+		},
+		{
+			name:   "grant not started yet",
+			steps:  []payStep{{day: 0, pay: "a"}, {day: 1, pay: "b"}, {day: 10, refund: "b"}},
+			grants: map[string][2]int{"a": {0, 30}, "b": {30, 30}},
+			pro:    pro{alice.ID: 30}, shown: 30,
+		},
+		{
+			name: "middle grant, then the first",
+			steps: []payStep{
+				{day: 0, pay: "a"}, {day: 1, pay: "b"}, {day: 2, pay: "c"}, {day: 10, refund: "b"}, {day: 20, refund: "a"},
+			},
+			grants: map[string][2]int{"a": {0, 20}, "b": {30, 30}, "c": {20, 50}},
+			pro:    pro{alice.ID: 50}, shown: 50,
+		},
+		{
+			name:   "partly used single grant: Pro ends now",
+			steps:  []payStep{{day: 0, pay: "a"}, {day: 10, refund: "a"}},
+			grants: map[string][2]int{"a": {0, 10}},
+			pro:    pro{alice.ID: 10},
+		},
+		{
+			name:  "legacy charge without a grant: access kept",
+			steps: []payStep{{day: 0, do: legacyPaid("old", 30*day)}, {day: 10, refund: "old"}},
+			pro:   pro{alice.ID: 30}, shown: 30,
+		},
+		{
+			name:   "support case: closed, Pro kept",
+			steps:  []payStep{{day: 0, pay: "a"}, {day: 1, do: paidAmount("case", 149)}, {day: 5, refund: "case"}},
+			grants: map[string][2]int{"a": {0, 30}},
+			pro:    pro{alice.ID: 30}, shown: 30,
+		},
+		{
+			name: "charge unlinked by a data deletion: the new account keeps its Pro",
+			steps: []payStep{
+				{day: 0, pay: "a"}, {day: 1, do: deletedData}, {day: 2, do: paidBy(again, "b")}, {day: 5, refund: "a"},
+			},
+			grants: map[string][2]int{"a": {0, 5}, "b": {2, 32}},
+			pro:    pro{again.ID: 32},
+		},
+		{
+			name: "refund before the payment arrives",
+			steps: []payStep{
+				{day: 0, refund: "lost", payer: alice.TgID}, {day: 1, pay: "lost", err: stickerbot.ErrAlreadyRefunded},
+			},
+		},
+		{
+			name:   "refund twice",
+			steps:  []payStep{{day: 0, pay: "a"}, {day: 10, refund: "a"}, {day: 11, refund: "a", err: stickerbot.ErrAlreadyRefunded}},
+			grants: map[string][2]int{"a": {0, 10}},
+			pro:    pro{alice.ID: 10},
+		},
+		{
+			name:  "unknown charge",
+			steps: []payStep{{day: 0, refund: "nope", err: stickerbot.ErrNotFound}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			start := e.clock()
+			var last stickerbot.Refund
+			var returned []string
+			for _, s := range tt.steps {
+				e.advance(start.Add(time.Duration(s.day) * day).Sub(e.clock()))
+				var err error
+				switch {
+				case s.pay != "":
+					_, err = e.svc.CompletePayment(context.Background(), proPayment(alice, s.pay))
+				case s.refund != "":
+					var r stickerbot.Refund
+					r, err = e.svc.Refund(context.Background(), s.refund, s.payer)
+					if err == nil {
+						last, returned = r, append(returned, s.refund)
+						require.Equal(t, e.clock(), r.Payment.RefundedAt)
+					}
+				default:
+					s.do(t, e)
+				}
+				if s.err != nil {
+					require.ErrorIs(t, err, s.err)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			require.Equal(t, tt.grants, grantDays(e.repo, start), "grants")
+			require.Equal(t, tt.pro, proDays(e.repo, start), "Pro ends")
+			require.Equal(t, tt.shown, daysSince(start, last.ProUntil), "the end of Pro shown")
+			require.Equal(t, returned, e.pay.Refunded, "Stars returned once per refund")
+		})
+	}
 }
 
 func TestRefundAlreadyRefundedInTelegram(t *testing.T) {
 	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	_, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
-	require.NoError(t, err)
-	e.pay.Fail("Refund", stickerbot.ErrAlreadyRefunded)
-	_, err = e.svc.Refund(ctx, "ch-1", 0)
-	require.NoError(t, err, "the database catches up with Telegram")
-	pay, err := e.repo.Payment(ctx, "ch-1")
-	require.NoError(t, err)
-	require.False(t, pay.RefundedAt.IsZero())
+	tests := []struct {
+		name   string
+		charge string
+		payer  int64
+		err    error
+		user   stickerbot.UserID // the refunded row's link
+	}{
+		{"recorded charge: the database catches up", "ch-1", 0, nil, alice.ID},
+		{"charge never recorded: a marker, and the admin is told", "lost", alice.TgID, stickerbot.ErrAlreadyRefunded, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			ctx := context.Background()
+			_, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
+			require.NoError(t, err)
+			e.pay.Fail("Refund", stickerbot.ErrAlreadyRefunded)
+
+			_, err = e.svc.Refund(ctx, tt.charge, tt.payer)
+
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+			} else {
+				require.NoError(t, err)
+			}
+			p, err := e.repo.Payment(ctx, tt.charge)
+			require.NoError(t, err)
+			require.False(t, p.RefundedAt.IsZero())
+			require.Equal(t, tt.user, p.User)
+		})
+	}
 }
 
 func TestRefundCatchesUpAfterFailedWrite(t *testing.T) {
@@ -224,25 +353,4 @@ func TestRefundCatchesUpAfterFailedWrite(t *testing.T) {
 	require.True(t, st.Until.IsZero(), "Pro is taken back")
 	require.Equal(t, 2, e.pay.Count("Refund"))
 	require.Equal(t, []string{"ch-1"}, e.pay.Refunded, "the Stars are returned once")
-}
-
-func TestRefundUnrecordedCharge(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	p, err := e.svc.Refund(ctx, "lost", alice.TgID)
-	require.NoError(t, err)
-	require.Equal(t, alice.TgID, p.TgUserID)
-	require.Equal(t, []string{"lost"}, e.pay.Refunded)
-
-	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "lost"))
-	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-
-	e.pay.Fail("Refund", stickerbot.ErrAlreadyRefunded)
-	_, err = e.svc.Refund(ctx, "already-returned", alice.TgID)
-	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-	p, err = e.repo.Payment(ctx, "already-returned")
-	require.NoError(t, err)
-	require.False(t, p.RefundedAt.IsZero())
-	require.Empty(t, p.User)
 }

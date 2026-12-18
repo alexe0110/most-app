@@ -23,9 +23,17 @@ on conflict (user_id) do update
         updated_at = now()
 returning pro_until::timestamptz;
 
--- name: ShortenPro :exec
+-- name: LockSettings :one
+-- Locks the user's settings row; a refund takes it before the payment rows.
+select pro_until
+from stickers.settings
+where user_id = @user_id
+for update;
+
+-- name: ShortenPro :one
 update stickers.settings
-set pro_until  = pro_until - @period::interval,
+set pro_until  = pro_until - @shift::interval,
     updated_at = now()
 where user_id = @user_id
-  and pro_until is not null;
+  and pro_until is not null
+returning pro_until::timestamptz;

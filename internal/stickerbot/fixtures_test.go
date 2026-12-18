@@ -1,8 +1,12 @@
 package stickerbot_test
 
 import (
+	"context"
 	"sync"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
@@ -68,4 +72,76 @@ func proPayment(u stickerbot.User, charge string) stickerbot.Payment {
 		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID),
 		Currency: stickerbot.StarsCurrency, Amount: stickerbot.ProPrice,
 	}
+}
+
+const day = 24 * time.Hour
+
+// legacyPaid records a charge from before grants were stored: Pro for d, no grant.
+func legacyPaid(charge string, d time.Duration) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		p := proPayment(alice, charge)
+		p.Payload = stickerbot.ProProduct
+		_, err := e.repo.AddPayment(context.Background(), p, 0, e.clock())
+		require.NoError(t, err)
+		e.repo.SettingsByUser[alice.ID] = stickerbot.Settings{ProUntil: e.clock().Add(d)}
+	}
+}
+
+// paidAmount delivers alice's charge for an amount the offer does not have.
+func paidAmount(charge string, amount int) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		p := proPayment(alice, charge)
+		p.Amount = amount
+		_, err := e.svc.CompletePayment(context.Background(), p)
+		require.NoError(t, err)
+	}
+}
+
+func paidBy(u stickerbot.User, charge string) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		_, err := e.svc.CompletePayment(context.Background(), proPayment(u, charge))
+		require.NoError(t, err)
+	}
+}
+
+func deletedData(t *testing.T, e *env) {
+	require.NoError(t, e.svc.DeleteData(context.Background(), alice))
+}
+
+// grantDays lists the recorded grants in days since start; nil if none.
+func grantDays(r *stickerbottest.FakeRepo, start time.Time) map[string][2]int {
+	var out map[string][2]int
+	for charge, p := range r.PaymentsByCharge {
+		if p.Grant.IsZero() {
+			continue
+		}
+		if out == nil {
+			out = map[string][2]int{}
+		}
+		out[charge] = [2]int{daysSince(start, p.Grant.Start), daysSince(start, p.Grant.End)}
+	}
+	return out
+}
+
+// proDays lists each user's Pro end in days since start; nil if none.
+func proDays(r *stickerbottest.FakeRepo, start time.Time) map[stickerbot.UserID]int {
+	var out map[stickerbot.UserID]int
+	for user, s := range r.SettingsByUser {
+		if s.ProUntil.IsZero() {
+			continue
+		}
+		if out == nil {
+			out = map[stickerbot.UserID]int{}
+		}
+		out[user] = daysSince(start, s.ProUntil)
+	}
+	return out
+}
+
+// daysSince is t in whole days since start; 0 for the zero time.
+func daysSince(start, t time.Time) int {
+	if t.IsZero() {
+		return 0
+	}
+	return int(t.Sub(start) / day)
 }

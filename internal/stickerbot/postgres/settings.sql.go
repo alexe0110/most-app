@@ -55,6 +55,21 @@ func (q *Queries) GrantPro(ctx context.Context, arg GrantProParams) (pgtype.Time
 	return pro_until, err
 }
 
+const lockSettings = `-- name: LockSettings :one
+select pro_until
+from stickers.settings
+where user_id = $1
+for update
+`
+
+// Locks the user's settings row; a refund takes it before the payment rows.
+func (q *Queries) LockSettings(ctx context.Context, userID pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lockSettings, userID)
+	var pro_until pgtype.Timestamptz
+	err := row.Scan(&pro_until)
+	return pro_until, err
+}
+
 const setNextTitle = `-- name: SetNextTitle :exec
 insert into stickers.settings (user_id, next_title)
 values ($1, $2)
@@ -74,20 +89,23 @@ func (q *Queries) SetNextTitle(ctx context.Context, arg SetNextTitleParams) erro
 	return err
 }
 
-const shortenPro = `-- name: ShortenPro :exec
+const shortenPro = `-- name: ShortenPro :one
 update stickers.settings
 set pro_until  = pro_until - $1::interval,
     updated_at = now()
 where user_id = $2
   and pro_until is not null
+returning pro_until::timestamptz
 `
 
 type ShortenProParams struct {
-	Period pgtype.Interval
+	Shift  pgtype.Interval
 	UserID pgtype.UUID
 }
 
-func (q *Queries) ShortenPro(ctx context.Context, arg ShortenProParams) error {
-	_, err := q.db.Exec(ctx, shortenPro, arg.Period, arg.UserID)
-	return err
+func (q *Queries) ShortenPro(ctx context.Context, arg ShortenProParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, shortenPro, arg.Shift, arg.UserID)
+	var pro_until pgtype.Timestamptz
+	err := row.Scan(&pro_until)
+	return pro_until, err
 }

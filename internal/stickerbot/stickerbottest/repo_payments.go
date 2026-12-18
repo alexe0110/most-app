@@ -85,9 +85,9 @@ func (r *FakeRepo) Payments(ctx context.Context, chargeIDs []string) ([]stickerb
 	return payments, nil
 }
 
-func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, period time.Duration) (stickerbot.Payment, error) {
+func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
 	if err := r.before(ctx, "RefundPayment"); err != nil {
-		return stickerbot.Payment{}, err
+		return stickerbot.Refund{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -96,17 +96,45 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stickerbot.StarsCurrency}
 	}
 	if !p.RefundedAt.IsZero() {
-		return p, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
 	}
-	p.RefundedAt = r.Now()
-	r.PaymentsByCharge[chargeID] = p
-	if p.User != "" {
-		s := r.SettingsByUser[p.User]
-		s.ProUntil = s.ProUntil.Add(-period)
-		r.SettingsByUser[p.User] = s
-	}
+	p.RefundedAt = at
+	out := r.retract(p, at)
 	if err := r.after("RefundPayment"); err != nil {
-		return stickerbot.Payment{}, err
+		return stickerbot.Refund{}, err
 	}
-	return p, nil
+	return out, nil
+}
+
+// retract records the refunded charge with its grant cut at at and moves the
+// user's later live grants and Pro end back by as much, like the Postgres
+// RefundPayment. r.mu is held.
+func (r *FakeRepo) retract(p stickerbot.Payment, at time.Time) stickerbot.Refund {
+	stackedFrom := p.Grant.End
+	end, shift := stickerbot.Retract(p.Grant, at)
+	if !p.Grant.IsZero() {
+		p.Grant.End = end
+	}
+	r.PaymentsByCharge[p.ChargeID] = p
+	out := stickerbot.Refund{Payment: p}
+	if p.User == "" {
+		return out
+	}
+	s, ok := r.SettingsByUser[p.User]
+	if shift > 0 {
+		for id, later := range r.PaymentsByCharge {
+			if later.User != p.User || id == p.ChargeID || !later.RefundedAt.IsZero() ||
+				later.Grant.IsZero() || later.Grant.Start.Before(stackedFrom) {
+				continue
+			}
+			later.Grant = stickerbot.Grant{Start: later.Grant.Start.Add(-shift), End: later.Grant.End.Add(-shift)}
+			r.PaymentsByCharge[id] = later
+		}
+		if ok && !s.ProUntil.IsZero() {
+			s.ProUntil = s.ProUntil.Add(-shift)
+			r.SettingsByUser[p.User] = s
+		}
+	}
+	out.ProUntil = s.ProUntil
+	return out
 }

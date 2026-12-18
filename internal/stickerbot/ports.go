@@ -37,9 +37,12 @@ type Repo interface {
 	Payment(ctx context.Context, chargeID string) (Payment, error)
 	// Payments returns existing records for the given charge IDs.
 	Payments(ctx context.Context, chargeIDs []string) ([]Payment, error)
-	// RefundPayment records a confirmed refund and retracts Pro in one
-	// transaction. An absent charge gets a marker that blocks late payment.
-	RefundPayment(ctx context.Context, chargeID string, payer int64, period time.Duration) (Payment, error)
+	// RefundPayment records a confirmed refund at at, once. An absent charge
+	// gets a marker that blocks a late payment. A recorded one loses the
+	// unused rest of its grant (Retract), and the payer's later grants and Pro
+	// end move back by as much, in one transaction. ErrAlreadyRefunded if it
+	// was refunded before.
+	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
 	// DeleteUserData deletes the user with their packs and settings and unlinks
 	// their payments, atomically. A later update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error

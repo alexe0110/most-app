@@ -2,6 +2,7 @@ package stickerbot_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -67,6 +68,32 @@ func TestSettle(t *testing.T) {
 			offer, issue := stickerbot.Settle(tt.charge)
 			require.Equal(t, tt.offer, offer)
 			require.Equal(t, tt.issue, issue)
+		})
+	}
+}
+
+func TestRetract(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	g := stickerbot.Grant{Start: start, End: start.Add(stickerbot.ProPeriod)}
+	tests := []struct {
+		name  string
+		grant stickerbot.Grant
+		at    time.Time
+		end   time.Time
+		shift time.Duration
+	}{
+		{"not started: all of it", g, start.Add(-day), start, stickerbot.ProPeriod},
+		{"running: the unused rest", g, start.Add(10 * day), start.Add(10 * day), 20 * day},
+		{"used up: nothing", g, g.End.Add(day), g.End, 0},
+		{"no grant: nothing", stickerbot.Grant{}, start, time.Time{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			end, shift := stickerbot.Retract(tt.grant, tt.at)
+			require.Equal(t, tt.end, end)
+			require.Equal(t, tt.shift, shift)
 		})
 	}
 }

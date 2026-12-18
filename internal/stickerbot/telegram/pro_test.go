@@ -193,11 +193,38 @@ func TestRefund(t *testing.T) {
 	e.textFrom(adminTg, "/refund lost x")
 	require.Contains(t, e.api.lastText(t).form["text"], "Формат")
 	e.textFrom(adminTg, "/refund lost 555")
-	require.Contains(t, e.api.lastText(t).form["text"], "Платежа не было в базе")
+	require.Contains(t, e.api.lastText(t).form["text"], "Платёж не привязан к аккаунту")
 	require.Equal(t, []string{"ch1", "lost"}, e.pay.Refunded)
 	e.paid("lost")
 	require.Contains(t, e.api.lastText(t).form["text"], "платёж уже возвращён")
 	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now))
+}
+
+func TestRefundReplies(t *testing.T) {
+	tests := []struct {
+		name string
+		// before pays and arranges; then the admin refunds ch1.
+		before func(e *env)
+		want   string
+	}{
+		{"Pro left: its end", func(e *env) { e.paid("ch1"); e.paid("ch2") }, "Вернул звёзды. Pro плательщика — до 12.01.2027."},
+		{"Pro over", func(e *env) { e.paid("ch1") }, "Вернул звёзды. Pro у плательщика нет."},
+		{"charge unlinked by a data deletion", func(e *env) {
+			e.paid("ch1")
+			require.NoError(e.t, e.repo.DeleteUserData(e.t.Context(), userID))
+		}, "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			tt.before(e)
+
+			e.textFrom(adminTg, "/refund ch1")
+
+			require.Equal(t, tt.want, e.api.lastText(t).form["text"])
+			require.Equal(t, []string{"ch1"}, e.pay.Refunded)
+		})
+	}
 }
 
 func TestRefundRecordFailsAfterStarsReturned(t *testing.T) {
@@ -216,7 +243,7 @@ func TestRefundRecordFailsAfterStarsReturned(t *testing.T) {
 
 	e.repo.Fail("RefundPayment", nil)
 	e.textFrom(adminTg, "/refund ch1")
-	require.Contains(t, e.api.lastText(t).form["text"], "Вернул звёзды за платёж")
+	require.Equal(t, "Вернул звёзды. Pro у плательщика нет.", e.api.lastText(t).form["text"])
 	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now), "Pro taken back")
 	require.Equal(t, 2, e.pay.Count("Refund"))
 	require.Equal(t, []string{"ch1"}, e.pay.Refunded, "the Stars are returned once")
