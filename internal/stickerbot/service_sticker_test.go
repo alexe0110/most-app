@@ -138,10 +138,10 @@ func TestAddStickerFailures(t *testing.T) {
 		want  error
 	}{
 		{"no emoji", nil, func(*env) {}, stickerbot.ErrBadEmoji},
-		{"bad emoji in telegram", smile, func(e *env) { e.sets.Err["Create"] = stickerbot.ErrBadEmoji }, stickerbot.ErrBadEmoji},
-		{"upload fails", smile, func(e *env) { e.sets.Err["Upload"] = boom }, boom},
+		{"bad emoji in telegram", smile, func(e *env) { e.sets.Fail("Create", stickerbot.ErrBadEmoji) }, stickerbot.ErrBadEmoji},
+		{"upload fails", smile, func(e *env) { e.sets.Fail("Upload", boom) }, boom},
 		{"rate limited", smile, func(e *env) {
-			e.sets.Err["Create"] = &stickerbot.RateLimitedError{RetryAfter: 5}
+			e.sets.Fail("Create", &stickerbot.RateLimitedError{RetryAfter: 5})
 		}, &stickerbot.RateLimitedError{}},
 	}
 	for _, tt := range tests {
@@ -177,7 +177,7 @@ func TestAddStickerRetriesTakenName(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.True(t, got.NewPack)
-		require.Equal(t, 3, e.sets.Calls["Create"])
+		require.Equal(t, 3, e.sets.Count("Create"))
 	}
 }
 

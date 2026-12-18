@@ -72,7 +72,7 @@ func TestRefundAlreadyRefundedInTelegram(t *testing.T) {
 	ctx := context.Background()
 	_, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
 	require.NoError(t, err)
-	e.pay.Err = stickerbot.ErrAlreadyRefunded
+	e.pay.Fail("Refund", stickerbot.ErrAlreadyRefunded)
 	_, err = e.svc.Refund(ctx, "ch-1", 0)
 	require.NoError(t, err, "the database catches up with Telegram")
 	pay, err := e.repo.Payment(ctx, "ch-1")
@@ -92,7 +92,7 @@ func TestRefundUnrecordedCharge(t *testing.T) {
 	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "lost"))
 	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
 
-	e.pay.Err = stickerbot.ErrAlreadyRefunded
+	e.pay.Fail("Refund", stickerbot.ErrAlreadyRefunded)
 	_, err = e.svc.Refund(ctx, "already-returned", alice.TgID)
 	require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
 	p, err = e.repo.Payment(ctx, "already-returned")

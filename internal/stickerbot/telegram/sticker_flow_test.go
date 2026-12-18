@@ -96,13 +96,13 @@ func TestFailureKeepsTheDraftForRetry(t *testing.T) {
 	e.photo("ph1", "")
 	btn := e.api.last(t, "sendMessage").button(t, "st:e:")
 
-	e.sets.Err["Create"] = errors.New("telegram is down")
+	e.sets.Fail("Create", errors.New("telegram is down"))
 	e.press(btn)
 	failed := e.api.last(t, "editMessageText")
 	require.Contains(t, failed.form["text"], "Что-то пошло не так")
 	require.Contains(t, failed.data(t), btn, "the same buttons come back")
 
-	delete(e.sets.Err, "Create")
+	e.sets.Fail("Create", nil)
 	e.press(btn)
 	require.Len(t, e.repo.Live(userID), 1)
 }

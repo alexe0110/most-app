@@ -97,7 +97,7 @@ func TestMosaicBadInput(t *testing.T) {
 func TestMosaicWithoutEmojiIDs(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
-	e.sets.Err["Get"] = context.DeadlineExceeded
+	e.sets.Fail("Get", context.DeadlineExceeded)
 	m, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1})
 	require.NoError(t, err, "the set exists; only the message can't be assembled")
 	require.Nil(t, m.EmojiIDs)
