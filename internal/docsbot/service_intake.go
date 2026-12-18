@@ -57,27 +57,15 @@ func replyForExisting(doc Document) Reply {
 	return NeedCategory{Doc: doc}
 }
 
-// DiscardAlbum deletes the still-pending documents of an album, e.g. after its
-// photos were merged into one PDF. Saved documents are never touched. It returns
-// how many were removed; a document purged in parallel is skipped.
-func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string) (int, error) {
-	if group == "" {
+// DiscardAlbum deletes still-pending originals from a delivered PDF and returns
+// the number removed. The PDF offer may represent only part of the album.
+func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error) {
+	if group == "" || len(offered) == 0 {
 		return 0, nil
 	}
-	pending, err := s.repo.PendingByMediaGroup(ctx, user, group)
+	n, err := s.repo.DeletePendingAlbumDocuments(ctx, user, group, offered)
 	if err != nil {
-		return 0, fmt.Errorf("list album: %w", err)
-	}
-	n := 0
-	for _, d := range pending {
-		_, err := s.syncs.DeleteDocument(ctx, user, d.ID, "")
-		if errors.Is(err, ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return n, fmt.Errorf("delete album document: %w", err)
-		}
-		n++
+		return 0, fmt.Errorf("discard pending album documents: %w", err)
 	}
 	return n, nil
 }
@@ -129,8 +117,9 @@ func (s *Service) PurgeStalePending(ctx context.Context) (PurgeResult, error) {
 
 // ChooseCategoryGroup saves every pending document of the album that anyDocID
 // belongs to under cat. The album lives in the database, so it survives a
-// restart. A document without an album is saved alone. It is idempotent like
-// ChooseCategory: once nothing is pending the result is flagged Already.
+// restart. A document without an album is saved alone. It returns Already when
+// this call saves nothing and finds an already-saved document, or ErrNotFound
+// when cleanup removes every target.
 func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID DocumentID, cat Category) (SavedGroup, error) {
 	if !cat.Valid() {
 		return SavedGroup{}, ErrUnknownCategory
@@ -153,12 +142,18 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 		}
 	}
 	var out SavedGroup
+	var alreadySaved bool
 	for _, id := range ids {
 		saved, err := s.ChooseCategory(ctx, user, id, cat)
+		if anchor.MediaGroupID != "" && errors.Is(err, ErrNotFound) {
+			// Cleanup may remove a pending member after the album was listed.
+			continue
+		}
 		if err != nil {
 			return out, err
 		}
 		if saved.Already {
+			alreadySaved = true
 			continue
 		}
 		out.Docs = append(out.Docs, saved.Doc)
@@ -166,6 +161,9 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 		out.First = out.First || saved.First
 	}
 	out.Already = len(out.Docs) == 0
+	if out.Already && !alreadySaved {
+		return SavedGroup{}, ErrNotFound
+	}
 	return out, nil
 }
 

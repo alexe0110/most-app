@@ -107,6 +107,33 @@ func (r *Documents) PendingByMediaGroup(ctx context.Context, user docsbot.UserID
 	return toDocuments(rows), nil
 }
 
+// DeletePendingAlbumDocuments removes the offered originals that still await a category.
+func (r *Documents) DeletePendingAlbumDocuments(ctx context.Context, user docsbot.UserID, group string, offered []docsbot.DocumentID) (int, error) {
+	if group == "" || len(offered) == 0 {
+		return 0, nil
+	}
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return 0, err
+	}
+	docIDs := make([]pgtype.UUID, len(offered))
+	for i, id := range offered {
+		docIDs[i], err = parseUUID(string(id))
+		if err != nil {
+			return 0, err
+		}
+	}
+	n, err := r.q.DeletePendingAlbumDocuments(ctx, DeletePendingAlbumDocumentsParams{
+		UserID:       uid,
+		MediaGroupID: pgtype.Text{String: group, Valid: true},
+		DocumentIds:  docIDs,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete pending album documents: %w", err)
+	}
+	return int(n), nil
+}
+
 // NumberPendingAlbum retitles the user's pending documents of one album "base (n)" in arrival order.
 func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID, group, base string) error {
 	uid, err := parseUUID(string(user))

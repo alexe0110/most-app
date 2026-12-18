@@ -19,6 +19,9 @@ type Repo interface {
 	DocumentByID(ctx context.Context, user UserID, id DocumentID) (Document, error)
 	// PendingByMediaGroup lists the user's still-pending documents of one album, oldest first.
 	PendingByMediaGroup(ctx context.Context, user UserID, group string) ([]Document, error)
+	// DeletePendingAlbumDocuments removes only the specified pending originals
+	// in the user's album and returns the number removed.
+	DeletePendingAlbumDocuments(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error)
 	// NumberPendingAlbum retitles the user's still-pending documents of one album to
 	// "base (1)", "base (2)", ... in arrival order, in one statement.
 	NumberPendingAlbum(ctx context.Context, user UserID, group, base string) error

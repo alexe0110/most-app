@@ -586,3 +586,72 @@ func TestService_PurgeStalePending(t *testing.T) {
 	require.Contains(t, repo.Docs, fresh.ID)
 	require.Contains(t, repo.Docs, oldSaved.ID, "saved documents are never purged")
 }
+
+func TestService_DiscardAlbum_preservesConcurrentCategorySave(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	original := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", TgFileUniqueID: "p1"})
+	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
+	racing := &repoBeforeDiscard{Repo: repo, before: func() {
+		saved, err := svc.ChooseCategoryGroup(t.Context(), user, original.ID, docsbot.CatReceipts)
+		require.NoError(t, err)
+		require.Len(t, saved.Docs, 1)
+	}}
+	discard := docsbot.NewService(docsbot.Ports{Repo: racing})
+
+	n, err := discard.DiscardAlbum(t.Context(), user, "alb", []docsbot.DocumentID{original.ID})
+	require.NoError(t, err)
+	require.Zero(t, n, "the category save committed before the delete")
+	require.Equal(t, docsbot.StatusSaved, repo.Docs[original.ID].Status)
+	require.Equal(t, []docsbot.DocumentID{original.ID}, uploads.Calls)
+}
+
+type repoBeforeDiscard struct {
+	docsbot.Repo
+	before func()
+}
+
+func (r *repoBeforeDiscard) DeletePendingAlbumDocuments(ctx context.Context, user docsbot.UserID, group string, offered []docsbot.DocumentID) (int, error) {
+	r.before()
+	return r.Repo.DeletePendingAlbumDocuments(ctx, user, group, offered)
+}
+
+func TestService_ChooseCategoryGroup_discardWinsDuringSave(t *testing.T) {
+	tests := []struct {
+		name    string
+		discard int
+		wantErr error
+	}{
+		{"only another original survives", 1, nil},
+		{"all selected originals are gone", 2, docsbot.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			first := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", TgFileUniqueID: "p1"})
+			second := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", TgFileUniqueID: "p2"})
+			ids := []docsbot.DocumentID{first.ID, second.ID}
+			discard := docsbot.NewService(docsbot.Ports{Repo: repo})
+			var once sync.Once
+			uploads := &docsbottest.FakeUploads{Repo: repo}
+			racing := racingUploads{FakeUploads: uploads, beforeSave: func() {
+				once.Do(func() {
+					n, err := discard.DiscardAlbum(t.Context(), user, "alb", ids[:tt.discard])
+					require.NoError(t, err)
+					require.Equal(t, tt.discard, n)
+				})
+			}}
+			svc := docsbottest.NewCloudsService(repo, docsbottest.Google(docsbottest.FakeStorage{IsConnected: true}), docsbottest.Ports{Uploads: racing})
+
+			got, err := svc.ChooseCategoryGroup(t.Context(), user, first.ID, docsbot.CatReceipts)
+
+			require.ErrorIs(t, err, tt.wantErr)
+			require.False(t, got.Already)
+			require.Equal(t, ids[tt.discard:], append([]docsbot.DocumentID{}, uploads.Calls...))
+			require.Len(t, got.Docs, len(ids)-tt.discard)
+			if tt.wantErr == nil {
+				require.Equal(t, second.ID, got.Docs[0].ID)
+				require.Equal(t, docsbot.StatusSaved, repo.Docs[second.ID].Status)
+			}
+		})
+	}
+}

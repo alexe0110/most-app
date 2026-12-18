@@ -240,10 +240,12 @@ func TestService_discardAlbumDeletesPendingOnly(t *testing.T) {
 	p2 := albumDoc(t, repo, a, "g1", "p2")
 	saved := albumDoc(t, repo, a, "g1", "p3")
 	mustSave(t, repo, a, saved.ID, docsbot.CatOther)
+	late := albumDoc(t, repo, a, "g1", "late")
 	otherAlbum := albumDoc(t, repo, a, "g2", "q1")
 	foreign := albumDoc(t, repo, b, "g1", "foreign")
+	offered := []docsbot.DocumentID{p1.ID, p2.ID, saved.ID, otherAlbum.ID, foreign.ID}
 
-	n, err := svc.DiscardAlbum(ctx, a, "g1")
+	n, err := svc.DiscardAlbum(ctx, a, "g1", offered)
 
 	require.NoError(t, err, "noJobs fails the test if a job was requested")
 	require.Equal(t, 2, n)
@@ -252,13 +254,14 @@ func TestService_discardAlbumDeletesPendingOnly(t *testing.T) {
 		require.ErrorIs(t, err, docsbot.ErrNotFound)
 	}
 	backupOf(t, repo, a, saved.ID)
+	backupOf(t, repo, a, late.ID)
 	backupOf(t, repo, a, otherAlbum.ID)
 	backupOf(t, repo, b, foreign.ID)
 
-	n, err = svc.DiscardAlbum(ctx, a, "g1")
+	n, err = svc.DiscardAlbum(ctx, a, "g1", offered)
 	require.NoError(t, err)
 	require.Zero(t, n, "second call finds nothing")
-	n, err = svc.DiscardAlbum(ctx, a, "")
+	n, err = svc.DiscardAlbum(ctx, a, "", offered)
 	require.NoError(t, err)
 	require.Zero(t, n, "no album id deletes nothing")
 }

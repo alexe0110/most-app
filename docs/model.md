@@ -44,10 +44,12 @@
 |---|---|---|
 | — → `pending` | Пришёл файл | `Service.Receive` → `InsertDocument` |
 | `pending` → `saved` | Выбрана категория | `SaveChosen` → `SaveDocumentCategory` (`postgres/documents_sync.go`) |
-| `pending` → удалён | Не сохранён за 24 ч; альбом отменён | задача `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` |
+| `pending` → удалён | Не сохранён за 24 ч; оригинал вошёл в доставленный [PDF из альбома](flows.md#pdf-из-альбома) | задача `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` → `DeletePendingAlbumDocuments` |
 | `saved` → удалён | Удаление документа; удаление данных пользователя | `Service.Delete` → `DeleteDocument`; `DeleteUserData` |
 
 Повторный файл с тем же `tg_file_unique_id` строку не создаёт (`on conflict do nothing`). Из двух одновременных нажатий категории сохраняет только одно: `SaveDocumentCategory` обновляет лишь `pending`.
+
+При одновременном сохранении и очистке оба запроса проверяют `pending` под блокировкой строки. Если первым завершилось сохранение, оригинал остаётся в каталоге. Если первой завершилась очистка, выбор категории не затронет строку и задача выгрузки для неё не появится.
 
 ### `documents.backup_status`
 

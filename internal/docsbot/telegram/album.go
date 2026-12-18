@@ -102,7 +102,9 @@ func (d *docs) collectAlbum(ctx context.Context, b *bot.Bot, m *models.Message, 
 		case docsbot.NeedCategory:
 			st.fresh++
 			if isImage {
-				st.images = append(st.images, converter.AlbumImage{MsgID: msgID, FileID: in.FileID, Size: in.FileSize})
+				st.images = append(st.images, converter.AlbumImage{
+					MsgID: msgID, FileID: in.FileID, Size: in.FileSize, DocumentID: r.Doc.ID,
+				})
 			}
 			// Prefer a document of this album: the picker saves the album of its anchor.
 			if st.pickDoc == "" || (r.Doc.MediaGroupID == group && st.pickDocGroup != group) {

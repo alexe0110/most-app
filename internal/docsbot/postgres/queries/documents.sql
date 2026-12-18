@@ -414,6 +414,16 @@ where user_id = @user_id
   and status = 'pending'
 order by created_at, id;
 
+-- name: DeletePendingAlbumDocuments :execrows
+-- Recheck pending under the row lock to preserve originals already categorized.
+delete
+from documents
+where user_id = @user_id
+  and media_group_id = @media_group_id
+  and media_group_id <> ''
+  and status = 'pending'
+  and id = any(@document_ids::uuid[]);
+
 -- name: NumberPendingAlbum :exec
 -- Titles the still-pending documents of one album "base (1)", "base (2)", ... in
 -- arrival order (the order of ListPendingByMediaGroup).

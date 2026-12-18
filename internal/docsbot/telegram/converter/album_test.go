@@ -1,6 +1,7 @@
 package converter_test
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -78,6 +79,94 @@ func TestConvertAlbum_saveOneByOneShowsGroupPicker(t *testing.T) {
 	require.Empty(t, h.docs)
 	for _, d := range h.repo.Docs {
 		require.Equal(t, docsbot.StatusSaved, d.Status)
+	}
+}
+
+func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
+	tests := []struct {
+		name     string
+		save     bool
+		wantDocs int
+	}{
+		{"a late photo remains pending", false, 1},
+		{"a category chosen after the PDF offer preserves the originals", true, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, ft := albumHarness(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for n := 1; n <= 2; n++ {
+				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+			}
+			ft.Fire()
+			markup := h.albumMarkup()
+			tok := albumToken.FindStringSubmatch(markup)
+			require.NotNil(t, tok)
+			pick := regexp.MustCompile(`d:gpk:([^"]+)"`).FindStringSubmatch(markup)
+			require.NotNil(t, pick)
+			category := "d:ga:" + pick[1] + ":passport"
+			if tt.save {
+				h.bot.ProcessUpdate(ctx, callbackUpdate("d:gpk:"+pick[1]))
+				h.bot.ProcessUpdate(ctx, callbackUpdate(category))
+			}
+			h.bot.ProcessUpdate(ctx, albumImageUpdate(3, 1000))
+
+			h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
+
+			require.Len(t, h.docs, 1)
+			require.Equal(t, []string{"img01", "img02"}, h.downloads)
+			require.Len(t, h.repo.Docs, tt.wantDocs)
+			late, err := h.repo.DocumentByFileUniqueID(ctx, docsbottest.TestUserID, "u03")
+			require.NoError(t, err)
+			require.Equal(t, docsbot.StatusPending, late.Status)
+			if tt.save {
+				for _, unique := range []string{"u01", "u02"} {
+					original, err := h.repo.DocumentByFileUniqueID(ctx, docsbottest.TestUserID, unique)
+					require.NoError(t, err)
+					require.Equal(t, docsbot.StatusSaved, original.Status)
+					require.Equal(t, docsbot.CatPassport, original.Category)
+				}
+			} else {
+				h.bot.ProcessUpdate(ctx, callbackOn(category, 5))
+
+				require.Contains(t, h.editTexts, "5:Этого документа уже нет.")
+				require.Len(t, h.repo.Docs, 1)
+				require.Equal(t, late, h.repo.Docs[late.ID])
+			}
+		})
+	}
+}
+
+func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
+	tests := []struct {
+		name  string
+		fail  func(h *convHarness)
+		sends int
+	}{
+		{"PDF creation", func(h *convHarness) { h.serve("img01", []byte("invalid image")) }, 0},
+		{"canceled download", func(h *convHarness) { h.downloadErr = context.Canceled }, 0},
+		{"delivery", func(h *convHarness) { h.failDocs = true }, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, ft := albumHarness(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for n := 1; n <= 2; n++ {
+				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+			}
+			ft.Fire()
+			tok := albumToken.FindStringSubmatch(h.albumMarkup())
+			require.NotNil(t, tok)
+			tt.fail(h)
+
+			h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
+
+			require.Len(t, h.docs, tt.sends)
+			require.Len(t, h.repo.Docs, 2)
+			for _, original := range h.repo.Docs {
+				require.Equal(t, docsbot.StatusPending, original.Status)
+			}
+		})
 	}
 }
 

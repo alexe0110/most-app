@@ -31,6 +31,7 @@ type FakeRepo struct {
 	EventsErr         error                            // returned by Record and RecordStart when set
 	CountSavedErr     error                            // returned by CountSaved when set
 	NumberErr         error                            // returned by NumberPendingAlbum when set
+	DiscardAlbumErr   error                            // returned by DeletePendingAlbumDocuments when set
 	Started           map[docsbot.UserID]bool          // users with a recorded start event
 	Feedbacks         []FeedbackEntry                  // recorded feedback requests, in order
 	FeedbackTgUsers   map[docsbot.UserID]int64         // Telegram ids by user, for FeedbackAuthor
@@ -124,6 +125,29 @@ func (r *FakeRepo) PendingByMediaGroup(_ context.Context, user docsbot.UserID, g
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot.UserID, group string, offered []docsbot.DocumentID) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if group == "" || len(offered) == 0 {
+		return 0, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if r.DiscardAlbumErr != nil {
+		return 0, r.DiscardAlbumErr
+	}
+	n := 0
+	for _, id := range offered {
+		d, ok := r.Docs[id]
+		if ok && d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
+			delete(r.Docs, id)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string) error {

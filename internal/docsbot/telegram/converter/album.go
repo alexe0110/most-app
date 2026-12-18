@@ -14,12 +14,13 @@ import (
 )
 
 // AlbumImage is one image of an album offered as a PDF. MsgID keeps the page
-// order: album photos arrive as separate updates in any order. Only the file id
-// and the declared size are kept, the bytes are downloaded when the PDF is built.
+// order because the updates can arrive out of order. DocumentID identifies the
+// pending original to discard after the PDF is delivered.
 type AlbumImage struct {
-	MsgID  int
-	FileID string
-	Size   int64
+	MsgID      int
+	FileID     string
+	Size       int64
+	DocumentID docsbot.DocumentID
 }
 
 // RegisterAlbum remembers an album's images for the "one PDF" button and returns
@@ -32,8 +33,7 @@ func (c *Converter) RegisterAlbum(user docsbot.UserID, tgUser int64, group strin
 	return token
 }
 
-// onAlbum merges an album into one PDF: conv:alb:<token>. On success the album's
-// pending documents are dropped, so they don't wait for a category.
+// onAlbum merges the offered images into one PDF: conv:alb:<token>.
 func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	chatID, token, tgUser := p.chatID, p.data.token(), p.tgUser
 	if !p.hasUser {
@@ -41,7 +41,7 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	}
 	user := p.user
 	album, ok := c.albums.peek(token, tgUser)
-	if !ok {
+	if !ok || album.user != user {
 		c.out(b).Send(ctx, chatID, textConvertResultOld)
 		return
 	}
@@ -104,12 +104,22 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	}
 	c.done(ctx, docsbot.ConvertAlbumPDF)
 	c.finish(ctx, b, chatID, msgID)
-	n, err := c.svc.DiscardAlbum(ctx, user, album.group)
+	c.discardAlbumOriginals(ctx, album)
+}
+
+func (c *Converter) discardAlbumOriginals(ctx context.Context, album convAlbum) {
+	ids := make([]docsbot.DocumentID, 0, len(album.images))
+	for _, img := range album.images {
+		ids = append(ids, img.DocumentID)
+	}
+	n, err := c.svc.DiscardAlbum(ctx, album.user, album.group, ids)
 	if err != nil {
-		c.log.ErrorContext(ctx, "discard album", "err", err, "user_id", user)
+		c.log.ErrorContext(ctx, "discard album", "err", err, "user_id", album.user)
 		return
 	}
-	c.log.InfoContext(ctx, "album discarded", "user_id", user, "count", n)
+	if n > 0 {
+		c.log.InfoContext(ctx, "album originals discarded", "user_id", album.user, "count", n)
+	}
 }
 
 // onSkip keeps only the file: conv:skip:<token>.
