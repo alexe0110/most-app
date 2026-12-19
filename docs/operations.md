@@ -61,7 +61,7 @@ sequenceDiagram
 - Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
 - Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
-- `GET /healthz` отвечает `ok` после успешного запуска. К этому моменту в webhook-режиме уже зарегистрирован webhook, а Most Stickers завершил [сверку платежей](stickerbot.md#решения). Ошибка запуска HTTP или регистрации webhook завершает процесс с ненулевым кодом.
+- `GET /healthz` отвечает `ok` после успешного запуска. К этому моменту в webhook-режиме уже зарегистрирован webhook, а Most Stickers завершил [сверку платежей](products/most-stickers.md#решения). Ошибка запуска HTTP или регистрации webhook завершает процесс с ненулевым кодом.
 - Для обоих сервисов Railway задайте `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы после SIGTERM у процесса было время [обработать принятые апдейты](architecture.md#система). По умолчанию Railway посылает SIGKILL без задержки. [Документация Railway](https://docs.railway.com/deployments/reference).
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
 
@@ -105,7 +105,7 @@ DELETE FROM drive_folders WHERE provider = 'google';
 
 ### Платежи Most Stickers: обращения
 
-Пропущенные оплаты и возвраты бот догоняет сам: [сверка платежей](stickerbot.md#решения). Руками закрывают только обращения, то есть списанные платежи без Pro (`issue` в [model.md](model.md#most-stickers-stickers)).
+Пропущенные оплаты и возвраты бот догоняет сам: [сверка платежей](products/most-stickers.md#решения). Руками закрывают только обращения, то есть списанные платежи без Pro (`issue` в [model.md](model.md#most-stickers-stickers)).
 
 - **Найти.** Сигнал — `open_cases` в логе сверки. Новое обращение один раз пишется в лог как `payment needs support` (`charge_id`, `tg_user_id`, `issue`). Лог может потеряться при падении, поэтому источник правды — база:
 

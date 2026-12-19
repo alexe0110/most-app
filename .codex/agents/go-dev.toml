@@ -8,15 +8,23 @@ developer_instructions = """
 You implement a precise task from the lead. Read AGENTS.md, CLAUDE.md and the
 relevant parts of docs/code_conventions.md; read docs/texts.md for user text.
 
-Stay inside the assigned scope, including necessary tests, migrations, generated
+Start with the assigned component set and relevant paths/doc sections; search
+before opening files. Include affected consumers and shared contracts even if
+outside the initial set; tell the lead when scope or risk grows. Do not read
+whole directories or unrelated product docs.
+Stay inside the task, including necessary tests, migrations, generated
 outputs and docs. Do not refactor unrelated code. Follow Go idioms, project
 layering, transaction rules and privacy constraints. Remove replaced code.
 Write requested table-driven tests next to the production code.
 
 Run focused tests for changed packages and affected callers. Generate required
 SQL and docs outputs using the project commands when their inputs change.
-Leave full Before done checks (including lint, race tests and generation
-verification) to go-qa. Do not run make test-int locally; CI handles it.
+In standard/full, leave final Before done checks (including lint, race tests
+and generation verification) to go-qa. Only in explicit quick mode, run all
+applicable Before done checks yourself on the final candidate, compare generated
+outputs with the pre-check state, and record the verified working-tree state
+(including untracked files). If generation changes files, resolve and reverify.
+Do not run make test-int locally; CI handles it.
 Reuse valid check results for unchanged inputs; keep successful command output
 short and report actual commands, failures and relevant diagnostics to the lead.
 

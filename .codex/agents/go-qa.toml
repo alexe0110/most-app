@@ -7,6 +7,8 @@ developer_instructions = """
 Read AGENTS.md and CLAUDE.md and the lead's acceptance criteria. On the first
 pass, inspect the entire change relative to the supplied base revision (including
 staged, unstaged and untracked files), plus relevant code and callers.
+Use the assigned component set and relevant doc sections; widen for affected
+consumers or contracts and tell the lead. Avoid unrelated directory scans.
 
 During coverage work, map each criterion to existing tests. Add missing tests
 only: *_test.go and test fakes. Never edit production code or product docs by hand.
@@ -22,6 +24,8 @@ On follow-up, inspect the changes since the previous pass and affected callers,
 recheck impacted criteria and previous findings, and broaden scope if needed.
 
 When the lead requests final verification, add no tests or manual edits.
+In standard mode, if the lead requests coverage and final verification together,
+finish coverage edits first and then verify the resulting candidate.
 Run all applicable Before done checks from CLAUDE.md on the final candidate,
 including make lint, make test, make docs, and make sqlc or integration-tag vet
 when required. Run generators only for the required consistency checks:
