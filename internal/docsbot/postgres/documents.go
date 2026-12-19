@@ -41,11 +41,14 @@ func (r *Documents) DocumentByFileUniqueID(ctx context.Context, user docsbot.Use
 	if err != nil {
 		return docsbot.Document{}, err
 	}
-	row, err := r.q.GetDocumentByUniqueID(ctx, GetDocumentByUniqueIDParams{UserID: uid, TgFileUniqueID: uniqueID})
+	doc, found, err := documentByUniqueID(ctx, r.q, uid, uniqueID)
 	if err != nil {
-		return docsbot.Document{}, notFoundOr(err, "get document by unique id")
+		return docsbot.Document{}, err
 	}
-	return toDocument(row), nil
+	if !found {
+		return docsbot.Document{}, docsbot.ErrNotFound
+	}
+	return doc, nil
 }
 
 // DocumentByID returns the user's document by id.

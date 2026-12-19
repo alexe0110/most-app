@@ -34,7 +34,7 @@ func TestSuccessfulPaymentCommitsDuringShutdown(t *testing.T) {
 	log := slog.New(logs)
 	const secret = "test-webhook-secret"
 	b, err := tg.New(tg.Config{Token: "123:ABC", Mode: tg.ModeWebhook, PublicURL: "https://example.com", WebhookSecret: secret},
-		postgres.NewUsers(pool), log, bot.WithServerURL(botAPI.URL), bot.WithSkipGetMe())
+		postgres.NewUsers(pool), log, bot.WithServerURL(botAPI.URL))
 	require.NoError(t, err)
 	svc := stickerbot.NewService(stickerbot.Ports{Repo: repo}, botName, stickerbot.Titles{})
 	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc})

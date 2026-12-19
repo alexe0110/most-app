@@ -304,6 +304,64 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+// Retention counts day N once it is over by UTC: a user whose day N is today is
+// in neither the numerator nor the denominator, one whose day N was yesterday is
+// in both. Which week a cohort row is does not matter: every row with a value
+// must have the expected one.
+func TestMetrics_retentionCountsFinishedDaysOnly(t *testing.T) {
+	type visit struct{ start, back string } // how long ago; back "" never came back
+	tests := []struct {
+		name   string
+		visits []visit // one new user each
+		col    string
+		want   any // the column in every cohort row that has a value; nil: in none
+	}{
+		{"day 1 is today", []visit{{"1 day", "0 seconds"}}, "d1_pct", nil},
+		{"day 1 was yesterday", []visit{{"2 days", "1 day"}}, "d1_pct", 100},
+		{"day 30 is today", []visit{{"30 days", "0 seconds"}}, "d30_pct", nil},
+		{"day 30 was yesterday", []visit{{"31 days", "1 day"}}, "d30_pct", 100},
+		{"a return on today's day 1 does not lift a finished cohort", []visit{{"2 days", ""}, {"1 day", "0 seconds"}}, "d1_pct", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			ctx := t.Context()
+			ev := func(user, name, props, ago string) {
+				_, err := pool.Exec(ctx,
+					`insert into events (user_id, bot, name, props, created_at) values ($1::uuid, 'docs', $2, $3::jsonb, now() - $4::interval)`,
+					user, name, props, ago)
+				require.NoError(t, err)
+			}
+			for i, v := range tt.visits {
+				var user string
+				require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values ($1) returning id::text`, i+1).Scan(&user))
+				ev(user, "start", `{"new":true}`, v.start)
+				if v.back != "" {
+					ev(user, "search", `{}`, v.back)
+				}
+			}
+
+			rows := runMetric(t, pool, metricQueries(t)["retention"])
+
+			require.NotEmpty(t, rows)
+			var got []any
+			for _, r := range rows {
+				if r[tt.col] != nil {
+					got = append(got, r[tt.col])
+				}
+			}
+			if tt.want == nil {
+				require.Empty(t, got)
+				return
+			}
+			require.NotEmpty(t, got)
+			for _, v := range got {
+				require.EqualValues(t, tt.want, v)
+			}
+		})
+	}
+}
+
 // Without a new user's start event no metric invents rows or divides by zero.
 // A start that is not the user's first (a user who existed before tracking, or whose
 // first start has expired) is no new user, even when it is the only start event left.

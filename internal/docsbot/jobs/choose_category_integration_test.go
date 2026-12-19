@@ -126,18 +126,20 @@ func TestSaveChosen_guards(t *testing.T) {
 		status    string
 		foreign   bool // act as another user
 		cancelled bool
+		ownerGone bool // the owner deleted their data before the save
 		backup    docsbot.BackupStatus
 		wantSaved bool
 		wantErr   bool
-		wantState state
+		wantState state // unused when the owner is gone: so is the document
 		wantJobs  int
 	}{
-		{"saved without drive queues nothing", "pending", false, false, docsbot.BackupNone, true, false, state{"saved", "passport", "none"}, 0},
-		{"too large queues nothing", "pending", false, false, docsbot.BackupTooLarge, true, false, state{"saved", "passport", "too_large"}, 0},
-		{"already saved is a no-op", "saved", false, false, docsbot.BackupPending, false, false, state{"saved", "other", "none"}, 0},
-		{"another user's document is a no-op", "pending", true, false, docsbot.BackupPending, false, false, state{"pending", "", "none"}, 0},
-		{"cancelled context changes nothing", "pending", false, true, docsbot.BackupPending, false, true, state{"pending", "", "none"}, 0},
-		{"unsupported backup status rolls back", "pending", false, false, docsbot.BackupFailed, false, true, state{"pending", "", "none"}, 0},
+		{"saved without drive queues nothing", "pending", false, false, false, docsbot.BackupNone, true, false, state{"saved", "passport", "none"}, 0},
+		{"too large queues nothing", "pending", false, false, false, docsbot.BackupTooLarge, true, false, state{"saved", "passport", "too_large"}, 0},
+		{"already saved is a no-op", "saved", false, false, false, docsbot.BackupPending, false, false, state{"saved", "other", "none"}, 0},
+		{"another user's document is a no-op", "pending", true, false, false, docsbot.BackupPending, false, false, state{"pending", "", "none"}, 0},
+		{"cancelled context changes nothing", "pending", false, true, false, docsbot.BackupPending, false, true, state{"pending", "", "none"}, 0},
+		{"unsupported backup status rolls back", "pending", false, false, false, docsbot.BackupFailed, false, true, state{"pending", "", "none"}, 0},
+		{"deleted owner is a no-op", "pending", false, false, true, docsbot.BackupPending, false, false, state{}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,6 +148,9 @@ func TestSaveChosen_guards(t *testing.T) {
 			who := e.user
 			if tt.foreign {
 				who = e.newUser(t, 2)
+			}
+			if tt.ownerGone {
+				require.NoError(t, e.docs(e.jq).DeleteUserData(t.Context(), e.user))
 			}
 			ctx := t.Context()
 			if tt.cancelled {
@@ -158,8 +163,12 @@ func TestSaveChosen_guards(t *testing.T) {
 
 			require.Equal(t, tt.wantErr, err != nil)
 			require.Equal(t, tt.wantSaved, saved)
-			got, _ := e.state(t, id)
-			require.Equal(t, tt.wantState, got)
+			if tt.ownerGone {
+				require.Equal(t, "gone", e.snapshot(t, id), "the save brings nothing back")
+			} else {
+				got, _ := e.state(t, id)
+				require.Equal(t, tt.wantState, got)
+			}
 			require.Equal(t, tt.wantJobs, e.jobCount(t, ""))
 		})
 	}

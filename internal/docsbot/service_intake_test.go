@@ -472,6 +472,23 @@ func replyDoc(rep docsbot.Reply) docsbot.Document {
 	return docsbot.Document{}
 }
 
+// bogusAdmissionRepo answers Admit with an outcome Receive does not know.
+type bogusAdmissionRepo struct{ *docsbottest.FakeRepo }
+
+func (bogusAdmissionRepo) Admit(context.Context, docsbot.IncomingFile, docsbot.IntakeLimits) (docsbot.Admission, error) {
+	return docsbot.Admission{Outcome: "bogus"}, nil
+}
+
+func TestService_Receive_unknownAdmissionIsAnError(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	svc := docsbottest.NewService(bogusAdmissionRepo{repo}, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+
+	rep, err := svc.Receive(t.Context(), intakeFile("new"))
+
+	require.ErrorContains(t, err, `unknown outcome "bogus"`)
+	require.Nil(t, rep, "no reply for an outcome nobody renders")
+}
+
 // failingPurgeRepo fails the pending-documents purge.
 type failingPurgeRepo struct {
 	*docsbottest.FakeRepo

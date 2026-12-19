@@ -89,8 +89,8 @@ func insertPending(ctx context.Context, q *Queries, uid pgtype.UUID, in docsbot.
 	return docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: winner}, nil
 }
 
-// documentByUniqueID looks up the user's document for a Telegram file inside a
-// transaction; found is false when there is none.
+// documentByUniqueID looks up the user's document for a Telegram file through q,
+// in a transaction or not; found is false when there is none.
 func documentByUniqueID(ctx context.Context, q *Queries, uid pgtype.UUID, uniqueID string) (docsbot.Document, bool, error) {
 	row, err := q.GetDocumentByUniqueID(ctx, GetDocumentByUniqueIDParams{UserID: uid, TgFileUniqueID: uniqueID})
 	if errors.Is(err, pgx.ErrNoRows) {
