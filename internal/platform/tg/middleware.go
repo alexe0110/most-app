@@ -87,7 +87,10 @@ type leaveFunc func(ctx context.Context, b *bot.Bot, chatID int64)
 // chat); channel posts and updates without a chat are dropped silently. It runs
 // before ensureUser, so nothing is stored for them. Inline queries, chosen
 // inline results and pre-checkout queries (a payment about to be charged) pass:
-// they carry no chat and concern only the sender.
+// they carry no chat and concern only the sender. Payment service messages
+// (a successful payment, a refund) pass from any chat and the bot stays: the
+// money has already moved and concerns only its payer, and the handler
+// answers the payer privately, never into the chat.
 //
 // The feedback chat, when it is a group, is the exception: the bot never leaves
 // it and lets through only replies (the team answering a user); everything else
@@ -98,6 +101,10 @@ func privateOnly(feedbackChat int64, leave leaveFunc, log *slog.Logger) bot.Midd
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
 			if isInline(update) || update.PreCheckoutQuery != nil {
 				// No chat: the user is typing in some other chat, or paying.
+				next(ctx, b, update)
+				return
+			}
+			if isPaymentService(update) {
 				next(ctx, b, update)
 				return
 			}
@@ -198,9 +205,11 @@ func logUpdate(log *slog.Logger) bot.Middleware {
 //
 // Payments are the exceptions. A pre-checkout query skips the store: confirming
 // a charge needs no account, and a slow database must not eat the 10 seconds
-// Telegram waits for the answer. A successful payment reaches the handler even
-// when the store fails, without an id: the Stars are already charged, so the
-// handler must still log the charge id for a refund and tell the user.
+// Telegram waits for the answer. A payment service message (a successful
+// payment, a refund) ensures its sender even from a group, and reaches the
+// handler even when the store fails, without an id: the Stars have already
+// moved, so the handler must still record the charge or log its id and tell
+// the payer.
 func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
@@ -225,7 +234,8 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 				next(ctx, b, update)
 				return
 			}
-			if chat := chatOf(update); chat != nil && (chat.Type == models.ChatTypeGroup || chat.Type == models.ChatTypeSupergroup) {
+			payment := isPaymentService(update)
+			if chat := chatOf(update); !payment && chat != nil && (chat.Type == models.ChatTypeGroup || chat.Type == models.ChatTypeSupergroup) {
 				// Only the feedback group gets here (privateOnly drops the rest): its
 				// members are the team, not users of the bot, and get no account.
 				next(ctx, b, update)
@@ -239,9 +249,9 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			id, err := users.Ensure(ctx, from.ID, from.LanguageCode)
 			if err != nil {
 				log.ErrorContext(ctx, "ensure user", "err", err)
-				if update.Message != nil && update.Message.SuccessfulPayment != nil {
-					// Logged twice on purpose: this line has the cause, the
-					// handler's has the charge id needed for the refund.
+				if payment {
+					// Logged here with the cause; the handler logs the charge
+					// id if it cannot record the payment either.
 					next(ctx, b, update)
 				}
 				return
@@ -249,6 +259,13 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			next(context.WithValue(ctx, userIDKey, id), b, update)
 		}
 	}
+}
+
+// isPaymentService reports a service message about money already moved: a
+// successful payment or a refund.
+func isPaymentService(update *models.Update) bool {
+	m := update.Message
+	return m != nil && (m.SuccessfulPayment != nil || m.RefundedPayment != nil)
 }
 
 // isInline reports an update that comes from inline mode.

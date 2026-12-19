@@ -97,12 +97,15 @@ const (
 		"• Если Pro не заработал, напиши в /paysupport — верну звёзды.\n" +
 		"• Картинки я не храню: после обработки они остаются только в Telegram.\n" +
 		"• Удалить свои данные — кнопка в /help."
-	textRefunded      = "Вернул звёзды. Pro плательщика — до %s." // date
-	textRefundedOff   = "Вернул звёзды. Pro у плательщика нет."
-	textRefundTwice   = "Этот платёж уже возвращён."
-	textRefundedStars = "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."
-	textRefundUnknown = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
-	textRefundUsage   = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
+	textRefunded          = "Вернул звёзды. Pro плательщика — до %s." // date
+	textRefundedOff       = "Вернул звёзды. Pro у плательщика нет."
+	textRefundTwice       = "Этот платёж уже возвращён."
+	textRefundedStars     = "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."
+	textRefundNotice      = "Звёзды за Pro вернулись. Pro активен до %s." // date
+	textRefundNoticeOff   = "Звёзды за Pro вернулись, Pro выключен."
+	textRefundNoticePlain = "Звёзды за Pro вернулись."
+	textRefundUnknown     = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
+	textRefundUsage       = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
 
 	textWipeAsk = "Удалить твои данные в Most Stickers? Я забуду список твоих паков и настройки, " +
 		"добавлять стикеры в старые паки больше не смогу.\n\n" +

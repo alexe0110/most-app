@@ -47,6 +47,7 @@ func Register(b *bot.Bot, deps Deps) {
 		b.RegisterHandler(bot.HandlerTypeMessageText, cmd, bot.MatchTypeCommandStartOnly, fn)
 	}
 	b.RegisterHandlerMatchFunc(ownsPayment, h.onPayment)
+	b.RegisterHandlerMatchFunc(ownsRefund, h.onRefunded)
 	b.RegisterHandlerMatchFunc(ownsPreCheckout, h.onPreCheckout)
 	b.RegisterHandlerMatchFunc(ownsCallback, h.callback)
 	b.RegisterHandlerMatchFunc(ownsSticker, h.onSticker)
@@ -74,6 +75,10 @@ func Commands() []models.BotCommand {
 
 func ownsPayment(u *models.Update) bool {
 	return u.Message != nil && u.Message.SuccessfulPayment != nil
+}
+
+func ownsRefund(u *models.Update) bool {
+	return u.Message != nil && u.Message.RefundedPayment != nil
 }
 
 func ownsPreCheckout(u *models.Update) bool { return u.PreCheckoutQuery != nil }

@@ -98,23 +98,6 @@ func TestEnsureUser(t *testing.T) {
 		require.False(t, nextCalled, "handler must not run when the user cannot be ensured")
 		require.Equal(t, 1, users.calls)
 	})
-
-	t.Run("payment passes on when the store fails", func(t *testing.T) {
-		users := &fakeUsers{err: errors.New("db down")}
-		var nextCalled, gotOK bool
-		h := ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
-			nextCalled = true
-			_, gotOK = UserIDFromContext(ctx)
-		})
-		paid := messageUpdate(7, "ru")
-		paid.Message.SuccessfulPayment = &models.SuccessfulPayment{TelegramPaymentChargeID: "ch1"}
-
-		h(context.Background(), nil, paid)
-
-		require.True(t, nextCalled, "a charged payment must reach the handler to be logged for a refund")
-		require.False(t, gotOK)
-		require.Equal(t, 1, users.calls)
-	})
 }
 
 func TestEnsureUser_inlineQuery(t *testing.T) {
@@ -213,6 +196,18 @@ func chatMessage(typ models.ChatType) *models.Update {
 	}}
 }
 
+// paymentMessage is a payment service message in a chat of typ: a successful
+// payment, or a refund if refunded.
+func paymentMessage(typ models.ChatType, refunded bool) *models.Update {
+	u := chatMessage(typ)
+	if refunded {
+		u.Message.RefundedPayment = &models.RefundedPayment{TelegramPaymentChargeID: "ch1"}
+	} else {
+		u.Message.SuccessfulPayment = &models.SuccessfulPayment{TelegramPaymentChargeID: "ch1"}
+	}
+	return u
+}
+
 func chatCallback(typ models.ChatType) *models.Update {
 	return &models.Update{CallbackQuery: &models.CallbackQuery{
 		From:    models.User{ID: 1},
@@ -256,6 +251,8 @@ func TestPrivateOnly(t *testing.T) {
 		{"inline query", &models.Update{InlineQuery: &models.InlineQuery{From: &models.User{ID: 1}}}, true, false},
 		{"chosen inline result", &models.Update{ChosenInlineResult: &models.ChosenInlineResult{From: models.User{ID: 1}}}, true, false},
 		{"pre-checkout query", &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{ID: "q", From: &models.User{ID: 1}}}, true, false},
+		{"successful payment in a group", paymentMessage(models.ChatTypeGroup, false), true, false},
+		{"refunded payment in a supergroup", paymentMessage(models.ChatTypeSupergroup, true), true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -302,6 +299,7 @@ func TestPrivateOnly_feedbackGroup(t *testing.T) {
 		{"bot added to feedback group", &models.Update{MyChatMember: &models.ChatMemberUpdated{Chat: models.Chat{ID: feedbackChat, Type: models.ChatTypeSupergroup}}}, false, false},
 		{"reply in another group", reply(models.ChatTypeSupergroup, -200), false, true},
 		{"plain message in another group", &models.Update{Message: &models.Message{Chat: models.Chat{ID: -200, Type: models.ChatTypeGroup}}}, false, true},
+		{"payment in feedback group", paymentMessage(models.ChatTypeSupergroup, false), true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -436,4 +434,41 @@ func TestEnsureUser_preCheckoutQuery(t *testing.T) {
 	require.False(t, gotOK, "confirming a charge needs no account")
 	require.Zero(t, users.calls, "a slow store must not delay the answer to Telegram")
 	require.Equal(t, "pre_checkout_query", updateKind(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{}}))
+}
+
+// A payment service message concerns its payer wherever it lands: the sender
+// gets an account even in a group, and a failing store still lets it reach
+// the handler, without an id.
+func TestEnsureUser_paymentService(t *testing.T) {
+	tests := []struct {
+		name     string
+		update   *models.Update
+		storeErr error
+		wantID   bool
+	}{
+		{"successful payment from a group", paymentMessage(models.ChatTypeGroup, false), nil, true},
+		{"refunded payment from a supergroup", paymentMessage(models.ChatTypeSupergroup, true), nil, true},
+		{"successful payment, store fails", paymentMessage(models.ChatTypePrivate, false), errors.New("db down"), false},
+		{"refunded payment, store fails", paymentMessage(models.ChatTypeGroup, true), errors.New("db down"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			users := &fakeUsers{id: "user-1", err: tt.storeErr}
+			var left []int64
+			var reached, gotOK bool
+			chain := privateOnly(0, func(_ context.Context, _ *bot.Bot, chatID int64) { left = append(left, chatID) }, discardLog())(
+				ensureUser(users, discardLog())(func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+					reached = true
+					_, gotOK = UserIDFromContext(ctx)
+				}))
+
+			chain(context.Background(), nil, tt.update)
+
+			require.True(t, reached, "money already moved reaches the handler")
+			require.Equal(t, tt.wantID, gotOK)
+			require.Equal(t, 1, users.calls)
+			require.Equal(t, int64(1), users.gotTgID, "the payer is ensured")
+			require.Empty(t, left, "the bot stays in the chat")
+		})
+	}
 }

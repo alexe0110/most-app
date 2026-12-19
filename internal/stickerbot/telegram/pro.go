@@ -96,11 +96,16 @@ func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Up
 
 // onPayment records a successful payment and turns Pro on. A failure here is a
 // paid user without Pro: it is logged at Error with the charge id, the key to
-// find and refund the payment.
+// find and refund the payment. The payer is answered privately: the message
+// may come from any chat.
 func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	m := upd.Message
 	sp := m.SuccessfulPayment
-	out := h.out(b)
+	if m.From == nil {
+		h.Log.ErrorContext(ctx, "payment without a payer", "charge_id", sp.TelegramPaymentChargeID)
+		return
+	}
+	payer, out := m.From.ID, h.out(b)
 	u, ok := userOf(ctx, m.From)
 	var st stickerbot.Settlement
 	err := errors.New("no user in context")
@@ -112,19 +117,58 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 	}
 	switch {
 	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
-		out.Send(ctx, m.Chat.ID, textRefundTwice)
+		out.Send(ctx, payer, textRefundTwice)
 	case err != nil:
 		// The admin refunds it with /refund <charge_id> <tg_user_id>.
 		h.Log.ErrorContext(ctx, "record payment", "err", err,
-			"charge_id", sp.TelegramPaymentChargeID, "tg_user_id", m.From.ID)
-		out.Send(ctx, m.Chat.ID, textPaidFailed)
+			"charge_id", sp.TelegramPaymentChargeID, "tg_user_id", payer)
+		out.Send(ctx, payer, textPaidFailed)
 	case st.Payment.Issue != "":
-		out.Send(ctx, m.Chat.ID, textPaidCase)
+		out.Send(ctx, payer, textPaidCase)
 	case st.ProUntil.IsZero():
-		out.Send(ctx, m.Chat.ID, textPaidAgain)
+		out.Send(ctx, payer, textPaidAgain)
 	default:
-		out.Send(ctx, m.Chat.ID, fmt.Sprintf(textPaid, st.ProUntil.UTC().Format(dateLayout)))
+		out.Send(ctx, payer, fmt.Sprintf(textPaid, st.ProUntil.UTC().Format(dateLayout)))
 	}
+}
+
+// onRefunded applies a refund Telegram reports through RecordRefund, the same
+// idempotent path as the admin's /refund and reconciliation, and tells the
+// payer their plan privately. A refund applies by charge id: what was refunded
+// is not checked.
+func (h *handlers) onRefunded(ctx context.Context, b *bot.Bot, upd *models.Update) {
+	m := upd.Message
+	charge := m.RefundedPayment.TelegramPaymentChargeID
+	if m.From == nil {
+		h.Log.ErrorContext(ctx, "refund without a payer", "charge_id", charge)
+		return
+	}
+	_, err := h.Svc.RecordRefund(ctx, charge, m.From.ID)
+	if err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
+		// Telegram shows the payer its own refund message; reconciliation
+		// applies the refund at the next start.
+		h.Log.ErrorContext(ctx, "record refunded payment", "err", err, "charge_id", charge, "tg_user_id", m.From.ID)
+		return
+	}
+	h.out(b).Send(ctx, m.From.ID, h.refundNotice(ctx, m.From))
+}
+
+// refundNotice tells the payer their plan after a refund, or only that the
+// Stars are back when the plan cannot be read.
+func (h *handlers) refundNotice(ctx context.Context, from *models.User) string {
+	u, ok := userOf(ctx, from)
+	if !ok {
+		return textRefundNoticePlain
+	}
+	st, err := h.Svc.Status(ctx, u)
+	if err != nil {
+		h.logFailure(ctx, "refund notice status", err)
+		return textRefundNoticePlain
+	}
+	if st.Until.IsZero() {
+		return textRefundNoticeOff
+	}
+	return fmt.Sprintf(textRefundNotice, st.Until.UTC().Format(dateLayout))
 }
 
 // support is /paysupport, which Telegram requires of bots that take payments.
