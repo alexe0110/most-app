@@ -102,6 +102,13 @@ func TestPaymentWithoutGrant(t *testing.T) {
 			},
 		},
 		{
+			name: "amount beyond 32 bits: a case, stored as charged",
+			p: stickerbot.Payment{
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: math.MaxInt32 + 1,
+				Issue: stickerbot.IssueUnknownOffer,
+			},
+		},
+		{
 			name: "unlinked charge",
 			p: stickerbot.Payment{
 				TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: stickerbot.ProPrice,
@@ -149,21 +156,7 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.NoError(t, err)
 	open, err := f.repo.OpenPaymentCases(ctx)
 	require.NoError(t, err)
-	require.Equal(t, 1, open, "only the unrefunded support case is open")
-}
-
-func TestPaymentAmountBeyondColumn(t *testing.T) {
-	f := newFixture(t)
-	p := stickerbot.Payment{
-		User: f.user(t), TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1),
-		Amount: math.MaxInt32 + 1,
-	}
-
-	_, err := f.repo.AddPayment(t.Context(), p, 0, time.Now())
-
-	require.Error(t, err, "a broken amount is refused, not truncated")
-	_, err = f.repo.Payment(t.Context(), p.ChargeID)
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+	require.Equal(t, 2, open, "only the unrefunded support cases are open")
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {

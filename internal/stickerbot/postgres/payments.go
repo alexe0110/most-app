@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,14 +62,9 @@ func insertPaymentParams(p stickerbot.Payment) (InsertPaymentParams, error) {
 			return InsertPaymentParams{}, err
 		}
 	}
-	// The amount is stored as charged, not checked against a price. Telegram's
-	// amounts are far below the column's limit: a larger one is a broken update.
-	if p.Amount < math.MinInt32 || p.Amount > math.MaxInt32 {
-		return InsertPaymentParams{}, fmt.Errorf("payment amount %d out of range", p.Amount)
-	}
 	return InsertPaymentParams{
 		UserID: uid, TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
-		Amount: int32(p.Amount), Product: text(p.Product), Issue: text(string(p.Issue)),
+		Amount: int64(p.Amount), Product: text(p.Product), Issue: text(string(p.Issue)),
 	}, nil
 }
 

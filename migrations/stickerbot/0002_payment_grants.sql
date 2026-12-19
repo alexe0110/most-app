@@ -5,6 +5,8 @@
 -- columns: their period was never recorded, and guessing it could take time
 -- from another purchase.
 alter table stickers.payments
+    -- Amounts are stored as charged, whatever Telegram reports.
+    alter column amount type bigint,
     -- Offer (product and its version) the charge settled for; null for rows
     -- recorded before offers were stored, refund markers and charges that
     -- match no offer.
@@ -32,4 +34,5 @@ alter table stickers.payments
     drop column issue,
     drop column period_end,
     drop column period_start,
-    drop column product;
+    drop column product,
+    alter column amount type integer;

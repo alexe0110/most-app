@@ -10,9 +10,9 @@ import (
 // CompletePayment settles a charge Telegram has taken and records it once. A
 // charge for an offer ever sold, paid by the user its invoice was issued to,
 // extends their Pro by that offer's period. Any other charge is recorded as
-// charged with its issue and no Pro: the Stars are taken, so support grants
-// or refunds it. Telegram may deliver the same charge twice; the second time
-// changes nothing.
+// charged with its issue and no Pro: the Stars are taken, so support refunds
+// it. Telegram may deliver the same charge twice; the second time changes
+// nothing.
 func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, error) {
 	offer, issue := settle(p)
 	if issue == "" && p.User == "" {
@@ -23,9 +23,15 @@ func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, e
 	if issue != "" {
 		period = 0
 	}
-	st, err := s.repo.AddPayment(ctx, p, period, s.now())
+	now := s.now()
+	st, err := s.repo.AddPayment(ctx, p, period, now)
 	if err != nil {
 		return Settlement{}, fmt.Errorf("record payment: %w", err)
+	}
+	if !st.ProUntil.After(now) {
+		// A charge delivered again after its Pro ended: adapters never show a
+		// past date.
+		st.ProUntil = time.Time{}
 	}
 	switch {
 	case !st.Added:

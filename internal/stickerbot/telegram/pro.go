@@ -145,8 +145,8 @@ func (h *handlers) onRefunded(ctx context.Context, b *bot.Bot, upd *models.Updat
 	}
 	_, err := h.Svc.RecordRefund(ctx, charge, m.From.ID)
 	if err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
-		// Telegram shows the payer its own refund message; reconciliation
-		// applies the refund at the next start.
+		// Telegram shows the payer its own refund message; the next
+		// reconciliation pass applies the refund within minutes.
 		h.Log.ErrorContext(ctx, "record refunded payment", "err", err, "charge_id", charge, "tg_user_id", m.From.ID)
 		return
 	}

@@ -129,7 +129,7 @@ type InsertPaymentParams struct {
 	TgUserID int64
 	ChargeID string
 	Payload  string
-	Amount   int32
+	Amount   int64
 	Product  pgtype.Text
 	Issue    pgtype.Text
 }

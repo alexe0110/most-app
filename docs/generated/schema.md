@@ -230,7 +230,7 @@ erDiagram
         bigint tg_user_id
         text charge_id UK
         text payload
-        integer amount
+        bigint amount
         timestamptz created_at
         timestamptz refunded_at
         text product
@@ -272,7 +272,7 @@ erDiagram
 | stickers.payments | tg_user_id | bigint | нет | — |
 | stickers.payments | charge_id | text | нет | UK |
 | stickers.payments | payload | text | нет | — |
-| stickers.payments | amount | integer | нет | — |
+| stickers.payments | amount | bigint | нет | — |
 | stickers.payments | created_at | timestamptz | нет | — |
 | stickers.payments | refunded_at | timestamptz | да | — |
 | stickers.payments | product | text | да | — |

@@ -168,6 +168,14 @@ func TestPaymentReplies(t *testing.T) {
 			want: "Этот платёж уже учтён.",
 		},
 		{
+			name: "delivered again after its Pro ended: no past date",
+			before: func(e *env) {
+				e.paid("ch1")
+				e.now = e.now.Add(stickerbot.ProPeriod + time.Hour)
+			},
+			want: "Этот платёж уже учтён.", pro: true, // the lapsed end stays stored
+		},
+		{
 			name:    "paid in a group: the payer is answered privately",
 			payment: func(m *models.Message) { m.Chat = models.Chat{ID: -500, Type: models.ChatTypeGroup} },
 			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,

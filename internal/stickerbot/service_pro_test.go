@@ -86,6 +86,15 @@ func TestCompletePaymentGrantsNothing(t *testing.T) {
 			},
 			pay: proPayment(alice, "ch"),
 		},
+		{
+			name: "delivered again after its Pro ended",
+			before: func(t *testing.T, e *env) {
+				_, err := e.svc.CompletePayment(context.Background(), proPayment(alice, "ch"))
+				require.NoError(t, err)
+				e.advance(stickerbot.ProPeriod + time.Hour)
+			},
+			pay: proPayment(alice, "ch"),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

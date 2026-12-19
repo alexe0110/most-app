@@ -28,7 +28,7 @@ type StickersPayment struct {
 	TgUserID    int64
 	ChargeID    string
 	Payload     string
-	Amount      int32
+	Amount      int64
 	CreatedAt   pgtype.Timestamptz
 	RefundedAt  pgtype.Timestamptz
 	Product     pgtype.Text
