@@ -29,6 +29,9 @@ set deleted_at     = now(),
 where id = $1;
 
 -- name: LockUserActive :one
+-- The owner lock: data deletion, OAuth, intake admission and category saves of
+-- one user take it before touching that user's rows. "No key update" does not
+-- block the key-share lock that inserts into tables referencing users take.
 select (deleted_at is null)::boolean as active
 from users where id = $1
 for no key update;

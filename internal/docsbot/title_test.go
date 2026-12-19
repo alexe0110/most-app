@@ -40,6 +40,42 @@ func TestDerivedTitle_edgeCases(t *testing.T) {
 	}
 }
 
+func TestPickAutoTitle(t *testing.T) {
+	const base = "Медицина — 08.11.2026"
+	const id = docsbot.DocumentID("0190a1b2-c3d4-7e5f-8a9b-0c1d2ea1b2c3")
+	long := strings.Repeat("я", docsbot.MaxTitleRunes)
+	tests := []struct {
+		name  string
+		base  string
+		taken []string
+		want  string
+	}{
+		{"free base", base, nil, base},
+		{"base taken", base, []string{base}, base + " (2)"},
+		{"gap before the highest", base, []string{base, base + " (3)"}, base + " (2)"},
+		{"only a number taken", base, []string{base + " (2)"}, base},
+		{"unrelated titles ignored", base, []string{"Паспорт", base + " (x)"}, base},
+		{"all 100 taken end with the id tail", base, docsbot.AutoTitleCandidates(base), base + " (a1b2c3)"},
+		{"long base fits as is", long, nil, long},
+		{"long base cut for the number", long, []string{long}, strings.Repeat("я", docsbot.MaxTitleRunes-4) + " (2)"},
+		{"long base cut for the id tail", long, docsbot.AutoTitleCandidates(long), strings.Repeat("я", docsbot.MaxTitleRunes-9) + " (a1b2c3)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := docsbot.PickAutoTitle(tt.base, id, tt.taken)
+			require.Equal(t, tt.want, got)
+			require.LessOrEqual(t, utf8.RuneCountInString(got), docsbot.MaxTitleRunes)
+		})
+	}
+
+	cands := docsbot.AutoTitleCandidates(long)
+	require.Len(t, cands, 100)
+	require.Equal(t, strings.Repeat("я", docsbot.MaxTitleRunes-6)+" (100)", cands[99])
+	for _, c := range cands {
+		require.LessOrEqual(t, utf8.RuneCountInString(c), docsbot.MaxTitleRunes)
+	}
+}
+
 func TestTrimExt_ambiguousTails(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"2026.11", "2026.11"},     // digits only: not an extension

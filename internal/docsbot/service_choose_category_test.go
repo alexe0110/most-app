@@ -67,7 +67,7 @@ type racingUploads struct {
 	beforeSave func()
 }
 
-func (r racingUploads) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (bool, error) {
+func (r racingUploads) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (string, bool, error) {
 	r.beforeSave()
 	return r.FakeUploads.SaveChosen(ctx, c)
 }
@@ -185,16 +185,23 @@ func TestService_ChooseCategory_defaultTitle(t *testing.T) {
 		name      string
 		title     string
 		existing  []docsbot.Document
+		meanwhile string // title written after ChooseCategory read the document, before the save
 		wantTitle string
 	}{
 		{name: "blank title gets default", title: "", wantTitle: base},
 		{name: "whitespace title gets default", title: "   ", wantTitle: base},
 		{name: "first collision adds (2)", existing: taken(base), wantTitle: base + " (2)"},
 		{name: "second collision adds (3)", existing: taken(base, base+" (2)"), wantTitle: base + " (3)"},
+		{name: "a gap is reused", existing: taken(base, base+" (3)"), wantTitle: base + " (2)"},
+		{name: "all numbers taken end with the id tail", existing: taken(docsbot.AutoTitleCandidates(base)...), wantTitle: base + " (a1b2c3)"},
+		{name: "a pending document is no collision", existing: []docsbot.Document{{
+			UserID: user, Status: docsbot.StatusPending, Category: docsbot.CatMedical, Title: base,
+		}}, wantTitle: base},
 		{name: "same title in another category is no collision", existing: []docsbot.Document{{
 			UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: base,
 		}}, wantTitle: base},
 		{name: "existing title is kept", title: "Анализы.pdf", existing: taken(base), wantTitle: "Анализы.pdf"},
+		{name: "album numbering written meanwhile wins", meanwhile: "Отпуск (2)", wantTitle: "Отпуск (2)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,8 +209,17 @@ func TestService_ChooseCategory_defaultTitle(t *testing.T) {
 			for _, d := range tt.existing {
 				repo.Seed(d)
 			}
-			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: tt.title, TgFileUniqueID: "u"})
-			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
+			doc := repo.Seed(docsbot.Document{
+				ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2ea1b2c3", UserID: user, Status: docsbot.StatusPending, Title: tt.title, TgFileUniqueID: "u",
+			})
+			uploads := racingUploads{FakeUploads: &docsbottest.FakeUploads{Repo: repo}, beforeSave: func() {
+				if tt.meanwhile != "" {
+					d := repo.Docs[doc.ID]
+					d.Title = tt.meanwhile
+					repo.Docs[doc.ID] = d
+				}
+			}}
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 
 			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatMedical)
 			require.NoError(t, err)

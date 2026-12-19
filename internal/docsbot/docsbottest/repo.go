@@ -19,7 +19,8 @@ type FakeRepo struct {
 	// Chosen is every user's chosen cloud (StorageProvider); NewFakeRepo makes it
 	// Google, so whether a cloud is active depends on the storage fake alone.
 	Chosen            docsbot.Provider
-	ChosenErr         error // returned by StorageProvider when set
+	ChosenErr         error                   // returned by StorageProvider when set
+	GoneUsers         map[docsbot.UserID]bool // users without an active row: Admit returns ErrNotFound
 	seq               int
 	lastCreated       time.Time
 	Deleted           []docsbot.UserID                 // users passed to DeleteUserData
@@ -84,14 +85,39 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 	return d
 }
 
-func (r *FakeRepo) CreateDocument(_ context.Context, in docsbot.IncomingFile) (docsbot.Document, error) {
+// Admit mirrors the transaction: mu stands for the owner lock, a duplicate wins
+// over every limit, and the counts go to the same limits.Verdict.
+func (r *FakeRepo) Admit(_ context.Context, in docsbot.IncomingFile, limits docsbot.IntakeLimits) (docsbot.Admission, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.seedLocked(docsbot.Document{
+	if r.GoneUsers[in.UserID] {
+		return docsbot.Admission{}, docsbot.ErrNotFound
+	}
+	var st docsbot.IntakeStats
+	for _, d := range r.Docs {
+		if d.UserID != in.UserID {
+			continue
+		}
+		if d.TgFileUniqueID == in.FileUniqueID {
+			return docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: d}, nil
+		}
+		st.Total++
+		if d.Status == docsbot.StatusPending {
+			st.Pending++
+		}
+		if d.CreatedAt.After(limits.RecentSince) {
+			st.Recent++
+		}
+	}
+	if out := limits.Verdict(st); out != docsbot.AdmissionCreated {
+		return docsbot.Admission{Outcome: out}, nil
+	}
+	doc := r.seedLocked(docsbot.Document{
 		UserID: in.UserID, Status: docsbot.StatusPending, Kind: in.Kind, Title: in.Title,
 		TgFileID: in.FileID, TgFileUniqueID: in.FileUniqueID, BackupStatus: docsbot.BackupNone,
 		MediaGroupID: in.MediaGroupID, FileSize: in.FileSize, PageCount: in.PageCount, Width: in.Width, Height: in.Height, MIME: in.MIME,
-	}), nil
+	})
+	return docsbot.Admission{Outcome: docsbot.AdmissionCreated, Doc: doc}, nil
 }
 
 func (r *FakeRepo) DocumentByFileUniqueID(_ context.Context, user docsbot.UserID, uid string) (docsbot.Document, error) {
@@ -175,25 +201,6 @@ func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, gr
 		r.Docs[id] = d
 	}
 	return nil
-}
-
-func (r *FakeRepo) IntakeStats(_ context.Context, user docsbot.UserID, since time.Time) (docsbot.IntakeStats, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var st docsbot.IntakeStats
-	for _, d := range r.Docs {
-		if d.UserID != user {
-			continue
-		}
-		st.Total++
-		if d.Status == docsbot.StatusPending {
-			st.Pending++
-		}
-		if d.CreatedAt.After(since) {
-			st.Recent++
-		}
-	}
-	return st, nil
 }
 
 func (r *FakeRepo) PurgeStalePending(_ context.Context, olderThan time.Time) (int, error) {
@@ -311,15 +318,20 @@ func (r *FakeRepo) mutate(user docsbot.UserID, id docsbot.DocumentID, fn func(*d
 	return nil
 }
 
-func (r *FakeRepo) TitleExistsInCategory(_ context.Context, user docsbot.UserID, cat docsbot.Category, title string) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// takenAutoTitlesLocked mirrors TakenAutoTitles: the automatic title candidates
+// of base that the user's saved documents in cat use. The caller holds mu.
+func (r *FakeRepo) takenAutoTitlesLocked(user docsbot.UserID, cat docsbot.Category, base string) []string {
+	candidate := map[string]bool{}
+	for _, c := range docsbot.AutoTitleCandidates(base) {
+		candidate[c] = true
+	}
+	var out []string
 	for _, d := range r.Docs {
-		if d.UserID == user && d.Category == cat && d.Status == docsbot.StatusSaved && d.Title == title {
-			return true, nil
+		if d.UserID == user && d.Category == cat && d.Status == docsbot.StatusSaved && candidate[d.Title] {
+			out = append(out, d.Title)
 		}
 	}
-	return false, nil
+	return out
 }
 
 func (r *FakeRepo) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) error {

@@ -8,15 +8,16 @@ values (@user_id, @status, @kind, @category, @title, @tg_file_id, @tg_file_uniqu
 on conflict (user_id, tg_file_unique_id) do nothing
 returning *;
 
--- name: TitleExistsInCategory :one
-select exists (
-    select 1
-    from documents
-    where user_id = @user_id
-      and category = @category
-      and status = 'saved'
-      and title = @title
-);
+-- name: TakenAutoTitles :many
+-- Which of the candidate automatic titles the user's saved documents in the
+-- category already use: one lookup bounded by the candidate list. SaveChosen
+-- runs it under the owner lock, so a parallel save cannot take the same title.
+select distinct title
+from documents
+where user_id = @user_id
+  and category = @category
+  and status = 'saved'
+  and title = any(@candidates::text[]);
 
 -- name: GetDocumentByUniqueID :one
 select *
@@ -30,15 +31,19 @@ from documents
 where id = @id
   and user_id = @user_id;
 
--- name: SaveDocumentCategory :execrows
--- Only a pending document is saved: of two concurrent taps exactly one gets 1 row.
+-- name: SaveDocumentCategory :one
+-- Only a pending document is saved: of two concurrent taps exactly one gets the
+-- row. The returned title is the latest committed one, and the row stays locked
+-- until the caller commits, so a title set meanwhile (album numbering, a rename)
+-- is seen and cannot change before an automatic title is decided.
 update documents
 set category   = @category,
     status     = 'saved',
     updated_at = now()
 where id = @id
   and user_id = @user_id
-  and status = 'pending';
+  and status = 'pending'
+returning title;
 
 -- name: UpdateDocumentBackupStatus :exec
 -- Unconditional on purpose: correct only while the upload queue runs one worker
@@ -454,8 +459,8 @@ where d.id = n.id
   and d.status = 'pending';
 
 -- name: UserIntakeStats :one
--- One round trip for the intake guards: pending backlog, files created since
--- @since (flood check) and the total (quota).
+-- One round trip for the intake limits, run by Admit under the owner lock:
+-- pending backlog, documents created after @since (flood window) and the total.
 select count(*) filter (where status = 'pending')::bigint as pending,
        count(*) filter (where created_at > @since)::bigint as recent,
        count(*)::bigint                                    as total

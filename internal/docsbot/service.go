@@ -39,7 +39,8 @@ const (
 	maxFilesPerMinute = 30
 	// MaxDocumentsPerUser caps one user's total documents.
 	MaxDocumentsPerUser = 5000
-	// intakeWindow is the flood-check window.
+	// intakeWindow is the flood-check window: documents created within it count
+	// as recent (IntakeLimits.RecentSince).
 	intakeWindow = time.Minute
 	// pendingTTL is how long a document may wait for a category before it is purged.
 	pendingTTL = 24 * time.Hour
@@ -48,6 +49,42 @@ const (
 	// remoteCheckEvery is the minimum gap between existence checks of one document.
 	remoteCheckEvery = time.Minute
 )
+
+// IntakeLimits is the per-user admission policy for a received file. Recent
+// counts the user's stored documents created after RecentSince, not requests:
+// a refused or deleted file does not count.
+type IntakeLimits struct {
+	RecentSince time.Time
+	MaxTotal    int
+	MaxRecent   int
+	MaxPending  int
+}
+
+// Verdict decides on the user's counts whether one more file fits:
+// AdmissionCreated if it does, otherwise the first limit reached, checked as
+// quota, rate, pending. Repo.Admit calls it under the owner lock, so the
+// policy lives here once and no adapter repeats the comparisons.
+func (l IntakeLimits) Verdict(st IntakeStats) AdmissionOutcome {
+	switch {
+	case st.Total >= l.MaxTotal:
+		return AdmissionQuota
+	case st.Recent >= l.MaxRecent:
+		return AdmissionRateLimited
+	case st.Pending >= l.MaxPending:
+		return AdmissionTooManyPending
+	}
+	return AdmissionCreated
+}
+
+// intakeLimits is the policy Receive applies, its flood window ending now.
+func (s *Service) intakeLimits() IntakeLimits {
+	return IntakeLimits{
+		RecentSince: s.now().Add(-intakeWindow),
+		MaxTotal:    MaxDocumentsPerUser,
+		MaxRecent:   maxFilesPerMinute,
+		MaxPending:  maxPendingPerUser,
+	}
+}
 
 // Service holds the Most Docs use cases. It depends only on ports, never on
 // Telegram, Postgres or cloud storage SDKs.

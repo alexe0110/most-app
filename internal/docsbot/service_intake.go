@@ -8,44 +8,29 @@ import (
 )
 
 // Receive stores a freshly sent file as pending and asks for a category. A file
-// already saved returns AlreadySaved; a still-pending one re-asks the category.
+// already saved returns AlreadySaved; a still-pending one re-asks the category,
+// whatever the limits. The duplicate check, the limits and the insert are one
+// Repo.Admit under the owner's lock: parallel sends cannot overshoot a limit,
+// and a separate lookup first would only add a round trip for every new file.
 func (s *Service) Receive(ctx context.Context, in IncomingFile) (Reply, error) {
 	in.Title = NormalizeTitle(in.Title)
-	existing, err := s.repo.DocumentByFileUniqueID(ctx, in.UserID, in.FileUniqueID)
-	switch {
-	case err == nil:
-		return replyForExisting(existing), nil
-	case !errors.Is(err, ErrNotFound):
-		return nil, fmt.Errorf("lookup document: %w", err)
-	}
-
-	stats, err := s.repo.IntakeStats(ctx, in.UserID, s.now().Add(-intakeWindow))
+	adm, err := s.repo.Admit(ctx, in, s.intakeLimits())
 	if err != nil {
-		return nil, fmt.Errorf("intake stats: %w", err)
+		return nil, fmt.Errorf("admit document: %w", err)
 	}
-	switch {
-	case stats.Total >= MaxDocumentsPerUser:
+	switch adm.Outcome {
+	case AdmissionCreated:
+		return NeedCategory{Doc: adm.Doc}, nil
+	case AdmissionDuplicate:
+		return replyForExisting(adm.Doc), nil
+	case AdmissionQuota:
 		return QuotaExceeded{}, nil
-	case stats.Recent >= maxFilesPerMinute:
+	case AdmissionRateLimited:
 		return RateLimited{}, nil
-	case stats.Pending >= maxPendingPerUser:
+	case AdmissionTooManyPending:
 		return TooManyPending{}, nil
 	}
-
-	doc, err := s.repo.CreateDocument(ctx, in)
-	if errors.Is(err, ErrDuplicateFile) {
-		// A parallel send of the same file won the insert: answer by its row, as if
-		// ours had arrived second.
-		winner, lerr := s.repo.DocumentByFileUniqueID(ctx, in.UserID, in.FileUniqueID)
-		if lerr != nil {
-			return nil, fmt.Errorf("lookup duplicate: %w", lerr)
-		}
-		return replyForExisting(winner), nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("create document: %w", err)
-	}
-	return NeedCategory{Doc: doc}, nil
+	return nil, fmt.Errorf("admit document: unknown outcome %q", adm.Outcome)
 }
 
 // replyForExisting answers a file the user already has: AlreadySaved once it is
@@ -169,10 +154,11 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 
 // ChooseCategory saves a pending document under cat. It is idempotent: a second
 // tap on an already-saved document returns it flagged Already and changes
-// nothing. The category, the default title and, when cloud storage is connected, the
-// upload job are written in one transaction (Uploads.SaveChosen), so a failure
-// leaves the document pending for the next tap. Without cloud storage the document stays
-// in Telegram and we may offer to connect it.
+// nothing. The category, the automatic title of an untitled document and, when
+// cloud storage is connected, the upload job are written in one transaction
+// (Uploads.SaveChosen), so a failure leaves the document pending for the next
+// tap. Without cloud storage the document stays in Telegram and we may offer to
+// connect it.
 func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID, cat Category) (Saved, error) {
 	if !cat.Valid() {
 		return Saved{}, ErrUnknownCategory
@@ -187,9 +173,7 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 
 	choice := SaveChoice{User: user, ID: id, Category: cat, Backup: BackupNone}
 	if strings.TrimSpace(doc.Title) == "" {
-		if choice.Title, err = s.defaultTitle(ctx, user, cat); err != nil {
-			return Saved{}, err
-		}
+		choice.TitleBase = s.autoTitleBase(cat)
 	}
 	active, err := s.activeCloud(ctx, user)
 	if err != nil {
@@ -204,7 +188,7 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 		}
 	}
 
-	won, err := s.uploads.SaveChosen(ctx, choice)
+	title, won, err := s.uploads.SaveChosen(ctx, choice)
 	if err != nil {
 		return Saved{}, fmt.Errorf("save document: %w", err)
 	}
@@ -221,8 +205,8 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 	s.track(ctx, Event{User: user, Name: EventDocSaved, Props: EventProps{Category: cat, Kind: doc.Kind}})
 	doc.Category = cat
 	doc.Status = StatusSaved
-	if choice.Title != "" {
-		doc.Title = choice.Title
+	if title != "" {
+		doc.Title = title
 	}
 	if connected {
 		doc.BackupStatus = choice.Backup
@@ -237,26 +221,11 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 	return Saved{Doc: doc, OfferDrive: !connected && (count == 1 || count == 5), First: count == 1}, nil
 }
 
-// defaultTitle builds "<category> — dd.mm.yyyy", adding " (n)" until it is unique
-// within the user's category.
-func (s *Service) defaultTitle(ctx context.Context, user UserID, cat Category) (string, error) {
-	base := cat.Label() + " — " + s.now().In(s.loc).Format("02.01.2006")
-	title := base
-	for i := 2; i <= maxTitleSuffix; i++ {
-		exists, err := s.repo.TitleExistsInCategory(ctx, user, cat, title)
-		if err != nil {
-			return "", fmt.Errorf("check title collision: %w", err)
-		}
-		if !exists {
-			return title, nil
-		}
-		title = fmt.Sprintf("%s (%d)", base, i)
-	}
-	return title, nil // titles are not unique-constrained: accept the last candidate
+// autoTitleBase is "<category> — dd.mm.yyyy" in the service's time zone; the
+// save makes it unique in the category (PickAutoTitle) under the owner's lock.
+func (s *Service) autoTitleBase(cat Category) string {
+	return cat.Label() + " — " + s.now().In(s.loc).Format("02.01.2006")
 }
-
-// maxTitleSuffix bounds the default-title collision search.
-const maxTitleSuffix = 100
 
 // ReplaceContent swaps the file of a document for in (a converted copy of it),
 // keeping id, title and category. A document still waiting for its category is

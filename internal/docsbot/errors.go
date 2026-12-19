@@ -34,8 +34,7 @@ var (
 	// ErrRemoteMissing means the file is gone from the user's cloud storage.
 	ErrRemoteMissing = errors.New("remote file missing")
 	// ErrDuplicateFile means another document of the user already has this
-	// Telegram file (unique file id), e.g. a replacement raced with a save or two
-	// sends of the same file raced.
+	// Telegram file (unique file id), e.g. a replacement raced with a save.
 	ErrDuplicateFile = errors.New("duplicate file")
 	// ErrRevokeIncomplete means the user's data was removed locally but revoking
 	// cloud storage access failed; callers treat it as success and only log it.

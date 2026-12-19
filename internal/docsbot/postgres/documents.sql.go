@@ -1124,7 +1124,7 @@ func (q *Queries) ResetPendingUploads(ctx context.Context, userID pgtype.UUID) e
 	return err
 }
 
-const saveDocumentCategory = `-- name: SaveDocumentCategory :execrows
+const saveDocumentCategory = `-- name: SaveDocumentCategory :one
 update documents
 set category   = $1,
     status     = 'saved',
@@ -1132,6 +1132,7 @@ set category   = $1,
 where id = $2
   and user_id = $3
   and status = 'pending'
+returning title
 `
 
 type SaveDocumentCategoryParams struct {
@@ -1140,13 +1141,15 @@ type SaveDocumentCategoryParams struct {
 	UserID   pgtype.UUID
 }
 
-// Only a pending document is saved: of two concurrent taps exactly one gets 1 row.
-func (q *Queries) SaveDocumentCategory(ctx context.Context, arg SaveDocumentCategoryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, saveDocumentCategory, arg.Category, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Only a pending document is saved: of two concurrent taps exactly one gets the
+// row. The returned title is the latest committed one, and the row stays locked
+// until the caller commits, so a title set meanwhile (album numbering, a rename)
+// is seen and cannot change before an automatic title is decided.
+func (q *Queries) SaveDocumentCategory(ctx context.Context, arg SaveDocumentCategoryParams) (string, error) {
+	row := q.db.QueryRow(ctx, saveDocumentCategory, arg.Category, arg.ID, arg.UserID)
+	var title string
+	err := row.Scan(&title)
+	return title, err
 }
 
 const searchDocuments = `-- name: SearchDocuments :many
@@ -1375,28 +1378,42 @@ func (q *Queries) StuckUploads(ctx context.Context, arg StuckUploadsParams) ([]S
 	return items, nil
 }
 
-const titleExistsInCategory = `-- name: TitleExistsInCategory :one
-select exists (
-    select 1
-    from documents
-    where user_id = $1
-      and category = $2
-      and status = 'saved'
-      and title = $3
-)
+const takenAutoTitles = `-- name: TakenAutoTitles :many
+select distinct title
+from documents
+where user_id = $1
+  and category = $2
+  and status = 'saved'
+  and title = any($3::text[])
 `
 
-type TitleExistsInCategoryParams struct {
-	UserID   pgtype.UUID
-	Category string
-	Title    string
+type TakenAutoTitlesParams struct {
+	UserID     pgtype.UUID
+	Category   string
+	Candidates []string
 }
 
-func (q *Queries) TitleExistsInCategory(ctx context.Context, arg TitleExistsInCategoryParams) (bool, error) {
-	row := q.db.QueryRow(ctx, titleExistsInCategory, arg.UserID, arg.Category, arg.Title)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+// Which of the candidate automatic titles the user's saved documents in the
+// category already use: one lookup bounded by the candidate list. SaveChosen
+// runs it under the owner lock, so a parallel save cannot take the same title.
+func (q *Queries) TakenAutoTitles(ctx context.Context, arg TakenAutoTitlesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, takenAutoTitles, arg.UserID, arg.Category, arg.Candidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		items = append(items, title)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const transitionSyncStatus = `-- name: TransitionSyncStatus :execrows
@@ -1562,8 +1579,8 @@ type UserIntakeStatsRow struct {
 	Total   int64
 }
 
-// One round trip for the intake guards: pending backlog, files created since
-// @since (flood check) and the total (quota).
+// One round trip for the intake limits, run by Admit under the owner lock:
+// pending backlog, documents created after @since (flood window) and the total.
 func (q *Queries) UserIntakeStats(ctx context.Context, arg UserIntakeStatsParams) (UserIntakeStatsRow, error) {
 	row := q.db.QueryRow(ctx, userIntakeStats, arg.Since, arg.UserID)
 	var i UserIntakeStatsRow

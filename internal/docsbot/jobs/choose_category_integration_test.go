@@ -154,7 +154,7 @@ func TestSaveChosen_guards(t *testing.T) {
 				cancel()
 			}
 
-			saved, err := e.docs(e.jq).SaveChosen(ctx, docsbot.SaveChoice{User: who, ID: id, Category: docsbot.CatPassport, Backup: tt.backup})
+			_, saved, err := e.docs(e.jq).SaveChosen(ctx, docsbot.SaveChoice{User: who, ID: id, Category: docsbot.CatPassport, Backup: tt.backup})
 
 			require.Equal(t, tt.wantErr, err != nil)
 			require.Equal(t, tt.wantSaved, saved)
@@ -249,11 +249,12 @@ func TestChooseCategory_racesWithAlbumDiscard(t *testing.T) {
 
 func (e txEnv) albumOriginal(t *testing.T) docsbot.DocumentID {
 	t.Helper()
-	doc, err := e.docs(e.jq).CreateDocument(t.Context(), docsbot.IncomingFile{
+	adm, err := e.docs(e.jq).Admit(t.Context(), docsbot.IncomingFile{
 		UserID: e.user, Kind: docsbot.KindPhoto, FileID: "a", FileUniqueID: "a", MediaGroupID: "alb",
-	})
+	}, docsbot.IntakeLimits{MaxTotal: 1, MaxRecent: 1, MaxPending: 1})
 	require.NoError(t, err)
-	return doc.ID
+	require.Equal(t, docsbot.AdmissionCreated, adm.Outcome)
+	return adm.Doc.ID
 }
 
 type holdUploadCommit struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -23,27 +24,34 @@ type FakeUploads struct {
 }
 
 // SaveChosen mirrors the transaction: it either applies the whole choice or, on
-// EnqueueErr for a queued upload, changes nothing.
-func (u *FakeUploads) SaveChosen(_ context.Context, c docsbot.SaveChoice) (bool, error) {
+// EnqueueErr for a queued upload, changes nothing. Repo.mu stands for the owner
+// lock, under which a still-blank title gets PickAutoTitle; a title set
+// meanwhile is kept and returned.
+func (u *FakeUploads) SaveChosen(_ context.Context, c docsbot.SaveChoice) (string, bool, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.EnqueueErr != nil && c.Backup == docsbot.BackupPending {
-		return false, u.EnqueueErr
+		return "", false, u.EnqueueErr
 	}
 	if u.Repo == nil {
-		return true, nil // a bare FakeUploads accepts every choice and changes nothing
+		// A bare FakeUploads accepts every choice and changes nothing; the title
+		// is the one an empty catalog would give.
+		if c.TitleBase == "" {
+			return "", true, nil
+		}
+		return docsbot.PickAutoTitle(c.TitleBase, c.ID, nil), true, nil
 	}
 	u.Repo.mu.Lock()
 	defer u.Repo.mu.Unlock()
 	d, ok := u.Repo.Docs[c.ID]
 	if !ok || d.UserID != c.User || d.Status != docsbot.StatusPending {
-		return false, nil
+		return "", false, nil
 	}
-	d.Category, d.Status = c.Category, docsbot.StatusSaved
-	if c.Title != "" {
-		d.Title = c.Title
+	if c.TitleBase != "" && strings.TrimSpace(d.Title) == "" {
+		d.Title = docsbot.PickAutoTitle(c.TitleBase, c.ID, u.Repo.takenAutoTitlesLocked(c.User, c.Category, c.TitleBase))
 		d.MetaVersion++
 	}
+	d.Category, d.Status = c.Category, docsbot.StatusSaved
 	if c.Backup != docsbot.BackupNone {
 		d.BackupStatus = c.Backup
 	}
@@ -51,7 +59,7 @@ func (u *FakeUploads) SaveChosen(_ context.Context, c docsbot.SaveChoice) (bool,
 		u.Calls = append(u.Calls, c.ID)
 	}
 	u.Repo.Docs[c.ID] = d
-	return true, nil
+	return d.Title, true, nil
 }
 
 // RequeueUpload records the call; like the real one it leaves backup_status alone.

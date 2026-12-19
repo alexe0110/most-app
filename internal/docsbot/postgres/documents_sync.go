@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -227,33 +228,63 @@ func (r *Documents) RequeueSync(ctx context.Context, user docsbot.UserID, id doc
 }
 
 // SaveChosen saves a pending document under the chosen category and writes the
-// title and backup outcome that go with it in the same transaction, so a failed
-// job insert leaves the document pending for the next tap. saved is false when
-// the document was not pending.
-func (r *Documents) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (saved bool, err error) {
+// automatic title and backup outcome that go with it in the same transaction, so
+// a failed job insert leaves the document pending and its title unused for the
+// next tap. The owner lock comes first, as in Admit: one user's saves pick
+// automatic titles one at a time. title is the document's title after the save.
+// saved is false when the document was not pending, or its owner is gone.
+func (r *Documents) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (title string, saved bool, err error) {
 	docID, uid, err := ids(c.ID, c.User)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		n, err := q.SaveDocumentCategory(ctx, SaveDocumentCategoryParams{ID: docID, UserID: uid, Category: string(c.Category)})
+		if err := lockOwner(ctx, q, uid); errors.Is(err, docsbot.ErrNotFound) {
+			return nil // deletion removed the user's documents with the user
+		} else if err != nil {
+			return err
+		}
+		stored, err := q.SaveDocumentCategory(ctx, SaveDocumentCategoryParams{ID: docID, UserID: uid, Category: string(c.Category)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // not pending: already saved, or gone
+		}
 		if err != nil {
 			return fmt.Errorf("save document category: %w", err)
 		}
-		if n == 0 {
-			return nil
-		}
-		saved = true
-		if c.Title != "" {
-			// No cloud: a document saved a moment ago cannot be backed up yet, so
-			// there is no remote file for a sync to rename.
-			if _, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: c.Title, Cloud: ""}); err != nil {
-				return notFoundOr(err, "set default title")
+		saved, title = true, stored
+		// The caller saw a blank title before the transaction; a title written
+		// since (album numbering, a rename) wins over the automatic one.
+		if c.TitleBase != "" && strings.TrimSpace(stored) == "" {
+			if title, err = setAutoTitle(ctx, q, c, docID, uid); err != nil {
+				return err
 			}
 		}
 		return r.applyBackup(ctx, q, tx, c, docID, uid)
 	})
-	return saved && err == nil, err
+	if err != nil || !saved {
+		return "", false, err
+	}
+	return title, true, nil
+}
+
+// setAutoTitle gives a document just saved under c.Category the first automatic
+// title from c.TitleBase that the user's saved documents there do not use. The
+// caller holds the owner lock and the document's row, so no parallel save picks
+// the same title and no other writer retitles the document meanwhile.
+func setAutoTitle(ctx context.Context, q *Queries, c docsbot.SaveChoice, docID, uid pgtype.UUID) (string, error) {
+	taken, err := q.TakenAutoTitles(ctx, TakenAutoTitlesParams{
+		UserID: uid, Category: string(c.Category), Candidates: docsbot.AutoTitleCandidates(c.TitleBase),
+	})
+	if err != nil {
+		return "", fmt.Errorf("taken auto titles: %w", err)
+	}
+	title := docsbot.PickAutoTitle(c.TitleBase, c.ID, taken)
+	// No cloud: a document saved a moment ago cannot be backed up yet, so there
+	// is no remote file for a sync to rename.
+	if _, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: title, Cloud: ""}); err != nil {
+		return "", notFoundOr(err, "set automatic title")
+	}
+	return title, nil
 }
 
 // applyBackup writes the backup outcome of a saved choice: nothing for None, the

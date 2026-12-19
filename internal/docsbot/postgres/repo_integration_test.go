@@ -5,8 +5,11 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -15,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
 )
@@ -64,12 +68,50 @@ func twoUsers(t *testing.T) (repo *adapters, a, b docsbot.UserID) {
 
 func titled(t *testing.T, repo *adapters, user docsbot.UserID, unique, title string) docsbot.Document {
 	t.Helper()
-	doc, err := repo.CreateDocument(t.Context(), docsbot.IncomingFile{
+	doc, err := createDoc(t.Context(), repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: title, FileID: "f-" + unique, FileUniqueID: unique,
 	})
 	require.NoError(t, err)
 	mustSave(t, repo, user, doc.ID, docsbot.CatOther)
 	return doc
+}
+
+// openLimits admits every file: fixtures that only need documents stay clear of the caps.
+func openLimits() docsbot.IntakeLimits {
+	return docsbot.IntakeLimits{MaxTotal: math.MaxInt32, MaxRecent: math.MaxInt32, MaxPending: math.MaxInt32}
+}
+
+// createDoc stores a pending document through Admit, as Receive does; a file
+// the user already has is ErrDuplicateFile.
+func createDoc(ctx context.Context, repo *adapters, in docsbot.IncomingFile) (docsbot.Document, error) {
+	adm, err := repo.Admit(ctx, in, openLimits())
+	if err != nil {
+		return docsbot.Document{}, err
+	}
+	if adm.Outcome != docsbot.AdmissionCreated {
+		return adm.Doc, docsbot.ErrDuplicateFile
+	}
+	return adm.Doc, nil
+}
+
+// sent is a received file of the user.
+func sent(user docsbot.UserID, unique string) docsbot.IncomingFile {
+	return docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, FileID: "f-" + unique, FileUniqueID: unique}
+}
+
+// waitBlockedBy waits until some session of the test database waits for a lock
+// held by the session with pid.
+func waitBlockedBy(t *testing.T, pool *pgxpool.Pool, pid uint32) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := pool.QueryRow(t.Context(), `
+			select exists (
+				select from pg_stat_activity
+				where datname = current_database() and $1::int = any(pg_blocking_pids(pid))
+			)`, int64(pid)).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond, "the second session must wait for the first")
 }
 
 func backupOf(t *testing.T, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) docsbot.Document {
@@ -141,7 +183,7 @@ func TestRepo_integrationsAndFolders(t *testing.T) {
 // mustSave saves a pending document and requires that this call did the saving.
 func mustSave(t *testing.T, repo *adapters, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category) {
 	t.Helper()
-	saved, err := repo.SaveChosen(t.Context(), docsbot.SaveChoice{User: user, ID: id, Category: cat, Backup: docsbot.BackupNone})
+	_, saved, err := repo.SaveChosen(t.Context(), docsbot.SaveChoice{User: user, ID: id, Category: cat, Backup: docsbot.BackupNone})
 	require.NoError(t, err)
 	require.True(t, saved)
 }
@@ -149,7 +191,7 @@ func mustSave(t *testing.T, repo *adapters, user docsbot.UserID, id docsbot.Docu
 func TestSaveChosen_parallelTapsSaveOnce(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
-	doc, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	doc, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, FileID: "f-par", FileUniqueID: "u-par",
 	})
 	require.NoError(t, err)
@@ -166,7 +208,7 @@ func TestSaveChosen_parallelTapsSaveOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupNone})
+			_, saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupNone})
 			assert.NoError(t, err)
 			if saved {
 				mu.Lock()
@@ -180,9 +222,115 @@ func TestSaveChosen_parallelTapsSaveOnce(t *testing.T) {
 	require.Equal(t, 1, wins)
 
 	// A second call on the saved document and one on a missing id save nothing.
-	saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupNone})
+	_, saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupNone})
 	require.NoError(t, err)
 	require.False(t, saved)
+}
+
+// Parallel saves of one user's untitled documents in one category pick their
+// automatic titles one at a time under the owner lock: all distinct. Only saved
+// documents of that category count as taken.
+func TestSaveChosen_autoTitlesAreDistinct(t *testing.T) {
+	repo, user := domainRepo(t)
+	ctx := t.Context()
+	const base = "Чеки — 02.01.2026"
+	titled(t, repo, user, "taken", base) // saved under CatOther
+	pending, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: base + " (2)", FileID: "f", FileUniqueID: "pending"})
+	require.NoError(t, err)
+	elsewhere := titled(t, repo, user, "elsewhere", base+" (3)")
+	_, err = repo.SetCategory(ctx, user, elsewhere.ID, docsbot.CatReceipts, "")
+	require.NoError(t, err)
+
+	const saves = 6
+	docs := make([]docsbot.DocumentID, saves)
+	for i := range docs {
+		docs[i] = albumDoc(t, repo, user, "", fmt.Sprintf("auto-%d", i)).ID
+	}
+	titles := make([]string, saves)
+	errs := make([]error, saves)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i, id := range docs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			titles[i], _, errs[i] = repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: id, Category: docsbot.CatOther, TitleBase: base, Backup: docsbot.BackupNone})
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	want := make([]string, 0, saves)
+	for n := 2; n < 2+saves; n++ {
+		want = append(want, fmt.Sprintf("%s (%d)", base, n))
+	}
+	for i, id := range docs {
+		require.NoError(t, errs[i])
+		require.Equal(t, titles[i], backupOf(t, repo, user, id).Title, "the returned title is the stored one")
+	}
+	require.ElementsMatch(t, want, titles, "base is taken; the pending and the other category's titles are not")
+	require.Equal(t, docsbot.StatusPending, backupOf(t, repo, user, pending.ID).Status)
+}
+
+// A failed upload enqueue rolls the whole save back: the document stays pending
+// and untitled, and its automatic title is still free for the next save.
+func TestSaveChosen_failedEnqueueKeepsTheTitleFree(t *testing.T) {
+	pool := dbtest.New(t)
+	failing := newAdapters(pool, uploadJobs{err: errBoom})
+	repo := newAdapters(pool, noJobs{})
+	user := docsbot.UserID(makeUser(t, repo, 700).ID.String())
+	ctx := t.Context()
+	const base = "Чеки — 02.01.2026"
+	first := albumDoc(t, repo, user, "", "first")
+	second := albumDoc(t, repo, user, "", "second")
+
+	title, saved, err := failing.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: first.ID, Category: docsbot.CatReceipts, TitleBase: base, Backup: docsbot.BackupPending})
+
+	require.ErrorIs(t, err, errBoom)
+	require.False(t, saved)
+	require.Empty(t, title)
+	got := backupOf(t, repo, user, first.ID)
+	require.Equal(t, docsbot.StatusPending, got.Status)
+	require.Empty(t, got.Title)
+	require.Equal(t, docsbot.BackupNone, got.BackupStatus)
+
+	title, saved, err = repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: second.ID, Category: docsbot.CatReceipts, TitleBase: base, Backup: docsbot.BackupNone})
+	require.NoError(t, err)
+	require.True(t, saved)
+	require.Equal(t, base, title, "the rolled-back save did not consume the title")
+}
+
+// numberBeforeSave numbers the album right before SaveChosen, after
+// ChooseCategory has read the document with a blank title.
+type numberBeforeSave struct {
+	*postgres.Documents
+	group, base string
+}
+
+func (n numberBeforeSave) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (string, bool, error) {
+	if err := n.NumberPendingAlbum(ctx, c.User, n.group, n.base); err != nil {
+		return "", false, err
+	}
+	return n.Documents.SaveChosen(ctx, c)
+}
+
+// A title written after ChooseCategory read the document (album numbering)
+// wins over the automatic one it asked for, and the reply shows that title.
+func TestChooseCategory_titleWrittenBeforeTheSaveWins(t *testing.T) {
+	repo, user := domainRepo(t)
+	doc := albumDoc(t, repo, user, "alb", "p1")
+	svc := docsbot.NewService(docsbot.Ports{
+		Repo: repo.Documents, Uploads: numberBeforeSave{Documents: repo.Documents, group: "alb", base: "Отпуск"}, Events: docsbottest.NoEvents{},
+	})
+
+	got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatOther)
+
+	require.NoError(t, err)
+	require.Equal(t, "Отпуск (1)", got.Doc.Title)
+	stored := backupOf(t, repo, user, doc.ID)
+	require.Equal(t, "Отпуск (1)", stored.Title, "the album title survives the save")
+	require.Equal(t, docsbot.StatusSaved, stored.Status)
 }
 
 // noJobs is a JobInserter for tests where no job may be needed.

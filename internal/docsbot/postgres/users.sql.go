@@ -83,6 +83,9 @@ from users where id = $1
 for no key update
 `
 
+// The owner lock: data deletion, OAuth, intake admission and category saves of
+// one user take it before touching that user's rows. "No key update" does not
+// block the key-share lock that inserts into tables referencing users take.
 func (q *Queries) LockUserActive(ctx context.Context, id pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, lockUserActive, id)
 	var active bool

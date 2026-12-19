@@ -118,6 +118,11 @@ func TestService_ChooseCategoryGroup_parallelTapsSaveOnce(t *testing.T) {
 
 	require.Equal(t, 3, saved, "every document is saved by exactly one tap")
 	require.Len(t, uploads.Calls, 3, "and queued once")
+	titles := map[string]bool{}
+	for _, d := range repo.SavedFor(user) {
+		titles[d.Title] = true
+	}
+	require.Len(t, titles, 3, "every automatic title is distinct")
 }
 
 func TestService_Receive(t *testing.T) {
@@ -385,65 +390,6 @@ func TestService_Receive_duplicateAndDeleteSemantics(t *testing.T) {
 	require.NotEqual(t, pending.ID, need.Doc.ID)
 }
 
-// racingCreate plays a parallel send of the same file: its document lands just
-// before our insert, which then hits the unique constraint.
-type racingCreate struct {
-	*docsbottest.FakeRepo
-	winner     docsbot.Document
-	rereadErr  error // fails the lookup that follows the lost insert
-	lookupSeen *int  // counts DocumentByFileUniqueID calls when rereadErr is set
-}
-
-func (r racingCreate) DocumentByFileUniqueID(ctx context.Context, u docsbot.UserID, uid string) (docsbot.Document, error) {
-	if r.rereadErr != nil {
-		*r.lookupSeen++
-		if *r.lookupSeen > 1 {
-			return docsbot.Document{}, r.rereadErr
-		}
-	}
-	return r.FakeRepo.DocumentByFileUniqueID(ctx, u, uid)
-}
-
-func (r racingCreate) CreateDocument(context.Context, docsbot.IncomingFile) (docsbot.Document, error) {
-	r.Seed(r.winner)
-	return docsbot.Document{}, docsbot.ErrDuplicateFile
-}
-
-func TestService_Receive_lostCreateRaceAnswersByTheWinner(t *testing.T) {
-	tests := []struct {
-		name      string
-		status    docsbot.Status
-		want      func(docsbot.Document) docsbot.Reply
-		rereadErr error
-	}{
-		{"winner still pending", docsbot.StatusPending, func(d docsbot.Document) docsbot.Reply { return docsbot.NeedCategory{Doc: d} }, nil},
-		{"winner already saved", docsbot.StatusSaved, func(d docsbot.Document) docsbot.Reply { return docsbot.AlreadySaved{Doc: d} }, nil},
-		{"winner cannot be reread", docsbot.StatusPending, nil, errors.New("db down")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := docsbottest.NewFakeRepo()
-			in := intakeFile("race")
-			winner := docsbot.Document{ID: "winner", UserID: user, Status: tt.status, TgFileUniqueID: in.FileUniqueID, CreatedAt: time.Unix(1, 0)}
-			svc := docsbottest.NewService(racingCreate{FakeRepo: repo, winner: winner, rereadErr: tt.rereadErr, lookupSeen: new(int)}, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo,
-				docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-
-			rep, err := svc.Receive(t.Context(), in)
-
-			if tt.rereadErr != nil {
-				require.ErrorIs(t, err, tt.rereadErr)
-				require.Nil(t, rep)
-				return
-			}
-			require.NoError(t, err)
-			stored, err := repo.DocumentByID(t.Context(), user, "winner")
-			require.NoError(t, err)
-			require.Equal(t, tt.want(stored), rep)
-			require.Len(t, repo.Docs, 1)
-		})
-	}
-}
-
 func TestService_Receive_multiPagePDFIsOneDocument(t *testing.T) {
 	// Not reproducible: Telegram delivers a multi-page PDF as one document
 	// message, and Receive stores exactly one document per message.
@@ -462,19 +408,34 @@ func TestService_Receive_multiPagePDFIsOneDocument(t *testing.T) {
 
 func TestService_Receive_limits(t *testing.T) {
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-time.Hour)
+	old, recent := now.Add(-time.Hour), now.Add(-10*time.Second)
+	// withKnown seeds n documents, the last of them the file "known", so sending
+	// "known" again is a duplicate at exactly the same counts.
+	withKnown := func(n int, status docsbot.Status, at time.Time) func(*docsbottest.FakeRepo) {
+		return func(r *docsbottest.FakeRepo) {
+			seedMany(r, n-1, status, at)
+			r.Seed(docsbot.Document{UserID: user, Status: status, TgFileUniqueID: "known", CreatedAt: at})
+		}
+	}
 	tests := []struct {
-		name  string
-		setup func(*docsbottest.FakeRepo)
-		want  docsbot.Reply
+		name    string
+		setup   func(*docsbottest.FakeRepo)
+		file    string // "known" is the user's file, anything else is new
+		want    docsbot.Reply
+		wantErr error
 	}{
-		{"under all limits", func(r *docsbottest.FakeRepo) { seedMany(r, 19, docsbot.StatusPending, old) }, docsbot.NeedCategory{}},
-		{"20 pending", func(r *docsbottest.FakeRepo) { seedMany(r, 20, docsbot.StatusPending, old) }, docsbot.TooManyPending{}},
-		{"29 in the last minute", func(r *docsbottest.FakeRepo) { seedMany(r, 29, docsbot.StatusSaved, now.Add(-10*time.Second)) }, docsbot.NeedCategory{}},
-		{"30 in the last minute", func(r *docsbottest.FakeRepo) { seedMany(r, 30, docsbot.StatusSaved, now.Add(-10*time.Second)) }, docsbot.RateLimited{}},
-		{"30 but older than a minute", func(r *docsbottest.FakeRepo) { seedMany(r, 30, docsbot.StatusSaved, now.Add(-2*time.Minute)) }, docsbot.NeedCategory{}},
-		{"4999 total", func(r *docsbottest.FakeRepo) { seedMany(r, 4999, docsbot.StatusSaved, old) }, docsbot.NeedCategory{}},
-		{"5000 total", func(r *docsbottest.FakeRepo) { seedMany(r, 5000, docsbot.StatusSaved, old) }, docsbot.QuotaExceeded{}},
+		{"19 pending", func(r *docsbottest.FakeRepo) { seedMany(r, 19, docsbot.StatusPending, old) }, "new", docsbot.NeedCategory{}, nil},
+		{"20 pending", func(r *docsbottest.FakeRepo) { seedMany(r, 20, docsbot.StatusPending, old) }, "new", docsbot.TooManyPending{}, nil},
+		{"20 pending, duplicate re-asks", withKnown(20, docsbot.StatusPending, old), "known", docsbot.NeedCategory{}, nil},
+		{"29 in the last minute", func(r *docsbottest.FakeRepo) { seedMany(r, 29, docsbot.StatusSaved, recent) }, "new", docsbot.NeedCategory{}, nil},
+		{"30 in the last minute", func(r *docsbottest.FakeRepo) { seedMany(r, 30, docsbot.StatusSaved, recent) }, "new", docsbot.RateLimited{}, nil},
+		{"30 in the last minute, duplicate", withKnown(30, docsbot.StatusSaved, recent), "known", docsbot.AlreadySaved{}, nil},
+		{"30 exactly a minute ago are out of the window", func(r *docsbottest.FakeRepo) { seedMany(r, 30, docsbot.StatusSaved, now.Add(-time.Minute)) }, "new", docsbot.NeedCategory{}, nil},
+		{"30 but older than a minute", func(r *docsbottest.FakeRepo) { seedMany(r, 30, docsbot.StatusSaved, now.Add(-2*time.Minute)) }, "new", docsbot.NeedCategory{}, nil},
+		{"4999 total", func(r *docsbottest.FakeRepo) { seedMany(r, 4999, docsbot.StatusSaved, old) }, "new", docsbot.NeedCategory{}, nil},
+		{"5000 total", func(r *docsbottest.FakeRepo) { seedMany(r, 5000, docsbot.StatusSaved, old) }, "new", docsbot.QuotaExceeded{}, nil},
+		{"5000 total, duplicate", withKnown(5000, docsbot.StatusSaved, old), "known", docsbot.AlreadySaved{}, nil},
+		{"user row gone", func(r *docsbottest.FakeRepo) { r.GoneUsers = map[docsbot.UserID]bool{user: true} }, "new", nil, docsbot.ErrNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -483,27 +444,32 @@ func TestService_Receive_limits(t *testing.T) {
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, docsbot.WithClock(func() time.Time { return now }))
 			before := len(repo.Docs)
 
-			rep, err := svc.Receive(t.Context(), intakeFile("new"))
+			rep, err := svc.Receive(t.Context(), intakeFile(tt.file))
 
-			require.NoError(t, err)
+			require.ErrorIs(t, err, tt.wantErr)
 			require.IsType(t, tt.want, rep)
-			if _, ok := rep.(docsbot.NeedCategory); !ok {
-				require.Len(t, repo.Docs, before, "a rejected file must not be stored")
+			if nc, ok := rep.(docsbot.NeedCategory); ok && tt.file != "known" {
+				require.Len(t, repo.Docs, before+1)
+				require.Equal(t, docsbot.StatusPending, nc.Doc.Status)
+				return
+			}
+			require.Len(t, repo.Docs, before, "a refused or duplicate file is not stored again")
+			if tt.file == "known" {
+				require.Equal(t, "known", replyDoc(rep).TgFileUniqueID, "answered by the existing document")
 			}
 		})
 	}
 }
 
-func TestService_Receive_duplicateBypassesLimits(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	seedMany(repo, 20, docsbot.StatusPending, time.Now().Add(-time.Hour))
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, TgFileUniqueID: "known"})
-	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
-
-	rep, err := svc.Receive(t.Context(), intakeFile("known"))
-
-	require.NoError(t, err)
-	require.IsType(t, docsbot.AlreadySaved{}, rep)
+// replyDoc is the document a NeedCategory or AlreadySaved reply carries.
+func replyDoc(rep docsbot.Reply) docsbot.Document {
+	switch r := rep.(type) {
+	case docsbot.NeedCategory:
+		return r.Doc
+	case docsbot.AlreadySaved:
+		return r.Doc
+	}
+	return docsbot.Document{}
 }
 
 // failingPurgeRepo fails the pending-documents purge.
