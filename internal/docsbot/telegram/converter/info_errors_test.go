@@ -57,7 +57,7 @@ func TestInfoErrorText_mapsEachErrorToItsText(t *testing.T) {
 		{"encrypted", wrapped(convert.ErrEncrypted), textInfoEncrypted},
 		{"timeout", wrapped(convert.ErrTimeout), textPDFTimeout},
 		{"unreadable", wrapped(convert.ErrUnreadable), textInfoUnreadable},
-		{"nothing to clean", wrapped(errNothingToClean), textInfoNothingToClean},
+		{"nothing to clean", wrapped(errNothingToClean), textInfoClean},
 		{"owner password", wrapped(errOwnerPassword), textInfoEncryptedOwner},
 		{"signed", wrapped(errSigned), textInfoSigned},
 		{"clean failed: the original is not called broken", stripError(wrapped(convert.ErrUnreadable)), textInfoCleanFailed},

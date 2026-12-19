@@ -28,7 +28,6 @@ const (
 	TextInfoCompressedPhoto       = textInfoCompressedPhoto
 	TextInfoEncrypted             = textInfoEncrypted
 	TextInfoEncryptedOwner        = textInfoEncryptedOwner
-	TextInfoNothingToClean        = textInfoNothingToClean
 	TextInfoSigned                = textInfoSigned
 	TextInfoUnreadable            = textInfoUnreadable
 	TextReplaceConfirm            = textReplaceConfirm

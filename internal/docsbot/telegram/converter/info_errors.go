@@ -83,7 +83,7 @@ func infoErrorText(err error) string {
 	case errors.Is(err, errDownload):
 		return textConvertDownloadFailed
 	case errors.Is(err, errNothingToClean):
-		return textInfoNothingToClean
+		return textInfoClean
 	case errors.Is(err, errOwnerPassword):
 		return textInfoEncryptedOwner
 	case errors.Is(err, errSigned):

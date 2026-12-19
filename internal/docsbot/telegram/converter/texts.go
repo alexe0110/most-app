@@ -112,13 +112,12 @@ const (
 	// but Strip refuses it.
 	textInfoEncryptedOwner = "🔒 Файл зашифрован: метаданные прочитал, но очистить такой файл не могу."
 	// textInfoSigned refuses a PDF that has a signature value.
-	textInfoSigned      = "Нашёл в файле электронную подпись: после очистки она перестанет действовать, поэтому не очищаю."
+	textInfoSigned      = "Нашёл в файле электронную подпись или метку времени: после очистки она перестанет действовать, поэтому не очищаю."
 	textInfoUnsupported = "Этот формат не поддерживаю. Могу показать, что внутри, у JPG, PNG, WEBP, HEIC, PDF, DOCX, XLSX и PPTX."
 	// textInfoUnreadable is a file the parser failed on: broken, or built in a
 	// way it does not understand.
-	textInfoUnreadable     = "Не получилось прочитать файл: возможно, он повреждён."
-	textInfoTooLarge       = "Файл больше %d\u00A0МБ — прочитать его не получится." // %d = the limit
-	textInfoNothingToClean = "Не нашёл метаданных, которые умею убирать."
+	textInfoUnreadable = "Не получилось прочитать файл: возможно, он повреждён."
+	textInfoTooLarge   = "Файл больше %d\u00A0МБ — прочитать его не получится." // %d = the limit
 	// Failures of cleaning a file that was read fine: the copy could not be
 	// made, still has metadata, or did not pass the check. None is sent.
 	textInfoCleanFailed  = "Не получилось убрать метаданные. Оригинал не изменился."
@@ -131,6 +130,9 @@ const (
 
 	// Summary under the title. %d = the number of fields, %s = their noun form.
 	textInfoFoundSafe = "✅ <b>Найдено %d\u00A0%s, чувствительных нет</b>"
+	// textInfoFoundUnread replaces textInfoFoundSafe while page XMP, which the
+	// inspector counts but does not read, is in the file.
+	textInfoFoundUnread = "⚠️ <b>Найдено %d\u00A0%s</b>\n<i>XMP страниц не читаю — там может быть автор или программа</i>"
 	// textInfoFoundRisky also takes the number of sensitive fields and, in the
 	// line below, what they are.
 	textInfoFoundRisky = "⚠️ <b>Найдено %d\u00A0%s, чувствительных — %d</b>\n<i>%s</i>"
@@ -184,16 +186,19 @@ const (
 // remain in the cleaned copy. The inspector and the writers of platform/convert
 // decide it; docs/product.md has the table.
 const (
-	scopeJPEG    = "EXIF, XMP, IPTC и комментарий"
-	scopePNG     = "EXIF, XMP, текстовые блоки и время изменения"
-	scopeEXIFXMP = "EXIF и XMP" // WEBP and HEIC
-	scopePDF     = "свойства документа, XMP документа и страниц"
-	scopeOffice  = "свойства документа (docProps)"
+	// The copy of a JPEG, PNG or WEBP keeps a minimal EXIF with a non-trivial
+	// orientation; HEIC keeps it in irot, outside EXIF.
+	scopeJPEG   = "EXIF (кроме ориентации), XMP, IPTC и комментарий"
+	scopePNG    = "EXIF (кроме ориентации), XMP, текстовые блоки и время изменения"
+	scopeWebP   = "EXIF (кроме ориентации) и XMP"
+	scopeHEIC   = "EXIF и XMP"
+	scopePDF    = "свойства документа, XMP документа и страниц"
+	scopeOffice = "свойства документа (docProps)"
 
 	remainJPEG   = "ориентация и цветовой профиль"
 	remainChunks = "ориентация, цветовой профиль и другие служебные блоки" // PNG and WEBP copy unknown chunks
 	remainHEIC   = "миниатюры и другие данные контейнера HEIC"
-	remainPDF    = "аннотации, вложенные файлы, поля форм, метаданные картинок и других объектов внутри"
+	remainPDF    = "аннотации, вложенные файлы, поля форм, закладки, метаданные картинок, служебные данные программ и другие данные внутри PDF"
 	remainOffice = "комментарии и исправления с именами авторов, встроенные объекты, миниатюра, метаданные картинок и другие части документа"
 )
 

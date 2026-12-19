@@ -106,9 +106,9 @@ func cleanScope(t convert.FileType) (checked, remain string) {
 	case convert.FilePNG:
 		return scopePNG, remainChunks
 	case convert.FileWebP:
-		return scopeEXIFXMP, remainChunks
+		return scopeWebP, remainChunks
 	case convert.FileHEIC:
-		return scopeEXIFXMP, remainHEIC
+		return scopeHEIC, remainHEIC
 	case convert.FilePDF:
 		return scopePDF, remainPDF
 	case convert.FileDOCX, convert.FileXLSX, convert.FilePPTX:
@@ -128,13 +128,16 @@ func infoSummary(info convert.FileInfo) string {
 	n := info.FieldCount()
 	switch {
 	case info.Clean():
-		return "✅ <b>" + textInfoClean + "</b>"
+		return "<b>" + textInfoClean + "</b>" // no ✅: not finding is no promise of a clean file
 	case n == 0:
 		return "⚠️ <b>" + textInfoNoValues + "</b>" // metadata is there, but none of it can be shown
 	}
 	noun := plural(n, pluralFieldOne, pluralFieldFew, pluralFieldMany)
 	sensitive := info.SensitiveFields()
 	if len(sensitive) == 0 {
+		if slices.Contains(info.Blocks, convert.BlockPageXMP) {
+			return fmt.Sprintf(textInfoFoundUnread, n, noun)
+		}
 		return fmt.Sprintf(textInfoFoundSafe, n, noun)
 	}
 	kinds := sensitiveKinds(info)

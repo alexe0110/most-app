@@ -43,7 +43,7 @@ func TestInfoFlow_refusedFileGetsNoCopy(t *testing.T) {
 		screen     string // on the info screen
 		refusal    string // the answer to a stale press
 	}{
-		{"nothing found", "image/jpeg", clean, converter.TextInfoClean, converter.TextInfoNothingToClean},
+		{"nothing found", "image/jpeg", clean, converter.TextInfoClean, converter.TextInfoClean},
 		{"signed pdf", "application/pdf", fixtureFile(t, "pdf_active.pdf"), converter.TextInfoSigned, converter.TextInfoSigned},
 		{"owner password", "application/pdf", encryptedPDF(t, ""), converter.TextInfoEncryptedOwner, converter.TextInfoEncryptedOwner},
 		{"user password: nothing is called clean", "application/pdf", encryptedPDF(t, "user-pw"), converter.TextInfoEncrypted, converter.TextInfoEncrypted},
@@ -86,7 +86,7 @@ func TestInfoFlow_cleanSendsACopyWithKeepButtons(t *testing.T) {
 	require.Contains(t, sent.caption, "Очищенная копия")
 	require.Contains(t, sent.caption, "Убрал")
 	require.Contains(t, sent.caption, "включая геолокация")
-	require.Contains(t, sent.caption, "Проверил копию — не нашёл: EXIF, XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.")
+	require.Contains(t, sent.caption, "Проверил копию — не нашёл: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.")
 	require.True(t, strings.HasSuffix(sent.caption, converter.TextCleanedKeep))
 	after, err := convert.Inspect(t.Context(), sent.data)
 	require.NoError(t, err)
