@@ -19,11 +19,31 @@ import (
 	pjobs "github.com/alexe0110/most-app/internal/platform/jobs"
 )
 
-// Disconnect with a queued job and documents in pending/uploading: the job is
-// removed, the documents fall back to none, nothing is uploaded afterwards.
+// disconnectingDrive disconnects through the real OAuthStore, as the
+// production storage adapter does via oauth.Service, minus provider HTTP.
+type disconnectingDrive struct {
+	*countingDrive
+	store *postgres.OAuthStore
+}
+
+func (d *disconnectingDrive) Disconnect(ctx context.Context, user docsbot.UserID) error {
+	provider := string(docsbot.ProviderGoogle)
+	grant, err := d.store.BeginDisconnect(ctx, string(user), docsbot.BotName, provider)
+	if err != nil {
+		return err
+	}
+	return d.store.CompleteDisconnect(ctx, string(user), docsbot.BotName, provider, grant)
+}
+
+// Disconnect with a queued job and documents in pending/uploading: the storage
+// adapter removes the job and the documents fall back to none, so nothing is
+// uploaded afterwards.
 func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
-	storage := &countingDrive{}
+	storage := &disconnectingDrive{countingDrive: &countingDrive{}}
 	pool, user, id, svc, spy, enq, start := setupSweep(t, storage, "none", "0 seconds", "active")
+	inserter, err := pjobs.NewInserter(pool, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	storage.store = postgres.NewOAuthStore(pool, jobs.NewQueue(inserter))
 
 	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
 	var uploadingID string
