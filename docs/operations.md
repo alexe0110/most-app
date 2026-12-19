@@ -55,15 +55,21 @@ sequenceDiagram
     A->>DB: goose: миграции migrations/docsbot/
     A->>DB: River: миграции очереди
     A->>A: сборка сервиса и воркеров
-    A->>A: HTTP: /healthz, OAuth, страницы, webhook
+    A->>A: HTTP: /healthz, /readyz, OAuth, страницы, webhook
 ```
 
 - Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
 - Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
-- `GET /healthz` отвечает `ok` после успешного запуска. К этому моменту в webhook-режиме уже зарегистрирован webhook, а Most Stickers завершил [сверку платежей](products/most-stickers.md#решения). Ошибка запуска HTTP или регистрации webhook завершает процесс с ненулевым кодом.
+- `GET /healthz` отвечает 200 (`ok`), пока HTTP-сервер доступен, включая остановку. БД и внешние API при этом не вызываются. `GET /readyz` отвечает 200 при готовности принимать апдейты, доступной БД (до 1 с на ping) и работающем клиенте River у Most Files. При остановке приёма, ошибке БД или остановленном River — 503. К запуску HTTP уже зарегистрирован webhook (в этом режиме), а Most Stickers завершил [сверку платежей](products/most-stickers.md#решения). Ошибки запуска, listener и остановки завершают процесс с ненулевым кодом.
 - Для обоих сервисов Railway задайте `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы после SIGTERM у процесса было время [обработать принятые апдейты](architecture.md#система). По умолчанию Railway посылает SIGKILL без задержки. [Документация Railway](https://docs.railway.com/deployments/reference).
-- Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)).
+- Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)). Оба HTTP probe доступны в webhook и polling.
+
+### Проверки готовности Railway
+
+В настройках каждого сервиса (Most Files и Most Stickers) в dev и prod укажите HTTP Healthcheck Path `/readyz`. Сначала выкатите версию с этим маршрутом на dev, убедитесь, что оба probe отвечают 200, затем переключите путь в Railway и проверьте следующий деплой. После проверки dev повторите для prod. Порт проверки — `PORT` сервиса, draining — как описано выше. При откате на версию без `/readyz` сначала верните прежний путь `/healthz`, затем выкатывайте старый ref.
+
+Проверка готовности нужна для допуска реплики к трафику. Приём апдейтов и доступность очереди ещё не гарантируют завершения их обработки. Railway также поддерживает [непрерывные healthchecks](https://docs.railway.com/deployments/healthchecks#continuous-healthchecks) в зависимости от настроек сервиса. Для наблюдения за БД, обработкой задач и внешними API нужны отдельные метрики и оповещения.
 
 ### Логи
 
@@ -76,6 +82,8 @@ JSON в stdout (`platform/logging`, `slog`), уровень — `LOG_LEVEL` ([en
 ```bash
 psql "$DATABASE_URL" -f docs/metrics.sql
 ```
+
+Для Most Files отдельно следите за количеством готовых к выполнению задач River и возрастом самой старой из них (по каждой очереди). В БД River — это строки `river_job` в состояниях `available`, `scheduled` или `retryable` с `scheduled_at <= now()`; задержка — `now() - min(scheduled_at)`. Следите также за временем исполнения задач в состоянии `running` по `attempted_at` и за задачами `discarded`. Рост этих показателей при зелёном `/readyz` требует проверки воркеров, логов и облачных API. Ожидающие будущего запуска задачи не считаются просроченными.
 
 Источник привлечения — payload ссылки `https://t.me/<бот>?start=<источник>` (`a-z`, `0-9`, `_`, до 32 символов), пишется при первом `/start`.
 
@@ -132,7 +140,7 @@ Telegram присылает выбор inline-результата, только
 ## Где в коде
 
 - `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`.
-- `cmd/docsbot/main.go` — порядок старта, миграции, `/healthz`.
+- `cmd/docsbot/main.go` — порядок старта и миграции.
 - `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.

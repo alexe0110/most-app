@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 )
@@ -19,6 +21,7 @@ const (
 	maxUpdateBody     = 1 << 20
 	checkoutQueueSize = 32
 	checkoutWorkers   = 4
+	admissionTimeout  = 250 * time.Millisecond
 )
 
 type updateInbox struct {
@@ -35,6 +38,8 @@ func newUpdateInbox() *updateInbox {
 }
 
 func (q *updateInbox) submit(intake, request context.Context, upd *models.Update) bool {
+	request, cancel := context.WithTimeout(request, admissionTimeout)
+	defer cancel()
 	q.gate.RLock()
 	defer q.gate.RUnlock()
 	if q.closed || intake.Err() != nil || request.Err() != nil {
@@ -98,8 +103,12 @@ func (b *Bot) receiveWebhook(intake context.Context, inbox *updateInbox) http.Ha
 			logErrorKind(b.log, "read webhook update", err)
 			status := http.StatusBadRequest
 			var size *http.MaxBytesError
-			if errors.As(err, &size) {
+			var timeout net.Error
+			switch {
+			case errors.As(err, &size):
 				status = http.StatusRequestEntityTooLarge
+			case errors.As(err, &timeout) && timeout.Timeout():
+				status = http.StatusRequestTimeout
 			}
 			http.Error(w, http.StatusText(status), status)
 			return
@@ -111,7 +120,7 @@ func (b *Bot) receiveWebhook(intake context.Context, inbox *updateInbox) http.Ha
 			return
 		}
 		if !inbox.submit(intake, r.Context(), upd) {
-			http.Error(w, "update intake stopped", http.StatusServiceUnavailable)
+			http.Error(w, "update intake unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

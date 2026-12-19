@@ -5,16 +5,22 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"golang.org/x/oauth2"
 )
+
+// Keep work within the HTTP write budget, with requestTimeout reserved for
+// deferred claim cleanup even if the callback context expires.
+const callbackTimeout = 30 * time.Second
 
 // Callback handles the provider redirect. Provider and database errors may
 // contain authorization material, so log only the failed step.
 func (s *Service) Callback() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer http.Redirect(w, r, s.botURL, http.StatusFound)
-		ctx := r.Context()
+		ctx, cancel := context.WithTimeout(r.Context(), callbackTimeout)
+		defer cancel()
 		q := r.URL.Query()
 		if q.Get("state") == "" {
 			return

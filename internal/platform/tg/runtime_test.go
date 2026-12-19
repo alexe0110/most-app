@@ -1,6 +1,7 @@
 package tg
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -110,7 +112,7 @@ func TestServeDrainsAcceptedPayments(t *testing.T) {
 	l := bindTestListener(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	queue := &testQueue{writes: writes, stopped: make(chan int, 1)}
+	queue := &testQueue{writes: writes, stopped: make(chan int, 1), done: make(chan struct{})}
 	finished := make(chan error, 1)
 	go func() { finished <- b.serve(ctx, ServerConfig{Queue: queue}, l) }()
 	for n := range updateWorkers {
@@ -141,12 +143,16 @@ func TestServeDrainsAcceptedPayments(t *testing.T) {
 type testQueue struct {
 	writes  chan string
 	stopped chan int
+	done    chan struct{}
 }
 
 func (q *testQueue) Start(context.Context) error { return nil }
 
+func (q *testQueue) Stopped() <-chan struct{} { return q.done }
+
 func (q *testQueue) Stop(context.Context) error {
 	q.stopped <- len(q.writes)
+	close(q.done)
 	return nil
 }
 
@@ -244,8 +250,136 @@ func (q *startupQueue) Start(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func (q *startupQueue) Stopped() <-chan struct{} { return nil }
+
 func (q *startupQueue) Stop(ctx context.Context) error {
 	q.stopped = true
 	q.stopErr = ctx.Err()
 	return q.stopErr
+}
+
+type testPinger func(context.Context) error
+
+func (p testPinger) Ping(ctx context.Context) error { return p(ctx) }
+
+func TestServerProbes(t *testing.T) {
+	tests := []struct {
+		name  string
+		db    testPinger
+		queue func() *testQueue
+		drain bool
+		want  int
+	}{
+		{name: "optional dependencies absent", want: http.StatusOK},
+		{name: "healthy", db: func(context.Context) error { return nil },
+			queue: func() *testQueue { return &testQueue{done: make(chan struct{})} }, want: http.StatusOK},
+		{name: "database error", db: func(context.Context) error { return errors.New("database unavailable") }, want: http.StatusServiceUnavailable},
+		{name: "database timeout", db: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, want: http.StatusServiceUnavailable},
+		{name: "queue not started", queue: func() *testQueue { return &testQueue{} }, want: http.StatusServiceUnavailable},
+		{name: "queue stopped", queue: func() *testQueue { done := make(chan struct{}); close(done); return &testQueue{done: done} }, want: http.StatusServiceUnavailable},
+		{name: "draining", drain: true, want: http.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := &Bot{log: discardLog()}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var cfg ServerConfig
+				if tt.queue != nil {
+					cfg.Queue = tt.queue()
+				}
+				var pings int
+				if tt.db != nil {
+					cfg.DB = testPinger(func(ctx context.Context) error {
+						pings++
+						deadline, ok := ctx.Deadline()
+						require.True(t, ok)
+						require.LessOrEqual(t, time.Until(deadline), readinessTimeout)
+						return tt.db(ctx)
+					})
+				}
+				srv := b.server(ctx, cfg, newUpdateInbox())
+				if tt.drain {
+					cancel()
+				}
+				rec := httptest.NewRecorder()
+				srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Zero(t, pings)
+				rec = httptest.NewRecorder()
+				srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+				require.Equal(t, tt.want, rec.Code)
+			})
+		})
+	}
+}
+
+func TestReadinessDuringPing(t *testing.T) {
+	for _, drain := range []bool{true, false} {
+		t.Run(fmt.Sprintf("drain=%t", drain), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := &Bot{log: discardLog()}
+				intake, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				queue := &testQueue{done: make(chan struct{})}
+				release := make(chan struct{})
+				db := testPinger(func(ctx context.Context) error {
+					select {
+					case <-release:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				})
+				srv := b.server(intake, ServerConfig{DB: db, Queue: queue}, newUpdateInbox())
+				rec := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+				}()
+				synctest.Wait()
+				if drain {
+					cancel()
+				} else {
+					close(queue.done)
+					close(release)
+				}
+				<-done
+				require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			})
+		})
+	}
+}
+
+func TestServerBoundsBodyRead(t *testing.T) {
+	b := &Bot{cfg: Config{Mode: ModeWebhook, WebhookSecret: testWebhookSecret}, log: discardLog()}
+	inbox := newUpdateInbox()
+	srv := b.server(t.Context(), ServerConfig{}, inbox)
+	require.Positive(t, srv.ReadHeaderTimeout)
+	require.Positive(t, srv.ReadTimeout)
+	require.Positive(t, srv.WriteTimeout)
+	require.Positive(t, srv.IdleTimeout)
+
+	// Shorten the production deadline while exercising the same net/http
+	// body read and handler on a connection that never sends the entire body.
+	srv.ReadTimeout = 100 * time.Millisecond
+	server := httptest.NewUnstartedServer(srv.Handler)
+	server.Config = srv
+	server.Start()
+	t.Cleanup(server.Close)
+
+	dialer := net.Dialer{Timeout: time.Second}
+	conn, err := dialer.DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: localhost\r\nX-Telegram-Bot-Api-Secret-Token: %s\r\nContent-Length: 100\r\n\r\n{", webhookPath, testWebhookSecret)
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusRequestTimeout, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	require.Empty(t, inbox.items)
 }

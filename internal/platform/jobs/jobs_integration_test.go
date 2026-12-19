@@ -93,6 +93,31 @@ func countRiverJobs(t *testing.T, pool *pgxpool.Pool) int {
 	return n
 }
 
+func TestClientStoppedTracksLifecycle(t *testing.T) {
+	pool := dbtest.New(t)
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &okWorker{})
+	c, err := jobs.New(pool, discardLog(), workers, nil)
+	require.NoError(t, err)
+	require.Nil(t, c.Stopped())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	require.NoError(t, c.Start(ctx))
+	stopped := c.Stopped()
+	require.NotNil(t, stopped)
+	select {
+	case <-stopped:
+		t.Fatal("queue already stopped")
+	default:
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("queue did not stop")
+	}
+}
+
 // TestClient_retriesUntilSuccess covers: a job failing twice runs on the third
 // attempt.
 func TestClient_retriesUntilSuccess(t *testing.T) {
