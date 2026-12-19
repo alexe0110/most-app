@@ -22,6 +22,14 @@ var _ stickerbot.Repo = (*Repo)(nil)
 // NewRepo wires Repo around an existing pool.
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool, q: New(pool)} }
 
+// Ready pings the database.
+func (r *Repo) Ready(ctx context.Context) error {
+	if err := r.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
+
 func toPack(p StickersPack) stickerbot.Pack {
 	return stickerbot.Pack{
 		ID: stickerbot.PackID(p.ID.String()), User: stickerbot.UserID(p.UserID.String()),

@@ -7,33 +7,48 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration) (time.Time, bool, error) {
+func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period time.Duration, at time.Time) (stickerbot.Settlement, error) {
 	if err := r.before(ctx, "AddPayment"); err != nil {
-		return time.Time{}, false, err
+		return stickerbot.Settlement{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.SettingsByUser[p.User]
+	var out stickerbot.Settlement
 	if existing, ok := r.PaymentsByCharge[p.ChargeID]; ok {
 		if !existing.RefundedAt.IsZero() {
-			return time.Time{}, false, stickerbot.ErrAlreadyRefunded
+			return stickerbot.Settlement{}, stickerbot.ErrAlreadyRefunded
 		}
-		if err := r.after("AddPayment"); err != nil {
-			return time.Time{}, false, err
+		out.Payment = existing
+		if existing.User != "" && !existing.Grant.IsZero() {
+			out.ProUntil = r.SettingsByUser[existing.User].ProUntil
 		}
-		return s.ProUntil, false, nil
+	} else {
+		out = r.addPayment(p, period, at)
+	}
+	if err := r.after("AddPayment"); err != nil {
+		return stickerbot.Settlement{}, err
+	}
+	return out, nil
+}
+
+// addPayment records a new charge and grants its period like the Postgres
+// GrantPro: from the later of at and the current end. r.mu is held.
+func (r *FakeRepo) addPayment(p stickerbot.Payment, period time.Duration, at time.Time) stickerbot.Settlement {
+	out := stickerbot.Settlement{Added: true}
+	if period > 0 && p.User != "" {
+		s := r.SettingsByUser[p.User]
+		start := at
+		if s.ProUntil.After(start) {
+			start = s.ProUntil
+		}
+		s.ProUntil = start.Add(period)
+		r.SettingsByUser[p.User] = s
+		p.Grant = stickerbot.Grant{Start: start, End: s.ProUntil}
+		out.ProUntil = s.ProUntil
 	}
 	r.PaymentsByCharge[p.ChargeID] = p
-	from := r.Now()
-	if s.ProUntil.After(from) {
-		from = s.ProUntil
-	}
-	s.ProUntil = from.Add(period)
-	r.SettingsByUser[p.User] = s
-	if err := r.after("AddPayment"); err != nil {
-		return time.Time{}, false, err
-	}
-	return s.ProUntil, true, nil
+	out.Payment = p
+	return out
 }
 
 func (r *FakeRepo) Payment(ctx context.Context, chargeID string) (stickerbot.Payment, error) {
@@ -70,9 +85,25 @@ func (r *FakeRepo) Payments(ctx context.Context, chargeIDs []string) ([]stickerb
 	return payments, nil
 }
 
-func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, period time.Duration) (stickerbot.Payment, error) {
+// OpenPaymentCases counts the unrefunded payments recorded with an issue.
+func (r *FakeRepo) OpenPaymentCases(ctx context.Context) (int, error) {
+	if err := r.before(ctx, "OpenPaymentCases"); err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, p := range r.PaymentsByCharge {
+		if p.Issue != "" && p.RefundedAt.IsZero() {
+			n++
+		}
+	}
+	return n, r.after("OpenPaymentCases")
+}
+
+func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
 	if err := r.before(ctx, "RefundPayment"); err != nil {
-		return stickerbot.Payment{}, err
+		return stickerbot.Refund{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -81,17 +112,45 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stickerbot.StarsCurrency}
 	}
 	if !p.RefundedAt.IsZero() {
-		return p, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
 	}
-	p.RefundedAt = r.Now()
-	r.PaymentsByCharge[chargeID] = p
-	if p.User != "" {
-		s := r.SettingsByUser[p.User]
-		s.ProUntil = s.ProUntil.Add(-period)
-		r.SettingsByUser[p.User] = s
-	}
+	p.RefundedAt = at
+	out := r.retract(p, at)
 	if err := r.after("RefundPayment"); err != nil {
-		return stickerbot.Payment{}, err
+		return stickerbot.Refund{}, err
 	}
-	return p, nil
+	return out, nil
+}
+
+// retract records the refunded charge with its grant cut at at and moves the
+// user's later live grants and Pro end back by as much, like the Postgres
+// RefundPayment. r.mu is held.
+func (r *FakeRepo) retract(p stickerbot.Payment, at time.Time) stickerbot.Refund {
+	stackedFrom := p.Grant.End
+	end, shift := stickerbot.Retract(p.Grant, at)
+	if !p.Grant.IsZero() {
+		p.Grant.End = end
+	}
+	r.PaymentsByCharge[p.ChargeID] = p
+	out := stickerbot.Refund{Payment: p}
+	if p.User == "" {
+		return out
+	}
+	s, ok := r.SettingsByUser[p.User]
+	if shift > 0 {
+		for id, later := range r.PaymentsByCharge {
+			if later.User != p.User || id == p.ChargeID || !later.RefundedAt.IsZero() ||
+				later.Grant.IsZero() || later.Grant.Start.Before(stackedFrom) {
+				continue
+			}
+			later.Grant = stickerbot.Grant{Start: later.Grant.Start.Add(-shift), End: later.Grant.End.Add(-shift)}
+			r.PaymentsByCharge[id] = later
+		}
+		if ok && !s.ProUntil.IsZero() {
+			s.ProUntil = s.ProUntil.Add(-shift)
+			r.SettingsByUser[p.User] = s
+		}
+	}
+	out.ProUntil = s.ProUntil
+	return out
 }

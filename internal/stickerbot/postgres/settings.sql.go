@@ -11,28 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const extendPro = `-- name: ExtendPro :one
-insert into stickers.settings (user_id, pro_until)
-values ($1, now() + $2::interval)
-on conflict (user_id) do update
-    set pro_until  = greatest(coalesce(settings.pro_until, now()), now()) + $2::interval,
-        updated_at = now()
-returning pro_until::timestamptz
-`
-
-type ExtendProParams struct {
-	UserID pgtype.UUID
-	Period pgtype.Interval
-}
-
-// Pro runs from now if it has lapsed, otherwise from its current end.
-func (q *Queries) ExtendPro(ctx context.Context, arg ExtendProParams) (pgtype.Timestamptz, error) {
-	row := q.db.QueryRow(ctx, extendPro, arg.UserID, arg.Period)
-	var pro_until pgtype.Timestamptz
-	err := row.Scan(&pro_until)
-	return pro_until, err
-}
-
 const getSettings = `-- name: GetSettings :one
 select pro_until, next_title
 from stickers.settings
@@ -49,6 +27,47 @@ func (q *Queries) GetSettings(ctx context.Context, userID pgtype.UUID) (GetSetti
 	var i GetSettingsRow
 	err := row.Scan(&i.ProUntil, &i.NextTitle)
 	return i, err
+}
+
+const grantPro = `-- name: GrantPro :one
+insert into stickers.settings (user_id, pro_until)
+values ($1, $2::timestamptz + $3::interval)
+on conflict (user_id) do update
+    set pro_until  = greatest(coalesce(settings.pro_until, $2::timestamptz), $2::timestamptz)
+                     + $3::interval,
+        updated_at = now()
+returning pro_until::timestamptz
+`
+
+type GrantProParams struct {
+	UserID pgtype.UUID
+	At     pgtype.Timestamptz
+	Period pgtype.Interval
+}
+
+// Pro runs from at if it has lapsed, otherwise from its current end. The upsert
+// locks the user's settings row, so grants to one user apply one at a time.
+// sqlc.arg: "at" is a keyword, so @at does not parse.
+func (q *Queries) GrantPro(ctx context.Context, arg GrantProParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, grantPro, arg.UserID, arg.At, arg.Period)
+	var pro_until pgtype.Timestamptz
+	err := row.Scan(&pro_until)
+	return pro_until, err
+}
+
+const lockSettings = `-- name: LockSettings :one
+select pro_until
+from stickers.settings
+where user_id = $1
+for update
+`
+
+// Locks the user's settings row; a refund takes it before the payment rows.
+func (q *Queries) LockSettings(ctx context.Context, userID pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lockSettings, userID)
+	var pro_until pgtype.Timestamptz
+	err := row.Scan(&pro_until)
+	return pro_until, err
 }
 
 const setNextTitle = `-- name: SetNextTitle :exec
@@ -70,20 +89,23 @@ func (q *Queries) SetNextTitle(ctx context.Context, arg SetNextTitleParams) erro
 	return err
 }
 
-const shortenPro = `-- name: ShortenPro :exec
+const shortenPro = `-- name: ShortenPro :one
 update stickers.settings
 set pro_until  = pro_until - $1::interval,
     updated_at = now()
 where user_id = $2
   and pro_until is not null
+returning pro_until::timestamptz
 `
 
 type ShortenProParams struct {
-	Period pgtype.Interval
+	Shift  pgtype.Interval
 	UserID pgtype.UUID
 }
 
-func (q *Queries) ShortenPro(ctx context.Context, arg ShortenProParams) error {
-	_, err := q.db.Exec(ctx, shortenPro, arg.Period, arg.UserID)
-	return err
+func (q *Queries) ShortenPro(ctx context.Context, arg ShortenProParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, shortenPro, arg.Shift, arg.UserID)
+	var pro_until pgtype.Timestamptz
+	err := row.Scan(&pro_until)
+	return pro_until, err
 }

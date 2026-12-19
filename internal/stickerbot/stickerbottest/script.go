@@ -123,14 +123,14 @@ const HangGuard = 5 * time.Second
 // Gate holds calls until it is released, so a test can act while a call is in
 // flight. Make it with NewGate or Script.Block.
 type Gate struct {
-	entered  chan struct{}
+	entered  chan time.Time // the deadline of each arriving call's ctx
 	released chan struct{}
 	once     sync.Once
 }
 
 // NewGate returns a gate that holds calls until Release.
 func NewGate() *Gate {
-	return &Gate{entered: make(chan struct{}), released: make(chan struct{})}
+	return &Gate{entered: make(chan time.Time), released: make(chan struct{})}
 }
 
 // Release lets held and later calls through. Calling it again does nothing.
@@ -140,8 +140,9 @@ func (g *Gate) Release() { g.once.Do(func() { close(g.released) }) }
 // then returns nil once the gate is released, or ctx.Err() if ctx is done
 // first. Fakes and fake servers call it where the real backend would be slow.
 func (g *Gate) Wait(ctx context.Context) error {
+	deadline, _ := ctx.Deadline()
 	select {
-	case g.entered <- struct{}{}:
+	case g.entered <- deadline:
 	case <-g.released:
 		return nil
 	case <-ctx.Done():
@@ -156,16 +157,18 @@ func (g *Gate) Wait(ctx context.Context) error {
 }
 
 // RequireEntered waits for the next call to reach the gate and fails t if
-// none does within HangGuard. Call it from the test's goroutine. A call does
-// not wait to be seen once the gate is released or its ctx is done, so a test
-// that never calls this does not hang.
-func (g *Gate) RequireEntered(t testing.TB) {
+// none does within HangGuard; it returns the deadline of the call's ctx, zero
+// if it has none. Call it from the test's goroutine. A call does not wait to
+// be seen once the gate is released or its ctx is done, so a test that never
+// calls this does not hang.
+func (g *Gate) RequireEntered(t testing.TB) (deadline time.Time) {
 	t.Helper()
 	select {
-	case <-g.entered:
+	case deadline = <-g.entered:
 	case <-time.After(HangGuard):
 		t.Fatal("the call never reached the gate")
 	}
+	return deadline
 }
 
 // RequireReturn waits for a call running in another goroutine to send its

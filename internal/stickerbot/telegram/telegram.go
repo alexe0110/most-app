@@ -47,6 +47,7 @@ func Register(b *bot.Bot, deps Deps) {
 		b.RegisterHandler(bot.HandlerTypeMessageText, cmd, bot.MatchTypeCommandStartOnly, fn)
 	}
 	b.RegisterHandlerMatchFunc(ownsPayment, h.onPayment)
+	b.RegisterHandlerMatchFunc(ownsRefund, h.onRefunded)
 	b.RegisterHandlerMatchFunc(ownsPreCheckout, h.onPreCheckout)
 	b.RegisterHandlerMatchFunc(ownsCallback, h.callback)
 	b.RegisterHandlerMatchFunc(ownsSticker, h.onSticker)
@@ -74,6 +75,10 @@ func Commands() []models.BotCommand {
 
 func ownsPayment(u *models.Update) bool {
 	return u.Message != nil && u.Message.SuccessfulPayment != nil
+}
+
+func ownsRefund(u *models.Update) bool {
+	return u.Message != nil && u.Message.RefundedPayment != nil
 }
 
 func ownsPreCheckout(u *models.Update) bool { return u.PreCheckoutQuery != nil }
@@ -110,8 +115,13 @@ func userOf(ctx context.Context, from *models.User) (stickerbot.User, bool) {
 
 func (h *handlers) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, h.Log) }
 
+// start greets the user; /start pro, from a forwarded invoice, opens /pro.
 func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	h.st.titles.Delete(u.Message.Chat.ID)
+	if _, arg, _ := strings.Cut(u.Message.Text, " "); strings.TrimSpace(arg) == startPro {
+		h.pro(ctx, b, u)
+		return
+	}
 	h.out(b).Send(ctx, u.Message.Chat.ID, textStart)
 }
 

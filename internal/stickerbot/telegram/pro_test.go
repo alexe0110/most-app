@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,12 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
-func (e *env) preCheckout(payload, currency string, amount int) call {
-	e.send(&models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
+func preCheckout(payload, currency string, amount int) *models.Update {
+	return &models.Update{PreCheckoutQuery: &models.PreCheckoutQuery{
 		ID: "pcq", From: &models.User{ID: userTg}, Currency: currency, TotalAmount: amount, InvoicePayload: payload,
-	}})
+	}}
+}
+
+func (e *env) preCheckout(payload, currency string, amount int) call {
+	e.send(preCheckout(payload, currency, amount))
 	return e.api.last(e.t, "answerPreCheckoutQuery")
 }
 
@@ -24,7 +31,7 @@ func payment(charge string) *models.Update {
 	return &models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
 		SuccessfulPayment: &models.SuccessfulPayment{
 			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
-			InvoicePayload: stickerbot.ProPayload, TelegramPaymentChargeID: charge,
+			InvoicePayload: stickerbot.InvoicePayload(userTg), TelegramPaymentChargeID: charge,
 		}}}
 }
 
@@ -39,23 +46,22 @@ func TestBuyPro(t *testing.T) {
 
 	inv := e.api.last(t, "sendInvoice")
 	require.Equal(t, "XTR", inv.form["currency"])
-	require.Equal(t, stickerbot.ProPayload, inv.form["payload"])
+	require.Equal(t, stickerbot.InvoicePayload(userTg), inv.form["payload"], "the invoice is bound to the buyer")
+	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to the bot, not to paying")
 	require.Empty(t, inv.form["provider_token"])
 	var prices []models.LabeledPrice
 	require.NoError(t, json.Unmarshal([]byte(inv.form["prices"]), &prices))
 	require.Equal(t, []models.LabeledPrice{{Label: "Pro на 30 дней", Amount: 99}}, prices)
 
-	require.Equal(t, "true", e.preCheckout(stickerbot.ProPayload, "XTR", 99).form["ok"])
-	stale := e.preCheckout("old", "XTR", 99)
-	require.Equal(t, "false", stale.form["ok"])
-	require.Contains(t, stale.form["error_message"], "устарело")
-	require.Equal(t, "false", e.preCheckout(stickerbot.ProPayload, "XTR", 1).form["ok"])
+	require.Equal(t, "true", e.preCheckout(inv.form["payload"], "XTR", 99).form["ok"])
 
 	e.paid("ch1")
 	until := e.now.Add(stickerbot.ProPeriod)
-	require.Equal(t, "⭐ Спасибо! Pro активен до "+until.Format("02.01.2006")+".", e.api.lastText(t).form["text"])
+	paid := "⭐ Спасибо! Pro активен до " + until.Format("02.01.2006") + "."
+	require.Equal(t, paid, e.api.lastText(t).form["text"])
 	e.paid("ch1") // Telegram may repeat an update
 	require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil)
+	require.Equal(t, paid, e.api.lastText(t).form["text"], "the repeat shows the same date")
 
 	e.text("/pro")
 	on := e.api.last(t, "sendMessage")
@@ -64,6 +70,223 @@ func TestBuyPro(t *testing.T) {
 
 	e.mosaic("ph1")
 	require.False(t, strings.Contains(e.repo.Live(userID)[0].Title, "@"), "Pro titles have no bot name")
+}
+
+func TestPreCheckoutRefuses(t *testing.T) {
+	const (
+		stale = "Это предложение устарело. Открой /pro ещё раз."
+		busy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
+	)
+	bound := stickerbot.InvoicePayload(userTg)
+	tests := []struct {
+		name    string
+		payload string
+		amount  int
+		dbDown  bool // the database check fails
+		dbHangs bool // the database check waits at a gate before it fails
+		want    string
+	}{
+		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, false, false, stale},
+		{"another payer's invoice", stickerbot.InvoicePayload(userTg + 1), stickerbot.ProPrice, false, false, stale},
+		{"unknown payload", "old", stickerbot.ProPrice, false, false, stale},
+		{"price changed", bound, 1, false, false, stale},
+		{"database down", bound, stickerbot.ProPrice, true, false, busy},
+		{"database hangs: the wait is bounded", bound, stickerbot.ProPrice, true, true, busy},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			if tt.dbDown {
+				e.repo.Fail("Ready", errors.New("db down"))
+			}
+			var gate *stickerbottest.Gate
+			if tt.dbHangs {
+				gate = e.repo.Block("Ready")
+			}
+			done := make(chan error, 1)
+			go func() {
+				e.send(preCheckout(tt.payload, "XTR", tt.amount))
+				done <- nil
+			}()
+			if gate != nil {
+				deadline := gate.RequireEntered(t)
+				require.False(t, deadline.IsZero(), "the database check has a deadline")
+				require.LessOrEqual(t, time.Until(deadline), telegram.CheckoutTimeout)
+				gate.Release() // instead of waiting the deadline out
+			}
+			require.NoError(t, stickerbottest.RequireReturn(t, done))
+
+			answer := e.api.last(t, "answerPreCheckoutQuery")
+			require.Equal(t, "false", answer.form["ok"])
+			require.Equal(t, tt.want, answer.form["error_message"])
+		})
+	}
+}
+
+func TestStartDeepLink(t *testing.T) {
+	tests := []struct {
+		name, text, want string
+	}{
+		{"plain start", "/start", "Привет! Я Most Stickers"},
+		{"from a forwarded invoice", "/start pro", "Most Stickers Pro — 99 ⭐ на 30 дней"},
+		{"another parameter", "/start ads", "Привет! Я Most Stickers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.text(tt.text)
+			require.True(t, strings.HasPrefix(e.api.lastText(t).form["text"], tt.want), e.api.lastText(t).form["text"])
+		})
+	}
+}
+
+func TestPaymentReplies(t *testing.T) {
+	tests := []struct {
+		name string
+		// before runs ahead of the delivery of ch1, if set.
+		before  func(e *env)
+		payment func(m *models.Message)
+		want    string
+		pro     bool
+	}{
+		{
+			name:    "legacy unbound invoice",
+			payment: func(m *models.Message) { m.SuccessfulPayment.InvoicePayload = stickerbot.ProProduct },
+			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+		{
+			name:    "charge off the offer waits for support",
+			payment: func(m *models.Message) { m.SuccessfulPayment.TotalAmount = 149 },
+			want:    "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды.",
+		},
+		{
+			name: "delivered again after the user's data was deleted",
+			before: func(e *env) {
+				e.paid("ch1")
+				require.NoError(e.t, e.repo.DeleteUserData(e.t.Context(), userID))
+			},
+			want: "Этот платёж уже учтён.",
+		},
+		{
+			name: "delivered again after its Pro ended: no past date",
+			before: func(e *env) {
+				e.paid("ch1")
+				e.now = e.now.Add(stickerbot.ProPeriod + time.Hour)
+			},
+			want: "Этот платёж уже учтён.", pro: true, // the lapsed end stays stored
+		},
+		{
+			name:    "paid in a group: the payer is answered privately",
+			payment: func(m *models.Message) { m.Chat = models.Chat{ID: -500, Type: models.ChatTypeGroup} },
+			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			if tt.before != nil {
+				tt.before(e)
+			}
+			upd := payment("ch1")
+			if tt.payment != nil {
+				tt.payment(upd.Message)
+			}
+
+			e.send(upd)
+
+			require.Equal(t, tt.want, e.api.lastText(t).form["text"])
+			require.Equal(t, tt.pro, !e.repo.SettingsByUser[userID].ProUntil.IsZero())
+			requireOnlyPrivate(t, e)
+		})
+	}
+}
+
+// requireOnlyPrivate checks that every message went to a private chat: their
+// ids are positive, those of groups negative.
+func requireOnlyPrivate(t *testing.T, e *env) {
+	t.Helper()
+	for _, c := range e.api.all("sendMessage") {
+		id, err := strconv.ParseInt(c.form["chat_id"], 10, 64)
+		require.NoError(t, err)
+		require.Positive(t, id, "nothing is sent into a group")
+	}
+}
+
+func refunded(charge string) *models.Update {
+	return &models.Update{Message: &models.Message{ID: 2, From: &models.User{ID: userTg}, Chat: private(),
+		RefundedPayment: &models.RefundedPayment{
+			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
+			InvoicePayload: stickerbot.InvoicePayload(userTg), TelegramPaymentChargeID: charge,
+		}}}
+}
+
+// Telegram reports a refund made anywhere; the bot applies it once, by charge
+// id, and tells the payer their plan.
+func TestRefundedPayment(t *testing.T) {
+	const (
+		withPro = "Звёзды за Pro вернулись. Pro активен до 12.01.2027."
+		noPro   = "Звёзды за Pro вернулись, Pro выключен."
+	)
+	tests := []struct {
+		name string
+		// before runs ahead of the refund notice for ch1, if set.
+		before func(e *env)
+		dbDown bool   // recording the refund fails
+		want   string // the notice; "" for none
+		days   int    // the payer's Pro left, in days
+		stars  int    // Stars API refund calls
+		// after runs once the notice is checked, if set.
+		after func(t *testing.T, e *env)
+	}{
+		{name: "running grant: the next one moves back", before: func(e *env) { e.paid("ch1"); e.paid("ch2") }, want: withPro, days: 30},
+		{name: "only grant: Pro over", before: func(e *env) { e.paid("ch1") }, want: noPro},
+		{
+			name:   "after the admin's /refund: applied once",
+			before: func(e *env) { e.paid("ch1"); e.paid("ch2"); e.textFrom(adminTg, "/refund ch1") },
+			want:   withPro, days: 30, stars: 1,
+		},
+		{
+			name:   "reported twice: applied once",
+			before: func(e *env) { e.paid("ch1"); e.paid("ch2"); e.send(refunded("ch1")) },
+			want:   withPro, days: 30,
+		},
+		{name: "charge never recorded: a marker blocks the late payment", want: noPro, after: func(t *testing.T, e *env) {
+			e.paid("ch1")
+			require.Equal(t, "Этот платёж уже возвращён.", e.api.lastText(t).form["text"])
+			require.True(t, e.repo.SettingsByUser[userID].ProUntil.IsZero(), "no Pro")
+		}},
+		{name: "database fails: nothing sent", before: func(e *env) { e.paid("ch1") }, dbDown: true, days: 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			if tt.before != nil {
+				tt.before(e)
+			}
+			if tt.dbDown {
+				e.repo.Fail("RefundPayment", errors.New("db down"))
+			}
+			sent := len(e.api.all("sendMessage"))
+
+			e.send(refunded("ch1"))
+
+			if tt.want == "" {
+				require.Len(t, e.api.all("sendMessage"), sent, "nothing is sent")
+			} else {
+				require.Equal(t, tt.want, e.api.lastText(t).form["text"])
+			}
+			days := 0
+			if until := e.repo.SettingsByUser[userID].ProUntil; until.After(e.now) {
+				days = int(until.Sub(e.now) / (24 * time.Hour))
+			}
+			require.Equal(t, tt.days, days, "days of Pro left")
+			require.Equal(t, tt.stars, e.pay.Count("Refund"), "Stars API refund calls")
+			requireOnlyPrivate(t, e)
+			if tt.after != nil {
+				tt.after(t, e)
+			}
+		})
+	}
 }
 
 func TestPaymentNotRecordedUntilRedelivered(t *testing.T) {
@@ -127,11 +350,38 @@ func TestRefund(t *testing.T) {
 	e.textFrom(adminTg, "/refund lost x")
 	require.Contains(t, e.api.lastText(t).form["text"], "Формат")
 	e.textFrom(adminTg, "/refund lost 555")
-	require.Contains(t, e.api.lastText(t).form["text"], "Платежа не было в базе")
+	require.Contains(t, e.api.lastText(t).form["text"], "Платёж не привязан к аккаунту")
 	require.Equal(t, []string{"ch1", "lost"}, e.pay.Refunded)
 	e.paid("lost")
 	require.Contains(t, e.api.lastText(t).form["text"], "платёж уже возвращён")
 	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now))
+}
+
+func TestRefundReplies(t *testing.T) {
+	tests := []struct {
+		name string
+		// before pays and arranges; then the admin refunds ch1.
+		before func(e *env)
+		want   string
+	}{
+		{"Pro left: its end", func(e *env) { e.paid("ch1"); e.paid("ch2") }, "Вернул звёзды. Pro плательщика — до 12.01.2027."},
+		{"Pro over", func(e *env) { e.paid("ch1") }, "Вернул звёзды. Pro у плательщика нет."},
+		{"charge unlinked by a data deletion", func(e *env) {
+			e.paid("ch1")
+			require.NoError(e.t, e.repo.DeleteUserData(e.t.Context(), userID))
+		}, "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			tt.before(e)
+
+			e.textFrom(adminTg, "/refund ch1")
+
+			require.Equal(t, tt.want, e.api.lastText(t).form["text"])
+			require.Equal(t, []string{"ch1"}, e.pay.Refunded)
+		})
+	}
 }
 
 func TestRefundRecordFailsAfterStarsReturned(t *testing.T) {
@@ -150,7 +400,7 @@ func TestRefundRecordFailsAfterStarsReturned(t *testing.T) {
 
 	e.repo.Fail("RefundPayment", nil)
 	e.textFrom(adminTg, "/refund ch1")
-	require.Contains(t, e.api.lastText(t).form["text"], "Вернул звёзды за платёж")
+	require.Equal(t, "Вернул звёзды. Pro у плательщика нет.", e.api.lastText(t).form["text"])
 	require.False(t, e.repo.SettingsByUser[userID].ProUntil.After(e.now), "Pro taken back")
 	require.Equal(t, 2, e.pay.Count("Refund"))
 	require.Equal(t, []string{"ch1"}, e.pay.Refunded, "the Stars are returned once")

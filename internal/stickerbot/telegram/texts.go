@@ -80,25 +80,34 @@ const (
 		"• мозаики из эмодзи без ограничений (бесплатно — %d за 30 дней);\n" +
 		"• названия паков без @%s.\n\n" +
 		"Оплата разовая, без автопродления. Обычные стикеры бесплатны всегда." // price, free, bot
-	textInvoiceTitle = "Most Stickers Pro"
-	textInvoiceDesc  = "30 дней: мозаики без ограничений и названия паков без @бота. Без автопродления."
-	textInvoiceLabel = "Pro на 30 дней"
-	textOrderStale   = "Это предложение устарело. Открой /pro ещё раз."
-	textPaid         = "⭐ Спасибо! Pro активен до %s." // date
-	textPaidFailed   = "Оплата прошла, но я не смог её записать. Напиши в /paysupport — разберусь."
-	textSupport      = "По оплате пиши %s. Если что-то пошло не так, разберусь и верну звёзды." // contact
-	textTerms        = "Условия Most Stickers:\n" +
+	textInvoiceTitle  = "Most Stickers Pro"
+	textInvoiceDesc   = "30 дней: мозаики без ограничений и названия паков без @бота. Без автопродления."
+	textInvoiceLabel  = "Pro на 30 дней"
+	textOrderStale    = "Это предложение устарело. Открой /pro ещё раз."
+	textCheckoutBusy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
+	textPaid          = "⭐ Спасибо! Pro активен до %s." // date
+	textPaidFailed    = "Оплата прошла, но я не смог её записать. Включу Pro сам в течение нескольких минут, а если нет — напиши в /paysupport."
+	textPaidCase      = "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
+	textPaidAgain     = "Этот платёж уже учтён."
+	textPaidRecovered = "⭐ Нашёл твою оплату — Pro активен до %s."                               // date
+	textSupport       = "По оплате пиши %s. Если что-то пошло не так, разберусь и верну звёзды." // contact
+	textTerms         = "Условия Most Stickers:\n" +
 		"• Стикеры и паки создаются в Telegram от твоего имени и принадлежат тебе.\n" +
 		"• Не присылай картинки, на которые у тебя нет прав, и запрещённое правилами Telegram.\n" +
 		"• Pro — разовая покупка на 30 дней за звёзды Telegram, без автопродления.\n" +
 		"• Если Pro не заработал, напиши в /paysupport — верну звёзды.\n" +
+		"• Возврат звёзд снимает только неиспользованные дни этой покупки; дни других покупок остаются.\n" +
 		"• Картинки я не храню: после обработки они остаются только в Telegram.\n" +
 		"• Удалить свои данные — кнопка в /help."
-	textRefunded      = "Вернул звёзды за платёж, Pro сокращён на 30 дней."
-	textRefundTwice   = "Этот платёж уже возвращён."
-	textRefundedStars = "Вернул звёзды. Платежа не было в базе, так что Pro не трогал."
-	textRefundUnknown = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
-	textRefundUsage   = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
+	textRefunded          = "Вернул звёзды. Pro плательщика — до %s." // date
+	textRefundedOff       = "Вернул звёзды. Pro у плательщика нет."
+	textRefundTwice       = "Этот платёж уже возвращён."
+	textRefundedStars     = "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."
+	textRefundNotice      = "Звёзды за Pro вернулись. Pro активен до %s." // date
+	textRefundNoticeOff   = "Звёзды за Pro вернулись, Pro выключен."
+	textRefundNoticePlain = "Звёзды за Pro вернулись."
+	textRefundUnknown     = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
+	textRefundUsage       = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
 
 	textWipeAsk = "Удалить твои данные в Most Stickers? Я забуду список твоих паков и настройки, " +
 		"добавлять стикеры в старые паки больше не смогу.\n\n" +

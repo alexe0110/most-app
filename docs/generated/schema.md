@@ -230,9 +230,13 @@ erDiagram
         bigint tg_user_id
         text charge_id UK
         text payload
-        integer amount
+        bigint amount
         timestamptz created_at
         timestamptz refunded_at
+        text product
+        timestamptz period_start
+        timestamptz period_end
+        text issue
     }
     stickers_settings {
         uuid user_id PK, FK
@@ -268,9 +272,13 @@ erDiagram
 | stickers.payments | tg_user_id | bigint | нет | — |
 | stickers.payments | charge_id | text | нет | UK |
 | stickers.payments | payload | text | нет | — |
-| stickers.payments | amount | integer | нет | — |
+| stickers.payments | amount | bigint | нет | — |
 | stickers.payments | created_at | timestamptz | нет | — |
 | stickers.payments | refunded_at | timestamptz | да | — |
+| stickers.payments | product | text | да | — |
+| stickers.payments | period_start | timestamptz | да | — |
+| stickers.payments | period_end | timestamptz | да | — |
+| stickers.payments | issue | text | да | — |
 | stickers.settings | user_id | uuid | нет | PK, FK → stickers.users |
 | stickers.settings | pro_until | timestamptz | да | — |
 | stickers.settings | next_title | text | да | — |

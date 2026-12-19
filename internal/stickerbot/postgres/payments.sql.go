@@ -11,8 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOpenPaymentCases = `-- name: CountOpenPaymentCases :one
+select count(*)
+from stickers.payments
+where issue is not null
+  and refunded_at is null
+`
+
+func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenPaymentCases)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getPayment = `-- name: GetPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 from stickers.payments
 where charge_id = $1
 `
@@ -29,12 +43,43 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPaym
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
+	)
+	return i, err
+}
+
+const getPaymentForUpdate = `-- name: GetPaymentForUpdate :one
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+from stickers.payments
+where charge_id = $1
+for update
+`
+
+func (q *Queries) GetPaymentForUpdate(ctx context.Context, chargeID string) (StickersPayment, error) {
+	row := q.db.QueryRow(ctx, getPaymentForUpdate, chargeID)
+	var i StickersPayment
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TgUserID,
+		&i.ChargeID,
+		&i.Payload,
+		&i.Amount,
+		&i.CreatedAt,
+		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
 }
 
 const getPayments = `-- name: GetPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 from stickers.payments
 where charge_id = any($1::text[])
 `
@@ -57,6 +102,10 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 			&i.Amount,
 			&i.CreatedAt,
 			&i.RefundedAt,
+			&i.Product,
+			&i.PeriodStart,
+			&i.PeriodEnd,
+			&i.Issue,
 		); err != nil {
 			return nil, err
 		}
@@ -69,8 +118,8 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 }
 
 const insertPayment = `-- name: InsertPayment :one
-insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
-values ($1, $2, $3, $4, $5)
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
+values ($1, $2, $3, $4, $5, $6, $7)
 on conflict (charge_id) do nothing
 returning id
 `
@@ -80,7 +129,9 @@ type InsertPaymentParams struct {
 	TgUserID int64
 	ChargeID string
 	Payload  string
-	Amount   int32
+	Amount   int64
+	Product  pgtype.Text
+	Issue    pgtype.Text
 }
 
 // A charge id seen before inserts nothing (no rows): Telegram may deliver the
@@ -92,6 +143,8 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 		arg.ChargeID,
 		arg.Payload,
 		arg.Amount,
+		arg.Product,
+		arg.Issue,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -100,19 +153,21 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 
 const insertRefundMarker = `-- name: InsertRefundMarker :one
 insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
-values ($1, $2, '', 0, now())
+values ($1, $2, '', 0, $3)
 on conflict (charge_id) do nothing
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 `
 
 type InsertRefundMarkerParams struct {
 	TgUserID int64
 	ChargeID string
+	At       pgtype.Timestamptz
 }
 
 // A confirmed refund may arrive before the successful_payment update.
+// sqlc.arg: "at" is a keyword, so @at does not parse.
 func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarkerParams) (StickersPayment, error) {
-	row := q.db.QueryRow(ctx, insertRefundMarker, arg.TgUserID, arg.ChargeID)
+	row := q.db.QueryRow(ctx, insertRefundMarker, arg.TgUserID, arg.ChargeID, arg.At)
 	var i StickersPayment
 	err := row.Scan(
 		&i.ID,
@@ -123,20 +178,32 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
 }
 
 const markPaymentRefunded = `-- name: MarkPaymentRefunded :one
 update stickers.payments
-set refunded_at = now()
-where charge_id = $1
+set refunded_at = $1,
+    period_end  = coalesce($2::timestamptz, period_end)
+where charge_id = $3
   and refunded_at is null
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 `
 
-func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (StickersPayment, error) {
-	row := q.db.QueryRow(ctx, markPaymentRefunded, chargeID)
+type MarkPaymentRefundedParams struct {
+	At        pgtype.Timestamptz
+	PeriodEnd pgtype.Timestamptz
+	ChargeID  string
+}
+
+// A null period_end keeps the stored one: a charge without a grant has none.
+func (q *Queries) MarkPaymentRefunded(ctx context.Context, arg MarkPaymentRefundedParams) (StickersPayment, error) {
+	row := q.db.QueryRow(ctx, markPaymentRefunded, arg.At, arg.PeriodEnd, arg.ChargeID)
 	var i StickersPayment
 	err := row.Scan(
 		&i.ID,
@@ -147,6 +214,58 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, chargeID string) (Sti
 		&i.Amount,
 		&i.CreatedAt,
 		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
 	)
 	return i, err
+}
+
+const setPaymentGrant = `-- name: SetPaymentGrant :exec
+update stickers.payments
+set period_start = $1,
+    period_end   = $2
+where charge_id = $3
+`
+
+type SetPaymentGrantParams struct {
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+	ChargeID    string
+}
+
+// The Pro period a charge just inserted granted, in the same transaction.
+func (q *Queries) SetPaymentGrant(ctx context.Context, arg SetPaymentGrantParams) error {
+	_, err := q.db.Exec(ctx, setPaymentGrant, arg.PeriodStart, arg.PeriodEnd, arg.ChargeID)
+	return err
+}
+
+const shiftGrants = `-- name: ShiftGrants :exec
+update stickers.payments
+set period_start = period_start - $1::interval,
+    period_end   = period_end - $1::interval
+where user_id = $2
+  and refunded_at is null
+  and charge_id <> $3
+  and period_start >= $4
+`
+
+type ShiftGrantsParams struct {
+	Shift       pgtype.Interval
+	UserID      pgtype.UUID
+	ChargeID    string
+	StackedFrom pgtype.Timestamptz
+}
+
+// Moves back the user's live grants stacked after a refunded one: those that
+// start at or after its original end.
+func (q *Queries) ShiftGrants(ctx context.Context, arg ShiftGrantsParams) error {
+	_, err := q.db.Exec(ctx, shiftGrants,
+		arg.Shift,
+		arg.UserID,
+		arg.ChargeID,
+		arg.StackedFrom,
+	)
+	return err
 }

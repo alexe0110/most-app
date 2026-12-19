@@ -23,14 +23,18 @@ type StickersPack struct {
 }
 
 type StickersPayment struct {
-	ID         pgtype.UUID
-	UserID     pgtype.UUID
-	TgUserID   int64
-	ChargeID   string
-	Payload    string
-	Amount     int32
-	CreatedAt  pgtype.Timestamptz
-	RefundedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	UserID      pgtype.UUID
+	TgUserID    int64
+	ChargeID    string
+	Payload     string
+	Amount      int64
+	CreatedAt   pgtype.Timestamptz
+	RefundedAt  pgtype.Timestamptz
+	Product     pgtype.Text
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+	Issue       pgtype.Text
 }
 
 type StickersSetting struct {

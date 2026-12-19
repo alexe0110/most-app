@@ -7,6 +7,8 @@ import (
 
 // Repo stores packs, settings and payments.
 type Repo interface {
+	// Ready answers whether the database takes queries now.
+	Ready(ctx context.Context) error
 	// CurrentPack is the sticker pack new stickers go to; ErrNotFound if none.
 	CurrentPack(ctx context.Context, user UserID) (Pack, error)
 	// Packs lists the user's live packs, newest first, at most limit.
@@ -26,16 +28,26 @@ type Repo interface {
 	Settings(ctx context.Context, user UserID) (Settings, error)
 	// SetNextTitle stores the title of the next new pack; "" clears it.
 	SetNextTitle(ctx context.Context, user UserID, title string) error
-	// AddPayment records a payment and extends Pro by period, in one transaction.
-	// A charge recorded before changes nothing and reports added=false, or ErrAlreadyRefunded.
-	AddPayment(ctx context.Context, p Payment, period time.Duration) (proUntil time.Time, added bool, err error)
+	// AddPayment records a charge once and, when period > 0 and the charge is
+	// linked to a user, extends their Pro by period from the later of at and
+	// its current end and stores that interval as the charge's grant, in one
+	// transaction. A charge recorded before changes nothing: Added is false,
+	// Payment is the recorded one, ProUntil is its user's only if it has a
+	// grant; ErrAlreadyRefunded if it was refunded, a refund marker included.
+	AddPayment(ctx context.Context, p Payment, period time.Duration, at time.Time) (Settlement, error)
 	// Payment finds a payment by its Telegram charge id; ErrNotFound if none.
 	Payment(ctx context.Context, chargeID string) (Payment, error)
 	// Payments returns existing records for the given charge IDs.
 	Payments(ctx context.Context, chargeIDs []string) ([]Payment, error)
-	// RefundPayment records a confirmed refund and retracts Pro in one
-	// transaction. An absent charge gets a marker that blocks late payment.
-	RefundPayment(ctx context.Context, chargeID string, payer int64, period time.Duration) (Payment, error)
+	// RefundPayment records a confirmed refund at at, once. An absent charge
+	// gets a marker that blocks a late payment. A recorded one loses the
+	// unused rest of its grant (Retract), and the payer's later grants and Pro
+	// end move back by as much, in one transaction. ErrAlreadyRefunded if it
+	// was refunded before.
+	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
+	// OpenPaymentCases counts the charges that wait for support: recorded
+	// with an issue and not refunded.
+	OpenPaymentCases(ctx context.Context) (int, error)
 	// DeleteUserData deletes the user with their packs and settings and unlinks
 	// their payments, atomically. A later update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error
