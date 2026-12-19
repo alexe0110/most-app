@@ -1,0 +1,17 @@
+# The image build needs only go.mod, go.sum and the Go packages with their
+# embedded files (migrations/*/*.sql, internal/docsbot/web/templates). REVISION
+# stays in: the Dockerfile reads the deployed commit from it.
+.git/
+.github/
+.claude/
+.codex/
+.agents/
+.idea/
+.vscode/
+docs/
+**/*.md
+tmp/
+node_modules/
+.env
+.env.*
+package*.json
