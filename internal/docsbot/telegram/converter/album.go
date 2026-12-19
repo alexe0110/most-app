@@ -116,7 +116,7 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 		c.albums.put(token, tgUser, album)
 		return
 	}
-	c.done(ctx, docsbot.ConvertAlbumPDF)
+	c.done(ctx, docsbot.ConvertAlbumPDF, docsbot.ConvertFromDocument)
 	c.finish(ctx, b, chatID, msgID)
 	c.discardAlbumOriginals(ctx, album)
 }

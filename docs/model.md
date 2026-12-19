@@ -16,7 +16,7 @@
 | `users` | Пользователь Most Files: один Telegram-аккаунт — один пользователь. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
 | `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
 | `oauth_states` | Попытка OAuth: SHA-256 одноразового state, PKCE verifier до обмена и внутренний идентификатор до финализации; привязка к пользователю, боту и провайдеру | platform (`platform/oauth`) |
-| `events` | Продуктовые события для метрик; `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
+| `events` | Продуктовые события для метрик ([словарь](metrics.md#события-most-files)); `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
 | `status_messages` | Сообщение со статусом загрузки (одного документа или пачки); `closed_at` — больше не принимает документы | docs |

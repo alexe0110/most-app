@@ -41,6 +41,10 @@ func TestEvents_Record(t *testing.T) {
 	}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventFileInfo, Props: docsbot.EventProps{Format: docsbot.FormatHEIC}}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventDriveConnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}))
+	found := false
+	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventSearch, Props: docsbot.EventProps{Empty: &found}}))
+	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventConvertDone,
+		Props: docsbot.EventProps{Operation: docsbot.ConvertCompress, Entry: docsbot.ConvertFromDocument}}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{Name: docsbot.EventDataDeleted}))
 
 	var bot, name, props string
@@ -57,6 +61,14 @@ func TestEvents_Record(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx,
 		"select props::text from events where user_id = $1 and name = 'drive_connected'", string(user)).Scan(&props))
 	require.JSONEq(t, `{"provider":"google"}`, props)
+
+	require.NoError(t, pool.QueryRow(ctx,
+		"select props::text from events where user_id = $1 and name = 'search'", string(user)).Scan(&props))
+	require.JSONEq(t, `{"empty":false}`, props, "a search that found something says so, the flag is not omitted")
+
+	require.NoError(t, pool.QueryRow(ctx,
+		"select props::text from events where user_id = $1 and name = 'convert_done'", string(user)).Scan(&props))
+	require.JSONEq(t, `{"operation":"compress","entry":"document"}`, props)
 
 	var anonymous int
 	require.NoError(t, pool.QueryRow(ctx,

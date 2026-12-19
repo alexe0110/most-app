@@ -99,7 +99,7 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioCompress))
 		return
 	}
-	c.done(ctx, docsbot.ConvertPhotoPDF)
+	c.done(ctx, docsbot.ConvertPhotoPDF, docsbot.ConvertStandalone)
 	c.finish(ctx, b, chatID, msgID)
 }
 
@@ -232,7 +232,7 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, retryKB, scenarioCompress))
 		return true
 	}
-	c.done(ctx, docsbot.ConvertCompress)
+	c.done(ctx, docsbot.ConvertCompress, docsbot.ConvertStandalone)
 	c.finish(ctx, b, chatID, msgID)
 	return true
 }
