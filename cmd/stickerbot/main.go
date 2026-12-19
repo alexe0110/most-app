@@ -23,6 +23,13 @@ import (
 	"github.com/alexe0110/most-app/migrations"
 )
 
+// revision is the commit the binary was built from: the Dockerfile sets it with
+// -ldflags "-X main.revision=..." from the REVISION file written by CI. It is a
+// package-level variable because -X can set nothing else; only the linker
+// writes it. Each command keeps its own copy, since -X names a variable of
+// package main. Builds without it (go run, local images) report "unknown".
+var revision = "unknown"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -39,6 +46,7 @@ func run() error {
 		return err
 	}
 	log := logging.New(cfg.LogLevel)
+	log.Info("starting", "revision", revision)
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -92,6 +100,10 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 	if err != nil {
 		return nil, starsLedger{}, err
 	}
+	username, err := tgbot.VerifyUsername(ctx, cfg.TelegramBotUsername)
+	if err != nil {
+		return nil, starsLedger{}, err
+	}
 	api := tgbot.Client()
 
 	payments := telegram.NewPayments(api, log)
@@ -102,7 +114,7 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Converter: imaging.Converter{},
 		Sets:      telegram.NewSets(api, log),
 		Payments:  payments,
-	}, cfg.TelegramBotUsername, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
+	}, username, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		stickerbot.WithLogger(log))
 	telegram.Register(api, telegram.Deps{
 		Log: log, Svc: svc, Support: cfg.Support, AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
