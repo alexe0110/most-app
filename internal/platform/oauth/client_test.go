@@ -19,7 +19,7 @@ func seedIntegration(t *testing.T, svc *Service, store *fakeStore, status string
 	t.Helper()
 	enc, err := svc.enc.encrypt([]byte("refresh-abc"))
 	require.NoError(t, err)
-	store.integrations[igKey("user-1", "docs", "google")] = Integration{RefreshTokenEnc: enc, Status: status}
+	store.setGoogleIntegration(enc, status)
 }
 
 func TestClient_success(t *testing.T) {
@@ -181,7 +181,9 @@ func TestClient_cacheStillChecksStatus(t *testing.T) {
 	_, err := svc.Client(t.Context(), "user-1", "docs")
 	require.NoError(t, err)
 
-	require.NoError(t, store.UpdateIntegrationStatus(t.Context(), "user-1", "docs", "google", StatusDisconnected))
+	ig, err := store.BeginDisconnect(t.Context(), "user-1", "docs", "google")
+	require.NoError(t, err)
+	require.NoError(t, store.CompleteDisconnect(t.Context(), "user-1", "docs", "google", ig))
 
 	_, err = svc.Client(t.Context(), "user-1", "docs")
 	require.ErrorIs(t, err, ErrAccessDisconnected, "a cached token does not outlive a disconnect")
@@ -266,7 +268,7 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 				g.onRefresh = func() {
 					enc, err := svc.enc.encrypt([]byte("refresh-new"))
 					assert.NoError(t, err)
-					assert.NoError(t, store.SaveIntegration(t.Context(), "user-1", "docs", "google", StatusActive, enc))
+					store.setGoogleIntegration(enc, StatusActive)
 				}
 			}
 
@@ -279,7 +281,11 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 
 			for range tt.calls {
 				_, err := svc.Client(ctx, "user-1", "docs")
-				require.NoError(t, err, "a failed or lost rotation never fails Client")
+				if tt.reconnect {
+					require.ErrorIs(t, err, ErrAccessDisconnected)
+				} else {
+					require.NoError(t, err)
+				}
 			}
 
 			ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
@@ -310,6 +316,32 @@ func TestClient_invalidGrantAfterReconnectDropsCache(t *testing.T) {
 	require.ErrorIs(t, err, ErrAccessRevoked)
 	require.Empty(t, svc.tokens.entries, "a dead grant leaves no cached token")
 	require.Empty(t, svc.tokens.locks)
+}
+
+func TestClient_staleInvalidGrantKeepsNewerConnection(t *testing.T) {
+	store := newFakeStore()
+	hookDone := make(chan struct{}, 1)
+	svc := newTestService(t, store, nil, &fakeGoogle{invalidGrant: true, onRefresh: func() {
+		store.setGoogleIntegration([]byte("new-encrypted"), StatusActive)
+		// oauth2 may retry with a different client authentication style.
+		select {
+		case hookDone <- struct{}{}:
+		default:
+		}
+	}})
+	seedIntegration(t, svc, store, StatusActive)
+	_, err := svc.AccessToken(t.Context(), "user-1", "docs")
+	require.ErrorIs(t, err, ErrAccessDisconnected)
+	select {
+	case <-hookDone:
+	default:
+		t.Fatal("provider refresh hook was not called")
+	}
+	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+	require.NoError(t, err)
+	require.Equal(t, StatusActive, ig.Status)
+	require.Equal(t, []byte("new-encrypted"), ig.RefreshTokenEnc)
+	require.Empty(t, svc.tokens.entries)
 }
 
 func TestClient_cancelledContextFailsWithoutRevoking(t *testing.T) {

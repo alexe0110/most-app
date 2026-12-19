@@ -97,80 +97,17 @@ func TestService_Settings(t *testing.T) {
 	}
 }
 
-// A connect resets the folder cache of that cloud only; while another cloud is
-// the chosen one the newcomer is disconnected again and nothing else changes.
-func TestService_OnStorageConnected(t *testing.T) {
-	errPlain := errors.New("any error but busy")
-	tests := []struct {
-		name             string
-		chosen           docsbot.Provider
-		connected        bool // the chosen cloud
-		provider         docsbot.Provider
-		wantErr          error
-		wantGoogle       int // cached Google folders left
-		wantYandex       int // cached Yandex folders left
-		wantDisconnected bool
-	}{
-		{"reconnect of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, nil, 0, 1, false},
-		{"reconnect of a revoked cloud", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, nil, 0, 1, false},
-		{"another cloud while one is active", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, docsbot.ErrStorageBusy, 2, 1, true},
-		{"another cloud replaced a revoked one", docsbot.ProviderYandex, true, docsbot.ProviderYandex, nil, 2, 0, false},
-		{"guard kept a choice revoked since", docsbot.ProviderGoogle, false, docsbot.ProviderYandex, docsbot.ErrStorageBusy, 2, 1, true},
-		{"no storage for the provider is an error", docsbot.ProviderGoogle, true, "dropbox", errPlain, 2, 1, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := docsbottest.NewFakeRepo()
-			repo.Chosen = tt.chosen
-			repo.Folders = map[docsbot.Category]string{"passport": "f1", "insurance": "f2"}
-			repo.YandexFolders = map[docsbot.Category]string{"passport": "y1"}
-			var disconnected bool
-			google := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbot.ProviderGoogle}
-			yandex := docsbottest.FakeStorage{IsConnected: tt.connected && tt.chosen == docsbot.ProviderYandex, Disconnected: &disconnected}
-			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(google, yandex), docsbottest.Ports{
-				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
-			})
-
-			err := svc.OnStorageConnected(t.Context(), user, tt.provider)
-
-			switch {
-			case tt.wantErr == nil:
-				require.NoError(t, err)
-			case errors.Is(tt.wantErr, errPlain):
-				require.Error(t, err)
-				require.NotErrorIs(t, err, docsbot.ErrStorageBusy, "logged as an error, not as a refusal")
-				require.Empty(t, repo.Events)
-			default:
-				require.ErrorIs(t, err, tt.wantErr)
-				require.Empty(t, repo.Events, "a refused connect is no connect")
-			}
-			require.Len(t, repo.Folders, tt.wantGoogle)
-			require.Len(t, repo.YandexFolders, tt.wantYandex)
-			require.Equal(t, tt.wantDisconnected, disconnected)
-		})
-	}
-}
-
 func TestService_Disconnect(t *testing.T) {
-	t.Run("disconnects, cancels uploads and resets stuck documents", func(t *testing.T) {
+	t.Run("delegates disconnect to selected storage", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		var disconnected, revoked bool
-		pending := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
-		uploading := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupUploading})
-		failed := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
-		other := repo.Seed(docsbot.Document{UserID: "other", Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
 		uploads := &docsbottest.FakeUploads{Repo: repo}
 		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Disconnected: &disconnected, Revoked: &revoked}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 		require.NoError(t, svc.Disconnect(t.Context(), user))
 		require.True(t, disconnected)
 		require.False(t, revoked, "user disconnect must not use Revoke")
-		require.Equal(t, []docsbot.UserID{user}, uploads.Cancels)
-		require.Empty(t, uploads.AllJobs, "sync and trash jobs stay on disconnect")
-		require.Equal(t, docsbot.BackupNone, repo.Docs[pending.ID].BackupStatus)
-		require.Equal(t, docsbot.BackupNone, repo.Docs[uploading.ID].BackupStatus)
-		require.Equal(t, docsbot.BackupFailed, repo.Docs[failed.ID].BackupStatus)
-		require.Equal(t, docsbot.BackupPending, repo.Docs[other.ID].BackupStatus, "other users untouched")
+		require.Empty(t, uploads.AllJobs, "disconnect is handled by storage")
 	})
 	t.Run("drive failure is a hard error and cancels nothing", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
@@ -181,8 +118,17 @@ func TestService_Disconnect(t *testing.T) {
 		err := svc.Disconnect(t.Context(), user)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, docsbot.ErrRevokeIncomplete)
-		require.Empty(t, uploads.Cancels, "the integration is still active")
+		require.Empty(t, uploads.AllJobs, "the integration is still active")
 		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
+	})
+	t.Run("superseded disconnect leaves later lifecycle alone", func(t *testing.T) {
+		repo := docsbottest.NewFakeRepo()
+		pending := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
+		uploads := &docsbottest.FakeUploads{Repo: repo}
+		svc := docsbottest.NewService(repo, docsbottest.FakeStorage{DisconnectErr: docsbot.ErrStorageChanged}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+		require.ErrorIs(t, svc.Disconnect(t.Context(), user), docsbot.ErrStorageChanged)
+		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
+		require.Empty(t, repo.Events)
 	})
 	t.Run("without a chosen cloud no cloud is touched", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
@@ -232,7 +178,7 @@ func TestService_DeleteAllData(t *testing.T) {
 	require.NoError(t, svc.DeleteAllData(t.Context(), user))
 	require.True(t, revoked)
 	require.Equal(t, []docsbot.UserID{user}, uploads.AllJobs, "every pending job goes with the data")
-	require.Empty(t, uploads.Cancels)
+
 	require.Equal(t, []docsbot.UserID{user}, repo.Deleted)
 	require.Empty(t, repo.Docs)
 }

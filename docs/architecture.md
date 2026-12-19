@@ -103,7 +103,7 @@ flowchart TD
 
 ### Проводка `cmd/docsbot`
 
-- `main.go`: конфиг → логгер → пул Postgres → миграции → `jobs.NewInserter` (только вставка задач) → `docjobs.NewQueue` → адаптеры `postgres` → `tg.New` → облака → `docsbot.NewService` → `telegram.Register` → `telegram.NewNotifier` → регистрация воркеров и периодических задач → `jobs.New` с очередью `drive_upload` ([очередь](flows.md#очередь)) → HTTP-маршруты → старт очереди, сервера и приёма апдейтов. Inserter создаётся до воркеров, чтобы репозиторий мог ставить задачи в своей транзакции без цикла зависимостей.
+- `main.go`: конфиг → логгер → пул Postgres → миграции → `jobs.NewInserter` (только вставка задач) → `docjobs.NewQueue` → адаптеры `postgres` → `tg.New` → облака → `docsbot.NewService` → `telegram.Register` → `telegram.NewNotifier` → регистрация воркеров и периодических задач → `jobs.New` с очередью `drive_upload` ([очередь](flows.md#очередь)) → HTTP-маршруты → старт очереди, сервера и приёма апдейтов. Inserter создаётся до воркеров, чтобы репозиторий мог ставить задачи и отменять ожидающие выгрузки в своей транзакции без цикла зависимостей.
 - `clouds.go`: `newClouds` собирает `oauth.Service` и `docsbot.Storage` для Google Диска и, если настроен, Яндекс Диска; `registerCallbacks` вешает callback каждого провайдера. `chosenAuth` реализует `telegram.Authorizer` для ссылок «Переподключить облако»: ведёт к согласию выбранного облака (`docs_settings.storage_provider`), при отсутствии выбора — к Google. Колбэк `OnConnected` и сервис ссылаются друг на друга, поэтому замыкание читает `svc` только при подключении облака, после старта.
 - `storage.go`: `gdriveStorage` и `yadiskStorage` реализуют `docsbot.Storage` (общая часть подключения — `oauthConn`). `storageErr` переводит ошибки `gdrive`, `yadisk`, `oauth` в доменные: `ErrStorageRevoked`, `ErrStorageDisconnected`, `ErrStorageFull`, `ErrRemoteMissing`.
 
@@ -136,7 +136,7 @@ flowchart TD
 ## Инварианты
 
 - Инварианты данных (фильтр по `user_id`, `meta_version`, CHECK и уникальные ключи) — [model.md](model.md#инварианты); `events.props` — [security.md](security.md#продуктовые-события).
-- Одно облако за раз: выбор — `docs_settings.storage_provider`; второе облако при активном первом отключается сразу после подключения (`OnStorageConnected` → `ErrStorageBusy`).
+- Одно облако за раз: выбор — `docs_settings.storage_provider`; попытка второго облака при активном первом отклоняется в транзакции финализации ([поток OAuth](flows.md#подключение-облака-oauth)).
 - Изменение строки и постановка задачи — одна транзакция (`postgres.inTx` + `JobInserter`): `SaveChosen`, `RetryUpload`, `StartGroupedUpload`, `SetTitle`, `SetCategory`, `ReplaceContent`, `MarkBackedUp`, `RetrySync`, `DeleteDocument`.
 - Безусловные обновления статусов (комментарии в `queries/documents.sql`) корректны только при одном воркере очереди облаков — [flows.md](flows.md#очередь).
 - Байты файлов — [security.md](security.md#что-храним-и-чего-не-храним).

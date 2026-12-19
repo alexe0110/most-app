@@ -93,5 +93,4 @@ func (NoEvents) RecordStart(context.Context, docsbot.UserID, string) (bool, erro
 // NoJobs is a JobCanceler that cancels nothing.
 type NoJobs struct{}
 
-func (NoJobs) CancelUploads(context.Context, docsbot.UserID) error  { return nil }
 func (NoJobs) CancelUserJobs(context.Context, docsbot.UserID) error { return nil }

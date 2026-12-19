@@ -77,6 +77,19 @@ func (q *Queries) GetUserTgID(ctx context.Context, id pgtype.UUID) (int64, error
 	return tg_user_id, err
 }
 
+const lockUserActive = `-- name: LockUserActive :one
+select (deleted_at is null)::boolean as active
+from users where id = $1
+for no key update
+`
+
+func (q *Queries) LockUserActive(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockUserActive, id)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
 const softDeleteUser = `-- name: SoftDeleteUser :exec
 update users
 set deleted_at     = now(),

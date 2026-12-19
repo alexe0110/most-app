@@ -3,10 +3,12 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -53,12 +55,18 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Title))
 		return
 	}
-	url, ok := d.authURL(ctx, auth, p.user)
+	link, ok := d.authURL(ctx, auth, p.user)
 	if !ok {
 		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
 		return
 	}
-	d.out(b).Send(ctx, p.chatID, intro, tg.WithKeyboard(connectIntroKeyboard(url)))
+	parsed, err := url.Parse(link)
+	if err != nil {
+		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
+		return
+	}
+	id := oauth.CancellationID(parsed.Query().Get("state"))
+	d.out(b).Send(ctx, p.chatID, intro, tg.WithKeyboard(connectIntroKeyboard(link, provider, id)))
 }
 
 // connectScreen is the authorizer and the text of the screen before provider's
@@ -76,6 +84,20 @@ func (d *docs) connectScreen(provider docsbot.Provider) (Authorizer, string, boo
 // onConnectNo turns the screen before a cloud's consent page into a note that
 // the connection can wait.
 func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
+	if p.hasUser && len(p.data.args) == 2 {
+		provider := docsbot.Provider(p.data.args[0])
+		auth, _, ok := d.connectScreen(provider)
+		if ok || provider == docsbot.ProviderYandex {
+			if auth == nil {
+				auth = d.auth
+			}
+			if err := auth.Cancel(ctx, string(p.user), docsbot.BotName, string(provider), p.data.args[1]); err != nil {
+				d.fail(ctx, b, p.chatID, "cancel cloud consent", err)
+				return
+			}
+		}
+	}
+	// Old buttons carry no identifier and only dismiss their own message.
 	if !p.hasMsg {
 		return
 	}

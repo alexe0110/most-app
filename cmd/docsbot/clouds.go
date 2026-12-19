@@ -68,6 +68,7 @@ func newOAuth(cfg config.Config, p oauth.Provider, clientID, clientSecret string
 		ClientSecret: clientSecret,
 		TokenEncKey:  cfg.TokenEncKey,
 		PublicURL:    cfg.PublicURL,
+		Bot:          docsbot.BotName,
 		BotURL:       botURL(cfg.TelegramBotUsername),
 	}, p, d.store, d.onConnected, d.log)
 	if err != nil {
@@ -119,4 +120,9 @@ func (a chosenAuth) AuthURL(ctx context.Context, userID, bot string) (string, er
 		return a.yandex.AuthURL(ctx, userID, bot)
 	}
 	return a.google.AuthURL(ctx, userID, bot)
+}
+
+// Cancel routes cancellation through the shared store, even when Yandex is disabled.
+func (a chosenAuth) Cancel(ctx context.Context, userID, bot, provider, id string) error {
+	return a.google.Cancel(ctx, userID, bot, provider, id)
 }

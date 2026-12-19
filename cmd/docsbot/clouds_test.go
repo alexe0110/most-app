@@ -23,18 +23,26 @@ import (
 type nopStore struct{}
 
 func (nopStore) SaveState(context.Context, oauth.State) error { return nil }
-func (nopStore) TakeState(context.Context, string) (oauth.State, error) {
+func (nopStore) ClaimState(context.Context, oauth.Claim) (oauth.State, error) {
 	return oauth.State{}, oauth.ErrStateNotFound
 }
-func (nopStore) SaveIntegration(context.Context, string, string, string, string, []byte) error {
-	return nil
+func (nopStore) DiscardClaim(context.Context, oauth.State) error { return nil }
+func (nopStore) Finalize(context.Context, oauth.State, []byte) (oauth.ConnectionResult, error) {
+	return oauth.ConnectionResult{}, nil
+}
+func (nopStore) RevokeMatching(context.Context, string, string, string, []byte) (bool, error) {
+	return false, nil
 }
 func (nopStore) Integration(context.Context, string, string, string) (oauth.Integration, error) {
 	return oauth.Integration{}, oauth.ErrNoIntegration
 }
-func (nopStore) UpdateIntegrationStatus(context.Context, string, string, string, string) error {
+func (nopStore) BeginDisconnect(context.Context, string, string, string) (oauth.Integration, error) {
+	return oauth.Integration{}, oauth.ErrNoIntegration
+}
+func (nopStore) CompleteDisconnect(context.Context, string, string, string, oauth.Integration) error {
 	return nil
 }
+func (nopStore) CancelState(context.Context, string, string, string, string) error { return nil }
 func (nopStore) ReplaceRefreshToken(context.Context, string, string, string, oauth.TokenSwap) error {
 	return nil
 }

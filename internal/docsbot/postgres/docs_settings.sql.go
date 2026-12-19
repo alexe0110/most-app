@@ -112,7 +112,7 @@ type SetStorageProviderParams struct {
 
 // Records the cloud the user connected; other settings of an existing row stay.
 // Another chosen cloud is kept while its integration is active: one cloud at a
-// time, and the domain disconnects the newcomer. A revoked or disconnected one
+// time; OAuth finalization refuses the newcomer. A revoked or disconnected one
 // gives way.
 func (q *Queries) SetStorageProvider(ctx context.Context, arg SetStorageProviderParams) error {
 	_, err := q.db.Exec(ctx, setStorageProvider, arg.UserID, arg.StorageProvider)

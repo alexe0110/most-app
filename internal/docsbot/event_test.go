@@ -131,12 +131,7 @@ func eventScenarios() []struct {
 			require.ErrorIs(t, err, docsbot.ErrNotFound)
 			return nil
 		}, nil},
-		{"drive connected", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
-			return svc.OnStorageConnected(t.Context(), user, docsbot.ProviderGoogle)
-		}, []docsbot.Event{{User: user, Name: docsbot.EventDriveConnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}}},
-		{"drive disconnected", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
-			return svc.Disconnect(t.Context(), user)
-		}, []docsbot.Event{{User: user, Name: docsbot.EventDriveDisconnected, Props: docsbot.EventProps{Provider: docsbot.ProviderGoogle}}}},
+
 		{"export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
 			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{})
 			return err

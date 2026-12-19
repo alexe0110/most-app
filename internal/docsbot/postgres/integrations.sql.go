@@ -23,11 +23,13 @@ func (q *Queries) DeleteUserIntegrations(ctx context.Context, userID pgtype.UUID
 }
 
 const getIntegration = `-- name: GetIntegration :one
-select id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at
-from integrations
-where user_id = $1
-  and bot = $2
-  and provider = $3
+select i.id, i.user_id, i.bot, i.provider, i.refresh_token_enc, i.status, i.created_at, i.updated_at
+from integrations i
+join users u on u.id = i.user_id
+where i.user_id = $1
+  and i.bot = $2
+  and i.provider = $3
+  and u.deleted_at is null
 `
 
 type GetIntegrationParams struct {
@@ -52,6 +54,35 @@ func (q *Queries) GetIntegration(ctx context.Context, arg GetIntegrationParams) 
 	return i, err
 }
 
+const lockIntegration = `-- name: LockIntegration :one
+select id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at
+from integrations
+where user_id = $1 and bot = $2 and provider = $3
+for no key update
+`
+
+type LockIntegrationParams struct {
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+}
+
+func (q *Queries) LockIntegration(ctx context.Context, arg LockIntegrationParams) (Integration, error) {
+	row := q.db.QueryRow(ctx, lockIntegration, arg.UserID, arg.Bot, arg.Provider)
+	var i Integration
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Bot,
+		&i.Provider,
+		&i.RefreshTokenEnc,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const replaceRefreshToken = `-- name: ReplaceRefreshToken :exec
 update integrations
 set refresh_token_enc = $1,
@@ -59,7 +90,8 @@ set refresh_token_enc = $1,
 where user_id = $2
   and bot = $3
   and provider = $4
-  and refresh_token_enc = $5
+  and status = $5
+  and refresh_token_enc = $6
 `
 
 type ReplaceRefreshTokenParams struct {
@@ -67,6 +99,7 @@ type ReplaceRefreshTokenParams struct {
 	UserID   pgtype.UUID
 	Bot      string
 	Provider string
+	Status   string
 	OldEnc   []byte
 }
 
@@ -79,9 +112,37 @@ func (q *Queries) ReplaceRefreshToken(ctx context.Context, arg ReplaceRefreshTok
 		arg.UserID,
 		arg.Bot,
 		arg.Provider,
+		arg.Status,
 		arg.OldEnc,
 	)
 	return err
+}
+
+const revokeMatchingIntegration = `-- name: RevokeMatchingIntegration :execrows
+update integrations
+set status = 'revoked', updated_at = now()
+where user_id = $1 and bot = $2 and provider = $3
+  and status = 'active' and refresh_token_enc = $4
+`
+
+type RevokeMatchingIntegrationParams struct {
+	UserID          pgtype.UUID
+	Bot             string
+	Provider        string
+	RefreshTokenEnc []byte
+}
+
+func (q *Queries) RevokeMatchingIntegration(ctx context.Context, arg RevokeMatchingIntegrationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeMatchingIntegration,
+		arg.UserID,
+		arg.Bot,
+		arg.Provider,
+		arg.RefreshTokenEnc,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setIntegrationStatus = `-- name: SetIntegrationStatus :exec

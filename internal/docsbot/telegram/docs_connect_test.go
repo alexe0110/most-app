@@ -12,6 +12,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -42,6 +43,37 @@ func TestConnect_screenBeforeGoogle(t *testing.T) {
 	require.Equal(t, telegram.TextConnectLater, sent.edits[len(sent.edits)-1])
 	require.Equal(t, []int{8}, sent.editIDs, "the intro message itself is edited")
 	require.Contains(t, sent.editMarkups[len(sent.editMarkups)-1], `"inline_keyboard":[]`)
+}
+
+type cancellableAuth struct {
+	cancels [][4]string
+}
+
+func (*cancellableAuth) AuthURL(context.Context, string, string) (string, error) {
+	return "https://auth.example/consent?state=secret-public-state", nil
+}
+
+func (a *cancellableAuth) Cancel(_ context.Context, user, bot, provider, id string) error {
+	a.cancels = append(a.cancels, [4]string{user, bot, provider, id})
+	return nil
+}
+
+func TestConnect_cancelIdentifiesOnlyConsentAttempt(t *testing.T) {
+	auth := &cancellableAuth{}
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithConnectAuth(auth))
+	repo.Chosen = ""
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	b.ProcessUpdate(ctx, dataCallback("d:cna:google"))
+	id := oauth.CancellationID("secret-public-state")
+	data := "d:cnc:google:" + id
+	require.LessOrEqual(t, len(data), 64)
+	require.Contains(t, sent.markups[len(sent.markups)-1], `"callback_data":"`+data+`"`)
+	require.NotContains(t, data, "secret-public-state")
+	b.ProcessUpdate(ctx, dataCallbackMsg(8, "d:cnc"))
+	require.Empty(t, auth.cancels, "legacy cancel affects only its message")
+	b.ProcessUpdate(ctx, dataCallbackMsg(9, data))
+	require.Equal(t, [][4]string{{docsbottest.TestUserID, docsbot.BotName, "google", id}}, auth.cancels)
+	require.Equal(t, telegram.TextConnectLater, sent.edits[len(sent.edits)-1])
 }
 
 func TestConnect_screenBeforeGoogleDefaultFolder(t *testing.T) {
@@ -162,3 +194,5 @@ func TestConnect_pressWhenAlreadyConnected(t *testing.T) {
 	require.Equal(t, []string{fmt.Sprintf(telegram.TextDriveConnected, telegram.CloudGoogleNom)}, sent.snapshot(&sent.texts))
 	require.NotContains(t, strings.Join(sent.snapshot(&sent.markups), ""), "auth.example", "no consent link")
 }
+
+func (googleAuth) Cancel(context.Context, string, string, string, string) error { return nil }

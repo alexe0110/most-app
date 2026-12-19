@@ -91,18 +91,6 @@ func (r *Documents) StuckSyncs(ctx context.Context, olderThan time.Time, limit i
 	return out, nil
 }
 
-// ResetPendingUploads resets the user's pending/uploading saved documents to none.
-func (r *Documents) ResetPendingUploads(ctx context.Context, user docsbot.UserID) error {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return err
-	}
-	if err := r.q.ResetPendingUploads(ctx, uid); err != nil {
-		return fmt.Errorf("reset pending uploads: %w", err)
-	}
-	return nil
-}
-
 // MarkSynced records a finished sync and the remote file's current id if the
 // document is unchanged since version.
 func (r *Documents) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {

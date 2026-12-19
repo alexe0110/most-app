@@ -5,6 +5,8 @@ import "errors"
 // Domain errors. Adapters translate their own errors into these (e.g.
 // pgx.ErrNoRows → ErrNotFound); the channel adapter decides what to show.
 var (
+	// ErrStorageChanged means a different connection won during disconnect.
+	ErrStorageChanged = errors.New("storage connection changed")
 	// ErrNotFound means the user has no such document.
 	ErrNotFound = errors.New("document not found")
 	// ErrUnknownCategory means the category is not one of AllCategories.
@@ -35,9 +37,6 @@ var (
 	// Telegram file (unique file id), e.g. a replacement raced with a save or two
 	// sends of the same file raced.
 	ErrDuplicateFile = errors.New("duplicate file")
-	// ErrStorageBusy means a cloud was connected while another one is the user's
-	// active cloud; the new one is disconnected again.
-	ErrStorageBusy = errors.New("another storage is active")
 	// ErrRevokeIncomplete means the user's data was removed locally but revoking
 	// cloud storage access failed; callers treat it as success and only log it.
 	ErrRevokeIncomplete = errors.New("storage revoke incomplete")

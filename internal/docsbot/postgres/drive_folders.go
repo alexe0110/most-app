@@ -64,18 +64,6 @@ func (r *FolderCache) SaveFolderID(ctx context.Context, userID, cacheKey, id str
 	return nil
 }
 
-// DeleteFolders clears the user's cached folder ids in provider.
-func (r *FolderCache) DeleteFolders(ctx context.Context, user docsbot.UserID, provider docsbot.Provider) error {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return err
-	}
-	if err := r.q.DeleteUserProviderFolders(ctx, DeleteUserProviderFoldersParams{UserID: uid, Provider: string(provider)}); err != nil {
-		return fmt.Errorf("delete user provider folders: %w", err)
-	}
-	return nil
-}
-
 // DeleteFolderID drops the cached folder id for (user, cacheKey).
 func (r *FolderCache) DeleteFolderID(ctx context.Context, userID, cacheKey string) error {
 	uid, err := parseUUID(userID)

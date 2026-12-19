@@ -209,19 +209,6 @@ func (r *FakeRepo) PurgeStalePending(_ context.Context, olderThan time.Time) (in
 	return n, nil
 }
 
-func (r *FakeRepo) ResetPendingUploads(_ context.Context, user docsbot.UserID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for id, d := range r.Docs {
-		if d.UserID == user && d.Status == docsbot.StatusSaved &&
-			(d.BackupStatus == docsbot.BackupPending || d.BackupStatus == docsbot.BackupUploading) {
-			d.BackupStatus = docsbot.BackupNone
-			r.Docs[id] = d
-		}
-	}
-	return nil
-}
-
 func (r *FakeRepo) MarkUploading(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
 	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupUploading })
 }

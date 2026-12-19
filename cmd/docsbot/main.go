@@ -25,6 +25,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/db"
 	"github.com/alexe0110/most-app/internal/platform/jobs"
 	"github.com/alexe0110/most-app/internal/platform/logging"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/migrations"
 )
@@ -162,11 +163,11 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	)
 	folders := postgres.NewFolderCache(d.pool)
 	cl, err := newClouds(cfg, cloudDeps{
-		store:   postgres.NewOAuthStore(d.pool),
+		store:   postgres.NewOAuthStore(d.pool, d.queue),
 		folders: folders,
-		onConnected: func(ctx context.Context, userID, provider string) error {
+		onConnected: func(ctx context.Context, notice oauth.Notice) error {
 			return telegram.NotifyConnected(d.bot, d.users, svc, d.log,
-				telegram.WithConnectSettings(settingsMsgs, svc, auth), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())))(ctx, userID, provider)
+				telegram.WithConnectSettings(settingsMsgs, svc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())))(ctx, notice)
 		},
 		log: d.log,
 	})

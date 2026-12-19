@@ -11,9 +11,109 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelOAuthState = `-- name: CancelOAuthState :exec
+delete from oauth_states
+where state = $1 and user_id = $2 and bot = $3 and provider = $4
+  and (verifier like 'v3:%' or verifier like 'claimed:%')
+`
+
+type CancelOAuthStateParams struct {
+	State    string
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+}
+
+func (q *Queries) CancelOAuthState(ctx context.Context, arg CancelOAuthStateParams) error {
+	_, err := q.db.Exec(ctx, cancelOAuthState,
+		arg.State,
+		arg.UserID,
+		arg.Bot,
+		arg.Provider,
+	)
+	return err
+}
+
+const claimOAuthState = `-- name: ClaimOAuthState :one
+with candidate as (
+    select o.state, o.user_id, o.bot, o.provider, o.verifier, o.expires_at
+    from oauth_states o
+    where o.state = $2 and o.bot = $3 and o.provider = $4
+      and o.verifier like 'v3:%' and o.expires_at > clock_timestamp()
+    for update
+)
+update oauth_states s
+set verifier = 'claimed:' || $1::text
+from candidate c
+where s.state = c.state
+returning c.user_id, c.bot, c.provider, substring(c.verifier from 4)::text as verifier, c.expires_at
+`
+
+type ClaimOAuthStateParams struct {
+	Claim    string
+	State    string
+	Bot      string
+	Provider string
+}
+
+type ClaimOAuthStateRow struct {
+	UserID    pgtype.UUID
+	Bot       string
+	Provider  string
+	Verifier  string
+	ExpiresAt pgtype.Timestamptz
+}
+
+// Keep the cancellation digest stable while replacing PKCE with a private claim.
+func (q *Queries) ClaimOAuthState(ctx context.Context, arg ClaimOAuthStateParams) (ClaimOAuthStateRow, error) {
+	row := q.db.QueryRow(ctx, claimOAuthState,
+		arg.Claim,
+		arg.State,
+		arg.Bot,
+		arg.Provider,
+	)
+	var i ClaimOAuthStateRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Bot,
+		&i.Provider,
+		&i.Verifier,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const consumeOAuthClaim = `-- name: ConsumeOAuthClaim :one
+delete from oauth_states
+where state = $1 and user_id = $2 and bot = $3 and provider = $4
+  and verifier = 'claimed:' || $5::text and expires_at > clock_timestamp()
+returning created_at
+`
+
+type ConsumeOAuthClaimParams struct {
+	State    string
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+	Claim    string
+}
+
+func (q *Queries) ConsumeOAuthClaim(ctx context.Context, arg ConsumeOAuthClaimParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, consumeOAuthClaim,
+		arg.State,
+		arg.UserID,
+		arg.Bot,
+		arg.Provider,
+		arg.Claim,
+	)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const createOAuthState = `-- name: CreateOAuthState :exec
-insert into oauth_states (state, user_id, bot, provider, verifier, expires_at)
-values ($1, $2, $3, $4, $5, $6)
+insert into oauth_states (state, user_id, bot, provider, verifier, expires_at, created_at)
+values ($1, $2, $3, $4, 'v3:' || $5::text, $6, clock_timestamp())
 `
 
 type CreateOAuthStateParams struct {
@@ -25,6 +125,7 @@ type CreateOAuthStateParams struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+// A versioned verifier rejects pre-deployment states that may have survived deletion.
 func (q *Queries) CreateOAuthState(ctx context.Context, arg CreateOAuthStateParams) error {
 	_, err := q.db.Exec(ctx, createOAuthState,
 		arg.State,
@@ -37,31 +138,66 @@ func (q *Queries) CreateOAuthState(ctx context.Context, arg CreateOAuthStatePara
 	return err
 }
 
-const takeOAuthState = `-- name: TakeOAuthState :one
+const deleteOAuthClaim = `-- name: DeleteOAuthClaim :exec
 delete from oauth_states
-where state = $1
-returning user_id, bot, provider, verifier, expires_at
+where state = $1 and verifier = 'claimed:' || $2::text
 `
 
-type TakeOAuthStateRow struct {
+type DeleteOAuthClaimParams struct {
+	State string
+	Claim string
+}
+
+func (q *Queries) DeleteOAuthClaim(ctx context.Context, arg DeleteOAuthClaimParams) error {
+	_, err := q.db.Exec(ctx, deleteOAuthClaim, arg.State, arg.Claim)
+	return err
+}
+
+const deleteOlderProviderOAuthStates = `-- name: DeleteOlderProviderOAuthStates :exec
+delete from oauth_states
+where user_id = $1 and bot = $2 and provider = $3
+  and created_at <= $4
+`
+
+type DeleteOlderProviderOAuthStatesParams struct {
 	UserID    pgtype.UUID
 	Bot       string
 	Provider  string
-	Verifier  string
-	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
-// Fetch and delete a state in one shot. The delete makes the state single-use
-// even under a race; the TTL is enforced by the caller against expires_at.
-func (q *Queries) TakeOAuthState(ctx context.Context, state string) (TakeOAuthStateRow, error) {
-	row := q.db.QueryRow(ctx, takeOAuthState, state)
-	var i TakeOAuthStateRow
-	err := row.Scan(
-		&i.UserID,
-		&i.Bot,
-		&i.Provider,
-		&i.Verifier,
-		&i.ExpiresAt,
+// A delayed exchange must not replace a newer successful consent.
+func (q *Queries) DeleteOlderProviderOAuthStates(ctx context.Context, arg DeleteOlderProviderOAuthStatesParams) error {
+	_, err := q.db.Exec(ctx, deleteOlderProviderOAuthStates,
+		arg.UserID,
+		arg.Bot,
+		arg.Provider,
+		arg.CreatedAt,
 	)
-	return i, err
+	return err
+}
+
+const deleteProviderOAuthStates = `-- name: DeleteProviderOAuthStates :exec
+delete from oauth_states
+where user_id = $1 and bot = $2 and provider = $3
+`
+
+type DeleteProviderOAuthStatesParams struct {
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+}
+
+func (q *Queries) DeleteProviderOAuthStates(ctx context.Context, arg DeleteProviderOAuthStatesParams) error {
+	_, err := q.db.Exec(ctx, deleteProviderOAuthStates, arg.UserID, arg.Bot, arg.Provider)
+	return err
+}
+
+const deleteUserOAuthStates = `-- name: DeleteUserOAuthStates :exec
+delete from oauth_states where user_id = $1
+`
+
+func (q *Queries) DeleteUserOAuthStates(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserOAuthStates, userID)
+	return err
 }

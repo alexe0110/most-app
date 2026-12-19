@@ -1,121 +1,100 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"golang.org/x/oauth2"
 )
 
-// Callback handles GET on the provider's CallbackPath. The user is always
-// redirected back to the bot; failures are logged with a reason, never with
-// tokens, code or state. This is the one place this flow logs errors.
+// Callback handles the provider redirect. Provider and database errors may
+// contain authorization material, so log only the failed step.
 func (s *Service) Callback() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		defer http.Redirect(w, r, s.botURL, http.StatusFound)
 		ctx := r.Context()
 		q := r.URL.Query()
-
-		if reason := q.Get("error"); reason != "" {
-			// The user declined consent (or the provider refused). reason is a short
-			// code such as "access_denied" — safe to log.
-			s.log.InfoContext(ctx, "oauth consent not granted", "reason", reason)
-			s.redirect(w, r)
+		if q.Get("state") == "" {
 			return
 		}
-
-		code := q.Get("code")
-		state := q.Get("state")
-		if code == "" || state == "" {
-			s.log.WarnContext(ctx, "oauth callback missing code or state")
-			s.redirect(w, r)
-			return
-		}
-
-		st, err := s.store.TakeState(ctx, state)
+		private, err := randomToken(stateBytes)
 		if err != nil {
-			// Unknown, already used, or otherwise invalid state.
-			s.log.WarnContext(ctx, "oauth callback rejected", "err", err)
-			s.redirect(w, r)
+			s.log.ErrorContext(ctx, "generate oauth claim")
 			return
 		}
-		if err := s.checkState(st); err != nil {
-			s.log.WarnContext(ctx, "oauth callback rejected", "err", err)
-			s.redirect(w, r)
+		st, err := s.store.ClaimState(ctx, Claim{State: q.Get("state"), Private: private, Bot: s.bot, Provider: s.provider.Name})
+		if err != nil {
+			s.log.InfoContext(ctx, "oauth callback rejected")
 			return
 		}
-
-		if err := s.connect(ctx, st, code); err != nil {
-			var ce *connectError
-			if errors.As(err, &ce) {
-				s.log.ErrorContext(ctx, ce.step, "err", ce.err, "user_id", st.UserID)
-			} else {
-				s.log.ErrorContext(ctx, "oauth connect failed", "err", err, "user_id", st.UserID)
-			}
-			s.redirect(w, r)
+		defer s.discardClaim(ctx, st)
+		if q.Get("error") != "" || q.Get("code") == "" {
+			s.log.InfoContext(ctx, "oauth consent not granted")
 			return
 		}
-
-		if s.onConnected != nil {
-			if err := s.onConnected(ctx, st.UserID, s.provider.Name); err != nil {
-				// Non-fatal: the integration is stored; the user just missed the
-				// Telegram ping.
-				s.log.ErrorContext(ctx, "notify connected", "err", err, "user_id", st.UserID)
-			}
-		}
-
-		s.redirect(w, r)
+		s.connect(ctx, st, q.Get("code"))
 	}
 }
 
-// errNoRefreshToken means the exchange succeeded without a refresh token, so
-// there is nothing to keep the connection alive with.
-var errNoRefreshToken = errors.New("no refresh token")
-
-// connectError names the failed step of connect; the step is the log message.
-type connectError struct {
-	step string
-	err  error
+func (s *Service) discardClaim(ctx context.Context, st State) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+	defer cancel()
+	if err := s.store.DiscardClaim(ctx, st); err != nil {
+		s.log.WarnContext(ctx, "discard oauth claim failed")
+	}
 }
 
-func (e *connectError) Error() string { return e.step + ": " + e.err.Error() }
-func (e *connectError) Unwrap() error { return e.err }
-
-// connect exchanges the code for tokens and stores the encrypted refresh token
-// as an active integration.
-func (s *Service) connect(ctx context.Context, st State, code string) error {
+func (s *Service) connect(ctx context.Context, st State, code string) {
 	tok, err := s.config().Exchange(s.tokenCtx(ctx), code, oauth2.VerifierOption(st.Verifier))
-	if err != nil {
-		return &connectError{step: "oauth code exchange failed", err: err}
-	}
-	if tok.RefreshToken == "" {
-		return &connectError{step: "oauth exchange returned no refresh token", err: errNoRefreshToken}
+	if err != nil || tok.RefreshToken == "" {
+		s.log.InfoContext(ctx, "oauth exchange failed")
+		return
 	}
 	enc, err := s.enc.encrypt([]byte(tok.RefreshToken))
 	if err != nil {
-		return &connectError{step: "encrypt refresh token", err: err}
+		s.log.ErrorContext(ctx, "encrypt refresh token failed")
+		return
 	}
-	if err := s.store.SaveIntegration(ctx, st.UserID, st.Bot, s.provider.Name, StatusActive, enc); err != nil {
-		return &connectError{step: "save integration", err: err}
+	// Serialize the final local write with token refresh and provider revoke.
+	// Deletion can still invalidate the claim while exchange is in flight.
+	key := tokenKey(st.UserID, st.Bot)
+	unlock, err := s.tokens.lock(ctx, key)
+	if err != nil {
+		s.log.WarnContext(ctx, "oauth finalization cancelled")
+		return
 	}
-	return nil
+	result, err := s.store.Finalize(ctx, st, enc)
+	if err == nil && !result.Busy {
+		s.tokens.drop(key)
+	}
+	unlock()
+	if err != nil {
+		s.log.InfoContext(ctx, "oauth finalization rejected")
+		return
+	}
+	if s.onConnected != nil {
+		notice := s.notice(st, result)
+		current, err := notice.Current(ctx)
+		if err == nil && current {
+			err = s.onConnected(ctx, notice)
+		}
+		if err != nil {
+			s.log.ErrorContext(ctx, "notify connected failed")
+		}
+	}
 }
 
-// checkState rejects a taken state that is expired or was issued for another
-// provider: its code belongs to that provider's consent and is never exchanged
-// here.
-func (s *Service) checkState(st State) error {
-	if time.Now().After(st.ExpiresAt) {
-		return ErrStateExpired
-	}
-	if st.Provider != s.provider.Name {
-		return ErrStateWrongProvider
-	}
-	return nil
-}
-
-// redirect sends the user back to the bot. http.Redirect sets 302 Found.
-func (s *Service) redirect(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, s.botURL, http.StatusFound)
+func (s *Service) notice(st State, result ConnectionResult) Notice {
+	return Notice{UserID: st.UserID, Provider: st.Provider, GuardProvider: result.GuardProvider, Busy: result.Busy, Current: func(ctx context.Context) (bool, error) {
+		ig, err := s.store.Integration(ctx, st.UserID, st.Bot, result.GuardProvider)
+		if errors.Is(err, ErrNoIntegration) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return ig.Status == result.Guard.Status && bytes.Equal(ig.RefreshTokenEnc, result.Guard.RefreshTokenEnc), nil
+	}}
 }

@@ -20,3 +20,8 @@ type JobInserter interface {
 	// InsertTrash enqueues moving the cloud file remoteID to provider's trash.
 	InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error
 }
+
+// UploadCanceller cancels queued uploads inside the local disconnect transaction.
+type UploadCanceller interface {
+	CancelUploadsTx(ctx context.Context, tx pgx.Tx, user docsbot.UserID) error
+}

@@ -16,7 +16,6 @@ type FakeUploads struct {
 	Repo       *FakeRepo
 	Status     *FakeStatus // where StartGroupedUpload opens its message; NewCloudsService sets the service's one
 	Calls      []docsbot.DocumentID
-	Cancels    []docsbot.UserID     // CancelUploads calls
 	AllJobs    []docsbot.UserID     // CancelUserJobs calls
 	Requeued   []docsbot.DocumentID // upload jobs of saved documents: requeued, retried, grouped
 	EnqueueErr error                // returned by SaveChosen for a queued upload before anything changes, like a failed tx
@@ -120,13 +119,6 @@ func (u *FakeUploads) CancelUserJobs(_ context.Context, user docsbot.UserID) err
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.AllJobs = append(u.AllJobs, user)
-	return nil
-}
-
-func (u *FakeUploads) CancelUploads(_ context.Context, user docsbot.UserID) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.Cancels = append(u.Cancels, user)
 	return nil
 }
 

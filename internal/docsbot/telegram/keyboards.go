@@ -103,10 +103,14 @@ func connectAskKeyboard(clouds []docsbot.Provider) *models.InlineKeyboardMarkup 
 }
 
 // connectIntroKeyboard is the screen before a cloud's consent page: go on or step back.
-func connectIntroKeyboard(url string) *models.InlineKeyboardMarkup {
+func connectIntroKeyboard(url string, provider docsbot.Provider, id string) *models.InlineKeyboardMarkup {
+	cancel := docCB(actConnectNo, "")
+	if id != "" {
+		cancel = docCB(actConnectNo, "", string(provider), id)
+	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 		{Text: btnContinue, URL: url},
-		{Text: btnCancel, CallbackData: docCB(actConnectNo, "")},
+		{Text: btnCancel, CallbackData: cancel},
 	}}}
 }
 

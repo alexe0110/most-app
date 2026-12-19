@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 func TestBackups_folderCache(t *testing.T) {
@@ -38,7 +39,7 @@ func TestBackups_folderCache(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestFolders_deleteFoldersOfOneCloud(t *testing.T) {
+func TestFolders_connectResetsFoldersOfOneCloud(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 	other := makeUser(t, repo, 701).ID.String()
@@ -54,7 +55,7 @@ func TestFolders_deleteFoldersOfOneCloud(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, repo.DeleteFolders(ctx, user, docsbot.ProviderGoogle))
+	require.NoError(t, connectGrant(t, repo, oauth.State{UserID: uid.String(), Bot: docsbot.BotName, Provider: "google"}, []byte("grant")))
 
 	for _, key := range []string{"passport", "insurance"} {
 		_, ok, err := repo.FolderID(ctx, string(user), key)

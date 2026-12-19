@@ -96,6 +96,12 @@ func (r *Documents) DeleteUserData(ctx context.Context, user docsbot.UserID) err
 		return err
 	}
 	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if _, err := q.LockUserActive(ctx, uid); err != nil {
+			return fmt.Errorf("lock user: %w", err)
+		}
+		if err := q.DeleteUserOAuthStates(ctx, uid); err != nil {
+			return fmt.Errorf("delete oauth states: %w", err)
+		}
 		if err := q.DeleteUserDocuments(ctx, uid); err != nil {
 			return fmt.Errorf("delete user documents: %w", err)
 		}
