@@ -116,13 +116,13 @@ func TestUprightSize(t *testing.T) {
 	}{
 		{1, 40, 30}, {3, 40, 30}, {5, 30, 40}, {6, 30, 40}, {8, 30, 40},
 	} {
-		w, h, ok := UprightSize(jpegWithOrientation(t, img, tc.orientation))
-		require.True(t, ok)
+		w, h, err := UprightSize(jpegWithOrientation(t, img, tc.orientation))
+		require.NoError(t, err)
 		require.Equal(t, [2]int{tc.w, tc.h}, [2]int{w, h}, "orientation %d", tc.orientation)
 		up, err := decodeUpright(jpegWithOrientation(t, img, tc.orientation))
 		require.NoError(t, err)
 		require.Equal(t, [2]int{w, h}, [2]int{up.Bounds().Dx(), up.Bounds().Dy()}, "matches what is decoded")
 	}
-	_, _, ok := UprightSize([]byte("nope"))
-	require.False(t, ok)
+	_, _, err := UprightSize([]byte("nope"))
+	require.ErrorIs(t, err, ErrUnsupportedFormat)
 }

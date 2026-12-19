@@ -15,7 +15,7 @@ import (
 // reduced to 256 colors with dithering, which always fits a side of 512 in
 // 512 KB, since one byte per pixel is 256 KB before compression.
 func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || maxBytes <= 0 {
+	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -37,7 +37,7 @@ func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, er
 // TilesPNG crops the image's center to the proportions of a cols×rows grid,
 // scales it to tiles of size×size and returns them as PNGs, row by row.
 func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([][]byte, error) {
-	if cols <= 0 || rows <= 0 || size <= 0 || maxBytes <= 0 {
+	if cols <= 0 || rows <= 0 || size <= 0 || maxBytes <= 0 || cols > maxPixels/size || rows > maxPixels/size || cols*size > maxPixels/(rows*size) {
 		return nil, ErrInvalidTarget
 	}
 	var tiles [][]byte

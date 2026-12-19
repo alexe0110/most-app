@@ -357,3 +357,7 @@ const (
 	cloudYandexLoc = "на Яндекс Диске"
 	cloudAnyLoc    = "в облаке"
 )
+
+const textMediaBusy = "Сейчас много файлов в обработке. Попробуй чуть позже."
+
+const textMediaOutputTooLarge = "Результат слишком большой. Попробуй обработать файл поменьше или меньше страниц."

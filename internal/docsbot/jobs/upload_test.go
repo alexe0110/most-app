@@ -13,7 +13,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
+
+func TestUploadWorkerAdmissionSnoozesWithoutMarkingFailure(t *testing.T) {
+	svc := &revokedBackuper{err: admission.ErrBusy}
+	notify := &spyReconnect{}
+	w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	job := &river.Job[UploadDocumentArgs]{
+		JobRow: &rivertype.JobRow{ID: 1, Attempt: 3, MaxAttempts: 3},
+		Args:   UploadDocumentArgs{UserID: "u", DocumentID: "d"},
+	}
+	err := w.Work(t.Context(), job)
+	var snooze *river.JobSnoozeError
+	require.ErrorAs(t, err, &snooze)
+	require.False(t, svc.marked)
+	require.Zero(t, notify.outcome+notify.reconnect)
+}
 
 type revokedBackuper struct {
 	res    docsbot.BackupResult

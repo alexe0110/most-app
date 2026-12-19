@@ -17,6 +17,7 @@
 | `GOOGLE_CLIENT_ID` | да | — | required |
 | `GOOGLE_CLIENT_SECRET` | да | — | required |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
+| `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. |
 | `TELEGRAM_BOT_USERNAME` | нет | — | bot @username, for the post-OAuth redirect |
@@ -36,6 +37,7 @@
 | `APP_ENV` | нет | есть | dev \| prod |
 | `DATABASE_URL` | да | есть | Postgres DSN |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
+| `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook. |
 | `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |

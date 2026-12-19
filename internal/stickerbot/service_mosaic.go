@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // Mosaic is a custom-emoji set made from one picture.
@@ -31,13 +33,16 @@ func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (Mosai
 	if left == 0 {
 		return MosaicOffer{}, ErrMosaicLimit
 	}
-	data, release, err := s.download(ctx, fileID)
+	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
 		return MosaicOffer{}, err
 	}
 	defer release()
+	data, err := s.files.Download(ctx, fileID)
+	if err != nil {
+		return MosaicOffer{}, err
+	}
 	w, h, err := s.conv.Size(ctx, data)
-	release()
 	if err != nil {
 		return MosaicOffer{}, fmt.Errorf("image size: %w", err)
 	}
@@ -53,6 +58,11 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	if !g.Valid() {
 		return Mosaic{}, ErrBadGrid
 	}
+	reservation, err := s.media.Reserve(ctx, string(u.ID), admission.Batch)
+	if err != nil {
+		return Mosaic{}, err
+	}
+	defer reservation.Cancel()
 	unlock, err := s.locks.lock(ctx, u.ID)
 	if err != nil {
 		return Mosaic{}, err
@@ -66,13 +76,17 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	if left == 0 {
 		return Mosaic{}, ErrMosaicLimit
 	}
-	data, release, err := s.download(ctx, fileID)
+	ctx, release, err := reservation.Acquire(ctx)
 	if err != nil {
 		return Mosaic{}, err
 	}
 	defer release()
+
+	data, err := s.files.Download(ctx, fileID)
+	if err != nil {
+		return Mosaic{}, err
+	}
 	tiles, err := s.conv.Tiles(ctx, data, g)
-	release()
 	if err != nil {
 		return Mosaic{}, fmt.Errorf("cut tiles: %w", err)
 	}

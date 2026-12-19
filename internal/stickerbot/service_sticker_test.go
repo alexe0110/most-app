@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
@@ -311,6 +312,9 @@ func TestConcurrentStickersShareOnePack(t *testing.T) {
 	})
 	close(errs)
 	for err := range errs {
+		if errors.Is(err, admission.ErrUserBusy) {
+			_, err = e.svc.AddSticker(t.Context(), alice, "a", smile)
+		}
 		require.NoError(t, err)
 	}
 	live := e.repo.Live(alice.ID)

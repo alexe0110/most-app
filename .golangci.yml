@@ -77,6 +77,7 @@ linters:
             - "**/internal/stickerbot/*.go"
           allow:
             - github.com/alexe0110/most-app/internal/stickerbot/stickerbottest # test fakes, guarded by the stickerbottest rule
+            - github.com/alexe0110/most-app/internal/platform/admission$ # pure in-memory concurrency primitive
           deny:
             - pkg: github.com/alexe0110/most-app/internal/stickerbot/
               desc: "domain must not import its adapters"

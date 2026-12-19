@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/db"
 	"github.com/alexe0110/most-app/internal/platform/logging"
@@ -95,6 +96,7 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 
 	payments := telegram.NewPayments(api, log)
 	svc := stickerbot.NewService(stickerbot.Ports{
+		Media:     admission.New(cfg.MediaSlots, log, nil),
 		Repo:      repo,
 		Files:     telegram.Files{D: tgbot},
 		Converter: imaging.Converter{},

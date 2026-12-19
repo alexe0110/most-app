@@ -2,13 +2,16 @@ package converter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // finishPDF renders the collected photos into a PDF. The session is claimed
@@ -17,20 +20,43 @@ import (
 // arriving at the same time can't move the dialogue under them.
 func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	user, chatID := p.tgUser, p.chatID
+	if _, ok := c.sessions.check(user, p.msgID, stepCollectPDF); !ok {
+		c.stale(ctx, b, p)
+		return
+	}
+	r := c.reserveMedia(ctx, b, chatID, user, admission.Batch)
+	if r == nil {
+		return
+	}
+	defer r.Cancel()
 	unlock := c.dialogue.lock(user)
 	msgID := p.msgID
-	sess, ok := c.sessions.claim(user, msgID, stepCollectPDF)
+	sess, ok := c.sessions.check(user, msgID, stepCollectPDF)
 	if !ok {
 		unlock()
 		c.stale(ctx, b, p)
 		return
 	}
-	pending := sess.orderedImages()
-	if len(pending) == 0 {
+	if len(sess.images) == 0 {
 		unlock()
-		c.retry(ctx, b, chatID, user, sess, msgID, textConvertNoImages, pdfKeyboard())
+		c.out(b).Send(ctx, chatID, textConvertNoImages)
 		return
 	}
+	ctx, release, err := r.Acquire(ctx)
+	if err != nil {
+		unlock()
+		c.out(b).Send(ctx, chatID, textMediaBusy)
+		return
+	}
+	defer release()
+	sess, ok = c.sessions.claimGeneration(user, msgID, sess.generation, stepCollectPDF)
+	if !ok {
+		unlock()
+		release()
+		c.stale(ctx, b, p)
+		return
+	}
+	pending := sess.orderedImages()
 	msgID = c.show(ctx, b, chatID, msgID, textConvertProgress, nil)
 	unlock()
 
@@ -42,17 +68,18 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	images := make([][]byte, 0, len(pending))
 	total := 0
 	for _, img := range pending {
-		data, err := c.download(dlCtx, img.fileID)
-		if err != nil {
-			c.log.ErrorContext(ctx, "convert download photo", "err", err, "user_id", user)
-			c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
-			return
-		}
-		if total += len(data); total > maxAlbumBytes {
-			// The session is not restored: the same photos would fail the same way.
+		data, err := c.downloadLimited(dlCtx, img.fileID, maxAlbumBytes-total)
+		if total > 0 && errors.Is(err, tg.ErrFileTooLarge) {
 			c.show(ctx, b, chatID, msgID, fmt.Sprintf(textPhotosOverLimit, maxAlbumBytes>>20), nil)
 			return
 		}
+		if err != nil {
+			c.log.ErrorContext(ctx, "convert download photo", "err", err, "user_id", user)
+			release()
+			c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
+			return
+		}
+		total += len(data)
 		images = append(images, data)
 	}
 
@@ -61,12 +88,14 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	cancelImage()
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert images to pdf", "err", err, "user_id", user, "pages", len(images))
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, convertErrorText(err), pdfKeyboard())
 		return
 	}
 
 	name := scanName(c.now())
 	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, data: pdf, kind: resultPDF}) {
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioCompress))
 		return
 	}
@@ -74,32 +103,91 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	c.finish(ctx, b, chatID, msgID)
 }
 
-// finishCompress compresses the stored image to the chosen format. The session
-// is claimed first (one run per tap); it goes back when the user can retry.
+// finishCompress compresses a PNG after the user chooses the output format.
 func (c *Converter) finishCompress(ctx context.Context, b *bot.Bot, p press, format convert.Format) {
-	if !c.compress(ctx, b, p.chatID, p.tgUser, p.msgID, format) {
+	if !c.compress(ctx, b, p.chatID, p.tgUser, compressionChoice{msgID: p.msgID, at: stepChooseFormat, format: format}) {
 		c.stale(ctx, b, p)
 	}
 }
 
-// compress runs the compression for a session at the format step; pressMsg is the
-// message a button was pressed on (0 when a typed size got here). It reports
-// false if there was nothing to claim. Callers must not hold the dialogue lock.
-func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64, pressMsg int, format convert.Format) bool {
+type compressionChoice struct {
+	msgID  int
+	at     step
+	target int
+	format convert.Format
+}
+
+// compress claims the actual session before doing expensive work. A limit
+// choice on PNG just opens the format menu and needs no process slot.
+func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64, choice compressionChoice) bool {
+	initial, ok := c.sessions.check(user, choice.msgID, choice.at)
+	if !ok {
+		return false
+	}
+	var r *admission.Reservation
+	if choice.target == 0 || !initial.inputPNG {
+		r = c.reserveMedia(ctx, b, chatID, user, admission.Single)
+		if r == nil {
+			return true
+		}
+		defer r.Cancel()
+	}
 	unlock := c.dialogue.lock(user)
-	sess, ok := c.sessions.claim(user, pressMsg, stepChooseFormat)
+	sess, ok := c.sessions.check(user, choice.msgID, choice.at)
+	if !ok || sess.sourceFileID == "" {
+		unlock()
+		return false
+	}
+	if choice.target > 0 && sess.inputPNG {
+		advanced := false
+		ok = c.sessions.advance(user, choice.msgID, []step{choice.at}, func(s *session) {
+			if s.generation != sess.generation {
+				return
+			}
+			advanced = true
+			s.maxBytes, s.step = choice.target, stepChooseFormat
+		})
+		if !ok || !advanced {
+			unlock()
+			return false
+		}
+		if choice.msgID == 0 {
+			c.moveDown(ctx, b, chatID, user, textConvertChooseFormat, formatKeyboard())
+		} else {
+			c.sessions.setMsg(user, c.show(ctx, b, chatID, choice.msgID, textConvertChooseFormat, formatKeyboard()))
+		}
+		unlock()
+		return true
+	}
+	if r == nil {
+		// A different session may have replaced the snapshot while we waited.
+		r = c.reserveMedia(ctx, b, chatID, user, admission.Single)
+		if r == nil {
+			unlock()
+			return true
+		}
+		defer r.Cancel()
+	}
+	ctx, release, err := r.Acquire(ctx)
+	if err != nil {
+		unlock()
+		c.out(b).Send(ctx, chatID, textMediaBusy)
+		return true
+	}
+	defer release()
+	sess, ok = c.sessions.claimGeneration(user, choice.msgID, sess.generation, choice.at)
 	if !ok {
 		unlock()
 		return false
 	}
-	if sess.sourceFileID == "" {
-		c.sessions.restore(user, sess)
-		unlock()
-		return false
-	}
-	maxBytes := sess.maxBytes
 	msgID := c.show(ctx, b, chatID, sess.msgID, textConvertProgress, nil)
 	unlock()
+
+	maxBytes := sess.maxBytes
+	if choice.target > 0 {
+		maxBytes = choice.target
+	}
+	format := choice.format
 
 	// An error puts the user back at the last question that was asked.
 	retryKB := formatKeyboard()
@@ -110,10 +198,12 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 	src, err := c.download(ctx, sess.sourceFileID)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert download image", "err", err, "user_id", user)
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, retryKB)
 		return true
 	}
 	if compressUseless(len(src), maxBytes, 0) {
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, compressNothingText(maxBytes), retryKB)
 		return true
 	}
@@ -122,12 +212,14 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 	cancelImage()
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert compress", "err", err)
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, convertErrorText(err), retryKB)
 		return true
 	}
 
 	if compressUseless(len(src), maxBytes, len(out)) {
 		c.log.InfoContext(ctx, "compression did not help", "user_id", user, "in_bytes", len(src), "out_bytes", len(out))
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, compressNothingText(maxBytes), retryKB)
 		return true
 	}
@@ -136,6 +228,7 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 	}
 	name := resultFileName(sess.sourceTitle, nameFallbackPhoto, nameTagCompressed, formatExt(format))
 	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, data: out, kind: resultCompressed, caption: compressedCaption(len(src), len(out))}) {
+		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, retryKB, scenarioCompress))
 		return true
 	}

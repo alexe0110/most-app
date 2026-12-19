@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // StorageSyncArgs is the River job that makes a document's cloud file match its
@@ -54,6 +55,8 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	start := time.Now()
 	res, err := w.svc.SyncRemote(ctx, user, id)
 	switch {
+	case admission.Rejected(err):
+		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkSyncFailed(ctx, user, id, docsbot.SyncReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark sync failed", "err", err, "user_id", user, "doc_id", id)

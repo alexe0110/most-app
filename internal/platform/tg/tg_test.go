@@ -125,3 +125,27 @@ func TestBot_Download_errorsDoNotLeakToken(t *testing.T) {
 		})
 	}
 }
+
+func TestBot_DownloadLimited_remaining(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		declared, served int
+		want             error
+	}{
+		{"exact", 0, 8, nil},
+		{"unknown exceeds", 0, 9, ErrFileTooLarge},
+		{"underreported", 1, 9, ErrFileTooLarge},
+		{"metadata exceeds", 9, 1, ErrFileTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := downloadBot(t, fileInfo(tc.declared), fileBody(tc.served))
+			data, _, err := b.DownloadLimited(t.Context(), "f", 8)
+			require.ErrorIs(t, err, tc.want)
+			if tc.want == nil {
+				require.Len(t, data, 8)
+			} else {
+				require.Empty(t, data)
+			}
+		})
+	}
+}

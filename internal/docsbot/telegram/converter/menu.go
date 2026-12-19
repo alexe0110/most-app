@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -73,6 +74,11 @@ func (c *Converter) onQuick(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if IsPDF(doc) {
+		switch op {
+		case opRotate, opKeep, opDrop, opMerge:
+		default:
+			return
+		}
 		c.onPDFOp(ctx, b, p, doc, op)
 		return
 	}
@@ -80,6 +86,11 @@ func (c *Converter) onQuick(ctx context.Context, b *bot.Bot, p press) {
 	if !known && op != opPDF && (op != opJPG || !isWebP(doc)) {
 		return
 	}
+	ctx, done, admitted := c.admit(ctx, b, chatID, p.tgUser, admission.Single)
+	if !admitted {
+		return
+	}
+	defer done()
 	menu := quickKeyboard(id, isWebP(doc))
 	msgID := c.show(ctx, b, chatID, p.msgID, textConvertProgress, nil)
 	src, err := c.download(ctx, doc.TgFileID)

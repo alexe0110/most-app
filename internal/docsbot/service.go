@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // BotName identifies this bot in the shared integrations/oauth tables.
@@ -69,6 +71,7 @@ type Service struct {
 	checksMu sync.Mutex
 	checks   map[DocumentID]time.Time
 
+	media *admission.Budget
 	pages PageCounter // nil: pages are not counted
 }
 
@@ -100,6 +103,7 @@ func WithLocation(loc *time.Location) Option {
 // Ports are the external dependencies of a Service, named so that wiring cannot
 // swap two of the same shape.
 type Ports struct {
+	Media    *admission.Budget
 	Repo     Repo
 	Storages Storages
 	Files    FileSource
@@ -115,7 +119,7 @@ type Ports struct {
 // NewService wires the service around its ports.
 func NewService(p Ports, opts ...Option) *Service {
 	s := &Service{
-		repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
+		media: p.Media, repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
 		folders: p.Folders, status: p.Status, syncs: p.Syncs, events: p.Events, feedback: p.Feedback,
 		log: slog.New(slog.DiscardHandler),
 		now: time.Now,
@@ -125,6 +129,9 @@ func NewService(p Ports, opts ...Option) *Service {
 	}
 	for _, opt := range opts {
 		opt(s)
+	}
+	if s.media == nil {
+		s.media = admission.New(admission.DefaultSlots, s.log, nil)
 	}
 	return s
 }

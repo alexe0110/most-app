@@ -33,6 +33,7 @@ func TestLoad(t *testing.T) {
 			env:  valid,
 			want: Config{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -55,7 +56,8 @@ func TestLoad(t *testing.T) {
 				"FEEDBACK_CHAT_ID":  "-1001234567890",
 			},
 			want: Config{
-				Env: "prod", LogLevel: "debug", HTTPAddr: ":3000", DatabaseURL: "postgres://u:p@db:5432/x",
+				Env: "prod", LogLevel: "debug", HTTPAddr: ":3000", MediaSlots: 1,
+				DatabaseURL:   "postgres://u:p@db:5432/x",
 				TelegramToken: "tok", TelegramMode: "webhook",
 				TelegramWebhookSecret: "sec", TelegramBotUsername: "most_files_bot",
 				PublicURL:          "https://most.example",
@@ -74,6 +76,7 @@ func TestLoad(t *testing.T) {
 			},
 			want: Config{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -88,6 +91,7 @@ func TestLoad(t *testing.T) {
 			env:  with(map[string]string{"YANDEX_CLIENT_ID": "yid", "YANDEX_CLIENT_SECRET": "ysecret"}),
 			want: Config{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -166,7 +170,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, k := range []string{
-				"APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
+				"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
 				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
 				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",

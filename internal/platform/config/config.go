@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 )
 
@@ -14,6 +15,7 @@ type Config struct {
 	LogLevel    string // debug | info | warn | error
 	HTTPAddr    string // listen address, ":" + PORT
 	DatabaseURL string // Postgres DSN
+	MediaSlots  int    // heavy media operations per process
 
 	// Telegram
 	TelegramToken         string // bot API token, required
@@ -53,7 +55,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	slots, err := mediaSlots(getenv("MEDIA_SLOTS", "1"))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
+		MediaSlots:  slots,
 		Env:         env,
 		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
 		HTTPAddr:    ":" + getenv("PORT", defaultPort),
@@ -181,4 +188,13 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// mediaSlots permits only the conservative capacity and the measured candidate.
+func mediaSlots(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < admission.DefaultSlots || n > admission.MaxSlots {
+		return 0, fmt.Errorf("MEDIA_SLOTS: must be %d..%d", admission.DefaultSlots, admission.MaxSlots)
+	}
+	return n, nil
 }

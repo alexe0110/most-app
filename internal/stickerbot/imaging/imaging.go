@@ -35,9 +35,9 @@ func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
 // Size reads the image's dimensions from its header, as shown: a photo turned
 // by EXIF has them swapped, like the picture Tiles cuts.
 func (Converter) Size(_ context.Context, data []byte) (int, int, error) {
-	w, h, ok := convert.UprightSize(data)
-	if !ok {
-		return 0, 0, stickerbot.ErrUnsupportedImage
+	w, h, err := convert.UprightSize(data)
+	if err != nil {
+		return 0, 0, mapErr("image size", err)
 	}
 	return w, h, nil
 }

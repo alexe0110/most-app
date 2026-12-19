@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -100,6 +101,11 @@ func (c *Converter) onInfo(ctx context.Context, b *bot.Bot, p press) {
 		out.Send(ctx, chatID, notInspectableText(doc), tg.WithKeyboard(back))
 		return
 	}
+	ctx, done, admitted := c.admit(ctx, b, chatID, p.tgUser, admission.Single)
+	if !admitted {
+		return
+	}
+	defer done()
 	_, info, err := c.loadInfo(ctx, doc)
 	if err != nil {
 		c.logMetaFailure(ctx, "inspect file", err, "user_id", p.user, "doc_id", id)

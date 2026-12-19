@@ -1,13 +1,21 @@
 package convert
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // holdSlots takes every slot until the returned function is called.
@@ -147,4 +155,71 @@ func TestOperations_workDoesNotStartOnExpiredContext(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrTimeout)
 	require.Empty(t, slots)
+}
+
+func TestRun_AdmittedWorkRetainsLeaseAfterTimeout(t *testing.T) {
+	b := admission.New(1, nil, nil)
+	ctx, release, err := b.Acquire(t.Context(), "a", admission.Single)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	unblock := make(chan struct{})
+	finished := make(chan struct{})
+	err = run(ctx, func(context.Context) error {
+		defer close(finished)
+		<-unblock
+		return nil
+	})
+	require.ErrorIs(t, err, ErrTimeout)
+	release()
+	_, _, err = b.Acquire(t.Context(), "a", admission.Single)
+	require.ErrorIs(t, err, admission.ErrUserBusy)
+	close(unblock)
+	<-finished
+	require.Eventually(t, func() bool {
+		_, release, err := b.Acquire(t.Context(), "a", admission.Single)
+		if err != nil {
+			return false
+		}
+		release()
+		return true
+	}, time.Second, time.Millisecond)
+}
+
+// BenchmarkMediaAdmission measures a synthetic 25 Mpx image converted to a
+// 512 px sticker with one or two simultaneously admitted operations per wave.
+func BenchmarkMediaAdmission(b *testing.B) {
+	img := image.NewRGBA(image.Rect(0, 0, 5000, 5000))
+	for y := 0; y < 5000; y++ {
+		for x := 0; x < 5000; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x / 20), G: uint8(y / 20), B: uint8((x + y) / 40), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	require.NoError(b, jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}))
+	raw := buf.Bytes()
+	for _, slots := range []int{1, 2} {
+		b.Run(strconv.Itoa(slots), func(b *testing.B) {
+			budget := admission.New(slots, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				var wg sync.WaitGroup
+				for j := range slots {
+					wg.Go(func() {
+						ctx, release, err := budget.Acquire(b.Context(), fmt.Sprintf("%d-%d", i, j), admission.Single)
+						if err != nil {
+							b.Error(err)
+							return
+						}
+						defer release()
+						if _, err := StickerPNG(ctx, raw, 512, 512*1024); err != nil {
+							b.Error(err)
+						}
+					})
+				}
+				wg.Wait()
+			}
+		})
+	}
 }

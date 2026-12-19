@@ -3,6 +3,8 @@ package imaging_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -54,4 +56,13 @@ func TestConverterErrors(t *testing.T) {
 	require.ErrorIs(t, err, stickerbot.ErrUnsupportedImage)
 	_, _, err = c.Size(context.Background(), []byte("nope"))
 	require.ErrorIs(t, err, stickerbot.ErrUnsupportedImage)
+}
+
+func TestConverterSizeOversizedImage(t *testing.T) {
+	data := pngOf(t, 1, 1)
+	binary.BigEndian.PutUint32(data[16:20], 5001)
+	binary.BigEndian.PutUint32(data[20:24], 5000)
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
+	_, _, err := (imaging.Converter{}).Size(t.Context(), data)
+	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
 }

@@ -45,13 +45,14 @@ type pendingImage struct {
 
 // session is one user's in-progress conversion, held only in memory.
 type session struct {
-	step     step
-	msgID    int            // the dialogue message whose buttons drive the session; 0 until known
-	images   []pendingImage // PDF from photos: the pages collected so far
-	imageSum int64          // PDF from photos: declared size of images
-	maxBytes int
-	inputPNG bool // compress: the image is a PNG, so the format is worth asking
-	updated  time.Time
+	generation uint64
+	step       step
+	msgID      int            // the dialogue message whose buttons drive the session; 0 until known
+	images     []pendingImage // PDF from photos: the pages collected so far
+	imageSum   int64          // PDF from photos: declared size of images
+	maxBytes   int
+	inputPNG   bool // compress: the image is a PNG, so the format is worth asking
+	updated    time.Time
 
 	// Compress: the one image. As with pendingImage only the id and the size are
 	// kept; the bytes are downloaded when the compression runs.
@@ -84,11 +85,12 @@ func (s *session) orderedImages() []pendingImage {
 // sessionStore holds sessions by Telegram user id. Safe for concurrent use:
 // album photos arrive as parallel updates.
 type sessionStore struct {
-	mu     sync.Mutex
-	byUser map[int64]*session
-	ttl    time.Duration
-	max    int
-	now    func() time.Time
+	mu             sync.Mutex
+	byUser         map[int64]*session
+	nextGeneration uint64
+	ttl            time.Duration
+	max            int
+	now            func() time.Time
 }
 
 func newSessionStore(now func() time.Time) *sessionStore {
@@ -164,7 +166,8 @@ func (s *sessionStore) start(user int64) bool {
 	if s.fullLocked(user) {
 		return false
 	}
-	s.byUser[user] = &session{step: stepChooseAction, updated: s.now()}
+	s.nextGeneration++
+	s.byUser[user] = &session{generation: s.nextGeneration, step: stepChooseAction, updated: s.now()}
 	return true
 }
 
@@ -195,18 +198,17 @@ func (s *sessionStore) check(user int64, msgID int, steps ...step) (session, boo
 }
 
 // advance validates a button press like check and, if valid, applies fn under
-// the same lock, so a double tap moves the session once. It returns a copy of
-// the updated session.
-func (s *sessionStore) advance(user int64, msgID int, from []step, fn func(*session)) (session, bool) {
+// the same lock, so a double tap moves the session once.
+func (s *sessionStore) advance(user int64, msgID int, from []step, fn func(*session)) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.liveLocked(user)
 	if !ok || !sess.msgMatches(msgID) || !sess.atStep(from) {
-		return session{}, false
+		return false
 	}
 	fn(sess)
 	sess.updated = s.now()
-	return sess.snapshot(), true
+	return true
 }
 
 // setMsg records the session's dialogue message.
@@ -219,10 +221,15 @@ func (s *sessionStore) setMsg(user int64, msgID int) {
 // The caller owns it: a second concurrent claim finds nothing, so an operation
 // can't run twice. restore puts it back when the user can retry.
 func (s *sessionStore) claim(user int64, msgID int, at ...step) (session, bool) {
+	return s.claimGeneration(user, msgID, 0, at...)
+}
+
+// claimGeneration also requires the session read before admission to still be current.
+func (s *sessionStore) claimGeneration(user int64, msgID int, generation uint64, at ...step) (session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.liveLocked(user)
-	if !ok || !sess.msgMatches(msgID) || !sess.atStep(at) {
+	if !ok || !sess.msgMatches(msgID) || !sess.atStep(at) || (generation != 0 && sess.generation != generation) {
 		return session{}, false
 	}
 	delete(s.byUser, user)

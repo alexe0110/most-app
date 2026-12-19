@@ -26,6 +26,9 @@ func Strip(ctx context.Context, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(out) > MaxOutputBytes {
+		return nil, ErrOutputTooLarge
+	}
 	return out, nil
 }
 

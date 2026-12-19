@@ -20,6 +20,7 @@ func TestLoadStickers(t *testing.T) {
 			name: "defaults",
 			want: Stickers{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
 				PublicURL: "http://localhost:8080", Support: "@help",
@@ -30,6 +31,7 @@ func TestLoadStickers(t *testing.T) {
 			extra: map[string]string{"STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "true"},
 			want: Stickers{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
 				PublicURL: "http://localhost:8080", Support: "@help", AdminTgID: 42, MosaicMessage: true,
@@ -44,7 +46,7 @@ func TestLoadStickers(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE"} {
+			for _, k := range []string{"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE"} {
 				t.Setenv(k, "")
 			}
 			for k, v := range valid {

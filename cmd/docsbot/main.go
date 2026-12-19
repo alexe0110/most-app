@@ -20,6 +20,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
 	"github.com/alexe0110/most-app/internal/docsbot/web"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/db"
@@ -175,8 +176,10 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		return telegramConnections{}, err
 	}
 	auth = cl.auth(d.documents)
+	media := admission.New(cfg.MediaSlots, d.log, nil)
 	svc = docsbot.NewService(docsbot.Ports{
-		Repo: d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents, Jobs: d.queue,
+		Media: media,
+		Repo:  d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents, Jobs: d.queue,
 		Folders: folders, Status: postgres.NewStatusMessages(d.pool), Syncs: d.documents,
 		Events: postgres.NewEvents(d.pool), Feedback: postgres.NewFeedback(d.pool),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
@@ -187,7 +190,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
 	}
-	telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot}, tgOpts...)
+	telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...)
 	notifier := telegram.NewNotifier(d.bot, d.users, auth, svc, d.log, notifierOpts...)
 
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil

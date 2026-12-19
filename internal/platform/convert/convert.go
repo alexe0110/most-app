@@ -49,6 +49,16 @@ func ImagesToPDF(ctx context.Context, images [][]byte) ([]byte, error) {
 	if len(images) == 0 {
 		return nil, ErrNoImages
 	}
+	total := 0
+	for _, img := range images {
+		if len(img) > MaxInputBytes-total {
+			return nil, ErrFileTooLarge
+		}
+		total += len(img)
+	}
+	if len(images) > MaxPDFPages {
+		return nil, ErrPDFTooManyPages
+	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) { return imagesToPDF(ctx, images) })
 }
 
@@ -56,6 +66,7 @@ func imagesToPDF(ctx context.Context, images [][]byte) ([]byte, error) {
 	pdf := fpdf.New("P", "mm", "A4", "")
 	pdf.SetMargins(marginMM, marginMM, marginMM)
 
+	encodedBytes := 0
 	for i, raw := range images {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -69,6 +80,10 @@ func imagesToPDF(ctx context.Context, images [][]byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("encode image %d: %w", i+1, err)
 		}
+		if len(jpg) > MaxOutputBytes-encodedBytes {
+			return nil, ErrOutputTooLarge
+		}
+		encodedBytes += len(jpg)
 		enc := bytes.NewReader(jpg)
 
 		name := "img" + strconv.Itoa(i)
@@ -78,7 +93,7 @@ func imagesToPDF(ctx context.Context, images [][]byte) ([]byte, error) {
 		pdf.ImageOptions(name, (a4WidthMM-w)/2, (a4HeightMM-h)/2, w, h, false, fpdf.ImageOptions{ImageType: "JPG"}, 0, "")
 	}
 
-	var out bytes.Buffer
+	var out outputBuffer
 	if err := pdf.Output(&out); err != nil {
 		return nil, fmt.Errorf("render pdf: %w", err)
 	}
@@ -139,6 +154,9 @@ func runBytes(ctx context.Context, fn func(ctx context.Context) ([]byte, error))
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(out) > MaxOutputBytes {
+		return nil, ErrOutputTooLarge
 	}
 	return out, nil
 }
