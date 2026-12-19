@@ -75,14 +75,14 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 | Пакет | Может импортировать | Не может |
 |---|---|---|
-| `internal/docsbot` (домен) | stdlib и пакеты без I/O | адаптеры бота, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`, внешние SDK |
+| `internal/docsbot` (домен) | stdlib и пакеты без I/O | адаптеры бота, `platform/tg`, `platform/db`, `platform/gdrive`, `platform/yadisk`, `platform/oauth`, `platform/convert`, внешние SDK (`pgx`, River, `go-telegram/bot`) |
 | `internal/docsbot/<adapter>` | домен, `platform/*`, SDK | другой бот |
-| `docsbot/jobs`, `docsbot/postgres` | — | друг друга: связь через порт `postgres.JobInserter` |
+| входящие адаптеры (`docsbot/telegram`, `docsbot/web`, `docsbot/jobs`) и `docsbot/postgres` | — | друг друга: связь через порты домена, у `jobs` и `postgres` — через `postgres.JobInserter` |
 | `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
-| `cmd/<bot>` | всё | — |
+| `cmd/<bot>` | свой бот, `platform/*`, SDK | другой бот |
 
-Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
 
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
