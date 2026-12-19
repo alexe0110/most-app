@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -149,6 +150,20 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	open, err := f.repo.OpenPaymentCases(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, open, "only the unrefunded support case is open")
+}
+
+func TestPaymentAmountBeyondColumn(t *testing.T) {
+	f := newFixture(t)
+	p := stickerbot.Payment{
+		User: f.user(t), TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1),
+		Amount: math.MaxInt32 + 1,
+	}
+
+	_, err := f.repo.AddPayment(t.Context(), p, 0, time.Now())
+
+	require.Error(t, err, "a broken amount is refused, not truncated")
+	_, err = f.repo.Payment(t.Context(), p.ChargeID)
+	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {

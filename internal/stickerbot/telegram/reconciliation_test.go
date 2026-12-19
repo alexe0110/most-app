@@ -173,6 +173,37 @@ func TestReconcileResumesAtCursor(t *testing.T) {
 	require.Contains(t, ledger.delivered(t)[100], "Нашёл твою оплату")
 }
 
+// The cursor points at the last page read, so an exact multiple of the page
+// size must not skip a transaction appended to a full tail page.
+func TestReconcileCursor(t *testing.T) {
+	tests := []struct {
+		name   string
+		from   int
+		ledger map[int][]ledgerRow
+		next   int
+		reads  int
+	}{
+		{name: "empty ledger", ledger: map[int][]ledgerRow{0: {}}, next: 0, reads: 1},
+		{name: "one page short of full", ledger: map[int][]ledgerRow{0: ledgerPage(99)}, next: 0, reads: 1},
+		{name: "exactly one page", ledger: map[int][]ledgerRow{0: fullPage(), 100: {}}, next: 0, reads: 2},
+		{name: "exactly two pages", ledger: map[int][]ledgerRow{0: fullPage(), 100: fullPage(), 200: {}}, next: 100, reads: 3},
+		{name: "page and one more", ledger: map[int][]ledgerRow{0: fullPage(), 100: ledgerPage(1)}, next: 0, reads: 2},
+		{name: "ledger shrank below the cursor", from: 300, ledger: map[int][]ledgerRow{300: {}}, next: 200, reads: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ledger := ledgerAPI(t, tt.ledger)
+			deps := ledgerDeps(ledger, stickerbottest.NewFakeRepo(ledgerNow), payers(100))
+
+			pass, err := ledger.Reconcile(t.Context(), deps, tt.from)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.next, pass.Next)
+			require.Equal(t, tt.reads, ledger.readCount())
+		})
+	}
+}
+
 func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 	now := ledgerNow()
 	term := now.Add(stickerbot.ProPeriod)
