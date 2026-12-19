@@ -35,6 +35,7 @@ jobs:
     with:
       environment: "Most / dev"
       bot: docsbot
+      sha: ${{ github.sha }}
     secrets: inherit
 
   deploy_stickerbot:
@@ -43,4 +44,5 @@ jobs:
     with:
       environment: "Most / dev"
       bot: stickerbot
+      sha: ${{ github.sha }}
     secrets: inherit

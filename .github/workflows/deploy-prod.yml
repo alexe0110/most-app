@@ -22,40 +22,84 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A branch can move while the run goes on, so the ref is resolved once and
+  # every job below tests and ships that one commit.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Resolve the ref to a commit
+        id: sha
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! git check-ref-format --allow-onelevel "$REF"; then
+            echo "::error::The ref input is not a valid branch, tag or SHA"
+            exit 1
+          fi
+          # After the checkout tags are local and branches are origin/<name>;
+          # anything else (a SHA, origin/<name>, refs/tags/<name>) resolves as is.
+          rev="$REF"
+          if git show-ref --verify --quiet "refs/tags/$REF"; then
+            rev="refs/tags/$REF"
+          fi
+          if git show-ref --verify --quiet "refs/remotes/origin/$REF"; then
+            if [ "$rev" != "$REF" ]; then
+              echo "::error::'$REF' is both a tag and a branch: pass the commit SHA"
+              exit 1
+            fi
+            rev="refs/remotes/origin/$REF"
+          fi
+          # ^{commit} peels an annotated tag to the commit it points to.
+          if ! sha="$(git rev-parse --verify --quiet --end-of-options "${rev}^{commit}")"; then
+            echo "::error::'$REF' is not a branch, tag or commit of this repository"
+            exit 1
+          fi
+          echo "Deploying \`$REF\` = \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   tests_core:
+    needs: resolve
     uses: ./.github/workflows/tests.yml
     with:
-      ref: ${{ inputs.ref }}
+      ref: ${{ needs.resolve.outputs.sha }}
       scope: core
 
   tests_docsbot:
+    needs: resolve
     if: inputs.bot == 'docsbot' || inputs.bot == 'all'
     uses: ./.github/workflows/tests.yml
     with:
-      ref: ${{ inputs.ref }}
+      ref: ${{ needs.resolve.outputs.sha }}
       scope: docsbot
 
   tests_stickerbot:
+    needs: resolve
     if: inputs.bot == 'stickerbot' || inputs.bot == 'all'
     uses: ./.github/workflows/tests.yml
     with:
-      ref: ${{ inputs.ref }}
+      ref: ${{ needs.resolve.outputs.sha }}
       scope: stickerbot
 
   deploy_docsbot:
-    needs: [tests_core, tests_docsbot]
+    needs: [resolve, tests_core, tests_docsbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / production"
       bot: docsbot
-      ref: ${{ inputs.ref }}
+      sha: ${{ needs.resolve.outputs.sha }}
     secrets: inherit
 
   deploy_stickerbot:
-    needs: [tests_core, tests_stickerbot]
+    needs: [resolve, tests_core, tests_stickerbot]
     uses: ./.github/workflows/railway.yml
     with:
       environment: "Most / production"
       bot: stickerbot
-      ref: ${{ inputs.ref }}
+      sha: ${{ needs.resolve.outputs.sha }}
     secrets: inherit
