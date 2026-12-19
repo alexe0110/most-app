@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
@@ -333,4 +334,53 @@ func TestInfoFlow_concurrentTapsOnTheKeepButtons(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, pickers, "the choice is made once")
+}
+
+// Only a failure that another try can fix leaves «🧹 Очистить»; a file the
+// reader cannot make sense of never offers a copy.
+func TestInfoFlow_cleanFailuresOfferRetryOnlyWhereItHelps(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		data  []byte
+		setup func(h *convHarness)
+		text  string
+		retry bool
+	}{
+		{"download fails", fixtureFile(t, "gps.jpg"), func(h *convHarness) { h.failDownloads = true }, converter.TextConvertDownloadFailed, true},
+		{"unreadable file", []byte("\xFF\xD8\xFF\xE0 not a picture"), func(*convHarness) {}, converter.TextInfoUnreadable, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			seedFile(h, "image/jpeg", "a", tt.data)
+			tt.setup(h)
+
+			h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:cl:"+string(infoDocID), infoMsg))
+
+			require.Equal(t, tt.text, h.lastShown())
+			last := h.editMarkups[len(h.editMarkups)-1]
+			require.Equal(t, tt.retry, strings.Contains(last, "conv:cl:"), last)
+			require.NotContains(t, last, "conv:kc:")
+			require.NotContains(t, last, "conv:ko:")
+			require.Empty(t, h.docs, "no copy")
+			require.Empty(t, h.repo.Events)
+		})
+	}
+}
+
+// A cleaned PDF says what was checked and never calls the copy free of metadata.
+func TestInfoFlow_cleanedPDFCaptionStatesItsScope(t *testing.T) {
+	t.Parallel()
+	h := newConvHarness(t)
+	seedFile(h, "application/pdf", "Договор", fixtureFile(t, "word.pdf"))
+
+	cleanFile(t, h)
+
+	caption := h.docs[0].caption
+	require.Contains(t, caption, "Проверил копию — не нашёл: свойства документа, XMP документа и страниц.")
+	require.Contains(t, caption, "Может остаться: аннотации, вложенные файлы")
+	require.NotContains(t, caption, "чист")
+	require.LessOrEqual(t, len(utf16.Encode([]rune(caption))), 1024)
 }

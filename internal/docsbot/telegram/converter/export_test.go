@@ -30,6 +30,7 @@ const (
 	TextInfoEncryptedOwner        = textInfoEncryptedOwner
 	TextInfoNothingToClean        = textInfoNothingToClean
 	TextInfoSigned                = textInfoSigned
+	TextInfoUnreadable            = textInfoUnreadable
 	TextReplaceConfirm            = textReplaceConfirm
 	TextResultPages               = textResultPages
 	TextResultSwapped             = textResultSwapped

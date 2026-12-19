@@ -2,7 +2,10 @@ package convert_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
@@ -133,4 +136,112 @@ func TestStrip_pdfDoesNotRestampItself(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, fieldValue(t, after, "PDF:Pages"))
 	require.Equal(t, convert.ContentText, fieldValue(t, after, "PDF:Content"), "the page content is untouched")
+}
+
+// rawPDF assembles a PDF from object bodies (object n+1 is bodies[n]) with a
+// correct xref, so hostile page trees reach the page walkers and not the repair
+// code for a damaged table.
+func rawPDF(bodies []string) []byte {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(bodies))
+	for i, body := range bodies {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(bodies)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<</Size %d /Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(bodies)+1, xref)
+	return b.Bytes()
+}
+
+// hostilePageTrees are trees where the page with /Metadata (object 5) hides from
+// a walker that trusts /Count or follows Kids naively.
+func hostilePageTrees() map[string][]string {
+	const xmp = `<</Type/Metadata/Subtype/XML/Length 3>>stream` + "\nabc\nendstream"
+	page := func(extra string) string { return `<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]` + extra + `>>` }
+	catalog := `<</Type/Catalog/Pages 2 0 R>>`
+	return map[string][]string{
+		"wrong inner count": {catalog,
+			`<</Type/Pages/Kids[3 0 R]/Count 1>>`,
+			`<</Type/Pages/Parent 2 0 R/Kids[4 0 R 5 0 R]/Count 0>>`,
+			page(""), page(`/Metadata 6 0 R`), xmp},
+		"page shared by two nodes": {catalog,
+			`<</Type/Pages/Kids[3 0 R 3 0 R 5 0 R]/Count 3>>`,
+			page(`/Metadata 6 0 R`), page(""), page(`/Metadata 7 0 R`), xmp, xmp},
+		"cycle back to the root": {catalog,
+			`<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>`,
+			`<</Type/Pages/Parent 2 0 R/Kids[2 0 R 4 0 R]/Count 1>>`,
+			page(""), page(`/Metadata 6 0 R`), xmp},
+		"kid is not a dictionary": {catalog,
+			`<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>`,
+			`42`, page(""), page(`/Metadata 6 0 R`), xmp},
+	}
+}
+
+// Every hostile tree ends in one of two ways: the file is refused, or Strip and
+// Inspect agree on the pages, so no page with /Metadata passes the check.
+func TestStrip_pdfHostilePageTreeNeverPassesDirty(t *testing.T) {
+	for name, bodies := range hostilePageTrees() {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			src := rawPDF(bodies)
+
+			before, err := convert.Inspect(ctx, src)
+			if err != nil {
+				_, err = convert.Strip(ctx, src)
+				require.Error(t, err, "a tree Inspect refuses is not rewritten either")
+				return
+			}
+			out, err := convert.Strip(ctx, src)
+			if err != nil {
+				return
+			}
+			after, err := convert.Inspect(ctx, out)
+			if err != nil {
+				return
+			}
+			if _, dirty := before.Field("PDF:PageMetadata"); dirty {
+				_, still := after.Field("PDF:PageMetadata")
+				require.False(t, still, "a page with /Metadata survived Strip: %v", after.Blocks)
+			}
+		})
+	}
+}
+
+func TestStrip_pdfDeepPageTreeIsBounded(t *testing.T) {
+	const depth = 3000
+	bodies := []string{`<</Type/Catalog/Pages 2 0 R>>`}
+	for i := 0; i < depth; i++ {
+		bodies = append(bodies, fmt.Sprintf(`<</Type/Pages/Parent %d 0 R/Kids[%d 0 R]/Count 1>>`, max(i+1, 2), i+3))
+	}
+	bodies = append(bodies, `<</Type/Page/MediaBox[0 0 10 10]>>`)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	src := rawPDF(bodies)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = convert.Inspect(ctx, src)
+		_, _ = convert.Strip(ctx, src)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("deep page tree did not finish")
+	}
+}
+
+func TestStrip_pdfCancelledContextStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := convert.Strip(ctx, makeMetaPDF(t))
+
+	require.Error(t, err)
 }

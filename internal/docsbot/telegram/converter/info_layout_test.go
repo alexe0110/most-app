@@ -257,3 +257,27 @@ func TestPlainInfo_tellsHowManyFieldsWereNotKept(t *testing.T) {
 
 	require.Contains(t, plainInfo("a.png", info), "…и ещё 4000\u00a0полей")
 }
+
+func TestRenderInfo_withheldNoteStaysInTheMeasuredHead(t *testing.T) {
+	t.Parallel()
+	for name, mod := range map[string]func(*convert.FileInfo){
+		"signed":         func(i *convert.FileInfo) { i.Signed = true },
+		"owner password": func(i *convert.FileInfo) { i.Encrypted = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			info := convert.FileInfo{Type: convert.FilePDF, Size: convert.MaxInputBytes, Blocks: []convert.MetaBlock{convert.BlockPDFInfo}}
+			for _, g := range []convert.Group{convert.GroupAuthor, convert.GroupDocument, convert.GroupOther} {
+				info.Groups = append(info.Groups, group(g, otherFields(60)...))
+			}
+			mod(&info)
+
+			got, cut := renderInfo(strings.Repeat("Ж", 3000), info)
+
+			require.True(t, cut)
+			require.LessOrEqual(t, telegramLength(got), maxMessageUnits)
+			require.Contains(t, got, withheldNote(info))
+			require.Contains(t, got, "<i>Проверяю: ")
+			assertTelegramHTML(t, got)
+		})
+	}
+}
