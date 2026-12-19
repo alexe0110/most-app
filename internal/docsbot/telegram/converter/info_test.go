@@ -136,8 +136,8 @@ func TestInfoFlow_brokenFile(t *testing.T) {
 		data       []byte
 		want       string
 	}{
-		{"truncated jpeg", "image/jpeg", broken, "Не получилось прочитать файл: он повреждён."},
-		{"garbage pdf", "application/pdf", append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte{0xAB}, 50)...), "Не получилось прочитать файл: он повреждён."},
+		{"truncated jpeg", "image/jpeg", broken, "Не получилось прочитать файл: возможно, он повреждён."},
+		{"garbage pdf", "application/pdf", append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte{0xAB}, 50)...), "Не получилось прочитать файл: возможно, он повреждён."},
 		{"not a known format", "image/jpeg", []byte("just text"), "Этот формат не поддерживаю"},
 		{"empty", "image/jpeg", nil, "Этот формат не поддерживаю"},
 	}
@@ -153,6 +153,7 @@ func TestInfoFlow_brokenFile(t *testing.T) {
 
 			h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:cl:"+string(infoDocID), infoMsg))
 			require.Contains(t, h.lastShown(), tt.want)
+			require.NotContains(t, h.editMarkups[len(h.editMarkups)-1], "conv:cl:", "trying again reads the same bytes")
 			require.Empty(t, h.docs, "no copy of a file that can't be read")
 			require.Empty(t, h.repo.Events)
 			require.NotContains(t, h.logs.String(), "PRIVATE-MARKER")
@@ -173,6 +174,7 @@ func TestInfoFlow_downloadFailures(t *testing.T) {
 
 	h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:cl:"+string(infoDocID), infoMsg))
 	require.Contains(t, h.lastShown(), "Не удалось получить файл")
+	require.Contains(t, h.editMarkups[len(h.editMarkups)-1], "conv:cl:", "a download can work on the next try")
 	require.Empty(t, h.docs)
 	require.Empty(t, h.repo.Events)
 }

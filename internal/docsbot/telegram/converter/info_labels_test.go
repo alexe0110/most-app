@@ -24,6 +24,7 @@ func TestFieldLabel(t *testing.T) {
 		{"XMP:CreatorTool", "Создано в"},
 		{"Image:Size", "Разрешение"},
 		{"PDF:Pages", "Страниц"},
+		{"PDF:PageMetadata", "Страниц с XMP"},
 		{"PDF:Version", "Версия PDF"},
 		{"PDF:IncrementalUpdates", "Правки после создания"},
 		{"PDF:Producer", "Конвертер"},

@@ -99,20 +99,40 @@ const (
 // the labels and group titles from here (field labels: info_labels.go).
 const (
 	textInfoTitle = "ℹ️ О файле"
-	// textInfoCompressedPhoto answers a photo sent as a photo: Telegram has
-	// already dropped the metadata of it.
-	textInfoCompressedPhoto = "Telegram уже убрал метаданные. Чтобы проверить оригинал, отправь как файл"
-	textInfoClean           = "Метаданных нет — файл чистый"
-	textInfoNoValues        = "Метаданные есть, но показать нечего"
-	textInfoEncrypted       = "🔒 Файл зашифрован: метаданные не прочитать и не убрать."
-	textInfoUnsupported     = "Этот формат не поддерживаю. Могу показать, что внутри, у JPG, PNG, WEBP, HEIC, PDF, DOCX, XLSX и PPTX."
-	textInfoUnreadable      = "Не получилось прочитать файл: он повреждён."
-	textInfoTooLarge        = "Файл больше %d\u00A0МБ — прочитать его не получится." // %d = the limit
-	textInfoCleanFailed     = "Не получилось полностью убрать метаданные, файл остался без изменений."
-	textInfoNothingToClean  = "Метаданных нет — убирать нечего."
+	// textInfoCompressedPhoto answers a photo sent as a photo: the bot has only
+	// the copy Telegram made, so it says nothing about the original's metadata.
+	textInfoCompressedPhoto = "Фото пришло сжатым: Telegram пересобрал его, исходных метаданных у меня нет. Чтобы проверить оригинал, отправь его как файл."
+	// The summary of a file without the metadata the inspector knows: what it
+	// knows is the scope line under it.
+	textInfoClean    = "Не нашёл метаданных, которые умею проверять"
+	textInfoNoValues = "Нашёл метаданные, но ни одного поля из них показать не могу"
+	// textInfoEncrypted is a PDF behind a user password: nothing could be read.
+	textInfoEncrypted = "🔒 Файл зашифрован: метаданные не прочитать и не убрать."
+	// textInfoEncryptedOwner is a PDF with an owner password alone: it was read,
+	// but Strip refuses it.
+	textInfoEncryptedOwner = "🔒 Файл зашифрован: метаданные прочитал, но очистить такой файл не могу."
+	// textInfoSigned refuses a PDF that has a signature value.
+	textInfoSigned      = "Нашёл в файле электронную подпись или метку времени: после очистки она перестанет действовать, поэтому не очищаю."
+	textInfoUnsupported = "Этот формат не поддерживаю. Могу показать, что внутри, у JPG, PNG, WEBP, HEIC, PDF, DOCX, XLSX и PPTX."
+	// textInfoUnreadable is a file the parser failed on: broken, or built in a
+	// way it does not understand.
+	textInfoUnreadable = "Не получилось прочитать файл: возможно, он повреждён."
+	textInfoTooLarge   = "Файл больше %d\u00A0МБ — прочитать его не получится." // %d = the limit
+	// Failures of cleaning a file that was read fine: the copy could not be
+	// made, still has metadata, or did not pass the check. None is sent.
+	textInfoCleanFailed  = "Не получилось убрать метаданные. Оригинал не изменился."
+	textInfoStillDirty   = "Не получилось убрать все метаданные, которые умею проверять. Оригинал не изменился."
+	textInfoVerifyFailed = "Очищенная копия не прошла проверку, поэтому не прислал её. Оригинал не изменился."
+
+	// textInfoScope is the line under the summary: what is checked (and removed
+	// by «🧹 Очистить») and what may remain; see the scope* and remain* texts.
+	textInfoScope = "<i>Проверяю: %s. Может остаться: %s.</i>"
 
 	// Summary under the title. %d = the number of fields, %s = their noun form.
 	textInfoFoundSafe = "✅ <b>Найдено %d\u00A0%s, чувствительных нет</b>"
+	// textInfoFoundUnread replaces textInfoFoundSafe while page XMP, which the
+	// inspector counts but does not read, is in the file.
+	textInfoFoundUnread = "⚠️ <b>Найдено %d\u00A0%s</b>\n<i>XMP страниц не читаю — там может быть автор или программа</i>"
 	// textInfoFoundRisky also takes the number of sensitive fields and, in the
 	// line below, what they are.
 	textInfoFoundRisky = "⚠️ <b>Найдено %d\u00A0%s, чувствительных — %d</b>\n<i>%s</i>"
@@ -150,11 +170,36 @@ const (
 	// kinds of sensitive data among them.
 	textCleanedRemoved        = "Убрал %d\u00A0%s"
 	textCleanedRemovedInclude = ", включая %s"
+	// textCleanedScope is what the check of the copy no longer found and what
+	// may remain; see the scope* and remain* texts.
+	textCleanedScope = "Проверил копию — не нашёл: %s. Может остаться: %s."
+	// textCleanedKeep says the copy changes nothing until a button is pressed.
+	textCleanedKeep = "Оригинал не изменится, пока не выберешь."
 
 	valueYes  = "да"
 	valueNo   = "нет"
 	valueScan = "скан (картинки)"
 	valueText = "текст"
+)
+
+// What «О файле» checks and «🧹 Очистить» removes, by format, and what may
+// remain in the cleaned copy. The inspector and the writers of platform/convert
+// decide it; docs/product.md has the table.
+const (
+	// The copy of a JPEG, PNG or WEBP keeps a minimal EXIF with a non-trivial
+	// orientation; HEIC keeps it in irot, outside EXIF.
+	scopeJPEG   = "EXIF (кроме ориентации), XMP, IPTC и комментарий"
+	scopePNG    = "EXIF (кроме ориентации), XMP, текстовые блоки и время изменения"
+	scopeWebP   = "EXIF (кроме ориентации) и XMP"
+	scopeHEIC   = "EXIF и XMP"
+	scopePDF    = "свойства документа, XMP документа и страниц"
+	scopeOffice = "свойства документа (docProps)"
+
+	remainJPEG   = "ориентация и цветовой профиль"
+	remainChunks = "ориентация, цветовой профиль и другие служебные блоки" // PNG and WEBP copy unknown chunks
+	remainHEIC   = "миниатюры и другие данные контейнера HEIC"
+	remainPDF    = "аннотации, вложенные файлы, поля форм, закладки, метаданные картинок, служебные данные программ и другие данные внутри PDF"
+	remainOffice = "комментарии и исправления с именами авторов, встроенные объекты, миниатюра, метаданные картинок и другие части документа"
 )
 
 // «О файле» values.
@@ -277,8 +322,8 @@ const (
 	btnInfo         = "ℹ️ О файле"
 	btnClean        = "🧹 Очистить"
 	btnInfoBack     = "← Назад"
-	btnKeepClean    = "✅ Сохранить очищенный"
-	btnKeepOriginal = "Сохранить оригинал"
+	btnKeepClean    = "♻️ Заменить очищенным"
+	btnKeepOriginal = "Оставить оригинал"
 )
 
 // Plural forms (one, few, many) for plural().

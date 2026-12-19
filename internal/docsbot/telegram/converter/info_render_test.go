@@ -123,6 +123,8 @@ func TestRenderInfo_summary(t *testing.T) {
 		Groups: []convert.GroupFields{
 			group(convert.GroupAuthor, sens("Office:Creator", "Ann"), sens("Office:Company", "Acme")),
 			group(convert.GroupDocument, sens("Office:Template", `C:\Users\ann\Normal.dotm`))}}
+	pageXMP := convert.FileInfo{Type: convert.FilePDF, Blocks: []convert.MetaBlock{convert.BlockPageXMP},
+		Groups: []convert.GroupFields{group(convert.GroupDocument, fld("PDF:Pages", int64(4)), fld("PDF:PageMetadata", int64(2)))}}
 	clean := convert.FileInfo{Type: convert.FilePNG, Size: 100,
 		Groups: []convert.GroupFields{group(convert.GroupImage, fld("Image:Size", convert.Dimensions{Width: 1, Height: 1}))}}
 
@@ -132,8 +134,9 @@ func TestRenderInfo_summary(t *testing.T) {
 		want string
 	}{
 		{"nothing sensitive", safe, "✅ <b>Найдено 1\u00a0поле, чувствительных нет</b>"},
+		{"unread page XMP is not called safe", pageXMP, "⚠️ <b>Найдено 2\u00a0поля</b>\n<i>XMP страниц не читаю — там может быть автор или программа</i>"},
 		{"people and paths, each kind once", users, "Найдено 3\u00a0поля, чувствительных — 3</b>\n<i>Автор, имя пользователя в пути</i>"},
-		{"clean file", clean, "✅ <b>" + textInfoClean + "</b>"},
+		{"clean file", clean, "<b>" + textInfoClean + "</b>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,7 +205,63 @@ func TestRenderInfo_ownerPasswordOnlyShowsWhatWasRead(t *testing.T) {
 	got, _ := renderInfo("a.pdf", info)
 
 	require.Contains(t, got, "<b>Автор:</b> Ann Author")
-	require.NotContains(t, got, "метаданные не прочитать", "they were read")
+	require.NotContains(t, got, textInfoEncrypted, "they were read")
+	require.Contains(t, got, textInfoEncryptedOwner, "and the screen says why there is no clean button")
+	require.False(t, canClean(info))
+}
+
+// The screen says what it checks for the format and, when a file with metadata
+// gets no «🧹 Очистить», why.
+func TestRenderInfo_scopeAndWithheldNote(t *testing.T) {
+	t.Parallel()
+	pdfInfo := []convert.MetaBlock{convert.BlockPDFInfo}
+	author := []convert.GroupFields{group(convert.GroupAuthor, sens("PDF:Author", "Ann"))}
+	pdfScope := "<i>Проверяю: свойства документа, XMP документа и страниц. Может остаться: аннотации, вложенные файлы, " +
+		"поля форм, закладки, метаданные картинок, служебные данные программ и другие данные внутри PDF.</i>"
+	tests := []struct {
+		name     string
+		info     convert.FileInfo
+		want     []string
+		absent   []string
+		canClean bool
+	}{
+		{"photo with metadata", phoneInfo(),
+			[]string{"<i>Проверяю: EXIF и XMP. Может остаться: миниатюры и другие данные контейнера HEIC.</i>"},
+			[]string{textInfoSigned, textInfoEncryptedOwner}, true},
+		{"clean jpeg: no claim beyond the scope", convert.FileInfo{Type: convert.FileJPEG},
+			[]string{"<b>" + textInfoClean + "</b>\n\n<i>Проверяю: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.</i>"},
+			nil, false},
+		{"png", convert.FileInfo{Type: convert.FilePNG, Blocks: []convert.MetaBlock{convert.BlockText}},
+			[]string{"<i>Проверяю: EXIF (кроме ориентации), XMP, текстовые блоки и время изменения. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"},
+			nil, true},
+		{"webp", convert.FileInfo{Type: convert.FileWebP},
+			[]string{"<i>Проверяю: EXIF (кроме ориентации) и XMP. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"}, nil, false},
+		{"xlsx", convert.FileInfo{Type: convert.FileXLSX},
+			[]string{"<i>Проверяю: свойства документа (docProps). Может остаться: комментарии и исправления с именами авторов, " +
+				"встроенные объекты, миниатюра, метаданные картинок и другие части документа.</i>"}, nil, false},
+		{"signed pdf", convert.FileInfo{Type: convert.FilePDF, Signed: true, Blocks: pdfInfo, Groups: author},
+			[]string{pdfScope + "\n" + textInfoSigned}, nil, false},
+		{"owner password wins over the signature", convert.FileInfo{Type: convert.FilePDF, Encrypted: true, Signed: true, Blocks: pdfInfo, Groups: author},
+			[]string{pdfScope + "\n" + textInfoEncryptedOwner}, []string{textInfoSigned}, false},
+		{"signed pdf without metadata: nothing to explain", convert.FileInfo{Type: convert.FilePDF, Signed: true},
+			[]string{pdfScope}, []string{textInfoSigned}, false},
+		{"user password: nothing was checked", convert.FileInfo{Type: convert.FilePDF, Encrypted: true, NeedsPassword: true},
+			[]string{textInfoEncrypted}, []string{"Проверяю", textInfoEncryptedOwner}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _ := renderInfo("f", tt.info)
+
+			for _, want := range tt.want {
+				require.Contains(t, got, want)
+			}
+			for _, absent := range tt.absent {
+				require.NotContains(t, got, absent)
+			}
+			require.Equal(t, tt.canClean, canClean(tt.info))
+			assertTelegramHTML(t, got)
+		})
+	}
 }
 
 func TestInfoKeyboard_cleanButtonOnlyWhenThereIsSomethingToClean(t *testing.T) {

@@ -287,6 +287,8 @@ func pdfLabel(name string) string {
 		return "Правки после создания"
 	case "Pages":
 		return "Страниц"
+	case "PageMetadata":
+		return "Страниц с XMP"
 	case "PageSize":
 		return "Размер страницы"
 	case "Content":

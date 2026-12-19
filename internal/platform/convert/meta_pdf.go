@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -14,8 +15,9 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
-// inspectPDF reads the document info dictionary and the page facts. A PDF that
-// needs a password is reported as encrypted, not as an error.
+// inspectPDF reads the document info dictionary, the XMP streams of the catalog
+// and of the pages, and the page facts. A PDF that needs a password is reported
+// as encrypted, not as an error.
 func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	pctx, err := api.ReadAndValidate(ctx, bytes.NewReader(data), pdfConf())
 	if errors.Is(err, pdfcpu.ErrWrongPassword) {
@@ -31,6 +33,16 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	if pctx.PageCount > MaxPDFPages {
 		return ErrPDFTooManyPages
 	}
+	pages, err := pageDicts(ctx, pctx)
+	if err != nil {
+		return unreadable(err)
+	}
+	pageXMP := 0
+	for _, p := range pages {
+		if _, ok := p["Metadata"]; ok {
+			pageXMP++
+		}
+	}
 	// Optimizing collects the fonts; a document with none is a scan.
 	if err := api.OptimizeContext(ctx, pctx); err != nil {
 		return unreadable(err)
@@ -39,7 +51,10 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	fs := newFieldSet()
 	info.Encrypted = pctx.Encrypt != nil
 	addPDFInfo(fs, pctx)
-	addPDFFacts(ctx, fs, pctx, data, info.Encrypted)
+	info.Signed = addPDFFacts(ctx, fs, pctx, data, info.Encrypted).signed
+	if pageXMP > 0 {
+		fs.add(GroupDocument, "PDF:PageMetadata", int64(pageXMP), false)
+	}
 	for _, p := range xmpProps(pctx) {
 		addValue(fs, "XMP:"+sanitizeText(p.Name), p.Name, normalize(p.Value), "")
 	}
@@ -51,11 +66,74 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	if _, ok := pctx.RootDict["Metadata"]; ok {
 		info.Blocks = append(info.Blocks, BlockXMP)
 	}
+	if pageXMP > 0 {
+		info.Blocks = append(info.Blocks, BlockPageXMP)
+	}
 	return nil
 }
 
-// addPDFFacts adds what the document is and what it can do.
-func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []byte, encrypted bool) {
+// pageDicts returns the dicts of all pages. It walks the page tree as pdfcpu's
+// validation does, by the /Type of each kid: a /Pages node is descended, a /Page
+// is a leaf whatever else it holds, and anything else is an error. pdfcpu's
+// PageDict trusts the /Count of inner nodes, which validation repairs only at
+// the root: a wrong one would skip pages, and Strip and the check of its result
+// would skip the same ones. Validation has walked this tree already and capped
+// the pages at MaxPDFPages; seen stops a cycle.
+func pageDicts(ctx context.Context, pctx *model.Context) ([]types.Dict, error) {
+	rootRef, err := pctx.Pages()
+	if err != nil {
+		return nil, fmt.Errorf("page tree: %w", err)
+	}
+	root, err := pctx.DereferenceDict(*rootRef)
+	if err != nil {
+		return nil, fmt.Errorf("page tree: %w", err)
+	}
+	var pages []types.Dict
+	seen := map[int]bool{rootRef.ObjectNumber.Value(): true}
+	nodes := []types.Dict{root}
+	for len(nodes) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("page tree: %w", err)
+		}
+		node := nodes[len(nodes)-1]
+		nodes = nodes[:len(nodes)-1]
+		kids, err := pctx.DereferenceArray(node["Kids"])
+		if err != nil {
+			return nil, fmt.Errorf("page tree: %w", err)
+		}
+		for _, k := range kids {
+			ref, ok := k.(types.IndirectRef)
+			if !ok {
+				return nil, errors.New("page tree: a kid is not a reference")
+			}
+			if seen[ref.ObjectNumber.Value()] {
+				continue
+			}
+			seen[ref.ObjectNumber.Value()] = true
+			kid, err := pctx.DereferenceDict(ref)
+			if err != nil {
+				return nil, fmt.Errorf("page tree: %w", err)
+			}
+			typ, _, err := pctx.DereferenceNameEntry(kid, "Type")
+			if err != nil {
+				return nil, fmt.Errorf("page tree: %w", err)
+			}
+			switch {
+			case typ != nil && typ.Value() == "Page":
+				pages = append(pages, kid)
+			case typ != nil && typ.Value() == "Pages":
+				nodes = append(nodes, kid)
+			default:
+				return nil, fmt.Errorf("page tree: object %d is neither a page nor a node", ref.ObjectNumber.Value())
+			}
+		}
+	}
+	return pages, nil
+}
+
+// addPDFFacts adds what the document is and what it can do, and returns what
+// the scan of its objects found.
+func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []byte, encrypted bool) pdfRisks {
 	risks := scanPDFObjects(pctx)
 	content := ContentText
 	if len(pctx.Optimize.Fonts) == 0 {
@@ -77,6 +155,7 @@ func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []
 	fs.add(GroupSecurity, "PDF:JavaScript", risks.javascript, false)
 	fs.add(GroupSecurity, "PDF:EmbeddedFiles", risks.embedded, false)
 	fs.add(GroupSecurity, "PDF:Signature", risks.signed, false)
+	return risks
 }
 
 // addPDFInfo adds every entry of the document info dictionary, standard or

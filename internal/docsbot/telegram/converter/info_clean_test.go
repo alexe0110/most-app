@@ -1,12 +1,16 @@
 package converter_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -16,19 +20,57 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-func TestInfoFlow_cleanFileOffersNothingToClean(t *testing.T) {
+// encryptedPDF protects word.pdf; an empty user password leaves only the owner
+// password, so the file still reads in full.
+func encryptedPDF(t *testing.T, userPW string) []byte {
+	t.Helper()
+	conf := model.NewDefaultConfiguration()
+	conf.UserPW, conf.OwnerPW = userPW, "owner-pw"
+	var out bytes.Buffer
+	require.NoError(t, api.Encrypt(t.Context(), bytes.NewReader(fixtureFile(t, "word.pdf")), &out, conf))
+	return out.Bytes()
+}
+
+// A file with no clean button says why, and a stale «🧹 Очистить» on it gets the
+// same answer with «← Назад» alone: no copy, no keep buttons.
+func TestInfoFlow_refusedFileGetsNoCopy(t *testing.T) {
 	t.Parallel()
 	clean, err := convert.Strip(t.Context(), fixtureFile(t, "gps.jpg"))
 	require.NoError(t, err)
-	h := newConvHarness(t)
-	seedFile(h, "image/jpeg", "IMG_0001", clean)
+	tests := []struct {
+		name, mime string
+		data       []byte
+		screen     string // on the info screen
+		refusal    string // the answer to a stale press
+	}{
+		{"nothing found", "image/jpeg", clean, converter.TextInfoClean, converter.TextInfoClean},
+		{"signed pdf", "application/pdf", fixtureFile(t, "pdf_active.pdf"), converter.TextInfoSigned, converter.TextInfoSigned},
+		{"owner password", "application/pdf", encryptedPDF(t, ""), converter.TextInfoEncryptedOwner, converter.TextInfoEncryptedOwner},
+		{"user password: nothing is called clean", "application/pdf", encryptedPDF(t, "user-pw"), converter.TextInfoEncrypted, converter.TextInfoEncrypted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			seedFile(h, tt.mime, "IMG_0001", tt.data)
 
-	openInfo(t, h)
+			openInfo(t, h)
 
-	require.Contains(t, h.lastText(), converter.TextInfoClean)
-	require.NotContains(t, h.lastText(), "Очистить")
-	require.NotContains(t, h.lastMarkup(), "conv:cl:")
-	require.Contains(t, h.lastMarkup(), "conv:x")
+			require.Contains(t, h.lastText(), tt.screen)
+			require.NotContains(t, h.lastMarkup(), "conv:cl:")
+			require.Contains(t, h.lastMarkup(), "conv:x")
+
+			h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:cl:"+string(infoDocID), infoMsg))
+
+			require.Equal(t, tt.refusal, h.lastShown())
+			last := h.editMarkups[len(h.editMarkups)-1]
+			require.Contains(t, last, "conv:x")
+			require.NotContains(t, last, "conv:cl:")
+			require.NotContains(t, last, "conv:kc:")
+			require.Empty(t, h.docs, "no copy")
+			require.Len(t, h.repo.Events, 1, "only the screen was counted")
+		})
+	}
 }
 
 func TestInfoFlow_cleanSendsACopyWithKeepButtons(t *testing.T) {
@@ -44,10 +86,12 @@ func TestInfoFlow_cleanSendsACopyWithKeepButtons(t *testing.T) {
 	require.Contains(t, sent.caption, "Очищенная копия")
 	require.Contains(t, sent.caption, "Убрал")
 	require.Contains(t, sent.caption, "включая геолокация")
+	require.Contains(t, sent.caption, "Проверил копию — не нашёл: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.")
+	require.True(t, strings.HasSuffix(sent.caption, converter.TextCleanedKeep))
 	after, err := convert.Inspect(t.Context(), sent.data)
 	require.NoError(t, err)
 	require.True(t, after.Clean())
-	require.Contains(t, h.docMarkups[0], "Сохранить очищенный")
+	require.Contains(t, h.docMarkups[0], converter.BtnKeepClean)
 	require.Contains(t, h.docMarkups[0], converter.BtnKeepOriginal)
 	require.Contains(t, h.editTexts[0], "Обрабатываю", "the info screen becomes the progress message")
 	require.NotContains(t, h.editMarkups[0], "conv:", "with no buttons while it works")
@@ -195,8 +239,27 @@ func TestInfoFlow_someoneElsesDocumentAndTokens(t *testing.T) {
 	require.Len(t, h.docs, 1, "and gets no copy")
 	require.Equal(t, "file-a", h.repo.Docs[infoDocID].TgFileID)
 
+	// The stranger's own token, for their own document, can't replace either
+	// document when the owner presses it.
+	const strangerDoc = docsbot.DocumentID("7d2e4a90-1b3c-4d5e-8f60-718293a4b5c6")
+	h.serve("file-stranger", fixtureFile(t, "gps.jpg"))
+	h.repo.Seed(docsbot.Document{
+		ID: strangerDoc, UserID: "22222222-2222-2222-2222-222222222222", Status: docsbot.StatusPending,
+		Kind: docsbot.KindDocument, MIME: "image/jpeg", Title: "stranger", TgFileID: "file-stranger",
+		TgFileUniqueID: "file-stranger-uniq", FileSize: 1,
+	})
+	press("conv:cl:"+string(strangerDoc), 74)
+	require.Len(t, h.docs, 2)
+	m := keepToken.FindStringSubmatch(h.docMarkups[1])
+	require.NotNil(t, m)
+	h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:kc:"+m[1], 60))
+	require.Equal(t, converter.TextConvertResultOld, h.lastText(), "the owner can't use a stranger's token")
+	require.Equal(t, "file-a", h.repo.Docs[infoDocID].TgFileID)
+	require.Equal(t, "file-stranger", h.repo.Docs[strangerDoc].TgFileID)
+
 	h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:kc:"+tok, 60))
 	require.Equal(t, "res-0", h.repo.Docs[infoDocID].TgFileID, "the owner's token still works")
+	require.Equal(t, "file-stranger", h.repo.Docs[strangerDoc].TgFileID, "and changes only its own document")
 }
 
 func TestInfoFlow_sendFailureKeepsTheCleanButton(t *testing.T) {
@@ -271,4 +334,53 @@ func TestInfoFlow_concurrentTapsOnTheKeepButtons(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, pickers, "the choice is made once")
+}
+
+// Only a failure that another try can fix leaves «🧹 Очистить»; a file the
+// reader cannot make sense of never offers a copy.
+func TestInfoFlow_cleanFailuresOfferRetryOnlyWhereItHelps(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		data  []byte
+		setup func(h *convHarness)
+		text  string
+		retry bool
+	}{
+		{"download fails", fixtureFile(t, "gps.jpg"), func(h *convHarness) { h.failDownloads = true }, converter.TextConvertDownloadFailed, true},
+		{"unreadable file", []byte("\xFF\xD8\xFF\xE0 not a picture"), func(*convHarness) {}, converter.TextInfoUnreadable, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			seedFile(h, "image/jpeg", "a", tt.data)
+			tt.setup(h)
+
+			h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:cl:"+string(infoDocID), infoMsg))
+
+			require.Equal(t, tt.text, h.lastShown())
+			last := h.editMarkups[len(h.editMarkups)-1]
+			require.Equal(t, tt.retry, strings.Contains(last, "conv:cl:"), last)
+			require.NotContains(t, last, "conv:kc:")
+			require.NotContains(t, last, "conv:ko:")
+			require.Empty(t, h.docs, "no copy")
+			require.Empty(t, h.repo.Events)
+		})
+	}
+}
+
+// A cleaned PDF says what was checked and never calls the copy free of metadata.
+func TestInfoFlow_cleanedPDFCaptionStatesItsScope(t *testing.T) {
+	t.Parallel()
+	h := newConvHarness(t)
+	seedFile(h, "application/pdf", "Договор", fixtureFile(t, "word.pdf"))
+
+	cleanFile(t, h)
+
+	caption := h.docs[0].caption
+	require.Contains(t, caption, "Проверил копию — не нашёл: свойства документа, XMP документа и страниц.")
+	require.Contains(t, caption, "Может остаться: аннотации, вложенные файлы")
+	require.NotContains(t, caption, "чист")
+	require.LessOrEqual(t, len(utf16.Encode([]rune(caption))), 1024)
 }
