@@ -14,6 +14,7 @@ type Stickers struct {
 	LogLevel    string // debug | info | warn | error
 	HTTPAddr    string // listen address, ":" + PORT
 	DatabaseURL string // Postgres DSN
+	MediaSlots  int    // heavy media operations per process
 
 	TelegramToken         string // bot API token, required
 	TelegramMode          string // polling | webhook
@@ -49,7 +50,12 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
+	slots, err := mediaSlots(getenv("MEDIA_SLOTS", "1"))
+	if err != nil {
+		return Stickers{}, err
+	}
 	cfg := Stickers{
+		MediaSlots:  slots,
 		Env:         env,
 		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
 		HTTPAddr:    ":" + getenv("PORT", defaultPort),

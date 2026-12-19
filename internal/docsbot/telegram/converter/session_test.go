@@ -323,7 +323,7 @@ func TestSessionStore_unknownDialogueMessageRejectsPresses(t *testing.T) {
 
 	_, ok := store.check(1, 7, stepChooseAction)
 	require.False(t, ok, "check")
-	_, ok = store.advance(1, 7, []step{stepChooseAction}, func(*session) {})
+	ok = store.advance(1, 7, []step{stepChooseAction}, func(*session) {})
 	require.False(t, ok, "advance")
 	_, ok = store.claim(1, 7)
 	require.False(t, ok, "claim")
@@ -632,4 +632,19 @@ func TestTokenMaps_areBoundedByTTLAndCap(t *testing.T) {
 	require.Equal(t, tg.MaxStoreEntries, results.m.Limit())
 	require.Equal(t, sessionTTL, albums.m.TTL())
 	require.Equal(t, tg.MaxStoreEntries, albums.m.Limit())
+}
+
+func TestSessionClaimGenerationRejectsReplacement(t *testing.T) {
+	store := newSessionStore(time.Now)
+	require.True(t, store.start(1))
+	first, ok := store.live(1)
+	require.True(t, ok)
+	require.True(t, store.start(1))
+	_, ok = store.claimGeneration(1, 0, first.generation, stepChooseAction)
+	require.False(t, ok)
+	current, ok := store.live(1)
+	require.True(t, ok)
+	require.NotEqual(t, first.generation, current.generation)
+	_, ok = store.claimGeneration(1, 0, current.generation, stepChooseAction)
+	require.True(t, ok)
 }

@@ -47,13 +47,17 @@ func MergePDF(ctx context.Context, pdfs [][]byte) ([]byte, error) {
 	if len(pdfs) == 0 {
 		return nil, ErrPDFInvalid
 	}
+	if len(pdfs) > MaxPDFPages {
+		return nil, ErrPDFTooManyPages
+	}
 	total := 0
 	for _, p := range pdfs {
-		if total += len(p); total > MaxInputBytes {
+		if len(p) > MaxInputBytes-total {
 			return nil, ErrPDFTooLarge
 		}
+		total += len(p)
 	}
-	var out bytes.Buffer
+	var out outputBuffer
 	err := pdfOp(ctx, func(ctx context.Context) error {
 		pages := 0
 		readers := make([]io.ReadSeeker, len(pdfs))
@@ -81,7 +85,7 @@ func SelectPages(ctx context.Context, pdf []byte, sel string, keep bool) ([]byte
 	if err := checkPDFSize(pdf); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
+	var out outputBuffer
 	err := pdfOp(ctx, func(ctx context.Context) error {
 		n, err := pageCount(ctx, pdf)
 		if err != nil {
@@ -117,7 +121,7 @@ func RotatePDF(ctx context.Context, pdf []byte, degrees int) ([]byte, error) {
 	if err := checkPDFSize(pdf); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
+	var out outputBuffer
 	err := pdfOp(ctx, func(ctx context.Context) error {
 		if _, err := pageCount(ctx, pdf); err != nil {
 			return err
@@ -256,7 +260,7 @@ func mapPDFError(ctx context.Context, err error) error {
 		return nil
 	case ctx.Err() != nil, errors.Is(err, ErrTimeout):
 		return ErrTimeout
-	case errors.Is(err, ErrPDFTooManyPages), errors.Is(err, ErrBadPageRange), errors.Is(err, ErrPDFInvalid):
+	case errors.Is(err, ErrOutputTooLarge), errors.Is(err, ErrPDFTooManyPages), errors.Is(err, ErrBadPageRange), errors.Is(err, ErrPDFInvalid):
 		return err
 	default:
 		return fmt.Errorf("%w: %w", ErrPDFInvalid, err)

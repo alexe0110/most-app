@@ -11,7 +11,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
+
+func TestSyncWorkerAdmissionSnoozesWithoutMarkingFailure(t *testing.T) {
+	svc := &fakeSyncer{err: fmt.Errorf("admission: %w", admission.ErrBusy)}
+	notify := &spyReconnect{}
+	log, _ := debugJSONLog()
+	w := &syncWorker{svc: svc, notify: notify, log: log}
+	err := w.Work(t.Context(), syncJob(3))
+	var snooze *river.JobSnoozeError
+	require.ErrorAs(t, err, &snooze)
+	require.False(t, svc.marked)
+	require.Zero(t, notify.syncOutcome+notify.reconnect)
+}
 
 type fakeSyncer struct {
 	res     docsbot.SyncResult
@@ -30,9 +43,9 @@ func (s *fakeSyncer) MarkSyncFailed(_ context.Context, _ docsbot.UserID, _ docsb
 	return s.markErr
 }
 
-func syncJob(attempt, maxAttempts int) *river.Job[StorageSyncArgs] {
+func syncJob(attempt int) *river.Job[StorageSyncArgs] {
 	return &river.Job[StorageSyncArgs]{
-		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: maxAttempts},
+		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: 3},
 		Args:   StorageSyncArgs{UserID: "u1", DocumentID: "d1"},
 	}
 }
@@ -97,7 +110,7 @@ func TestSyncWorker_work(t *testing.T) {
 			notify := &spyReconnect{}
 			w := &syncWorker{svc: &tt.syncer, notify: notify, log: log}
 
-			err := w.Work(t.Context(), syncJob(tt.attempt, 3))
+			err := w.Work(t.Context(), syncJob(tt.attempt))
 
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -137,7 +150,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 			log, buf := debugJSONLog()
 			w := &syncWorker{svc: &tt.syncer, notify: failingNotifier{}, log: log}
 
-			err := w.Work(t.Context(), syncJob(tt.attempt, 3))
+			err := w.Work(t.Context(), syncJob(tt.attempt))
 
 			if tt.syncer.err != nil && !errors.Is(tt.syncer.err, docsbot.ErrStorageRevoked) {
 				require.Error(t, err, "the sync error itself is still returned")
@@ -162,7 +175,7 @@ func TestSyncWorker_markFailureIsLoggedNotReturned(t *testing.T) {
 	syncer := &fakeSyncer{err: docsbot.ErrStorageRevoked, markErr: errors.New("db down")}
 	w := &syncWorker{svc: syncer, notify: notify, log: log}
 
-	require.NoError(t, w.Work(t.Context(), syncJob(1, 3)))
+	require.NoError(t, w.Work(t.Context(), syncJob(1)))
 
 	require.Contains(t, buf.String(), `"msg":"mark sync failed"`)
 	require.Equal(t, 1, notify.syncOutcome)

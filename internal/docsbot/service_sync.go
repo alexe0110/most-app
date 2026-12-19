@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // SyncResult is the outcome of a cloud sync attempt.
@@ -127,6 +129,11 @@ func (s *Service) pushToRemote(ctx context.Context, user UserID, storage Storage
 	to := remotePlacement(doc)
 	var replaced ReplacementResult
 	if doc.ContentDirty {
+		ctx, release, err := s.media.Acquire(ctx, string(user), admission.Single)
+		if err != nil {
+			return "", err
+		}
+		defer release()
 		data, mime, err := s.files.Download(ctx, doc.TgFileID)
 		if err != nil {
 			return "", fmt.Errorf("download file: %w", err)

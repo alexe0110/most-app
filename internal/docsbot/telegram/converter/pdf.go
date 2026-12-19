@@ -10,7 +10,9 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // PDF operations of the menu (conv:q:<docID>:<op>).
@@ -39,7 +41,12 @@ type pdfSource struct {
 func (c *Converter) onPDFOp(ctx context.Context, b *bot.Bot, p press, doc docsbot.Document, op string) {
 	chatID := p.chatID
 	menu := pdfMenuKeyboard(doc.ID)
-	c.pdfOperation(ctx, b, chatID, p.tgUser, p.msgID,
+	ctx, release, ok := c.admit(ctx, b, chatID, p.tgUser, admission.Single)
+	if !ok {
+		return
+	}
+	defer release()
+	c.pdfOperation(ctx, b, chatID, p.tgUser, p.msgID, release,
 		pdfSource{docID: doc.ID, title: doc.Title, fileID: doc.TgFileID}, op,
 		func(msgID int, text string) {
 			c.show(ctx, b, chatID, msgID, text, c.reportable(text, menu, scenarioPDF))
@@ -50,12 +57,22 @@ func (c *Converter) onPDFOp(ctx context.Context, b *bot.Bot, p press, doc docsbo
 // sent). The session is claimed for the run and goes back if the user can retry.
 func (c *Converter) onSessionPDFOp(ctx context.Context, b *bot.Bot, p press, op string) {
 	chatID, tgUser := p.chatID, p.tgUser
-	sess, ok := c.sessions.claim(tgUser, p.msgID, stepPDFMenu)
+	initial, ok := c.sessions.check(tgUser, p.msgID, stepPDFMenu)
+	if !ok {
+		c.stale(ctx, b, p)
+		return
+	}
+	ctx, release, ok := c.admit(ctx, b, chatID, tgUser, admission.Single)
+	if !ok {
+		return
+	}
+	defer release()
+	sess, ok := c.sessions.claimGeneration(tgUser, p.msgID, initial.generation, stepPDFMenu)
 	if !ok || len(sess.pdfs) == 0 {
 		c.stale(ctx, b, p)
 		return
 	}
-	c.pdfOperation(ctx, b, chatID, tgUser, sess.msgID,
+	c.pdfOperation(ctx, b, chatID, tgUser, sess.msgID, release,
 		pdfSource{title: sess.sourceTitle, fileID: sess.pdfs[0].fileID}, op,
 		func(msgID int, text string) {
 			c.retry(ctx, b, chatID, tgUser, sess, msgID, text, c.reportable(text, pdfActionsKeyboard(), scenarioPDF))
@@ -66,7 +83,7 @@ func (c *Converter) onSessionPDFOp(ctx context.Context, b *bot.Bot, p press, op 
 // others open a session that collects the rest of the input (page range, more
 // PDFs). The dialogue message msgID turns into the progress note; fail shows an
 // error on it.
-func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser int64, msgID int, src pdfSource, op string, fail func(msgID int, text string)) {
+func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser int64, msgID int, release func(), src pdfSource, op string, fail func(msgID int, text string)) {
 	switch op {
 	case opRotate, opKeep, opDrop, opMerge:
 	default:
@@ -77,6 +94,7 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser
 	data, err := c.download(ctx, src.fileID)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert download document", "err", err, "user_id", user, "doc_id", src.docID)
+		release()
 		fail(msgID, textConvertDownloadFailed)
 		return
 	}
@@ -87,12 +105,14 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser
 		out, err := convert.RotatePDF(pctx, data, 90)
 		if err != nil {
 			c.log.ErrorContext(ctx, "convert pdf", "err", err, "user_id", user, "doc_id", src.docID, "op", op)
+			release()
 			fail(msgID, pdfErrorText(err))
 			return
 		}
 		c.log.InfoContext(ctx, "pdf converted", "user_id", user, "doc_id", src.docID, "op", op, "in_bytes", len(data), "out_bytes", len(out))
 		name := resultFileName(src.title, nameFallbackDocument, nameTagEdited, "pdf")
 		if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: out, sourceDoc: src.docID, kind: resultPDF}) {
+			release()
 			fail(msgID, textSendFailed)
 			return
 		}
@@ -105,16 +125,24 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser
 	pages, err := convert.PageCount(pctx, data)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert pdf", "err", err, "user_id", user, "doc_id", src.docID, "op", op)
+		release()
 		fail(msgID, pdfErrorText(err))
 		return
 	}
 	c.log.InfoContext(ctx, "pdf session", "user_id", user, "doc_id", src.docID, "op", op, "pages", pages, "in_bytes", len(data))
+	size := len(data)
+	release()
 	unlock := c.dialogue.lock(tgUser)
-	defer unlock()
 	// start replaces the user's own session and never refuses its owner, so the
 	// old one is left alone until the new one exists.
 	prev, hadPrev := c.sessions.live(tgUser)
+	if src.docID == "" && hadPrev {
+		unlock()
+		fail(msgID, textStale)
+		return
+	}
 	if !c.sessions.start(tgUser) {
+		unlock()
 		fail(msgID, textConvertBusy)
 		return
 	}
@@ -134,14 +162,15 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser
 	c.sessions.update(tgUser, func(s *session) {
 		s.step, s.pdfOp = next, op
 		s.sourceDoc, s.sourceTitle = src.docID, src.title
-		s.pdfs, s.pdfBytes = []pdfPart{{fileID: src.fileID, size: len(data)}}, len(data)
+		s.pdfs, s.pdfBytes = []pdfPart{{fileID: src.fileID, size: size}}, size
 	})
 	c.sessions.setMsg(tgUser, c.show(ctx, b, chatID, msgID, prompt, kb))
+	unlock()
 }
 
 // onPDFSource takes the PDF a user sends after «Действия с PDF» and offers the
 // operations.
-func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.Update) {
+func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.Update, generation uint64) {
 	tgUser, _ := messageUser(update)
 	chatID := update.Message.Chat.ID
 	file := update.Message.Document
@@ -149,6 +178,11 @@ func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.
 		c.out(b).Send(ctx, chatID, pdfTooLargeText())
 		return
 	}
+	ctx, release, ok := c.admit(ctx, b, chatID, tgUser, admission.Single)
+	if !ok {
+		return
+	}
+	defer release()
 	data, err := c.download(ctx, file.FileID)
 	if err != nil {
 		uid, _ := userID(ctx)
@@ -163,13 +197,21 @@ func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.
 		return
 	}
 
+	size := len(data)
+	release()
 	unlock := c.dialogue.lock(tgUser)
 	defer unlock()
-	if _, ok := c.sessions.advance(tgUser, 0, []step{stepAwaitPDF}, func(s *session) {
-		s.pdfs, s.pdfBytes = []pdfPart{{fileID: file.FileID, size: len(data)}}, len(data)
+	advanced := false
+	c.sessions.update(tgUser, func(s *session) {
+		if s.generation != generation || s.step != stepAwaitPDF {
+			return
+		}
+		advanced = true
+		s.pdfs, s.pdfBytes = []pdfPart{{fileID: file.FileID, size: size}}, size
 		s.sourceDoc, s.sourceTitle = "", file.FileName
 		s.step = stepPDFMenu
-	}); !ok {
+	})
+	if !advanced {
 		return
 	}
 	c.moveDown(ctx, b, chatID, tgUser, textConvertPDFMenu, pdfActionsKeyboard())
@@ -181,7 +223,16 @@ func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.
 func (c *Converter) onRange(ctx context.Context, b *bot.Bot, update *models.Update) {
 	tgUser, _ := messageUser(update)
 	chatID := update.Message.Chat.ID
-	sess, ok := c.sessions.claim(tgUser, 0, stepAwaitRange)
+	initial, ok := c.sessions.check(tgUser, 0, stepAwaitRange)
+	if !ok {
+		return
+	}
+	ctx, release, ok := c.admit(ctx, b, chatID, tgUser, admission.Single)
+	if !ok {
+		return
+	}
+	defer release()
+	sess, ok := c.sessions.claimGeneration(tgUser, 0, initial.generation, stepAwaitRange)
 	if !ok || len(sess.pdfs) == 0 {
 		return
 	}
@@ -195,9 +246,11 @@ func (c *Converter) onRange(ctx context.Context, b *bot.Bot, update *models.Upda
 		c.sessions.restore(tgUser, sess)
 		c.moveDown(ctx, b, chatID, tgUser, text, c.reportable(text, cancelKeyboard(), scenarioPDF))
 	}
+
 	src, err := c.download(ctx, sess.pdfs[0].fileID)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc)
+		release()
 		again(textConvertDownloadFailed)
 		return
 	}
@@ -206,6 +259,7 @@ func (c *Converter) onRange(ctx context.Context, b *bot.Bot, update *models.Upda
 	defer cancel()
 	out, err := convert.SelectPages(pctx, src, update.Message.Text, sess.pdfOp == opKeep)
 	if errors.Is(err, convert.ErrBadPageRange) {
+		release()
 		again(textPDFBadRange)
 		return
 	}
@@ -217,6 +271,7 @@ func (c *Converter) onRange(ctx context.Context, b *bot.Bot, update *models.Upda
 	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", sess.pdfOp, "in_bytes", len(src), "out_bytes", len(out))
 	name := resultFileName(sess.sourceTitle, nameFallbackDocument, nameTagEdited, "pdf")
 	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
+		release()
 		again(textSendFailed)
 		return
 	}
@@ -233,7 +288,7 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 		return
 	}
 	if sess.step == stepAwaitPDF {
-		c.onPDFSource(ctx, b, update)
+		c.onPDFSource(ctx, b, update, sess.generation)
 		return
 	}
 	if sess.step == stepChooseAction || sess.step == stepPDFMenu {
@@ -245,12 +300,25 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 		return
 	}
 	file := update.Message.Document
-	if int64(sess.pdfBytes)+file.FileSize > convert.MaxInputBytes {
+	if len(sess.pdfs) >= convert.MaxPDFPages {
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textPDFTooMany, convert.MaxPDFPages))
+		return
+	}
+	if file.FileSize > int64(convert.MaxInputBytes-sess.pdfBytes) {
 		c.out(b).Send(ctx, chatID, pdfTooLargeText())
 		return
 	}
 	// Download once to check the file; only its id and size are kept.
-	data, err := c.download(ctx, file.FileID)
+	ctx, release, ok := c.admit(ctx, b, chatID, tgUser, admission.Single)
+	if !ok {
+		return
+	}
+	defer release()
+	data, err := c.downloadLimited(ctx, file.FileID, convert.MaxInputBytes-sess.pdfBytes)
+	if errors.Is(err, tg.ErrFileTooLarge) {
+		c.out(b).Send(ctx, chatID, pdfTooLargeText())
+		return
+	}
 	if err != nil {
 		uid, _ := userID(ctx)
 		c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid)
@@ -264,21 +332,31 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 		return
 	}
 
+	size := len(data)
+	release()
 	unlock := c.dialogue.lock(tgUser)
 	defer unlock()
-	total, tooLarge := 0, false
+	total, tooLarge, tooMany := 0, false, false
 	c.sessions.update(tgUser, func(s *session) {
-		if s.step != stepMergePDF {
+		if s.generation != sess.generation || s.step != stepMergePDF {
 			return
 		}
-		if s.pdfBytes+len(data) > convert.MaxInputBytes {
+		if len(s.pdfs) >= convert.MaxPDFPages {
+			tooMany = true
+			return
+		}
+		if s.pdfBytes+size > convert.MaxInputBytes {
 			tooLarge = true
 			return
 		}
-		s.pdfs = append(s.pdfs, pdfPart{fileID: file.FileID, size: len(data)})
-		s.pdfBytes += len(data)
+		s.pdfs = append(s.pdfs, pdfPart{fileID: file.FileID, size: size})
+		s.pdfBytes += size
 		total = len(s.pdfs)
 	})
+	if tooMany {
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textPDFTooMany, convert.MaxPDFPages))
+		return
+	}
 	if tooLarge {
 		c.out(b).Send(ctx, chatID, pdfTooLargeText())
 		return
@@ -293,36 +371,63 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 // double «Готово» runs the merge once.
 func (c *Converter) finishMerge(ctx context.Context, b *bot.Bot, p press) {
 	tgUser, chatID := p.tgUser, p.chatID
+	if _, ok := c.sessions.check(tgUser, p.msgID, stepMergePDF); !ok {
+		c.stale(ctx, b, p)
+		return
+	}
+	r := c.reserveMedia(ctx, b, chatID, tgUser, admission.Batch)
+	if r == nil {
+		return
+	}
+	defer r.Cancel()
 	unlock := c.dialogue.lock(tgUser) // see finishPDF
 	msgID := p.msgID
-	sess, ok := c.sessions.claim(tgUser, msgID, stepMergePDF)
+	sess, ok := c.sessions.check(tgUser, msgID, stepMergePDF)
 	if !ok {
 		unlock()
 		c.stale(ctx, b, p)
 		return
 	}
-	uid, _ := userID(ctx)
 	if len(sess.pdfs) < 2 {
 		unlock()
-		c.retry(ctx, b, chatID, tgUser, sess, msgID, textPDFMergeNeeded, pdfKeyboard())
+		c.out(b).Send(ctx, chatID, textPDFMergeNeeded)
 		return
 	}
+	ctx, release, err := r.Acquire(ctx)
+	if err != nil {
+		unlock()
+		c.out(b).Send(ctx, chatID, textMediaBusy)
+		return
+	}
+	defer release()
+	sess, ok = c.sessions.claimGeneration(tgUser, msgID, sess.generation, stepMergePDF)
+	if !ok {
+		unlock()
+		release()
+		c.stale(ctx, b, p)
+		return
+	}
+	uid, _ := userID(ctx)
 	msgID = c.show(ctx, b, chatID, msgID, textConvertProgress, nil)
 	unlock()
 
 	files := make([][]byte, 0, len(sess.pdfs))
 	total := 0
+	dlCtx, cancelDownload := context.WithTimeout(ctx, photosDownloadBudget)
+	defer cancelDownload()
 	for _, part := range sess.pdfs {
-		data, err := c.download(ctx, part.fileID)
-		if err != nil {
-			c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc)
-			c.retry(ctx, b, chatID, tgUser, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
-			return
-		}
-		if total += len(data); total > convert.MaxInputBytes {
+		data, err := c.downloadLimited(dlCtx, part.fileID, convert.MaxInputBytes-total)
+		if errors.Is(err, tg.ErrFileTooLarge) {
 			c.show(ctx, b, chatID, msgID, pdfTooLargeText(), nil)
 			return
 		}
+		if err != nil {
+			c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc)
+			release()
+			c.retry(ctx, b, chatID, tgUser, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
+			return
+		}
+		total += len(data)
 		files = append(files, data)
 	}
 
@@ -337,6 +442,7 @@ func (c *Converter) finishMerge(ctx context.Context, b *bot.Bot, p press) {
 	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", opMerge, "files", len(files), "out_bytes", len(out))
 	name := resultFileName(sess.sourceTitle, nameFallbackDocument, nameTagEdited, "pdf")
 	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
+		release()
 		c.retry(ctx, b, chatID, tgUser, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioPDF))
 		return
 	}
@@ -349,6 +455,8 @@ func pdfTooLargeText() string { return fmt.Sprintf(textPDFTooLarge, convert.MaxI
 // pdfErrorText maps a PDF error to a user message.
 func pdfErrorText(err error) string {
 	switch {
+	case errors.Is(err, convert.ErrOutputTooLarge):
+		return textMediaOutputTooLarge
 	case errors.Is(err, convert.ErrPDFTooLarge):
 		return pdfTooLargeText()
 	case errors.Is(err, convert.ErrPDFTooManyPages):

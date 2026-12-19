@@ -3,6 +3,7 @@ package convert_test
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"io"
 	"testing"
 
@@ -85,4 +86,44 @@ func TestStrip_office(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, after.Clean(), "got blocks %v", after.Blocks)
 	require.Equal(t, convert.FileDOCX, after.Type)
+}
+
+// Repeated directory records point at the same stored data. The compressed
+// input stays small, but copying each record would expand the output.
+func TestStripOfficeOverlappingEntriesExceedOutputLimit(t *testing.T) {
+	var original bytes.Buffer
+	zw := zip.NewWriter(&original)
+	for _, name := range []string{"[Content_Types].xml", "word/document.xml"} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		require.NoError(t, err)
+		size := 16
+		if name == "word/document.xml" {
+			size = 1 << 20
+		}
+		_, err = w.Write(make([]byte, size))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	src := original.Bytes()
+	const endSize = 22 // no zip comment
+	end := bytes.Clone(src[len(src)-endSize:])
+	dirOffset := int(binary.LittleEndian.Uint32(end[16:20]))
+	dir := src[dirOffset : len(src)-endSize]
+	const copies = 51
+	binary.LittleEndian.PutUint16(end[8:10], 2*copies)
+	binary.LittleEndian.PutUint16(end[10:12], 2*copies)
+	binary.LittleEndian.PutUint32(end[12:16], uint32(copies*len(dir)))
+	var malformed bytes.Buffer
+	malformed.Write(src[:dirOffset])
+	for range copies {
+		malformed.Write(dir)
+	}
+	malformed.Write(end)
+	require.Less(t, malformed.Len(), convert.MaxInputBytes)
+	typ, ok := convert.DetectType(malformed.Bytes())
+	require.True(t, ok)
+	require.Equal(t, convert.FileDOCX, typ)
+	out, err := convert.Strip(t.Context(), malformed.Bytes())
+	require.ErrorIs(t, err, convert.ErrOutputTooLarge)
+	require.Empty(t, out)
 }

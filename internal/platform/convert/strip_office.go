@@ -29,7 +29,7 @@ func stripOffice(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	var out bytes.Buffer
+	var out outputBuffer
 	zw := zip.NewWriter(&out)
 	for _, f := range zr.File {
 		replacement, replace := officeBlank(f.Name)

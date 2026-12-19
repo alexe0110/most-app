@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -74,6 +75,11 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 		c.out(b).Send(ctx, chatID, notInspectableText(doc))
 		return
 	}
+	ctx, done, admitted := c.admit(ctx, b, chatID, p.tgUser, admission.Batch)
+	if !admitted {
+		return
+	}
+	defer done()
 	msgID := c.showWorking(ctx, b, chatID, p.msgID)
 	fail := func(what string, err error, attrs ...any) {
 		c.logMetaFailure(ctx, what, err, append([]any{"user_id", p.user, "doc_id", id}, attrs...)...)

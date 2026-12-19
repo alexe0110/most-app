@@ -97,7 +97,16 @@ func (b *Bot) SetCommands(ctx context.Context, commands []models.BotCommand) err
 
 // Download fetches a Telegram file's bytes and content type by file_id, capped
 // at the Bot API's 20 MB download limit; a larger file returns ErrFileTooLarge.
-func (b *Bot) Download(ctx context.Context, fileID string) (data []byte, mime string, err error) {
+func (b *Bot) Download(ctx context.Context, fileID string) ([]byte, string, error) {
+	return b.DownloadLimited(ctx, fileID, MaxFileBytes)
+}
+
+// DownloadLimited caps the actual response at the remaining aggregate budget.
+func (b *Bot) DownloadLimited(ctx context.Context, fileID string, limit int) (data []byte, mime string, err error) {
+	limit = min(limit, MaxFileBytes)
+	if limit <= 0 {
+		return nil, "", ErrFileTooLarge
+	}
 	start := time.Now()
 	defer func() { b.trace(ctx, "getFile+download", start, err) }()
 
@@ -111,7 +120,7 @@ func (b *Bot) Download(ctx context.Context, fileID string) (data []byte, mime st
 		}
 		return nil, "", fmt.Errorf("get file: %w", err)
 	}
-	if file.FileSize > MaxFileBytes {
+	if file.FileSize > int64(limit) {
 		return nil, "", ErrFileTooLarge
 	}
 
@@ -133,11 +142,11 @@ func (b *Bot) Download(ctx context.Context, fileID string) (data []byte, mime st
 		return nil, "", fmt.Errorf("download file: status %d", resp.StatusCode)
 	}
 
-	data, err = io.ReadAll(io.LimitReader(resp.Body, MaxFileBytes+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("read file: %w", err)
 	}
-	if len(data) > MaxFileBytes {
+	if len(data) > limit {
 		return nil, "", ErrFileTooLarge
 	}
 	return data, resp.Header.Get("Content-Type"), nil

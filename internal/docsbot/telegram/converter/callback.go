@@ -80,13 +80,13 @@ func (c *Converter) onSessionButton(ctx context.Context, b *bot.Bot, p press) {
 	user, msgID := p.tgUser, p.msgID
 	switch p.data.action {
 	case convActPDF:
-		if _, ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepCollectPDF }); !ok {
+		if ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepCollectPDF }); !ok {
 			c.stale(ctx, b, p)
 			return
 		}
 		c.next(ctx, b, p, textConvertPDFPrompt, pdfKeyboard())
 	case convActPDFOps:
-		if _, ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepAwaitPDF }); !ok {
+		if ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepAwaitPDF }); !ok {
 			c.stale(ctx, b, p)
 			return
 		}
@@ -98,7 +98,7 @@ func (c *Converter) onSessionButton(ctx context.Context, b *bot.Bot, p press) {
 		}
 		c.stale(ctx, b, p)
 	case convActCompress:
-		if _, ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepAwaitImage }); !ok {
+		if ok := c.sessions.advance(user, msgID, []step{stepChooseAction}, func(s *session) { s.step = stepAwaitImage }); !ok {
 			c.stale(ctx, b, p)
 			return
 		}
@@ -122,22 +122,11 @@ func (c *Converter) onSessionButton(ctx context.Context, b *bot.Bot, p press) {
 		c.clearButtons(ctx, b, p)
 		c.out(b).Send(ctx, p.chatID, textConvertCancelled)
 	case convActLimit1, convActLimit2, convActLimit5:
-		sess, ok := c.sessions.advance(user, msgID, []step{stepChooseLimit}, func(s *session) {
-			s.maxBytes = limitBytes(p.data.action)
-			s.step = stepChooseFormat
-		})
-		if !ok {
+		if !c.compress(ctx, b, p.chatID, user, compressionChoice{msgID: msgID, at: stepChooseLimit, target: limitBytes(p.data.action), format: convert.JPEG}) {
 			c.stale(ctx, b, p)
-			return
 		}
-		if !sess.inputPNG {
-			// A JPEG or WEBP can only become a JPEG: nothing to ask.
-			c.finishCompress(ctx, b, p, convert.JPEG)
-			return
-		}
-		c.next(ctx, b, p, textConvertChooseFormat, formatKeyboard())
 	case convActLimitCustom:
-		if _, ok := c.sessions.advance(user, msgID, []step{stepChooseLimit}, func(s *session) { s.step = stepCustomLimit }); !ok {
+		if ok := c.sessions.advance(user, msgID, []step{stepChooseLimit}, func(s *session) { s.step = stepCustomLimit }); !ok {
 			c.stale(ctx, b, p)
 			return
 		}

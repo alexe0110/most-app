@@ -1,7 +1,9 @@
 package stickerbot
 
+import "github.com/alexe0110/most-app/internal/platform/admission"
+
 // MaxImageJobs exposes the image slot count to the external test package.
-const MaxImageJobs = maxImageJobs
+const MaxImageJobs = admission.DefaultSlots
 
 // Settle exposes settlement to the external test package.
 func Settle(p Payment) (Offer, PaymentIssue) { return settle(p) }

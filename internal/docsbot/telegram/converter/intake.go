@@ -3,7 +3,6 @@ package converter
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -98,11 +97,11 @@ func (c *Converter) addPage(ctx context.Context, b *bot.Bot, update *models.Upda
 		case s.step != stepCollectPDF:
 		case len(s.images) >= maxAlbumPages:
 			refusal = fmt.Sprintf(textPhotosTooMany, maxAlbumPages)
-		case s.imageSum+size > maxAlbumBytes:
+		case size > maxAlbumBytes-s.imageSum:
 			refusal = fmt.Sprintf(textPhotosTooBig, maxAlbumBytes>>20)
 		default:
 			s.images = append(s.images, pendingImage{msgID: update.Message.ID, fileID: fileID, size: size})
-			s.imageSum += size
+			s.imageSum += max(0, size)
 			pages = len(s.images)
 		}
 	})
@@ -153,19 +152,5 @@ func (c *Converter) onText(ctx context.Context, b *bot.Bot, update *models.Updat
 		return
 	}
 	user, _ := messageUser(update)
-	unlock := sync.OnceFunc(c.dialogue.lock(user))
-	defer unlock()
-	sess, ok := c.sessions.advance(user, 0, []step{stepCustomLimit}, func(s *session) {
-		s.maxBytes = kb * 1_024
-		s.step = stepChooseFormat
-	})
-	if !ok {
-		return
-	}
-	if !sess.inputPNG {
-		unlock() // compress takes the lock itself
-		c.compress(ctx, b, chatID, user, 0, convert.JPEG)
-		return
-	}
-	c.moveDown(ctx, b, chatID, user, textConvertChooseFormat, formatKeyboard())
+	c.compress(ctx, b, chatID, user, compressionChoice{at: stepCustomLimit, target: kb * 1_024, format: convert.JPEG})
 }

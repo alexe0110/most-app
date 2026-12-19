@@ -16,6 +16,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/jobs"
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
 	pjobs "github.com/alexe0110/most-app/internal/platform/jobs"
 )
@@ -100,8 +101,12 @@ func chooseGoogle(t *testing.T, pool *pgxpool.Pool, user string) {
 
 // newService wires a Service over docs and the queue that docs inserts its jobs into.
 func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, storage docsbot.Storage) *docsbot.Service {
+	return newServiceWithMedia(pool, docs, jq, storage, nil)
+}
+
+func newServiceWithMedia(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, storage docsbot.Storage, media *admission.Budget) *docsbot.Service {
 	return docsbot.NewService(docsbot.Ports{
-		Repo: docs, Storages: docsbot.Storages{docsbot.ProviderGoogle: storage}, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
+		Media: media, Repo: docs, Storages: docsbot.Storages{docsbot.ProviderGoogle: storage}, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
 	})
 }
@@ -109,6 +114,11 @@ func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, st
 // setupUpload seeds a saved document and wires the queue, enqueuer and spy
 // without starting the queue.
 func setupUpload(t *testing.T, storage docsbot.Storage, log *slog.Logger) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
+	t.Helper()
+	return setupUploadWithMedia(t, storage, log, nil)
+}
+
+func setupUploadWithMedia(t *testing.T, storage docsbot.Storage, log *slog.Logger, media *admission.Budget) (pool *pgxpool.Pool, user docsbot.UserID, id docsbot.DocumentID, spy *spyNotifier, enq *postgres.Documents, queue *pjobs.Client) {
 	t.Helper()
 	ctx := t.Context()
 	pool = dbtest.New(t)
@@ -126,7 +136,7 @@ func setupUpload(t *testing.T, storage docsbot.Storage, log *slog.Logger) (pool 
 	require.NoError(t, err)
 	jq := jobs.NewQueue(inserter)
 	enq = postgres.NewDocuments(pool, jq)
-	svc := newService(pool, enq, jq, storage)
+	svc := newServiceWithMedia(pool, enq, jq, storage, media)
 	spy = &spyNotifier{}
 	workers := river.NewWorkers()
 	jobs.RegisterUploadDocument(workers, log, svc, spy)
@@ -223,4 +233,45 @@ func TestUploadJob_dedupsWhileQueued(t *testing.T) {
 	awaitQueueDrained(t, pool) // a wrongly inserted second job would have run by now
 	require.Equal(t, 1, storage.count())
 	require.Len(t, spy.seen(), 1)
+}
+
+func TestUploadJob_admissionSnoozePreservesAttemptAndPending(t *testing.T) {
+	budget := admission.New(1, nil, nil)
+	storage := &countingDrive{}
+	pool, user, id, spy, enq, queue := setupUploadWithMedia(t, storage, slog.New(slog.DiscardHandler), budget)
+	_, release, err := budget.Acquire(t.Context(), string(user), admission.Single)
+	require.NoError(t, err)
+	defer release()
+	require.NoError(t, enqueueUpload(t.Context(), pool, enq, user, id))
+	startQueue(t, queue)
+
+	require.Eventually(t, func() bool {
+		var state string
+		var attempt, failures, snoozes int
+		err := pool.QueryRow(t.Context(), `select state::text, attempt, coalesce(cardinality(errors), 0), coalesce((metadata->>'snoozes')::int, 0) from river_job`).Scan(&state, &attempt, &failures, &snoozes)
+		return err == nil && (state == "scheduled" || state == "available") && attempt == 0 && failures == 0 && snoozes > 0
+	}, 10*time.Second, 25*time.Millisecond)
+	status, remote := backupState(t, pool, id)
+	require.Equal(t, "pending", status)
+	require.Empty(t, remote)
+	require.Zero(t, storage.count())
+	require.Empty(t, spy.seen())
+
+	release()
+	require.Eventually(t, func() bool {
+		var state string
+		err := pool.QueryRow(t.Context(), `select state::text from river_job`).Scan(&state)
+		return err == nil && state == "completed"
+	}, 20*time.Second, 50*time.Millisecond)
+	status, remote = backupState(t, pool, id)
+	require.Equal(t, "backed_up", status)
+	require.Equal(t, "drive-1", remote)
+	require.Equal(t, 1, storage.count())
+	require.Len(t, spy.seen(), 1)
+	var state string
+	var attempt, failures int
+	require.NoError(t, pool.QueryRow(t.Context(), `select state::text,attempt,coalesce(cardinality(errors), 0) from river_job`).Scan(&state, &attempt, &failures))
+	require.Equal(t, "completed", state)
+	require.Equal(t, 1, attempt)
+	require.Zero(t, failures)
 }

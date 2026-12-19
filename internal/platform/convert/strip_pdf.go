@@ -46,7 +46,7 @@ func stripPDF(ctx context.Context, data []byte) ([]byte, error) {
 		p.Delete("Metadata")
 	}
 
-	var out bytes.Buffer
+	var out outputBuffer
 	if err := api.WriteContext(ctx, pctx, &out); err != nil {
 		return nil, unreadable(err)
 	}

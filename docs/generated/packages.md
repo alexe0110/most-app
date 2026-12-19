@@ -19,6 +19,7 @@ flowchart LR
         p_docsbot_web["docsbot/web"]
     end
     subgraph sg_platform["internal/platform"]
+        p_platform_admission["platform/admission"]
         p_platform_config["platform/config"]
         p_platform_convert["platform/convert"]
         p_platform_db["platform/db"]
@@ -42,6 +43,7 @@ flowchart LR
     p_cmd_docsbot --> p_docsbot_postgres
     p_cmd_docsbot --> p_docsbot_telegram
     p_cmd_docsbot --> p_docsbot_web
+    p_cmd_docsbot --> p_platform_admission
     p_cmd_docsbot --> p_platform_config
     p_cmd_docsbot --> p_platform_convert
     p_cmd_docsbot --> p_platform_db
@@ -52,6 +54,7 @@ flowchart LR
     p_cmd_docsbot --> p_platform_tg
     p_cmd_docsbot --> p_platform_yadisk
     p_cmd_docsbot --> p_migrations
+    p_cmd_stickerbot --> p_platform_admission
     p_cmd_stickerbot --> p_platform_config
     p_cmd_stickerbot --> p_platform_db
     p_cmd_stickerbot --> p_platform_logging
@@ -61,7 +64,9 @@ flowchart LR
     p_cmd_stickerbot --> p_stickerbot_postgres
     p_cmd_stickerbot --> p_stickerbot_telegram
     p_cmd_stickerbot --> p_migrations
+    p_docsbot --> p_platform_admission
     p_docsbot_jobs --> p_docsbot
+    p_docsbot_jobs --> p_platform_admission
     p_docsbot_jobs --> p_platform_jobs
     p_docsbot_postgres --> p_docsbot
     p_docsbot_postgres --> p_platform_gdrive
@@ -69,21 +74,27 @@ flowchart LR
     p_docsbot_postgres --> p_platform_tg
     p_docsbot_telegram --> p_docsbot
     p_docsbot_telegram --> p_docsbot_telegram_converter
+    p_docsbot_telegram --> p_platform_admission
     p_docsbot_telegram --> p_platform_gdrive
     p_docsbot_telegram --> p_platform_oauth
     p_docsbot_telegram --> p_platform_tg
     p_docsbot_telegram --> p_platform_yadisk
     p_docsbot_telegram_converter --> p_docsbot
+    p_docsbot_telegram_converter --> p_platform_admission
     p_docsbot_telegram_converter --> p_platform_convert
     p_docsbot_telegram_converter --> p_platform_tg
+    p_platform_config --> p_platform_admission
     p_platform_config --> p_platform_gdrive
+    p_platform_convert --> p_platform_admission
     p_platform_gdrive --> p_platform_oauth
     p_platform_yadisk --> p_platform_oauth
+    p_stickerbot --> p_platform_admission
     p_stickerbot_imaging --> p_platform_convert
     p_stickerbot_imaging --> p_stickerbot
     p_stickerbot_postgres --> p_platform_tg
     p_stickerbot_postgres --> p_stickerbot
     p_stickerbot_stickerbottest --> p_stickerbot
+    p_stickerbot_telegram --> p_platform_admission
     p_stickerbot_telegram --> p_platform_tg
     p_stickerbot_telegram --> p_stickerbot
 ```
@@ -98,6 +109,7 @@ flowchart LR
 | `internal/docsbot/telegram` | Package telegram is the docsbot inbound adapter: it turns Telegram updates into Service calls and renders the replies back as messages and buttons. |
 | `internal/docsbot/telegram/converter` | Package converter is the /convert inbound adapter of docsbot: the dialogue that turns photos into a PDF, compresses an image or edits a PDF, the convert menu of stored documents and the "О файле" metadata view with cleaning. |
 | `internal/docsbot/web` | Package web serves the public pages (home, privacy policy, terms) that Google OAuth verification requires on the production domain. |
+| `internal/platform/admission` | Package admission bounds expensive media work before inputs are downloaded. |
 | `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
 | `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
 | `internal/platform/db` | Package db provides the Postgres connection pool and the goose migration runner shared by every bot in the series. |

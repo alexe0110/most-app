@@ -79,6 +79,9 @@ func metaFailure(err error) string {
 // infoErrorText is what the user is told about a failed or refused metadata
 // operation.
 func infoErrorText(err error) string {
+	if errors.Is(err, convert.ErrOutputTooLarge) {
+		return textMediaOutputTooLarge
+	}
 	switch {
 	case errors.Is(err, errDownload):
 		return textConvertDownloadFailed

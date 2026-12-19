@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-telegram/bot"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
@@ -27,6 +28,8 @@ func explain(err error) problem {
 	switch {
 	case errors.As(err, &rl):
 		return problem{fmt.Sprintf(textRateLimited, max(1, int(math.Ceil(rl.RetryAfter.Seconds())))), true}
+	case admission.Rejected(err):
+		return problem{textMediaBusy, true}
 	case errors.Is(err, stickerbot.ErrFileTooLarge):
 		return problem{textFileTooLarge, false}
 	case errors.Is(err, stickerbot.ErrUnsupportedImage):

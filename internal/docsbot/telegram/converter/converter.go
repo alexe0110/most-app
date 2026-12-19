@@ -14,6 +14,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -45,7 +46,7 @@ const (
 // FileDownloader fetches a Telegram file's bytes and content type by file_id.
 // Declared here, at the consumer; platform/tg.Bot implements it.
 type FileDownloader interface {
-	Download(ctx context.Context, fileID string) (data []byte, mime string, err error)
+	DownloadLimited(ctx context.Context, fileID string, limit int) (data []byte, mime string, err error)
 }
 
 // SavedView shows the docs side of a saved result: cards, the category picker and
@@ -79,6 +80,7 @@ type ProblemReporter interface {
 // errors carry no report button.
 type Deps struct {
 	Log      *slog.Logger
+	Media    *admission.Budget
 	Svc      *docsbot.Service
 	Files    FileDownloader
 	Saved    SavedView
@@ -95,6 +97,7 @@ type Converter struct {
 	cleaned  *tokenMap[cleanedCopy]
 	now      func() time.Time
 	files    FileDownloader
+	media    *admission.Budget
 
 	// inflight holds the menu messages (chatID:msgID) whose operation is running,
 	// so a double tap on the same menu does the work once.
@@ -116,6 +119,9 @@ type Converter struct {
 
 // New makes the converter.
 func New(deps Deps) *Converter {
+	if deps.Media == nil {
+		deps.Media = admission.New(admission.DefaultSlots, deps.Log, nil)
+	}
 	return &Converter{
 		log:      deps.Log,
 		sessions: newSessionStore(time.Now),
@@ -124,6 +130,7 @@ func New(deps Deps) *Converter {
 		cleaned:  newTokenMap[cleanedCopy](time.Now),
 		now:      time.Now,
 		files:    deps.Files,
+		media:    deps.Media,
 		inflight: map[string]struct{}{},
 		tipShown: map[int64]bool{},
 		dialogue: newKeyedMutex(),
@@ -232,6 +239,8 @@ func (c *Converter) message(ctx context.Context, b *bot.Bot, update *models.Upda
 // convertErrorText maps a convert error to a user message.
 func convertErrorText(err error) string {
 	switch {
+	case errors.Is(err, convert.ErrOutputTooLarge):
+		return textMediaOutputTooLarge
 	case errors.Is(err, convert.ErrImageTooLarge):
 		return textConvertTooLarge
 	case errors.Is(err, convert.ErrUnsupportedFormat):

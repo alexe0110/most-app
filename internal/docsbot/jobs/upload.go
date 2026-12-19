@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // UploadQueue is the one River queue for the cloud jobs of every cloud: uploads,
@@ -76,6 +77,8 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 
 	res, err := w.svc.Backup(ctx, user, id)
 	switch {
+	case admission.Rejected(err):
+		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageManual), errors.Is(err, docsbot.ErrIndependentCopy):
 		reason := docsbot.BackupReasonManual
 		if errors.Is(err, docsbot.ErrIndependentCopy) {

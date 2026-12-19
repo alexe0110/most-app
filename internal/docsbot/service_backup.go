@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // BackupResult is the outcome of a cloud upload attempt.
@@ -46,6 +48,11 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (Backu
 	if provider == ProviderYandex && doc.BackupStatus == BackupFailed && doc.BackupReason.Manual() {
 		return BackupResult{Doc: doc, Noop: true}, nil
 	}
+	ctx, release, err := s.media.Acquire(ctx, string(user), admission.Single)
+	if err != nil {
+		return BackupResult{}, err
+	}
+	defer release()
 	startVersion := doc.MetaVersion
 	// Do not bump updated_at here: a poisoned document that crashes every
 	// attempt must still age out to failed via the sweeper's 24h backstop.

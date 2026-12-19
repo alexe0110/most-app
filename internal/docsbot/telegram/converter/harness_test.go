@@ -26,6 +26,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
 
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // bigPhotoSize is the size of a photo worth compressing: above the 2 MB preset.
@@ -144,7 +145,7 @@ type convHarness struct {
 
 // Download makes the harness the converter's file source: it records the file id,
 // waits for the gate and serves the file registered with serve (or the default photo).
-func (h *convHarness) Download(_ context.Context, fileID string) ([]byte, string, error) {
+func (h *convHarness) DownloadLimited(_ context.Context, fileID string, limit int) ([]byte, string, error) {
 	h.mu.Lock()
 	h.downloads = append(h.downloads, fileID)
 	data, ok := h.files[fileID]
@@ -163,6 +164,9 @@ func (h *convHarness) Download(_ context.Context, fileID string) ([]byte, string
 	}
 	if !ok {
 		data = h.photo
+	}
+	if len(data) > limit {
+		return nil, "", tg.ErrFileTooLarge
 	}
 	return data, "", nil
 }

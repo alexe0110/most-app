@@ -2,6 +2,7 @@ package converter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -47,7 +49,11 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	}
 	var declared int64
 	for _, img := range album.images {
-		declared += img.Size
+		if img.Size > maxAlbumBytes-declared {
+			declared = maxAlbumBytes + 1
+			break
+		}
+		declared += max(0, img.Size)
 	}
 	switch {
 	case len(album.images) > maxAlbumPages:
@@ -57,6 +63,11 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 		c.out(b).Send(ctx, chatID, fmt.Sprintf(textAlbumTooBig, maxAlbumBytes>>20))
 		return
 	}
+	ctx, done, admitted := c.admit(ctx, b, chatID, tgUser, admission.Batch)
+	if !admitted {
+		return
+	}
+	defer done()
 	album, ok = c.albums.take(token, tgUser) // a double tap stops here
 	if !ok {
 		return
@@ -70,19 +81,22 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	msgID := c.show(ctx, b, chatID, p.msgID, textConvertProgress, nil)
 	pages := make([][]byte, 0, len(album.images))
 	var total int
+	dlCtx, cancel := context.WithTimeout(ctx, photosDownloadBudget)
+	defer cancel()
 	for _, img := range album.images {
-		data, err := c.download(ctx, img.FileID)
+		data, err := c.downloadLimited(dlCtx, img.FileID, maxAlbumBytes-total)
+		if errors.Is(err, tg.ErrFileTooLarge) {
+			c.albums.put(token, tgUser, album)
+			c.show(ctx, b, chatID, msgID, fmt.Sprintf(textAlbumTooBig, maxAlbumBytes>>20), choice)
+			return
+		}
 		if err != nil {
 			c.log.ErrorContext(ctx, "convert download album image", "err", err, "user_id", user)
 			c.albums.put(token, tgUser, album) // let the user retry
 			c.show(ctx, b, chatID, msgID, textConvertDownloadFailed, choice)
 			return
 		}
-		if total += len(data); total > maxAlbumBytes {
-			c.albums.put(token, tgUser, album)
-			c.show(ctx, b, chatID, msgID, fmt.Sprintf(textAlbumTooBig, maxAlbumBytes>>20), choice)
-			return
-		}
+		total += len(data)
 		pages = append(pages, data)
 	}
 	ictx, cancelImage := context.WithTimeout(ctx, imageTimeout)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // Authorizer builds a cloud's consent URL for a user. Declared here, at the
@@ -26,6 +27,7 @@ type Deps struct {
 	Svc   *docsbot.Service
 	Auth  Authorizer
 	Files converter.FileDownloader
+	Media *admission.Budget
 }
 
 // Register wires the docsbot handlers onto b. Order matters: the first matching
@@ -38,7 +40,7 @@ type Deps struct {
 // out to be an ordinary message: keep the two in sync.
 func Register(b *bot.Bot, deps Deps, opts ...Option) {
 	d := newDocs(deps.Svc, deps.Auth, deps.Log, opts...)
-	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Saved: d, Problems: d})
+	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d})
 	d.albumPDFs = conv
 
 	b.RegisterHandler(bot.HandlerTypeMessageText, "start", bot.MatchTypeCommand, d.leavingFeedback(d.start))

@@ -142,3 +142,17 @@ func (NoFiles) Download(context.Context, string) ([]byte, string, error) {
 }
 
 func (FakeAuth) Cancel(context.Context, string, string, string, string) error { return nil }
+
+// DownloadLimited implements the converter's streamed budget contract for tests.
+func (f FakeFiles) DownloadLimited(ctx context.Context, fileID string, limit int) ([]byte, string, error) {
+	data, mime, err := f.Download(ctx, fileID)
+	if len(data) > limit {
+		return nil, "", docsbot.ErrFileTooLarge
+	}
+	return data, mime, err
+}
+
+// DownloadLimited fails if a test unexpectedly downloads.
+func (f NoFiles) DownloadLimited(ctx context.Context, fileID string, _ int) ([]byte, string, error) {
+	return f.Download(ctx, fileID)
+}

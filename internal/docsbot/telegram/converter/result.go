@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -215,7 +216,20 @@ func (c *Converter) removeKeyboard(ctx context.Context, b *bot.Bot, chatID int64
 // download fetches a Telegram file's bytes; the cap and the token-safe errors
 // belong to the downloader.
 func (c *Converter) download(ctx context.Context, fileID string) ([]byte, error) {
-	data, _, err := c.files.Download(ctx, fileID)
+	return c.downloadLimited(ctx, fileID, tg.MaxFileBytes)
+}
+
+func (c *Converter) downloadLimited(ctx context.Context, fileID string, limit int) ([]byte, error) {
+	if !admission.Held(ctx) {
+		return nil, admission.ErrBusy
+	}
+	if limit <= 0 {
+		return nil, tg.ErrFileTooLarge
+	}
+	data, _, err := c.files.DownloadLimited(ctx, fileID, limit)
+	if len(data) > limit {
+		return nil, tg.ErrFileTooLarge
+	}
 	return data, err
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // Added is the result of AddSticker.
@@ -24,19 +26,28 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	if len(emoji) == 0 || len(emoji) > MaxEmoji {
 		return Added{}, ErrBadEmoji
 	}
+	reservation, err := s.media.Reserve(ctx, string(u.ID), admission.Single)
+	if err != nil {
+		return Added{}, err
+	}
+	defer reservation.Cancel()
 	unlock, err := s.locks.lock(ctx, u.ID)
 	if err != nil {
 		return Added{}, err
 	}
 	defer unlock()
 
-	data, release, err := s.download(ctx, fileID)
+	ctx, release, err := reservation.Acquire(ctx)
 	if err != nil {
 		return Added{}, err
 	}
 	defer release()
+
+	data, err := s.files.Download(ctx, fileID)
+	if err != nil {
+		return Added{}, err
+	}
 	img, err := s.conv.Sticker(ctx, data)
-	release()
 	if err != nil {
 		return Added{}, fmt.Errorf("convert image: %w", err)
 	}

@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
 // maxConcurrent is how many image or PDF operations run at once: they hold whole
@@ -44,13 +46,20 @@ func disableConfigDir() {
 // can't pile up. A panic inside fn (pdfcpu does that on some malformed input)
 // becomes an error.
 func run(ctx context.Context, fn func(ctx context.Context) error) error {
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
+	release, err := admission.Worker(ctx)
+	if err != nil {
 		return ErrTimeout
 	}
+	if release == nil {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return ErrTimeout
+		}
+		release = func() { <-slots }
+	}
 	if ctx.Err() != nil {
-		<-slots
+		release()
 		return ErrTimeout
 	}
 
@@ -65,7 +74,7 @@ func run(ctx context.Context, fn func(ctx context.Context) error) error {
 			}()
 			err = fn(ctx)
 		}()
-		<-slots // free the slot before reporting
+		release() // free the worker reference before reporting
 		done <- err
 	}()
 
@@ -88,6 +97,7 @@ func metaOp(ctx context.Context, fn func(ctx context.Context) error) error {
 	switch {
 	case err == nil,
 		errors.Is(err, ErrTimeout),
+		errors.Is(err, ErrOutputTooLarge),
 		errors.Is(err, ErrUnsupportedFormat),
 		errors.Is(err, ErrUnreadable),
 		errors.Is(err, ErrEncrypted),
