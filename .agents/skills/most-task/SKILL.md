@@ -30,24 +30,36 @@ You are the lead, not a worker. Read AGENTS.md and CLAUDE.md, then:
   If that branch already exists, inspect it and ask before reusing it.
   Record the exact base SHA and share it with each agent.
 - Delegate to the named custom `go-dev` agent with precise criteria, scope
-  and required tests. Wait for the result before starting `go-qa`.
-- Delegate to `go-qa` to map acceptance criteria and add missing tests.
+  and required tests. It implements, runs focused tests and regenerates required
+  outputs. Wait for the result before starting `go-qa`.
+- Delegate to `go-qa` for coverage: map acceptance criteria, add missing tests,
+  and run focused checks. Share go-dev's results to avoid duplicate work.
   Wait for it to finish before starting `go-reviewer`.
 - Delegate to `go-reviewer` to inspect the full diff. All agents must see
   the same checkout and consider new/uncommitted files, not just HEAD.
-- Return in-scope blockers and majors (including test failures) to `go-dev`;
-  repeat QA and review after fixes. Keep a single writer at a time. If a
-  finding cannot be resolved within scope or review cannot be completed,
+- Return in-scope blockers and majors (including test failures) to `go-dev`.
+  Reuse existing agent threads where possible; share the previous reviewed
+  state, changed files and findings so QA and review can focus on the fixes,
+  affected callers and criteria. Broaden the review when behavior, dependencies
+  or architecture change. Keep a single writer at a time.
+- If a finding cannot be resolved within scope or review cannot be completed,
   report it and stop rather than pretending it passed. If named subagents
   are unavailable, ask before substituting roles or working solo.
 
 ## 3. Verify and publish
 
-- The lead runs the Before done checks in CLAUDE.md; regenerate as required,
-  inspect generated diffs and verify a repeat generation leaves no new diff.
-  Don't run make test-int locally; CI handles it. Record all executed checks
-  and failures. Fix failing checks before opening a ready PR; if tooling is
-  unavailable, report it and ask whether to open a draft.
+- Once QA coverage and review are complete and blockers/majors are resolved,
+  send go-qa a final verification task. It runs all applicable Before done
+  checks in CLAUDE.md on the reviewed candidate (no new test edits), checks
+  generation consistency, and reports commands, results and failures.
+  Don't run make test-int locally; CI handles it.
+- The lead evaluates the report and confirms the working tree (including
+  untracked file contents) still matches the verified candidate. Do not repeat QA's successful checks. If verification
+  fails or changes files, return fixes to go-dev, recheck and review affected
+  changes, and have go-qa verify again. Reuse earlier results only when the
+  relevant inputs are unchanged. All required checks must be valid for the
+  final candidate before opening a ready PR; if tooling is unavailable,
+  report it and ask whether to open a draft.
 - Inspect the final change, including untracked files; no unrelated changes,
   secrets or sensitive data. Route unfixed vulnerabilities privately per
   CLAUDE.md; never publish details in issues/PRs.

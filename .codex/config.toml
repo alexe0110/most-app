@@ -1,5 +1,10 @@
-# Project-scoped Codex configuration. Model and permissions are chosen by
-# the user in their session; do not hard-code provider credentials or approval modes.
+# Project defaults; the user can override model and reasoning in their session.
+# Keep provider credentials and approval policies out of project configuration.
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 3
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "medium"
