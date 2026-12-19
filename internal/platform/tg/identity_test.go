@@ -18,6 +18,7 @@ func TestMatchUsername(t *testing.T) {
 	}{
 		{name: "equal", configured: "most_files_bot", actual: "most_files_bot", want: "most_files_bot"},
 		{name: "@ prefix", configured: "@most_files_bot", actual: "most_files_bot", want: "most_files_bot"},
+		{name: "bare @ is empty", configured: "@", actual: "most_files_bot", want: "most_files_bot"},
 		{name: "different case", configured: "Most_Files_Bot", actual: "most_files_bot", want: "most_files_bot"},
 		{name: "empty configured", configured: "", actual: "most_files_bot", want: "most_files_bot"},
 		{name: "mismatch", configured: "most_stickers_bot", actual: "most_files_bot", wantErr: `TELEGRAM_BOT_USERNAME is "most_stickers_bot", but the token belongs to @most_files_bot`},

@@ -56,6 +56,7 @@ func TestPickAutoTitle(t *testing.T) {
 		{"only a number taken", base, []string{base + " (2)"}, base},
 		{"unrelated titles ignored", base, []string{"Паспорт", base + " (x)"}, base},
 		{"all 100 taken end with the id tail", base, docsbot.AutoTitleCandidates(base), base + " (a1b2c3)"},
+		{"duplicate taken entries are harmless", base, []string{base, base}, base + " (2)"},
 		{"long base fits as is", long, nil, long},
 		{"long base cut for the number", long, []string{long}, strings.Repeat("я", docsbot.MaxTitleRunes-4) + " (2)"},
 		{"long base cut for the id tail", long, docsbot.AutoTitleCandidates(long), strings.Repeat("я", docsbot.MaxTitleRunes-9) + " (a1b2c3)"},
