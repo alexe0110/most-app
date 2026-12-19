@@ -77,15 +77,7 @@ JSON в stdout (`platform/logging`, `slog`), уровень — `LOG_LEVEL` ([en
 
 ### Метрики
 
-Продуктовые события пишутся в таблицу `events` (смысл — [model.md](model.md)). Готовые запросы — [metrics.sql](metrics.sql):
-
-```bash
-psql "$DATABASE_URL" -f docs/metrics.sql
-```
-
-Для Most Files отдельно следите за количеством готовых к выполнению задач River и возрастом самой старой из них (по каждой очереди). В БД River — это строки `river_job` в состояниях `available`, `scheduled` или `retryable` с `scheduled_at <= now()`; задержка — `now() - min(scheduled_at)`. Следите также за временем исполнения задач в состоянии `running` по `attempted_at` и за задачами `discarded`. Рост этих показателей при зелёном `/readyz` требует проверки воркеров, логов и облачных API. Ожидающие будущего запуска задачи не считаются просроченными.
-
-Источник привлечения — payload ссылки `https://t.me/<бот>?start=<источник>` (`a-z`, `0-9`, `_`, до 32 символов), пишется при первом `/start`.
+Продуктовые и операционные метрики обоих ботов (события, источники привлечения, очередь River, поддержка, платежи Stars), запуск запросов и еженедельный разбор — [metrics.md](metrics.md).
 
 ### Ресурсы обработки файлов
 
@@ -182,4 +174,4 @@ Telegram присылает выбор inline-результата, только
 - `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.
-- `Dockerfile`, `docs/metrics.sql`.
+- `Dockerfile`, `docs/metrics.sql`, `docs/metrics_stickers.sql`.
