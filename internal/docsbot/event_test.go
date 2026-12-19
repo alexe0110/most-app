@@ -136,6 +136,10 @@ func eventScenarios() []struct {
 			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{})
 			return err
 		}, []docsbot.Event{{User: user, Name: docsbot.EventExport}}},
+		{"retry from start is not another export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
+			_, err := svc.ContinueExport(t.Context(), user, docsbot.ExportCursor{})
+			return err
+		}, nil},
 		{"next export page is not another export", func(t *testing.T, svc *docsbot.Service, _ *docsbottest.FakeRepo) error {
 			_, err := svc.ExportAll(t.Context(), user, docsbot.ExportCursor{CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ID: "doc-1"})
 			return err

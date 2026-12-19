@@ -221,31 +221,43 @@ func (d *docs) renameHint(ctx context.Context, b *bot.Bot, tgUser int64, e renam
 	d.out(b).Edit(ctx, e.chat, e.msg, hint, tg.WithHTML(), tg.WithKeyboard(renameCancelKeyboard(e.id)))
 }
 
-// sendFile resends a stored file with the method matching how it arrived.
-// It reports whether the file went out.
-func (d *docs) sendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document) bool {
+// sendFile resends a stored file from its card.
+func (d *docs) sendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document) {
+	budget := maxRetryAfter
+	if err := d.trySendFile(ctx, b, chatID, doc, &budget); err != nil {
+		d.out(b).Send(ctx, chatID, textSendFailed, tg.WithKeyboard(d.problemKeyboard("send_file")))
+	}
+}
+
+func (d *docs) trySendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document, budget *time.Duration) error {
 	caption := doc.Title + " · " + doc.Category.Label()
 	op := "sendDocument"
 	start := time.Now()
-	err := d.retryOnRateLimit(ctx, func() error {
+	err := d.retryOnRateLimit(ctx, budget, func() error {
+		var msg *models.Message
 		var err error
 		switch doc.Kind {
 		case docsbot.KindPhoto:
 			op = "sendPhoto"
-			_, err = b.SendPhoto(ctx, &bot.SendPhotoParams{ChatID: chatID, Photo: &models.InputFileString{Data: doc.TgFileID}, Caption: caption})
+			msg, err = b.SendPhoto(ctx, &bot.SendPhotoParams{ChatID: chatID, Photo: &models.InputFileString{Data: doc.TgFileID}, Caption: caption})
 		default:
-			_, err = b.SendDocument(ctx, &bot.SendDocumentParams{ChatID: chatID, Document: &models.InputFileString{Data: doc.TgFileID}, Caption: caption})
+			msg, err = b.SendDocument(ctx, &bot.SendDocumentParams{ChatID: chatID, Document: &models.InputFileString{Data: doc.TgFileID}, Caption: caption})
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if msg == nil || msg.ID <= 0 {
+			return errExportConfirmation
+		}
+		return nil
 	})
 	tg.TraceAPI(ctx, d.log, op, start)
 	if err != nil {
-		d.log.ErrorContext(ctx, "send file", "err", err, "user_id", doc.UserID, "doc_id", doc.ID)
-		d.out(b).Send(ctx, chatID, textSendFailed, tg.WithKeyboard(d.problemKeyboard("send_file")))
-		return false
+		d.log.ErrorContext(ctx, "send file", "err", tg.PrivateAPIError(op, err), "user_id", doc.UserID, "doc_id", doc.ID)
+		return err
 	}
 	d.log.InfoContext(ctx, "document sent", "user_id", doc.UserID, "doc_id", doc.ID)
-	return true
+	return nil
 }
 
 func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docsbot.Card, header string) {

@@ -69,6 +69,7 @@ func TestFeedback_entryPoints(t *testing.T) {
 	t.Run("an album that cannot be sent carries the report button", func(t *testing.T) {
 		e := newFeedbackEnv(t, feedbackChat)
 		e.sent.mediaDown = true
+		e.sent.filesDown = true
 		seedExport(e.repo, docsbot.KindDocument, 3, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
 		e.send(commandUpdate("export"))

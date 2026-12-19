@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -102,4 +103,49 @@ func TestRestart_notifierForgetsThrottleAndDebounce(t *testing.T) {
 	require.Less(t, time.Since(start), 500*time.Millisecond, "the edit is not throttled")
 	require.Len(t, e.api.callsOf("editMessageText"), 2)
 	require.Len(t, e.api.callsOf("sendMessage"), 2, "the reconnect prompt is sent again")
+}
+
+func TestRestart_exportPartialStateIsLost(t *testing.T) {
+	b, sent, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedExport(repo, docsbot.KindDocument, 1, "d", time.Now())
+	b.ProcessUpdate(ctx, dataCallback("d:exr:0123456789abcdef"))
+	b.ProcessUpdate(ctx, exportResumeUpdate())
+	require.Empty(t, sent.exportAttempts)
+	require.True(t, has(sent.texts, "Начни заново командой /export"))
+}
+
+func TestRestart_exportOrdinaryCursorStillWorks(t *testing.T) {
+	for _, hasMessage := range []bool{true, false} {
+		t.Run(strconv.FormatBool(hasMessage), func(t *testing.T) {
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			base := time.Now().Truncate(time.Microsecond)
+			seedExport(repo, docsbot.KindDocument, 2, "d", base)
+			for _, doc := range repo.Docs {
+				if doc.CreatedAt.Equal(base) {
+					u := dataCallback("d:exm:" + string(doc.ID) + ":" + strconv.FormatInt(base.UnixMicro(), 36))
+					if !hasMessage {
+						u = inaccessible(u)
+					}
+					b.ProcessUpdate(ctx, u)
+					b.ProcessUpdate(ctx, u)
+					break
+				}
+			}
+			require.Equal(t, []string{"file-d1"}, sent.exportAttempts)
+			if !hasMessage {
+				require.Empty(t, sent.markupEdits)
+			}
+		})
+	}
+}
+
+func TestRestart_exportInaccessibleStartOffersFreshCommand(t *testing.T) {
+	b, sent, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedExport(repo, docsbot.KindDocument, 1, "d", time.Now())
+	b.ProcessUpdate(ctx, inaccessible(dataCallback("d:exp")))
+	require.Empty(t, sent.exportAttempts)
+	require.Contains(t, sent.texts[len(sent.texts)-1], "Начни заново командой /export")
 }

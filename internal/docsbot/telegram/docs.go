@@ -66,8 +66,11 @@ type docs struct {
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
 	pauseFile, pauseAlbum time.Duration
 	// exports holds the users with an export in flight: one at a time per user.
-	exportsMu sync.Mutex
-	exports   map[docsbot.UserID]bool
+	// A false value means deletion invalidated the active export's checkpoint.
+	exportsMu      sync.Mutex
+	exports        map[docsbot.UserID]bool
+	exportProgress *tg.TTLMap[docsbot.UserID, exportProgress]
+	exportStarts   *tg.TTLMap[originKey, struct{}]
 }
 
 func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Option) *docs {
@@ -87,7 +90,9 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		driveFolder: gdrive.DefaultRootFolder,
 
 		pauseFile: exportPause, pauseAlbum: exportPerFilePause,
-		exports: map[docsbot.UserID]bool{},
+		exports:        map[docsbot.UserID]bool{},
+		exportProgress: tg.NewTTLMap[docsbot.UserID, exportProgress](exportTTL, tg.MaxStoreEntries, time.Now),
+		exportStarts:   tg.NewTTLMap[originKey, struct{}](exportTTL, tg.MaxStoreEntries, time.Now),
 	}
 	for _, opt := range opts {
 		opt(d)
@@ -252,6 +257,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onExport(ctx, b, p)
 	case actExportMore:
 		d.onExportMore(ctx, b, p)
+	case actExportRetry, actExportSkip:
+		d.onExportRecovery(ctx, b, p)
 	case actDeleteData:
 		d.onDeleteData(ctx, b, p)
 	case actDeleteDataNo:

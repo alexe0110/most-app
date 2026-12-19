@@ -44,6 +44,8 @@ const (
 	actConnectNo      = "cnc" // decline that screen
 	actRetryAll       = "rta" // retry every failed backup
 	actExport         = "exp" // resend all documents from Telegram
+	actExportRetry    = "exr" // retry from the stored checkpoint
+	actExportSkip     = "exs" // skip the definitively rejected document
 	actExportMore     = "exm" // resend the next page: d:exm:<docID>:<created_at, unix µs, base36>
 	actDeleteData     = "dd"  // start the delete-all-data confirmation
 	actDeleteDataNo   = "ddn" // cancel it

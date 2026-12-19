@@ -28,6 +28,9 @@ func TestIsExport(t *testing.T) {
 		{"command", textUpdate("/export"), true},
 		{"command with bot name", textUpdate("/export@most_bot"), true},
 		{"export button", dataCallback("d:exp"), true},
+		{"retry button", dataCallback("d:exr:token"), true},
+		{"skip button", dataCallback("d:exs:token"), true},
+		{"resume command", textUpdate("/export resume"), true},
 		{"export more button", dataCallback("d:exm:123e4567-e89b-12d3-a456-426614174000:abc"), true},
 		{"export more prefix only", dataCallback("d:exm"), false},
 		{"export more with arguments of /export", textUpdate("/export@most_bot now"), true},
@@ -53,8 +56,8 @@ func TestExport_rateLimitIsRetriedOnceAndSentIsCounted(t *testing.T) {
 		wantDone  string
 	}{
 		{"one 429 is waited out and retried", 1, false, 1, "Готово — прислал 3"},
-		{"two 429s: the second is not retried", 2, false, 0, "Готово — прислал 0"},
-		{"failed album is not counted", 0, true, 0, "Готово — прислал 0"},
+		{"two 429s: the second is not retried", 2, false, 0, "Экспорт приостановлен"},
+		{"rejected album falls back to individual sends", 0, true, 0, "Готово — прислал 3"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,6 +178,10 @@ func TestExport_cancelStopsBetweenBatches(t *testing.T) {
 
 	require.Len(t, sent.files, 1, "stops before the second batch")
 	require.False(t, has(sent.texts, "Готово"), "texts %q", sent.texts)
+	require.True(t, has(sent.texts, "Экспорт приостановлен"))
+	retry := exportButton(t, sent, "d:exr:")
+	b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(retry))
+	require.Equal(t, []string{"file-p0", "file-d0"}, sent.exportAttempts)
 }
 
 func TestExport_exactlyTenDocumentsIsOneAlbumAndElevenSplits(t *testing.T) {
@@ -299,7 +306,7 @@ func TestExport_staleMoreButtonSendsNothing(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallbackMsg(9, "d:exm:doc-1:!!"))
 
-	require.Empty(t, sent.texts)
+	require.True(t, has(sent.texts, "Начни заново"))
 	require.Zero(t, exportedCount(sent))
 }
 

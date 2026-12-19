@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -46,7 +47,8 @@ func TestRetryOnRateLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			err := d.retryOnRateLimit(t.Context(), func() error {
+			budget := maxRetryAfter
+			err := d.retryOnRateLimit(t.Context(), &budget, func() error {
 				calls++
 				return tt.results[calls-1]
 			})
@@ -103,4 +105,27 @@ func repeatDocs(kind docsbot.Kind, n int) []docsbot.Document {
 		out[i] = docsbot.Document{Kind: kind}
 	}
 	return out
+}
+
+func TestRetryOnRateLimit_respectsBudgetAndDeadline(t *testing.T) {
+	d := &docs{log: slog.New(slog.DiscardHandler)}
+	limited := &bot.TooManyRequestsError{RetryAfter: 1}
+	for _, tt := range []struct {
+		name            string
+		budget, timeout time.Duration
+	}{
+		{"remaining wait budget", 100 * time.Millisecond, time.Minute},
+		{"remaining context deadline", time.Minute, 100 * time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), tt.timeout)
+			defer cancel()
+			calls := 0
+			budget := tt.budget
+			err := d.retryOnRateLimit(ctx, &budget, func() error { calls++; return limited })
+			require.ErrorIs(t, err, limited)
+			require.Equal(t, 1, calls)
+			require.Equal(t, tt.budget, budget, "must not truncate the requested wait")
+		})
+	}
 }
