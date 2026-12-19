@@ -17,9 +17,9 @@ commands or agent tooling. Follow the shared rules even for standalone tasks.
 ## Codex workflow
 
 - For a GitHub issue end-to-end, use the `$most-task <issue number>` skill.
-  Ask for plan approval before implementation. The lead delegates to
-  `go-dev`, then `go-qa`, then `go-reviewer`, waiting for each stage.
-  After review, `go-qa` owns the final Before done checks.
+  Ask for plan approval before implementation. Choose `quick`, `standard` or
+  `full` based on risk, as defined in the skill. Keep Astra as the default lead;
+  use cheaper workers for implementation and checks.
 - For a read-only documentation audit, use `$most-docs-check [area]`.
 - For ordinary requests, do only the requested work; do not automatically
   start the issue-to-PR workflow or create branches/commits/PRs.
@@ -27,8 +27,9 @@ commands or agent tooling. Follow the shared rules even for standalone tasks.
   the base revision, scope, and acceptance criteria. Keep one writer active
   at a time when agents share the checkout.
 - The lead owns architecture, planning, delegation, acceptance, git history
-  and PR creation. For the issue workflow, go-qa executes final checks and the
-  lead validates its results; keep the Before done requirements in CLAUDE.md.
+  and PR creation. In standard/full, go-qa executes final checks; in quick,
+  the single implementation agent owns them. The lead validates results without
+  rerunning successful checks. Keep all Before done requirements in CLAUDE.md.
   Subagents never commit, push or deploy. Never merge a PR or deploy without a
   separate request.
 - Use the configured agent models and reasoning levels. Prefer Standard speed;
@@ -37,6 +38,25 @@ commands or agent tooling. Follow the shared rules even for standalone tasks.
   command output focused and avoid repeating valid checks on unchanged inputs.
 - If a command/tool is unavailable, report what was not verified. Do not
   bypass permissions or claim a check passed without running it.
+
+## Task context
+
+- Identify all affected components before reading implementation details:
+  - Most Files: `internal/docsbot/`, `cmd/docsbot/`,
+    [product](docs/products/most-files.md).
+  - Most Stickers: `internal/stickerbot/`, `cmd/stickerbot/`,
+    [product](docs/products/most-stickers.md).
+  - Shared core: `internal/platform/`, shared callers, `cmd/docsgen/`,
+    relevant `migrations/`, tests and infrastructure.
+- Scope is a set, not a single bot. Include all affected bots, consumers,
+  migrations, shared contracts and configuration; widen it when evidence
+  reveals a dependency. Do not scan unrelated bots or entire directories.
+- Read canonical product docs by relevant section only, plus relevant shared
+  docs when needed. Legacy product paths are navigation, not content sources.
+  Search before opening files and inspect only relevant ranges. Pass scoped
+  file paths, acceptance criteria and findings to agents, not full dumps.
+- Keep successful command output compact; avoid broad searches with large
+  outputs and redundant context gathering. Do not skip necessary checks.
 
 ## Local Codex hooks
 

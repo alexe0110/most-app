@@ -74,7 +74,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
 | `cmd/<bot>` | всё | — |
 
-Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам импортировать друг друга. Продукт и решения — [stickerbot.md](stickerbot.md).
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
 
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
@@ -130,7 +130,7 @@ flowchart TD
 | Последнее «Переподключить облако» | `telegram.Notifier` `revokedAt` | 10 мин | напоминание придёт ещё раз |
 | Время последней правки статус-сообщения | `telegram.Notifier` `lastEdit` | 1 мин | одна правка без паузы в 1 с |
 | Идущий экспорт пользователя | `telegram` `exports` | до конца экспорта | второй `/export` не будет отклонён |
-| Последний результат экспорта и использованные кнопки запуска | `telegram` `exportProgress`, `exportStarts` | 24 ч | частичное продолжение потеряно, см. [Экспорт](product.md#экспорт) |
+| Последний результат экспорта и использованные кнопки запуска | `telegram` `exportProgress`, `exportStarts` | 24 ч | частичное продолжение потеряно, см. [Экспорт](products/most-files.md#экспорт) |
 
 `tg.TTLMap` удаляет просроченное при каждой записи и держит не больше `tg.MaxStoreEntries` (10 000) записей, вытесняя самую старую. Сессий конвертера тоже не больше 10 000: сверх лимита новая не открывается.
 

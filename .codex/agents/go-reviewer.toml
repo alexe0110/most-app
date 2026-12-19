@@ -9,6 +9,8 @@ Read AGENTS.md, CLAUDE.md, relevant docs/code_conventions.md and docs/texts.md.
 On the first pass, review the complete proposed change relative to the supplied
 base revision.
 Include staged, unstaged and untracked files; inspect relevant callers.
+Use the assigned component set and relevant doc sections; widen for affected
+consumers or contracts and tell the lead. Avoid unrelated directory scans.
 On follow-up, review changes since the previous pass, affected callers and
 previous findings; revisit wider scope if the fix changes behavior or boundaries.
 Stay read-only: do not edit files, generate outputs, run tests/builds/linters,

@@ -7,7 +7,7 @@
 Серия Telegram-ботов на общем Go-ядре:
 
 - **Most Files** (`docsbot`) хранит документы в Telegram, раскладывает их по категориям и находит. Если пользователь подключил облако, бот копирует файлы на его Google Диск или Яндекс Диск.
-- **Most Stickers** (`stickerbot`) делает из картинок стикеры и мозаики из эмодзи и складывает их в паки пользователя. Подробнее в [docs/stickerbot.md](docs/stickerbot.md).
+- **Most Stickers** (`stickerbot`) делает из картинок стикеры и мозаики из эмодзи и складывает их в паки пользователя. Подробнее в [docs/products/most-stickers.md](docs/products/most-stickers.md).
 
 ```mermaid
 flowchart LR
@@ -48,7 +48,8 @@ make run                      # Most Files; Most Stickers: make run-stickers
 ## Документация
 
 - [CLAUDE.md](CLAUDE.md): правила кода и архитектуры.
-- [docs/product.md](docs/product.md): сценарии, экраны, кнопки.
+- [Most Files](docs/products/most-files.md): сценарии, экраны, кнопки.
+- [Most Stickers](docs/products/most-stickers.md): сценарии, требования и решения.
 - [docs/architecture.md](docs/architecture.md): слои, пакеты, сборка.
 - [docs/flows.md](docs/flows.md): фоновые потоки, загрузка в облако, OAuth.
 - [docs/model.md](docs/model.md): таблицы и статусы.
