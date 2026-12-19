@@ -41,6 +41,7 @@ type Document struct {
 	ImageHeight     pgtype.Int4
 	BackupReason    pgtype.Text
 	BackupProvider  pgtype.Text
+	BackupAccount   pgtype.Text
 }
 
 type DriveFolder struct {
@@ -49,6 +50,7 @@ type DriveFolder struct {
 	DriveFolderID string
 	CreatedAt     pgtype.Timestamptz
 	Provider      string
+	AccountKey    pgtype.Text
 }
 
 type Event struct {
@@ -78,6 +80,8 @@ type Integration struct {
 	Status          string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	AccountKey      pgtype.Text
+	Generation      int64
 }
 
 type OauthState struct {

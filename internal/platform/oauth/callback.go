@@ -58,6 +58,11 @@ func (s *Service) connect(ctx context.Context, st State, code string) {
 		s.log.InfoContext(ctx, "oauth exchange failed")
 		return
 	}
+	// Ask before the final write: the transaction never spans provider HTTP.
+	account, ok := s.grantAccount(ctx, tok)
+	if !ok {
+		return
+	}
 	enc, err := s.enc.encrypt([]byte(tok.RefreshToken))
 	if err != nil {
 		s.log.ErrorContext(ctx, "encrypt refresh token failed")
@@ -71,7 +76,7 @@ func (s *Service) connect(ctx context.Context, st State, code string) {
 		s.log.WarnContext(ctx, "oauth finalization cancelled")
 		return
 	}
-	result, err := s.store.Finalize(ctx, st, enc)
+	result, err := s.store.Finalize(ctx, st, Grant{RefreshTokenEnc: enc, AccountKey: account})
 	if err == nil && !result.Busy {
 		s.tokens.drop(key)
 	}
@@ -93,7 +98,7 @@ func (s *Service) connect(ctx context.Context, st State, code string) {
 }
 
 func (s *Service) notice(st State, result ConnectionResult) Notice {
-	return Notice{UserID: st.UserID, Provider: st.Provider, GuardProvider: result.GuardProvider, Busy: result.Busy, Current: func(ctx context.Context) (bool, error) {
+	current := func(ctx context.Context) (bool, error) {
 		ig, err := s.store.Integration(ctx, st.UserID, st.Bot, result.GuardProvider)
 		if errors.Is(err, ErrNoIntegration) {
 			return false, nil
@@ -102,5 +107,10 @@ func (s *Service) notice(st State, result ConnectionResult) Notice {
 			return false, err
 		}
 		return ig.Status == result.Guard.Status && bytes.Equal(ig.RefreshTokenEnc, result.Guard.RefreshTokenEnc), nil
-	}}
+	}
+	return Notice{
+		UserID: st.UserID, Provider: st.Provider, GuardProvider: result.GuardProvider,
+		Busy: result.Busy, OtherAccount: result.OtherAccount, AccountChanged: result.AccountChanged,
+		Current: current,
+	}
 }

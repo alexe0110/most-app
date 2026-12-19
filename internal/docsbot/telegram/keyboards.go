@@ -114,6 +114,17 @@ func connectIntroKeyboard(url string, provider docsbot.Provider, id string) *mod
 	}}}
 }
 
+// disconnectButton asks to disconnect the chosen cloud p; the confirmation
+// replaces the message it is pressed in.
+func disconnectButton(p docsbot.Provider) models.InlineKeyboardButton {
+	return models.InlineKeyboardButton{Text: fmt.Sprintf(btnDisconnect, cloudOf(p).Nom), CallbackData: docCB(actDisconnectAsk, "")}
+}
+
+// disconnectAskKeyboard is disconnectButton alone, under a refused consent.
+func disconnectAskKeyboard(p docsbot.Provider) *models.InlineKeyboardMarkup {
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{disconnectButton(p)}}}
+}
+
 // disconnectConfirmKeyboard confirms disconnecting the chosen cloud.
 func disconnectConfirmKeyboard() *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{

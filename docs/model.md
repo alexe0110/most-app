@@ -14,13 +14,13 @@
 | Таблица | Смысл | Владелец |
 |---|---|---|
 | `users` | Пользователь Most Files: один Telegram-аккаунт — один пользователь. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
-| `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
+| `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус, ключ аккаунта, поколение | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
 | `oauth_states` | Попытка OAuth: SHA-256 одноразового state, PKCE verifier до обмена и внутренний идентификатор до финализации; привязка к пользователю, боту и провайдеру | platform (`platform/oauth`) |
 | `events` | Продуктовые события для метрик ([словарь](metrics.md#события-most-files)); `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
 | `status_messages` | Сообщение со статусом загрузки (одного документа или пачки); `closed_at` — больше не принимает документы | docs |
-| `drive_folders` | Кеш id папок категорий в облаке, ключ `(user_id, provider, category)` | docs (`postgres.FolderCache`) |
+| `drive_folders` | Кеш id папок категорий в облаке, ключ `(user_id, provider, category)`, ключ аккаунта | docs (`postgres.FolderCache`) |
 | `docs_settings` | Настройки пользователя в боте: inline-режим, выбранное облако `storage_provider` | docs |
 
 ### Most Stickers (`stickers`)
@@ -109,13 +109,15 @@ stateDiagram-v2
 | Из → в | Когда | Где в коде |
 |---|---|---|
 | — → `active` | Подключение облака (OAuth callback) | `oauth.Service.Callback` → `Finalize` (`UpsertIntegration`) |
+| `active` → `active` | Повторное согласие того же аккаунта или с неизвестным ключом | `oauth.Service.Callback` → `Finalize` |
 | `active` → `revoked` | Провайдер вернул `invalid_grant`; удаление данных пользователя | `platform/oauth/client.go`; `RevokeBestEffort` → `RevokeMatching` |
-| `active` → `disconnected` | Пользователь отключил облако | `Service.Disconnect` → `DisconnectBestEffort` |
-| `revoked` / `disconnected` → `active` | Повторное подключение | `oauth.Service.Callback` → `Finalize` |
+| `active` → `disconnected` | Пользователь отключил облако | `Service.Disconnect` → `DisconnectBestEffort` (`DisconnectIntegration`) |
+| `revoked` / `disconnected` → `active` | Повторное подключение, любой аккаунт | `oauth.Service.Callback` → `Finalize` |
 
 - `revoked` — доступ отозван у провайдера (или при удалении данных); выбор облака сохраняется, пользователя просят подключить заново.
-- `disconnected` — пользователь отключил облако сам; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако. Выгрузки тихо остаются в Telegram.
-- Новое подключение перезаписывает токен и статус (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`). При активном другом облаке интеграция не меняется.
+- `disconnected` — пользователь отключил облако сам; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако, и удаляется refresh token. Выгрузки тихо остаются в Telegram.
+- Новое подключение перезаписывает токен, статус и ключ аккаунта, увеличивает `generation` (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`). При активном другом облаке или другом аккаунте активного подключения интеграция не меняется. Правила аккаунтов — [flows.md](flows.md#аккаунт-облака).
+- `account_key` пуст — аккаунт неизвестен: подключение старше ключей или Яндекс ID не ответил. Его заполняет обновление access token (`SetIntegrationAccountKey`), только для того же токена и поколения.
 
 ## Необязательные поля
 
@@ -124,6 +126,7 @@ stateDiagram-v2
 - `users.source` и `first_start_at` очищаются при удалении данных.
 - `events.user_id` пуст только у анонимного `data_deleted`.
 - `docs_settings.storage_provider` пуст — облако не выбрано.
+- `integrations.account_key`, `documents.backup_account`, `drive_folders.account_key` пусты — аккаунт неизвестен; так у всех строк, записанных до миграции 0019. `refresh_token_enc` пуст у отключённого облака.
 
 ## Хранение и очистка
 
@@ -142,7 +145,7 @@ stateDiagram-v2
 
 - Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`) и поиск автора обратной связи по сообщению в чате.
 - `(user_id, tg_file_unique_id)` уникален в `documents`; `(user_id, bot, provider)` — в `integrations`.
-- `remote_id is null` ⇔ `backup_provider is null` (CHECK).
+- `remote_id is null` ⇔ `backup_provider is null` (CHECK); `backup_account` — только при `remote_id` (CHECK).
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
 - Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).

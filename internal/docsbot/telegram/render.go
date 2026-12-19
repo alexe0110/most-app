@@ -98,9 +98,7 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, info screenInfo) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	if chosen := cmp.Or(v.Storage, v.Chosen); chosen != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{
-			Text: fmt.Sprintf(btnDisconnect, cloudOf(chosen).Nom), CallbackData: docCB(actDisconnectAsk, ""),
-		}})
+		rows = append(rows, []models.InlineKeyboardButton{disconnectButton(chosen)})
 		if haveURL {
 			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: connectURL}})
 		}

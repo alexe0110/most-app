@@ -52,6 +52,14 @@ const (
 	// new cloudName.Nom, chosen cloudName.Loc, chosen cloudName.Nom.
 	textStorageBusy = "Не подключил %s: копии уже сохраняются %s. " +
 		"Одновременно работает только одно облако — сначала отключи %s в /settings."
+	// textStorageOtherAccount refuses a consent for another account of the
+	// connected cloud: cloudName.Nom twice.
+	textStorageOtherAccount = "Не подключил %s: ты выбрал другой аккаунт, а копии сохраняются в уже подключённый. " +
+		"Чтобы сменить аккаунт, сначала отключи %s — файлы в прежнем аккаунте останутся."
+	// textAccountChanged follows textDriveConnected when the cloud now belongs
+	// to another account than before.
+	textAccountChanged = "Это другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
+		"правки и удаление в боте их не затронут."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +

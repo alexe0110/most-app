@@ -236,6 +236,8 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"quota hint", textStatusQuotaHint, loc, [3]string{"Освободи место на Google Диске и нажми «Повторить».", "Освободи место на Яндекс Диске и нажми «Повторить».", "Освободи место в облаке и нажми «Повторить»."}},
 		{"disconnected", textDisconnected, nom, [3]string{"Отключил Google Диск.", "Отключил Яндекс Диск.", "Отключил облако."}},
 		{"disconnect confirm", textDisconnectConfirm, nom, [3]string{"Отключить Google Диск?", "Отключить Яндекс Диск?", "Отключить облако?"}},
+		{"other account", textStorageOtherAccount, nom, [3]string{"Не подключил Google Диск:", "Не подключил Яндекс Диск:", "Не подключил облако:"}},
+		{"other account disconnect", textStorageOtherAccount, nom, [3]string{"сначала отключи Google Диск —", "сначала отключи Яндекс Диск —", "сначала отключи облако —"}},
 		{"transfer offer", textTransferOffer, acc, [3]string{"Загрузить на Google Диск 2 документа из Telegram?", "Загрузить на Яндекс Диск 2 документа из Telegram?", "Загрузить в облако 2 документа из Telegram?"}},
 		{"reconnect", textReconnect, dat, [3]string{"потерял доступ к Google Диску", "потерял доступ к Яндекс Диску", "потерял доступ к облаку"}},
 		{"settings in other cloud", textSettingsInOtherCloud, loc, [3]string{"⛅ Ещё на Google Диске: 2", "⛅ Ещё на Яндекс Диске: 2", "⛅ Ещё в облаке: 2"}},

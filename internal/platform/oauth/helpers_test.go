@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -75,7 +76,8 @@ func (f *fakeStore) CancelState(_ context.Context, userID, bot, provider, id str
 	return nil
 }
 
-func (f *fakeStore) Finalize(_ context.Context, st State, enc []byte) (ConnectionResult, error) {
+// Finalize applies the account rules (Admit) as the Postgres store does.
+func (f *fakeStore) Finalize(_ context.Context, st State, grant Grant) (ConnectionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	claim, ok := f.states[st.Value]
@@ -83,14 +85,34 @@ func (f *fakeStore) Finalize(_ context.Context, st State, enc []byte) (Connectio
 		return ConnectionResult{}, ErrStateNotFound
 	}
 	delete(f.states, st.Value)
-	for key, candidate := range f.states {
+	key := igKey(st.UserID, st.Bot, st.Provider)
+	prev := f.integrations[key]
+	admission := Admit(prev, grant.AccountKey)
+	if admission.OtherAccount {
+		return ConnectionResult{Busy: true, OtherAccount: true, GuardProvider: st.Provider, Guard: prev}, nil
+	}
+	for k, candidate := range f.states {
 		if candidate.UserID == st.UserID && candidate.Bot == st.Bot && candidate.Provider == st.Provider && !candidate.ExpiresAt.After(claim.ExpiresAt) {
-			delete(f.states, key)
+			delete(f.states, k)
 		}
 	}
-	ig := Integration{RefreshTokenEnc: enc, Status: StatusActive}
-	f.integrations[igKey(st.UserID, st.Bot, st.Provider)] = ig
-	return ConnectionResult{GuardProvider: st.Provider, Guard: ig}, nil
+	ig := Integration{RefreshTokenEnc: grant.RefreshTokenEnc, Status: StatusActive, AccountKey: grant.AccountKey, Generation: prev.Generation + 1}
+	f.integrations[key] = ig
+	return ConnectionResult{GuardProvider: st.Provider, Guard: ig, AccountChanged: admission.AccountChanged}, nil
+}
+
+func (f *fakeStore) SetAccountKey(_ context.Context, userID, bot, provider, accountKey string, expected Integration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := igKey(userID, bot, provider)
+	ig, ok := f.integrations[key]
+	if !ok || ig.Status != StatusActive || ig.AccountKey != "" || ig.Generation != expected.Generation ||
+		!bytes.Equal(ig.RefreshTokenEnc, expected.RefreshTokenEnc) {
+		return nil
+	}
+	ig.AccountKey = accountKey
+	f.integrations[key] = ig
+	return nil
 }
 
 func (f *fakeStore) RevokeMatching(_ context.Context, userID, bot, provider string, enc []byte) (bool, error) {
@@ -152,7 +174,7 @@ func (f *fakeStore) disconnectLocked(userID, bot, provider string) {
 	}
 	key := igKey(userID, bot, provider)
 	if ig, ok := f.integrations[key]; ok {
-		ig.Status = StatusDisconnected
+		ig.Status, ig.RefreshTokenEnc = StatusDisconnected, nil
 		f.integrations[key] = ig
 	}
 }
@@ -210,13 +232,19 @@ type fakeGoogle struct {
 	revokeStatus  int  // status for /revoke (0 => 200)
 	expiresIn     int  // access token lifetime in seconds (0 => 3600)
 	rotate        bool // refresh returns a new refresh token, as Yandex may
+	// subject is the account id /about and /info answer with ("" => "account-a").
+	subject string
+	// accountStatus fails /about and /info with this status (0 => 200).
+	accountStatus int
 	// onRefresh runs while a refresh request is in flight.
 	onRefresh  func()
 	onExchange func()
+	onAccount  func() // runs while an account lookup is in flight
 
 	exchanges atomic.Int32 // authorization_code requests served
 	refreshes atomic.Int32 // refresh_token requests served
 	revokes   atomic.Int32 // /revoke requests served
+	lookups   atomic.Int32 // /about and /info requests served
 }
 
 // The refresh tokens the fake hands out on a code exchange and on a rotating
@@ -267,6 +295,8 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body += `}`
 		_, _ = io.WriteString(w, body)
+	case strings.HasSuffix(r.URL.Path, "/about"), strings.HasSuffix(r.URL.Path, "/info"):
+		f.serveAccount(w, r)
 	case strings.HasSuffix(r.URL.Path, "/revoke"):
 		f.revokes.Add(1)
 		status := f.revokeStatus
@@ -277,6 +307,27 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// serveAccount answers Drive's about.get or Yandex ID's info for the access
+// token the fake hands out, with the profile fields the real answers carry.
+func (f *fakeGoogle) serveAccount(w http.ResponseWriter, r *http.Request) {
+	f.lookups.Add(1)
+	if f.onAccount != nil {
+		f.onAccount()
+	}
+	auth := r.Header.Get("Authorization")
+	if f.accountStatus != 0 || (auth != "Bearer access-xyz" && auth != "OAuth access-xyz") {
+		w.WriteHeader(cmp.Or(f.accountStatus, http.StatusUnauthorized))
+		return
+	}
+	subject := cmp.Or(f.subject, "account-a")
+	w.Header().Set("Content-Type", "application/json")
+	if strings.HasSuffix(r.URL.Path, "/about") {
+		_, _ = fmt.Fprintf(w, `{"user":{"permissionId":%q,"emailAddress":"a@example.com","displayName":"A"}}`, subject)
+		return
+	}
+	_, _ = fmt.Fprintf(w, `{"id":%q,"login":"a","client_id":"client-id","psuid":"1.x"}`, subject)
 }
 
 // newTestService builds a Service pointed at a fake Google server.
@@ -291,13 +342,30 @@ func newTestService(t *testing.T, store Store, onConnected OnConnected, g *fakeG
 // baseURL, e.g. a second Service standing in for a restarted process.
 func newServiceAt(t *testing.T, store Store, onConnected OnConnected, baseURL string) *Service {
 	t.Helper()
+	return newServiceFor(t, store, onConnected, fakeProvider(baseURL))
+}
+
+// newProviderService builds a Service for provider ("google" or "yandex")
+// pointed at a fake server g.
+func newProviderService(t *testing.T, store Store, onConnected OnConnected, g *fakeGoogle, provider string) *Service {
+	t.Helper()
+	ts := httptest.NewServer(g)
+	t.Cleanup(ts.Close)
+	if provider == "yandex" {
+		return newServiceFor(t, store, onConnected, fakeYandex(ts.URL))
+	}
+	return newServiceFor(t, store, onConnected, fakeProvider(ts.URL))
+}
+
+func newServiceFor(t *testing.T, store Store, onConnected OnConnected, p Provider) *Service {
+	t.Helper()
 	svc, err := New(Config{
 		ClientID:     "client-id",
 		ClientSecret: "client-secret",
 		TokenEncKey:  keyB64(t, 0x09),
 		PublicURL:    "https://most.example",
 		Bot:          "docs", BotURL: "https://t.me/most_files_bot",
-	}, fakeProvider(baseURL), store, onConnected, discardLog())
+	}, p, store, onConnected, discardLog())
 	require.NoError(t, err)
 	return svc
 }
@@ -307,6 +375,16 @@ func fakeProvider(baseURL string) Provider {
 	p := Google()
 	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
 	p.Revoke = GoogleRevoke(baseURL + "/revoke")
+	p.Subject = GoogleSubject(baseURL + "/about")
+	return p
+}
+
+// fakeYandex is Yandex pointed at a fake server at baseURL.
+func fakeYandex(baseURL string) Provider {
+	p := Yandex("client-id", "client-secret")
+	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
+	p.Revoke = YandexRevoke(baseURL+"/revoke", "client-id", "client-secret")
+	p.Subject = YandexSubject(baseURL + "/info")
 	return p
 }
 

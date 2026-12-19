@@ -22,8 +22,31 @@ func (q *Queries) DeleteUserIntegrations(ctx context.Context, userID pgtype.UUID
 	return err
 }
 
+const disconnectIntegration = `-- name: DisconnectIntegration :exec
+update integrations
+set status            = 'disconnected',
+    refresh_token_enc = null,
+    updated_at        = now()
+where user_id = $1
+  and bot = $2
+  and provider = $3
+`
+
+type DisconnectIntegrationParams struct {
+	UserID   pgtype.UUID
+	Bot      string
+	Provider string
+}
+
+// The user turned the cloud off: its token is not kept for a disconnected
+// account. The account stays, to tell a returning account from another one.
+func (q *Queries) DisconnectIntegration(ctx context.Context, arg DisconnectIntegrationParams) error {
+	_, err := q.db.Exec(ctx, disconnectIntegration, arg.UserID, arg.Bot, arg.Provider)
+	return err
+}
+
 const getIntegration = `-- name: GetIntegration :one
-select i.id, i.user_id, i.bot, i.provider, i.refresh_token_enc, i.status, i.created_at, i.updated_at
+select i.id, i.user_id, i.bot, i.provider, i.refresh_token_enc, i.status, i.created_at, i.updated_at, i.account_key, i.generation
 from integrations i
 join users u on u.id = i.user_id
 where i.user_id = $1
@@ -50,12 +73,14 @@ func (q *Queries) GetIntegration(ctx context.Context, arg GetIntegrationParams) 
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AccountKey,
+		&i.Generation,
 	)
 	return i, err
 }
 
 const lockIntegration = `-- name: LockIntegration :one
-select id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at
+select id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at, account_key, generation
 from integrations
 where user_id = $1 and bot = $2 and provider = $3
 for no key update
@@ -79,6 +104,8 @@ func (q *Queries) LockIntegration(ctx context.Context, arg LockIntegrationParams
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AccountKey,
+		&i.Generation,
 	)
 	return i, err
 }
@@ -145,40 +172,47 @@ func (q *Queries) RevokeMatchingIntegration(ctx context.Context, arg RevokeMatch
 	return result.RowsAffected(), nil
 }
 
-const setIntegrationStatus = `-- name: SetIntegrationStatus :exec
+const setIntegrationAccountKey = `-- name: SetIntegrationAccountKey :exec
 update integrations
-set status     = $4,
-    updated_at = now()
-where user_id = $1
-  and bot = $2
-  and provider = $3
+set account_key = $1::text
+where user_id = $2 and bot = $3 and provider = $4
+  and status = 'active' and account_key is null
+  and generation = $5 and refresh_token_enc = $6
 `
 
-type SetIntegrationStatusParams struct {
-	UserID   pgtype.UUID
-	Bot      string
-	Provider string
-	Status   string
+type SetIntegrationAccountKeyParams struct {
+	AccountKey      string
+	UserID          pgtype.UUID
+	Bot             string
+	Provider        string
+	Generation      int64
+	RefreshTokenEnc []byte
 }
 
-func (q *Queries) SetIntegrationStatus(ctx context.Context, arg SetIntegrationStatusParams) error {
-	_, err := q.db.Exec(ctx, setIntegrationStatus,
+// Fills the account of a grant connected before accounts were known. Only the
+// grant the lookup used, still active in the same generation, gets it.
+func (q *Queries) SetIntegrationAccountKey(ctx context.Context, arg SetIntegrationAccountKeyParams) error {
+	_, err := q.db.Exec(ctx, setIntegrationAccountKey,
+		arg.AccountKey,
 		arg.UserID,
 		arg.Bot,
 		arg.Provider,
-		arg.Status,
+		arg.Generation,
+		arg.RefreshTokenEnc,
 	)
 	return err
 }
 
 const upsertIntegration = `-- name: UpsertIntegration :one
-insert into integrations (user_id, bot, provider, refresh_token_enc, status)
-values ($1, $2, $3, $4, $5)
+insert into integrations (user_id, bot, provider, refresh_token_enc, status, account_key, generation)
+values ($1, $2, $3, $4, $5, $6, 1)
 on conflict (user_id, bot, provider) do update
     set refresh_token_enc = excluded.refresh_token_enc,
         status            = excluded.status,
+        account_key       = excluded.account_key,
+        generation        = integrations.generation + 1,
         updated_at        = now()
-returning id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at
+returning id, user_id, bot, provider, refresh_token_enc, status, created_at, updated_at, account_key, generation
 `
 
 type UpsertIntegrationParams struct {
@@ -187,8 +221,12 @@ type UpsertIntegrationParams struct {
 	Provider        string
 	RefreshTokenEnc []byte
 	Status          string
+	AccountKey      pgtype.Text
 }
 
+// Stores a new consent. Every consent is a new generation, even for the same
+// account; the account is the new grant's own, null when the provider did not
+// tell it.
 func (q *Queries) UpsertIntegration(ctx context.Context, arg UpsertIntegrationParams) (Integration, error) {
 	row := q.db.QueryRow(ctx, upsertIntegration,
 		arg.UserID,
@@ -196,6 +234,7 @@ func (q *Queries) UpsertIntegration(ctx context.Context, arg UpsertIntegrationPa
 		arg.Provider,
 		arg.RefreshTokenEnc,
 		arg.Status,
+		arg.AccountKey,
 	)
 	var i Integration
 	err := row.Scan(
@@ -207,6 +246,8 @@ func (q *Queries) UpsertIntegration(ctx context.Context, arg UpsertIntegrationPa
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AccountKey,
+		&i.Generation,
 	)
 	return i, err
 }

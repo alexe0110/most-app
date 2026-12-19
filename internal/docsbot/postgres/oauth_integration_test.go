@@ -201,6 +201,11 @@ func TestOAuthFlow_tokenEncryptedAtRest(t *testing.T) {
 			_, _ = io.WriteString(w, `{"access_token":"at","token_type":"Bearer","expires_in":3600,"refresh_token":"`+refreshPlaintext+`"}`)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/about") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"user":{"permissionId":"perm-702"}}`)
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(google.Close)
@@ -260,7 +265,7 @@ func connectGrant(t *testing.T, repo oauth.Store, st oauth.State, enc []byte) er
 	t.Helper()
 	st.Value = oauth2.GenerateVerifier()
 	st = claimGrant(t, repo, st)
-	_, err := repo.Finalize(t.Context(), st, enc)
+	_, err := repo.Finalize(t.Context(), st, oauth.Grant{RefreshTokenEnc: enc})
 	return err
 }
 
@@ -290,7 +295,7 @@ func TestOAuthStore_finalizeLifecycle(t *testing.T) {
 			old := attempt("google", "old")
 			yandex := attempt("yandex", "independent")
 			finish := func(st oauth.State) error {
-				_, err := repo.Finalize(ctx, st, []byte(st.Value))
+				_, err := repo.Finalize(ctx, st, oauth.Grant{RefreshTokenEnc: []byte(st.Value)})
 				return err
 			}
 			switch name {
@@ -315,7 +320,7 @@ func TestOAuthStore_finalizeLifecycle(t *testing.T) {
 				newer := attempt("google", "newer")
 				require.NoError(t, finish(newer))
 				require.ErrorIs(t, finish(old), oauth.ErrStateNotFound)
-				result, err := repo.Finalize(ctx, yandex, []byte("refused"))
+				result, err := repo.Finalize(ctx, yandex, oauth.Grant{RefreshTokenEnc: []byte("refused")})
 				require.NoError(t, err)
 				require.True(t, result.Busy)
 				ig, err := repo.Integration(ctx, uid, docsbot.BotName, "google")
@@ -359,5 +364,6 @@ func googleAt(baseURL string) oauth.Provider {
 	p := oauth.Google()
 	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
 	p.Revoke = oauth.GoogleRevoke(baseURL + "/revoke")
+	p.Subject = oauth.GoogleSubject(baseURL + "/about")
 	return p
 }

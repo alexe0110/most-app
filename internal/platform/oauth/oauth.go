@@ -38,7 +38,7 @@ const (
 type Config struct {
 	ClientID     string
 	ClientSecret string
-	TokenEncKey  string // base64-encoded 32-byte key for refresh-token encryption
+	TokenEncKey  string // base64-encoded 32-byte key: refresh-token encryption and account keys
 	PublicURL    string // base URL; the callback redirect URI is derived from it
 	Bot          string // bot that owns this callback
 	BotURL       string // t.me deep link the user is sent back to after consent
@@ -54,6 +54,7 @@ type Service struct {
 	store        Store
 	onConnected  OnConnected
 	enc          *encryptor
+	keys         accountKeyer
 	log          *slog.Logger
 	provider     Provider
 	httpClient   *http.Client
@@ -79,6 +80,10 @@ func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog
 	if err != nil {
 		return nil, fmt.Errorf("token cipher: %w", err)
 	}
+	keys, err := newAccountKeyer(cfg.TokenEncKey)
+	if err != nil {
+		return nil, fmt.Errorf("account keys: %w", err)
+	}
 	s := &Service{
 		clientID:     cfg.ClientID,
 		clientSecret: cfg.ClientSecret,
@@ -88,6 +93,7 @@ func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog
 		store:        store,
 		onConnected:  onConnected,
 		enc:          enc,
+		keys:         keys,
 		log:          log,
 		provider:     p,
 		httpClient:   &http.Client{Timeout: requestTimeout},

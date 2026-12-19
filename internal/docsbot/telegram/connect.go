@@ -71,13 +71,22 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 			return err
 		}
 		cloud := cloudOf(docsbot.Provider(notice.Provider))
+		if notice.OtherAccount {
+			text := fmt.Sprintf(textStorageOtherAccount, cloud.Nom, cloud.Nom)
+			_, err := out.TrySend(ctx, chatID, text, tg.WithKeyboard(disconnectAskKeyboard(docsbot.Provider(notice.Provider))))
+			return out.IgnoreBlocked(ctx, err)
+		}
 		if notice.Busy {
 			chosen := cloudOf(docsbot.Provider(notice.GuardProvider))
 			text := fmt.Sprintf(textStorageBusy, cloud.Nom, chosen.Loc, chosen.Nom)
 			_, err := out.TrySend(ctx, chatID, text)
 			return out.IgnoreBlocked(ctx, err)
 		}
-		if _, err := out.TrySend(ctx, chatID, fmt.Sprintf(textDriveConnected, cloud.Title)); err != nil {
+		text := fmt.Sprintf(textDriveConnected, cloud.Title)
+		if notice.AccountChanged {
+			text += "\n\n" + textAccountChanged
+		}
+		if _, err := out.TrySend(ctx, chatID, text); err != nil {
 			return out.IgnoreBlocked(ctx, err)
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", notice.UserID, "provider", notice.Provider)

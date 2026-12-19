@@ -264,6 +264,9 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 			g := &fakeGoogle{rotate: tt.rotate}
 			svc := newTestService(t, store, nil, g)
 			seedIntegration(t, svc, store, StatusActive)
+			seeded := store.integrations[igKey("user-1", "docs", "google")]
+			seeded.AccountKey, seeded.Generation = "key-a", 7
+			store.integrations[igKey("user-1", "docs", "google")] = seeded
 			if tt.reconnect {
 				g.onRefresh = func() {
 					enc, err := svc.enc.encrypt([]byte("refresh-new"))
@@ -296,6 +299,10 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 			require.Equal(t, tt.wantRefresh, string(got))
 			require.Equal(t, tt.wantReplaces, store.replaces)
 			require.Equal(t, tt.wantRefreshes, g.refreshes.Load())
+			if !tt.reconnect {
+				require.Equal(t, "key-a", ig.AccountKey, "a rotation keeps the account")
+				require.Equal(t, int64(7), ig.Generation, "a rotation keeps the generation")
+			}
 		})
 	}
 }

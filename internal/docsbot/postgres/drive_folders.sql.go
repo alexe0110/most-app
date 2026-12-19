@@ -59,7 +59,7 @@ func (q *Queries) DeleteUserProviderFolders(ctx context.Context, arg DeleteUserP
 }
 
 const getDriveFolder = `-- name: GetDriveFolder :one
-select user_id, category, drive_folder_id, created_at, provider
+select user_id, category, drive_folder_id, created_at, provider, account_key
 from drive_folders
 where user_id = $1
   and provider = $2
@@ -81,6 +81,7 @@ func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) 
 		&i.DriveFolderID,
 		&i.CreatedAt,
 		&i.Provider,
+		&i.AccountKey,
 	)
 	return i, err
 }
@@ -90,7 +91,7 @@ insert into drive_folders (user_id, provider, category, drive_folder_id)
 values ($1, $2, $3, $4)
 on conflict (user_id, provider, category) do update
     set drive_folder_id = excluded.drive_folder_id
-returning user_id, category, drive_folder_id, created_at, provider
+returning user_id, category, drive_folder_id, created_at, provider, account_key
 `
 
 type UpsertDriveFolderParams struct {
@@ -114,6 +115,7 @@ func (q *Queries) UpsertDriveFolder(ctx context.Context, arg UpsertDriveFolderPa
 		&i.DriveFolderID,
 		&i.CreatedAt,
 		&i.Provider,
+		&i.AccountKey,
 	)
 	return i, err
 }

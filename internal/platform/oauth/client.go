@@ -40,7 +40,7 @@ func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx
 // stored refresh token, or a fresh refresh. The status is read on every call,
 // under the per-user lock so parallel callers share one refresh. On
 // invalid_grant the integration is marked revoked and ErrAccessRevoked is
-// returned.
+// returned. A refresh also fills in an unknown account.
 func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
 	key := tokenKey(userID, bot)
 	unlock, err := s.tokens.lock(ctx, key)
@@ -63,7 +63,7 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		return tok, nil
 	}
 
-	tok, _, err := s.refreshLocked(ctx, userID, bot, ig, false)
+	tok, enc, err := s.refreshLocked(ctx, userID, bot, ig, false)
 	if isInvalidGrant(err) {
 		matched, uErr := s.store.RevokeMatching(ctx, userID, bot, s.provider.Name, ig.RefreshTokenEnc)
 		if uErr != nil {
@@ -74,7 +74,14 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		}
 		return nil, ErrAccessRevoked
 	}
-	return tok, err
+	if err != nil {
+		return nil, err
+	}
+	// A rotation keeps the grant, its account and generation: expect the
+	// token now stored.
+	ig.RefreshTokenEnc = enc
+	s.fillAccount(ctx, userID, bot, ig, tok)
+	return tok, nil
 }
 
 // AccessToken returns a live access token for the user, for a client that

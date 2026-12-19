@@ -18,14 +18,23 @@ type encryptor struct {
 	aead cipher.AEAD
 }
 
-// newEncryptor builds an encryptor from a base64-encoded 32-byte key.
-func newEncryptor(keyB64 string) (*encryptor, error) {
+// decodeKey decodes the base64-encoded 32-byte TOKEN_ENC_KEY.
+func decodeKey(keyB64 string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(keyB64)
 	if err != nil {
 		return nil, fmt.Errorf("decode key: %w", err)
 	}
 	if len(key) != encKeyBytes {
 		return nil, fmt.Errorf("key must be %d bytes, got %d", encKeyBytes, len(key))
+	}
+	return key, nil
+}
+
+// newEncryptor builds an encryptor from a base64-encoded 32-byte key.
+func newEncryptor(keyB64 string) (*encryptor, error) {
+	key, err := decodeKey(keyB64)
+	if err != nil {
+		return nil, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
