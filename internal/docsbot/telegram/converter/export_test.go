@@ -3,6 +3,7 @@ package converter
 // Texts shared with the external tests: they assert on the same constants the bot
 // renders, so a rewording does not break them.
 const (
+	BtnKeepClean                  = btnKeepClean
 	BtnKeepOriginal               = btnKeepOriginal
 	BtnReplaceCompressed          = btnReplaceCompressed
 	BtnReplaceOriginal            = btnReplaceOriginal
@@ -13,6 +14,7 @@ const (
 	PluralPageFew                 = pluralPageFew
 	PluralPageMany                = pluralPageMany
 	PluralPageOne                 = pluralPageOne
+	TextCleanedKeep               = textCleanedKeep
 	TextCompressNothing           = textCompressNothing
 	TextConvertChooseLimit        = textConvertChooseLimit
 	TextConvertDone               = textConvertDone
@@ -24,6 +26,10 @@ const (
 	TextGone                      = textGone
 	TextInfoClean                 = textInfoClean
 	TextInfoCompressedPhoto       = textInfoCompressedPhoto
+	TextInfoEncrypted             = textInfoEncrypted
+	TextInfoEncryptedOwner        = textInfoEncryptedOwner
+	TextInfoNothingToClean        = textInfoNothingToClean
+	TextInfoSigned                = textInfoSigned
 	TextReplaceConfirm            = textReplaceConfirm
 	TextResultPages               = textResultPages
 	TextResultSwapped             = textResultSwapped

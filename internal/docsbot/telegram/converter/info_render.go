@@ -31,6 +31,12 @@ func renderInfo(title string, info convert.FileInfo) (text string, cut bool) {
 		return head + "\n\n" + textInfoEncrypted, false
 	}
 	head += "\n\n" + infoSummary(info)
+	if checked, remain := cleanScope(info.Type); checked != "" {
+		head += "\n\n" + fmt.Sprintf(textInfoScope, checked, remain)
+	}
+	if note := withheldNote(info); note != "" {
+		head += "\n" + note
+	}
 
 	shown := make([]int, len(info.Groups))
 	for i, g := range info.Groups {
@@ -73,18 +79,42 @@ func renderInfo(title string, info convert.FileInfo) (text string, cut bool) {
 // maxCleanedKinds is how many kinds of sensitive data the caption names.
 const maxCleanedKinds = 3
 
-// cleanedCaption says how many fields were removed and what the sensitive ones
-// gave away. The count is what the check of the copy no longer finds.
+// cleanedCaption says how many fields were removed (those the check of the copy
+// no longer finds) and what the sensitive ones gave away, what the check looked
+// for in vain and what may remain.
 func cleanedCaption(before, after convert.FileInfo) string {
-	removed := before.FieldCount() - after.FieldCount()
-	if removed <= 0 {
-		return textCleanedCaption
+	lines := []string{textCleanedCaption}
+	if removed := before.FieldCount() - after.FieldCount(); removed > 0 {
+		line := fmt.Sprintf(textCleanedRemoved, removed, plural(removed, pluralFieldOne, pluralFieldFew, pluralFieldMany))
+		if kinds := sensitiveKinds(before); len(kinds) > 0 {
+			line += fmt.Sprintf(textCleanedRemovedInclude, strings.Join(kinds[:min(len(kinds), maxCleanedKinds)], ", "))
+		}
+		lines = append(lines, line)
 	}
-	caption := textCleanedCaption + "\n" + fmt.Sprintf(textCleanedRemoved, removed, plural(removed, pluralFieldOne, pluralFieldFew, pluralFieldMany))
-	if kinds := sensitiveKinds(before); len(kinds) > 0 {
-		caption += fmt.Sprintf(textCleanedRemovedInclude, strings.Join(kinds[:min(len(kinds), maxCleanedKinds)], ", "))
+	if checked, remain := cleanScope(before.Type); checked != "" {
+		lines = append(lines, fmt.Sprintf(textCleanedScope, checked, remain))
 	}
-	return caption
+	return strings.Join(append(lines, textCleanedKeep), "\n")
+}
+
+// cleanScope is what the inspector checks and the writer removes in a file of
+// the type, and what may remain after cleaning; "" for a type it does not read.
+func cleanScope(t convert.FileType) (checked, remain string) {
+	switch t {
+	case convert.FileJPEG:
+		return scopeJPEG, remainJPEG
+	case convert.FilePNG:
+		return scopePNG, remainChunks
+	case convert.FileWebP:
+		return scopeEXIFXMP, remainChunks
+	case convert.FileHEIC:
+		return scopeEXIFXMP, remainHEIC
+	case convert.FilePDF:
+		return scopePDF, remainPDF
+	case convert.FileDOCX, convert.FileXLSX, convert.FilePPTX:
+		return scopeOffice, remainOffice
+	}
+	return "", ""
 }
 
 // infoHeader is the title with the name, type and size of the file.
