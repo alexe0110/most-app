@@ -11,34 +11,84 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// onExport is the "send all documents" button.
+// onExport starts a new export from the delete-data prompt.
 func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
-	if !p.hasMsg || !d.claimExport(ctx, b, p.chatID, p.user) {
+	chatID := p.chatID
+	if !p.hasMsg {
+		chatID = p.tgUser
+	}
+	if !d.claimExport(ctx, b, chatID, p.user) {
 		return
 	}
 	defer d.finishExport(p.user)
-	// The button is spent: a second tap must not start another export.
+	if !p.hasMsg {
+		d.restoreExport(ctx, b, chatID, p.user)
+		return
+	}
+	key := originKey{p.chatID, p.msgID}
+	if _, spent := d.exportStarts.Get(key); spent {
+		d.restoreExport(ctx, b, p.chatID, p.user)
+		return
+	}
+	d.exportStarts.Set(key, struct{}{})
 	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
-	d.export(ctx, b, p.chatID, p.user, docsbot.ExportCursor{})
+	d.export(ctx, b, p.chatID, p.user, exportProgress{})
 }
 
-// onExportMore is the "send more" button under a page of the export: it carries
-// the cursor where the page ended. A malformed cursor is a stale button. A
-// refused tap (an export is running) keeps the button for later.
+// onExportMore accepts the existing cursor button after a restart. While a
+// checkpoint is live, only its current continuation can advance it.
 func (d *docs) onExportMore(ctx context.Context, b *bot.Bot, p press) {
-	after, ok := p.data.exportCursor()
-	if !p.hasMsg || !ok || !d.claimExport(ctx, b, p.chatID, p.user) {
+	chatID := p.chatID
+	if !p.hasMsg {
+		chatID = p.tgUser
+	}
+	if !d.claimExport(ctx, b, chatID, p.user) {
 		return
 	}
 	defer d.finishExport(p.user)
-	d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
-	d.export(ctx, b, p.chatID, p.user, after)
+	after, ok := p.data.exportCursor()
+	progress, found := d.exportProgress.Get(p.user)
+	if !ok || (found && (progress.done || progress.partial || !sameCursor(progress.after, after))) {
+		d.restoreExport(ctx, b, chatID, p.user)
+		return
+	}
+	if !found {
+		progress = exportProgress{after: after, started: true}
+	}
+	if p.hasMsg {
+		d.out(b).ClearKeyboard(ctx, chatID, p.msgID)
+	}
+	d.export(ctx, b, chatID, p.user, progress)
 }
 
-// exportCmd is the /export command; it always starts from the oldest document.
+// onExportRecovery handles the single-use buttons of a partial export.
+func (d *docs) onExportRecovery(ctx context.Context, b *bot.Bot, p press) {
+	chatID := p.chatID
+	if !p.hasMsg {
+		chatID = p.tgUser
+	}
+	if !d.claimExport(ctx, b, chatID, p.user) {
+		return
+	}
+	defer d.finishExport(p.user)
+	progress, ok := d.exportProgress.Get(p.user)
+	skip := p.data.action == actExportSkip
+	if !ok || progress.done || !progress.partial || len(p.data.args) != 1 || p.data.args[0] != progress.token || (skip && !progress.canSkip()) {
+		d.restoreExport(ctx, b, chatID, p.user)
+		return
+	}
+	if skip {
+		progress.skip = progress.failed
+	}
+	if p.hasMsg {
+		d.out(b).ClearKeyboard(ctx, chatID, p.msgID)
+	}
+	d.export(ctx, b, chatID, p.user, progress)
+}
+
+// exportCmd starts from the oldest document; resume restores the latest offer.
 func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
 	chatID := u.Message.Chat.ID
@@ -46,7 +96,12 @@ func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	defer d.finishExport(user)
-	d.export(ctx, b, chatID, user, docsbot.ExportCursor{})
+	_, args, _ := strings.Cut(u.Message.Text, " ")
+	if strings.TrimSpace(args) == "resume" {
+		d.restoreExport(ctx, b, chatID, user)
+		return
+	}
+	d.export(ctx, b, chatID, user, exportProgress{})
 }
 
 // claimExport marks the user's export as running, or says one already is and
@@ -59,46 +114,42 @@ func (d *docs) claimExport(ctx context.Context, b *bot.Bot, chatID int64, user d
 	return false
 }
 
-// export resends one page of the user's stored documents from Telegram, after
-// the cursor: photos and documents go in albums of up to maxAlbumFiles, paced
-// under the Bot API rate limit. When more remain, a button continues the export.
-// The caller holds the user's export (claimExport).
-func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, after docsbot.ExportCursor) {
-	exp, err := d.svc.ExportAll(ctx, user, after)
+// export resends a page after the latest confirmed (or explicitly skipped)
+// cursor. The per-user claim serializes both sends and continuation offers.
+func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, progress exportProgress) {
+	var exp docsbot.Export
+	var err error
+	if progress.started {
+		exp, err = d.svc.ContinueExport(ctx, user, progress.after)
+	} else {
+		exp, err = d.svc.ExportAll(ctx, user, progress.after)
+	}
 	if err != nil {
-		d.fail(ctx, b, chatID, "export", err)
+		d.log.ErrorContext(ctx, "export", "err", err)
+		progress.partial = true
+		progress.pending = -1
+		d.reportExport(ctx, b, chatID, user, progress)
 		return
 	}
-	if len(exp.Docs) == 0 {
-		if after.IsZero() {
-			d.out(b).Send(ctx, chatID, textExportEmpty)
-		} else {
-			d.out(b).Send(ctx, chatID, textExportNoMore)
-		}
-		return
+	progress.started = true
+	progress.pending = len(exp.Docs) + exp.Remaining
+	progress.failed = docsbot.ExportCursor{}
+	progress.lastSent = 0
+	progress.skipDeferred = false
+	progress.limited = false
+	if len(exp.Docs) > 0 {
+		d.log.InfoContext(ctx, "export started", "user_id", user, "count", len(exp.Docs), "remaining", exp.Remaining)
+		d.out(b).Send(ctx, chatID, textExportStart)
+		d.deliverExport(ctx, b, chatID, exp.Docs, &progress)
 	}
-	d.log.InfoContext(ctx, "export started", "user_id", user, "count", len(exp.Docs), "remaining", exp.Remaining)
-	d.out(b).Send(ctx, chatID, textExportStart)
-	sent, prev := 0, 0
-	for i, batch := range exportBatches(exp.Docs) {
-		if i > 0 && !pause(ctx, d.exportGap(prev)) {
-			return // context cancelled; stop sending
-		}
-		prev = len(batch)
-		if len(batch) == 1 {
-			if d.sendFile(ctx, b, chatID, batch[0]) {
-				sent++
-			}
-			continue
-		}
-		sent += d.sendAlbum(ctx, b, chatID, batch)
+	if len(exp.Docs) == 0 && exp.Remaining > 0 {
+		progress.partial = true // Catalog changed between listing and counting.
 	}
-	docs := plural(sent, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)
-	if exp.Remaining > 0 {
-		d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, sent, docs, exp.Remaining), tg.WithKeyboard(exportMoreKeyboard(exp)))
-		return
+	progress.done = progress.pending == 0
+	if progress.done {
+		progress.skip = docsbot.ExportCursor{}
 	}
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportDone, sent, docs))
+	d.reportExport(ctx, b, chatID, user, progress)
 }
 
 // exportGap is the pause after a batch of n files. Telegram lets a bot send about
@@ -115,7 +166,7 @@ func (d *docs) exportGap(n int) time.Duration {
 func (d *docs) startExport(user docsbot.UserID) bool {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
-	if d.exports[user] {
+	if _, active := d.exports[user]; active {
 		return false
 	}
 	d.exports[user] = true
@@ -128,21 +179,53 @@ func (d *docs) finishExport(user docsbot.UserID) {
 	delete(d.exports, user)
 }
 
-// maxRetryAfter caps how long one rate-limit wait may last.
+// invalidateExport forgets deleted catalog data and keeps a running export's
+// claim until its handler exits. That handler can no longer publish a checkpoint.
+func (d *docs) invalidateExport(user docsbot.UserID) {
+	d.exportsMu.Lock()
+	defer d.exportsMu.Unlock()
+	d.exportProgress.Delete(user)
+	if _, active := d.exports[user]; active {
+		d.exports[user] = false
+	}
+}
+
+// saveExportProgress serializes checkpoint publication with data deletion.
+func (d *docs) saveExportProgress(user docsbot.UserID, progress exportProgress) bool {
+	d.exportsMu.Lock()
+	defer d.exportsMu.Unlock()
+	if !d.exports[user] {
+		return false
+	}
+	d.exportProgress.Set(user, progress)
+	return true
+}
+
+// maxRetryAfter is the total rate-limit wait allowed in one page.
 const maxRetryAfter = 60 * time.Second
 
-// retryOnRateLimit runs send and, when Telegram answers 429, waits the retry_after
-// it asks for (capped) and runs it once more.
-func (d *docs) retryOnRateLimit(ctx context.Context, send func() error) error {
+// retryOnRateLimit retries a definitively rejected 429 once, only if the full
+// requested wait fits the remaining budget. Transport errors are never retried.
+func (d *docs) retryOnRateLimit(ctx context.Context, budget *time.Duration, send func() error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("send cancelled: %w", err)
+	}
 	err := send()
 	var limited *bot.TooManyRequestsError
 	if !errors.As(err, &limited) {
 		return err
 	}
-	wait := min(time.Duration(limited.RetryAfter)*time.Second, maxRetryAfter)
 	d.log.WarnContext(ctx, "telegram rate limit", "retry_after_s", limited.RetryAfter)
+	if limited.RetryAfter < 0 || limited.RetryAfter > int(*budget/time.Second) {
+		return err
+	}
+	wait := time.Duration(limited.RetryAfter) * time.Second
+	if deadline, ok := ctx.Deadline(); ok && wait >= time.Until(deadline) {
+		return err
+	}
+	*budget -= wait
 	if !pause(ctx, wait) {
-		return fmt.Errorf("wait for rate limit: %w", ctx.Err())
+		return err // Telegram already confirmed that this request was rejected.
 	}
 	return send()
 }
@@ -167,33 +250,6 @@ func exportBatches(docs []docsbot.Document) [][]docsbot.Document {
 	return out
 }
 
-// sendAlbum resends 2-10 stored files of one kind as a media group by file_id and
-// returns how many went out (0 on failure).
-func (d *docs) sendAlbum(ctx context.Context, b *bot.Bot, chatID int64, batch []docsbot.Document) int {
-	media := make([]models.InputMedia, 0, len(batch))
-	for _, doc := range batch {
-		caption := doc.Title + " · " + doc.Category.Label()
-		if doc.Kind == docsbot.KindPhoto {
-			media = append(media, &models.InputMediaPhoto{Media: doc.TgFileID, Caption: caption})
-		} else {
-			media = append(media, &models.InputMediaDocument{Media: doc.TgFileID, Caption: caption})
-		}
-	}
-	start := time.Now()
-	err := d.retryOnRateLimit(ctx, func() error {
-		_, err := b.SendMediaGroup(ctx, &bot.SendMediaGroupParams{ChatID: chatID, Media: media})
-		return err
-	})
-	tg.TraceAPI(ctx, d.log, "sendMediaGroup", start)
-	if err != nil {
-		d.log.ErrorContext(ctx, "send album", "err", err, "user_id", batch[0].UserID, "count", len(batch))
-		d.out(b).Send(ctx, chatID, textSendFailed, tg.WithKeyboard(d.problemKeyboard("export_send")))
-		return 0
-	}
-	d.log.InfoContext(ctx, "album sent", "user_id", batch[0].UserID, "count", len(batch))
-	return len(batch)
-}
-
 // exportPause follows a single resent file; after an album the pause is
 // exportPerFilePause per file in it (see exportGap).
 const (
@@ -207,7 +263,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 	defer t.Stop()
 	select {
 	case <-t.C:
-		return true
+		return ctx.Err() == nil
 	case <-ctx.Done():
 		return false
 	}
@@ -218,7 +274,8 @@ func pause(ctx context.Context, d time.Duration) bool {
 // service, so it can outlast a regular handler budget and runs without one.
 func IsExport(u *models.Update) bool {
 	if cb := u.CallbackQuery; cb != nil {
-		return cb.Data == docCB(actExport, "") || strings.HasPrefix(cb.Data, docCB(actExportMore, "")+":")
+		return cb.Data == docCB(actExport, "") || strings.HasPrefix(cb.Data, docCB(actExportMore, "")+":") ||
+			strings.HasPrefix(cb.Data, docCB(actExportRetry, "")+":") || strings.HasPrefix(cb.Data, docCB(actExportSkip, "")+":")
 	}
 	if m := u.Message; m != nil {
 		cmd, _, _ := strings.Cut(m.Text, " ")

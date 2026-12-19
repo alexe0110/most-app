@@ -31,30 +31,34 @@ func (c *capture) snapshot(bucket *[]string) []string {
 
 // capture records what the bot sent to the fake Bot API, split by method.
 type capture struct {
-	mu          sync.Mutex
-	texts       []string     // sendMessage
-	edits       []string     // editMessageText
-	markups     []string     // sendMessage reply_markup
-	editMarkups []string     // editMessageText reply_markup
-	files       []string     // sendDocument/sendPhoto caption
-	deletes     int          // deleteMessage calls
-	deleteIDs   []int        // message_id of each deleteMessage
-	editIDs     []int        // message_id of each editMessageText
-	answers     []string     // answerCallbackQuery toast texts
-	groups      []string     // sendMediaGroup "media" JSON, one per album
-	markupEdits []string     // editMessageReplyMarkup reply_markup
-	mediaLimit  int          // the next N sendMediaGroup calls answer 429 (retry_after 0)
-	mediaDown   bool         // every sendMediaGroup fails with 400
-	sendModes   []string     // sendMessage parse_mode
-	editModes   []string     // editMessageText parse_mode
-	inlines     []url.Values // answerInlineQuery form fields
-	forbidden   bool         // message calls answer 403 "bot was blocked by the user"
-	refused     []string     // methods refused with 403, in order
-	sendChats   []string     // sendMessage chat_id, parallel to texts
-	copies      []string     // copyMessage/copyMessages as "to<-from:ids", in order
-	blockedChat string       // sendMessage/copyMessage to this chat_id answer 403
-	copyDown    bool         // copyMessage(s) fail with 400
-	filesDown   bool         // sendDocument/sendPhoto fail with 400
+	mu             sync.Mutex
+	texts          []string            // sendMessage
+	edits          []string            // editMessageText
+	markups        []string            // sendMessage reply_markup
+	editMarkups    []string            // editMessageText reply_markup
+	files          []string            // sendDocument/sendPhoto caption
+	deletes        int                 // deleteMessage calls
+	deleteIDs      []int               // message_id of each deleteMessage
+	editIDs        []int               // message_id of each editMessageText
+	answers        []string            // answerCallbackQuery toast texts
+	exportAttempts []string            // ordered file IDs of each send request, including refusals
+	exportFaults   map[string][]string // scripted API response bodies keyed by joined file IDs
+	markupDown     bool                // cannot clear an old export keyboard
+	summaryDown    bool                // cannot send a partial summary
+	groups         []string            // sendMediaGroup "media" JSON, one per album
+	markupEdits    []string            // editMessageReplyMarkup reply_markup
+	mediaLimit     int                 // the next N sendMediaGroup calls answer 429 (retry_after 0)
+	mediaDown      bool                // every sendMediaGroup fails with 400
+	sendModes      []string            // sendMessage parse_mode
+	editModes      []string            // editMessageText parse_mode
+	inlines        []url.Values        // answerInlineQuery form fields
+	forbidden      bool                // message calls answer 403 "bot was blocked by the user"
+	refused        []string            // methods refused with 403, in order
+	sendChats      []string            // sendMessage chat_id, parallel to texts
+	copies         []string            // copyMessage/copyMessages as "to<-from:ids", in order
+	blockedChat    string              // sendMessage/copyMessage to this chat_id answer 403
+	copyDown       bool                // copyMessage(s) fail with 400
+	filesDown      bool                // sendDocument/sendPhoto fail with 400
 }
 
 // messageMethods are the calls a blocked user makes Telegram refuse.
@@ -149,7 +153,7 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 	sent := &capture{}
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sent.refuse(w, r) {
+		if sent.refuse(w, r) || sent.scriptExport(w, r) {
 			return
 		}
 		switch {
@@ -169,6 +173,9 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 				return
 			}
 			sent.record(&sent.files, r.FormValue("caption"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":1}}`)
+			return
 		case strings.HasSuffix(r.URL.Path, "/editMessageReplyMarkup"):
 			sent.record(&sent.markupEdits, r.FormValue("reply_markup"))
 		case strings.HasSuffix(r.URL.Path, "/sendMediaGroup"):
@@ -190,7 +197,15 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 				return
 			}
 			sent.record(&sent.groups, r.FormValue("media"))
-			_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+			var media []json.RawMessage
+			if err := json.Unmarshal([]byte(r.FormValue("media")), &media); err != nil {
+				t.Error(err)
+			}
+			msgs := make([]map[string]int, len(media))
+			for i := range msgs {
+				msgs[i] = map[string]int{"message_id": i + 1}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": msgs})
 			return
 		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
 			sent.mu.Lock()
@@ -267,6 +282,12 @@ func commandUpdate(cmd string) *models.Update {
 			{Type: models.MessageEntityTypeBotCommand, Offset: 0, Length: len(text)},
 		},
 	}}
+}
+
+func exportResumeUpdate() *models.Update {
+	u := commandUpdate("export")
+	u.Message.Text += " resume"
+	return u
 }
 
 // dataCallback is a button tap by user 100 on message 7.

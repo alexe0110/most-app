@@ -42,7 +42,7 @@ func TestCallback_inaccessibleMessageChangesNothing(t *testing.T) {
 		"d:cat:" + id + ":" + cat, "d:ga:" + id + ":" + cat, "d:gpk:" + id, "d:sc:" + id + ":" + cat,
 		"d:chc:" + id, "d:snd:" + id, "d:rn:" + id, "d:rnc:" + id, "d:del:" + id, "d:dy:" + id, "d:dn:" + id,
 		"d:lc:" + cat + ":1", "d:lb", "d:tr", "d:try", "d:trn", "d:rt:" + id, "d:rs:" + id, "d:dc", "d:rta",
-		"d:exp", "d:dd", "d:rsm:sm", "d:oc:" + id + ":s", "d:sb", "d:inl:0", "d:zzz", "d:",
+		"d:dd", "d:rsm:sm", "d:oc:" + id + ":s", "d:sb", "d:inl:0", "d:zzz", "d:",
 	} {
 		t.Run(data, func(t *testing.T) {
 			answers := len(sent.answers)

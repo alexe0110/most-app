@@ -116,6 +116,15 @@ func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
 // ExportAll returns the next page (at most exportLimit) of the user's saved
 // documents to resend, after the cursor; the zero cursor starts from the oldest.
 func (s *Service) ExportAll(ctx context.Context, user UserID, after ExportCursor) (Export, error) {
+	return s.exportPage(ctx, user, after, after.IsZero())
+}
+
+// ContinueExport fetches another page, including a retry from the zero cursor.
+func (s *Service) ContinueExport(ctx context.Context, user UserID, after ExportCursor) (Export, error) {
+	return s.exportPage(ctx, user, after, false)
+}
+
+func (s *Service) exportPage(ctx context.Context, user UserID, after ExportCursor, track bool) (Export, error) {
 	docs, err := s.repo.SavedForExport(ctx, user, after, exportLimit)
 	if err != nil {
 		return Export{}, fmt.Errorf("list for export: %w", err)
@@ -128,7 +137,7 @@ func (s *Service) ExportAll(ctx context.Context, user UserID, after ExportCursor
 	if err != nil {
 		return Export{}, fmt.Errorf("count saved after: %w", err)
 	}
-	if after.IsZero() {
+	if track {
 		// The "send more" pages continue one export; count it once.
 		s.track(ctx, Event{User: user, Name: EventExport})
 	}

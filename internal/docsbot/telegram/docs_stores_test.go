@@ -235,6 +235,8 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 		wantTTL time.Duration
 	}{
 		{"renames", d.renames.TTL(), d.renames.Limit(), renameTTL},
+		{"export progress", d.exportProgress.TTL(), d.exportProgress.Limit(), exportTTL},
+		{"spent export starts", d.exportStarts.TTL(), d.exportStarts.Limit(), exportTTL},
 		{"confirms", d.confirms.TTL(), d.confirms.Limit(), confirmTTL},
 		{"searches", d.searches.TTL(), d.searches.Limit(), searchTTL},
 		{"origins", d.origins.TTL(), d.origins.Limit(), originTTL},
