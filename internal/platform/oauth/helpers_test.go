@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -42,22 +43,73 @@ func (f *fakeStore) SaveState(_ context.Context, s State) error {
 	return nil
 }
 
-func (f *fakeStore) TakeState(_ context.Context, state string) (State, error) {
+func (f *fakeStore) ClaimState(_ context.Context, claim Claim) (State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	s, ok := f.states[state]
-	if !ok {
+	s, ok := f.states[claim.State]
+	if !ok || s.Verifier == "" || s.Bot != claim.Bot || s.Provider != claim.Provider || !time.Now().Before(s.ExpiresAt) {
 		return State{}, ErrStateNotFound
 	}
-	delete(f.states, state)
+	s.ClaimID = claim.Private
+	f.states[s.Value] = State{Value: s.Value, ClaimID: s.ClaimID, UserID: s.UserID, Bot: s.Bot, Provider: s.Provider, ExpiresAt: s.ExpiresAt}
 	return s, nil
 }
 
-func (f *fakeStore) SaveIntegration(_ context.Context, userID, bot, provider, status string, enc []byte) error {
+func (f *fakeStore) DiscardClaim(_ context.Context, st State) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.integrations[igKey(userID, bot, provider)] = Integration{RefreshTokenEnc: enc, Status: status}
+	if current, ok := f.states[st.Value]; ok && current.ClaimID == st.ClaimID {
+		delete(f.states, st.Value)
+	}
 	return nil
+}
+
+func (f *fakeStore) CancelState(_ context.Context, userID, bot, provider, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, st := range f.states {
+		if CancellationID(key) == id && st.UserID == userID && st.Bot == bot && st.Provider == provider {
+			delete(f.states, key)
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) Finalize(_ context.Context, st State, enc []byte) (ConnectionResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	claim, ok := f.states[st.Value]
+	if !ok || claim.ClaimID != st.ClaimID || claim.Verifier != "" || claim.UserID != st.UserID || claim.Bot != st.Bot || claim.Provider != st.Provider || !time.Now().Before(claim.ExpiresAt) {
+		return ConnectionResult{}, ErrStateNotFound
+	}
+	delete(f.states, st.Value)
+	for key, candidate := range f.states {
+		if candidate.UserID == st.UserID && candidate.Bot == st.Bot && candidate.Provider == st.Provider && !candidate.ExpiresAt.After(claim.ExpiresAt) {
+			delete(f.states, key)
+		}
+	}
+	ig := Integration{RefreshTokenEnc: enc, Status: StatusActive}
+	f.integrations[igKey(st.UserID, st.Bot, st.Provider)] = ig
+	return ConnectionResult{GuardProvider: st.Provider, Guard: ig}, nil
+}
+
+func (f *fakeStore) RevokeMatching(_ context.Context, userID, bot, provider string, enc []byte) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := igKey(userID, bot, provider)
+	ig, ok := f.integrations[key]
+	if !ok || ig.Status != StatusActive || !bytes.Equal(ig.RefreshTokenEnc, enc) {
+		return false, nil
+	}
+	ig.Status = StatusRevoked
+	f.integrations[key] = ig
+	return true, nil
+}
+
+func (f *fakeStore) setGoogleIntegration(enc []byte, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.integrations[igKey("user-1", "docs", "google")] = Integration{RefreshTokenEnc: enc, Status: status}
 }
 
 func (f *fakeStore) Integration(_ context.Context, userID, bot, provider string) (Integration, error) {
@@ -70,18 +122,40 @@ func (f *fakeStore) Integration(_ context.Context, userID, bot, provider string)
 	return ig, nil
 }
 
-func (f *fakeStore) UpdateIntegrationStatus(_ context.Context, userID, bot, provider, status string) error {
+func (f *fakeStore) BeginDisconnect(_ context.Context, userID, bot, provider string) (Integration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ig, ok := f.integrations[igKey(userID, bot, provider)]
 	if !ok {
-		return ErrNoIntegration
+		f.disconnectLocked(userID, bot, provider)
+		return Integration{}, ErrNoIntegration
 	}
-	ig.Status = status
-	f.integrations[igKey(userID, bot, provider)] = ig
+	return ig, nil
+}
+
+func (f *fakeStore) CompleteDisconnect(_ context.Context, userID, bot, provider string, expected Integration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ig, ok := f.integrations[igKey(userID, bot, provider)]
+	if !ok || ig.Status != expected.Status || !bytes.Equal(ig.RefreshTokenEnc, expected.RefreshTokenEnc) {
+		return ErrDisconnectSuperseded
+	}
+	f.disconnectLocked(userID, bot, provider)
 	return nil
 }
 
+func (f *fakeStore) disconnectLocked(userID, bot, provider string) {
+	for k, st := range f.states {
+		if st.UserID == userID && st.Bot == bot && st.Provider == provider {
+			delete(f.states, k)
+		}
+	}
+	key := igKey(userID, bot, provider)
+	if ig, ok := f.integrations[key]; ok {
+		ig.Status = StatusDisconnected
+		f.integrations[key] = ig
+	}
+}
 func (f *fakeStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provider string, swap TokenSwap) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -93,7 +167,7 @@ func (f *fakeStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provid
 		return err
 	}
 	ig, ok := f.integrations[igKey(userID, bot, provider)]
-	if !ok || !bytes.Equal(ig.RefreshTokenEnc, swap.Old) {
+	if !ok || ig.Status != swap.Status || !bytes.Equal(ig.RefreshTokenEnc, swap.Old) {
 		return nil
 	}
 	ig.RefreshTokenEnc = swap.New
@@ -137,7 +211,8 @@ type fakeGoogle struct {
 	expiresIn     int  // access token lifetime in seconds (0 => 3600)
 	rotate        bool // refresh returns a new refresh token, as Yandex may
 	// onRefresh runs while a refresh request is in flight.
-	onRefresh func()
+	onRefresh  func()
+	onExchange func()
 
 	exchanges atomic.Int32 // authorization_code requests served
 	refreshes atomic.Int32 // refresh_token requests served
@@ -159,6 +234,9 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch grant {
 		case "authorization_code":
 			f.exchanges.Add(1)
+			if f.onExchange != nil {
+				f.onExchange()
+			}
 		case "refresh_token":
 			f.refreshes.Add(1)
 			if f.onRefresh != nil {
@@ -218,7 +296,7 @@ func newServiceAt(t *testing.T, store Store, onConnected OnConnected, baseURL st
 		ClientSecret: "client-secret",
 		TokenEncKey:  keyB64(t, 0x09),
 		PublicURL:    "https://most.example",
-		BotURL:       "https://t.me/most_files_bot",
+		Bot:          "docs", BotURL: "https://t.me/most_files_bot",
 	}, fakeProvider(baseURL), store, onConnected, discardLog())
 	require.NoError(t, err)
 	return svc

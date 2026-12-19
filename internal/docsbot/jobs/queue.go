@@ -73,10 +73,12 @@ func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID,
 	return nil
 }
 
-// CancelUploads removes the user's pending (not yet running) upload_document
-// jobs. Sync and trash jobs stay: their workers handle disconnected cloud storage.
-func (q *Queue) CancelUploads(ctx context.Context, user docsbot.UserID) error {
-	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind())
+// CancelUploadsTx removes queued uploads as part of the same local disconnect.
+func (q *Queue) CancelUploadsTx(ctx context.Context, tx pgx.Tx, user docsbot.UserID) error {
+	if _, err := q.client.DeleteJobsByArgTx(ctx, tx, UploadDocumentArgs{}.Kind(), "UserID", string(user)); err != nil {
+		return fmt.Errorf("cancel uploads: %w", err)
+	}
+	return nil
 }
 
 // CancelUserJobs removes the user's pending upload_document, storage_sync and

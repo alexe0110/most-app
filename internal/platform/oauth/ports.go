@@ -6,51 +6,65 @@ import (
 )
 
 // State is a one-time OAuth state with its PKCE verifier, bound to a user, a
-// bot of the series and a provider.
+// bot of the series and a provider. After claim, ClaimID is private and Value identifies cancellation.
 type State struct {
 	Value     string
-	UserID    string // internal user id (UUID)
+	ClaimID   string
+	UserID    string
 	Bot       string
-	Provider  string // Provider.Name of the Service that issued it
-	Verifier  string // PKCE code verifier
+	Provider  string
+	Verifier  string
 	ExpiresAt time.Time
 }
 
-// Integration is a stored provider connection: the encrypted refresh token and
-// its status.
+// Claim identifies the public state and its private replacement.
+type Claim struct {
+	State, Private, Bot, Provider string
+}
+
+// Integration is a stored provider connection.
 type Integration struct {
 	RefreshTokenEnc []byte
 	Status          string
 }
 
-// TokenSwap is a refresh-token rotation: the ciphertext read from the store and
-// the ciphertext of the token that replaces it.
+// TokenSwap is a refresh-token rotation.
 type TokenSwap struct {
 	Old, New []byte
+	Status   string
 }
 
-// Store persists OAuth states and provider integrations. The interface is
-// declared here, at the consumer; docsbot/postgres implements it. provider is
-// passed explicitly so the adapter stays generic over the integrations table.
-// An implementation may react to a saved or updated status in the same write
-// (the bot's chosen cloud follows connect and disconnect).
+// ConnectionResult is the committed outcome. The guard identifies the grant
+// that justified the outcome (the chosen grant in case of refusal).
+type ConnectionResult struct {
+	GuardProvider string
+	Guard         Integration
+	Busy          bool
+}
+
+// Store persists OAuth states and integrations. Finalize consumes a valid
+// claim and records the winning integration and bot-specific effects atomically.
 type Store interface {
 	SaveState(ctx context.Context, s State) error
-	// TakeState fetches and deletes a state in one shot, returning
-	// ErrStateNotFound if it is missing (unknown or already used).
-	TakeState(ctx context.Context, state string) (State, error)
-
-	SaveIntegration(ctx context.Context, userID, bot, provider, status string, refreshTokenEnc []byte) error
-	// Integration returns the stored connection or ErrNoIntegration.
+	ClaimState(ctx context.Context, claim Claim) (State, error)
+	DiscardClaim(ctx context.Context, st State) error
+	CancelState(ctx context.Context, userID, bot, provider, cancellationID string) error
+	Finalize(ctx context.Context, st State, enc []byte) (ConnectionResult, error)
 	Integration(ctx context.Context, userID, bot, provider string) (Integration, error)
-	UpdateIntegrationStatus(ctx context.Context, userID, bot, provider, status string) error
-	// ReplaceRefreshToken stores a rotated refresh token only if the row still
-	// holds swap.Old; otherwise (a reconnect landed meanwhile) it does nothing
-	// and returns nil.
+	BeginDisconnect(ctx context.Context, userID, bot, provider string) (Integration, error)
+	CompleteDisconnect(ctx context.Context, userID, bot, provider string, expected Integration) error
+	RevokeMatching(ctx context.Context, userID, bot, provider string, enc []byte) (bool, error)
 	ReplaceRefreshToken(ctx context.Context, userID, bot, provider string, swap TokenSwap) error
 }
 
-// OnConnected is called after a successful connection to provider (its
-// Provider.Name). The bot provides it to notify the user in Telegram; a
-// returned error is logged, not fatal.
-type OnConnected func(ctx context.Context, userID, provider string) error
+// Notice describes a committed connection outcome. Current rechecks its guard
+// immediately before a bot side effect, since the database transaction cannot
+// span Telegram HTTP calls.
+type Notice struct {
+	UserID, Provider, GuardProvider string
+	Busy                            bool
+	Current                         func(context.Context) (bool, error)
+}
+
+// OnConnected reports a committed outcome to the bot.
+type OnConnected func(ctx context.Context, notice Notice) error

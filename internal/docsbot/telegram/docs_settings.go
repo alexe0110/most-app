@@ -128,7 +128,9 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 	chatID, msgID := p.chatID, p.msgID
 	// Read before the disconnect clears the choice.
 	provider := d.chosenCloud(ctx, user)
-	if err := d.svc.Disconnect(ctx, user); err != nil {
+	if err := d.svc.Disconnect(ctx, user); errors.Is(err, docsbot.ErrStorageChanged) {
+		return
+	} else if err != nil {
 		d.fail(ctx, b, chatID, "disconnect", err)
 		return
 	}

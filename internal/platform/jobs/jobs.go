@@ -116,6 +116,15 @@ func (i *Inserter) InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, 
 // jobs are left to finish. argKey must be a trusted constant (a job-args field
 // name), never user input, since it is interpolated into the query.
 func (i *Inserter) DeleteJobsByArg(ctx context.Context, kind, argKey, argVal string) (int, error) {
+	return i.deleteJobsByArg(ctx, nil, kind, argKey, argVal)
+}
+
+// DeleteJobsByArgTx removes queued jobs in the caller's transaction.
+func (i *Inserter) DeleteJobsByArgTx(ctx context.Context, tx pgx.Tx, kind, argKey, argVal string) (int, error) {
+	return i.deleteJobsByArg(ctx, tx, kind, argKey, argVal)
+}
+
+func (i *Inserter) deleteJobsByArg(ctx context.Context, tx pgx.Tx, kind, argKey, argVal string) (int, error) {
 	params := river.NewJobDeleteManyParams().
 		Kinds(kind).
 		States(
@@ -128,7 +137,13 @@ func (i *Inserter) DeleteJobsByArg(ctx context.Context, kind, argKey, argVal str
 		First(100)
 	total := 0
 	for {
-		res, err := i.river.JobDeleteMany(ctx, params)
+		var res *river.JobDeleteManyResult
+		var err error
+		if tx != nil {
+			res, err = i.river.JobDeleteManyTx(ctx, tx, params)
+		} else {
+			res, err = i.river.JobDeleteMany(ctx, params)
+		}
 		if err != nil {
 			return total, fmt.Errorf("delete jobs by arg: %w", err)
 		}

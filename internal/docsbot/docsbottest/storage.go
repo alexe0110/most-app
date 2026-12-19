@@ -140,3 +140,5 @@ type NoFiles struct{}
 func (NoFiles) Download(context.Context, string) ([]byte, string, error) {
 	return nil, "", errors.New("unexpected download")
 }
+
+func (FakeAuth) Cancel(context.Context, string, string, string, string) error { return nil }

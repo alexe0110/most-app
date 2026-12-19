@@ -158,10 +158,3 @@ func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, provide
 	id, ok := r.folders(provider)[cat]
 	return id, ok, nil
 }
-
-func (r *FakeRepo) DeleteFolders(_ context.Context, _ docsbot.UserID, provider docsbot.Provider) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	clear(r.folders(provider))
-	return nil
-}

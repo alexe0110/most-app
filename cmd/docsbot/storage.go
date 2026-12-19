@@ -28,7 +28,11 @@ func (c oauthConn) Revoke(ctx context.Context, user docsbot.UserID) error {
 // Disconnect handles the user turning the cloud off: best-effort revoke at the
 // provider and mark the integration disconnected (not revoked) locally.
 func (c oauthConn) Disconnect(ctx context.Context, user docsbot.UserID) error {
-	return c.oauth.DisconnectBestEffort(ctx, string(user), docsbot.BotName)
+	err := c.oauth.DisconnectBestEffort(ctx, string(user), docsbot.BotName)
+	if errors.Is(err, oauth.ErrDisconnectSuperseded) {
+		return docsbot.ErrStorageChanged
+	}
+	return err
 }
 
 // gdriveClients adapts oauth.Service to gdrive.Clients, fixing the bot to docsbot.BotName.

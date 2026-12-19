@@ -177,6 +177,6 @@ func YandexRevoke(revokeURL, clientID, clientSecret string) RevokeFunc {
 		if resp.StatusCode == http.StatusBadRequest && body.Error == "invalid_token" {
 			return nil
 		}
-		return fmt.Errorf("revoke at yandex: status %d %s", resp.StatusCode, body.Error)
+		return fmt.Errorf("revoke at yandex: status %d", resp.StatusCode)
 	}
 }

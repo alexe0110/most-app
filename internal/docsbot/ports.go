@@ -37,8 +37,6 @@ type Repo interface {
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
 	// the stuck-clock keeps running from enqueue time (sweeper 24h backstop).
 	MarkUploading(ctx context.Context, user UserID, id DocumentID) error
-	// ResetPendingUploads resets the user's pending/uploading saved documents back to none.
-	ResetPendingUploads(ctx context.Context, user UserID) error
 	// TitleExistsInCategory reports whether the user already has a saved document
 	// with this exact title in the category (used to de-duplicate default names).
 	TitleExistsInCategory(ctx context.Context, user UserID, cat Category, title string) (bool, error)
@@ -130,7 +128,7 @@ type Storage interface {
 	// the provider is unreachable; an error means the local state could not be updated.
 	Revoke(ctx context.Context, user UserID) error
 	// Disconnect is a user-initiated disconnect: it marks the integration
-	// disconnected-by-user, so later uploads fall back to Telegram silently.
+	// disconnected-by-user, cancels queued uploads and resets pending documents atomically.
 	Disconnect(ctx context.Context, user UserID) error
 	// Place puts the remote file into the category's folder under the name and
 	// returns its current remote id. Unsupported changes return ErrStorageManual.
@@ -216,8 +214,6 @@ type FileSource interface {
 // Folders reports the cached folder id of a user's category in one cloud, if known.
 type Folders interface {
 	CategoryFolderID(ctx context.Context, user UserID, provider Provider, cat Category) (id string, ok bool, err error)
-	// DeleteFolders clears the user's cached folder ids in provider; other clouds keep theirs.
-	DeleteFolders(ctx context.Context, user UserID, provider Provider) error
 }
 
 // Uploads writes a document's upload state together with its cloud upload job.
@@ -276,8 +272,6 @@ type SaveChoice struct {
 // JobCanceler removes a user's queued jobs. Unlike Uploads and Syncs it touches
 // the queue only, not document rows.
 type JobCanceler interface {
-	// CancelUploads removes the user's pending (not yet running) upload_document jobs.
-	CancelUploads(ctx context.Context, user UserID) error
 	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs and
 	// remote trashes. Used when the user's data is deleted.
 	CancelUserJobs(ctx context.Context, user UserID) error

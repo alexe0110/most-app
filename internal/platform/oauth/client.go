@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -62,10 +63,14 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		return tok, nil
 	}
 
-	tok, err := s.refreshLocked(ctx, userID, bot, ig)
+	tok, _, err := s.refreshLocked(ctx, userID, bot, ig, false)
 	if isInvalidGrant(err) {
-		if uErr := s.store.UpdateIntegrationStatus(ctx, userID, bot, s.provider.Name, StatusRevoked); uErr != nil {
-			s.log.ErrorContext(ctx, "mark integration revoked", "err", uErr, "user_id", userID)
+		matched, uErr := s.store.RevokeMatching(ctx, userID, bot, s.provider.Name, ig.RefreshTokenEnc)
+		if uErr != nil {
+			return nil, fmt.Errorf("mark integration revoked: %w", uErr)
+		}
+		if !matched {
+			return nil, ErrAccessDisconnected
 		}
 		return nil, ErrAccessRevoked
 	}
@@ -87,25 +92,41 @@ func (s *Service) AccessToken(ctx context.Context, userID, bot string) (string, 
 // rotated refresh token and caches the result. The caller holds the per-user
 // lock. On invalid_grant it drops the cache and returns the oauth2 error
 // (isInvalidGrant); what that means is the caller's call.
-func (s *Service) refreshLocked(ctx context.Context, userID, bot string, ig Integration) (*oauth2.Token, error) {
+func (s *Service) refreshLocked(ctx context.Context, userID, bot string, ig Integration, forRevoke bool) (*oauth2.Token, []byte, error) {
 	key := tokenKey(userID, bot)
 	refresh, err := s.enc.decrypt(ig.RefreshTokenEnc)
 	if err != nil {
-		return nil, fmt.Errorf("decrypt refresh token: %w", err)
+		return nil, ig.RefreshTokenEnc, fmt.Errorf("decrypt refresh token: %w", err)
 	}
 	tok, err := s.config().TokenSource(s.tokenCtx(ctx), &oauth2.Token{RefreshToken: string(refresh)}).Token()
 	if err != nil {
 		if isInvalidGrant(err) {
 			s.tokens.drop(key)
 		}
-		return nil, fmt.Errorf("refresh access token: %w", err)
+		return nil, ig.RefreshTokenEnc, fmt.Errorf("refresh access token: %w", providerError{err})
 	}
 	cacheEnc := ig.RefreshTokenEnc
 	if tok.RefreshToken != "" && tok.RefreshToken != string(refresh) {
-		cacheEnc = s.rotate(ctx, userID, bot, ig.RefreshTokenEnc, tok.RefreshToken)
+		cacheEnc = s.rotate(ctx, userID, bot, ig, tok.RefreshToken)
 	}
-	s.tokens.put(key, cacheEnc, tok, time.Now())
-	return tok, nil
+	// Rotation may have lost a race, and an account deletion may have
+	// committed during HTTP. Never return or cache those obsolete tokens.
+	// Like the rotation write, this read must finish even when the caller
+	// cancels as the provider returns a replacement refresh token.
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+	defer cancel()
+	current, err := s.store.Integration(checkCtx, userID, bot, s.provider.Name)
+	if errors.Is(err, ErrNoIntegration) || (err == nil && (current.Status != ig.Status || !bytes.Equal(current.RefreshTokenEnc, cacheEnc))) {
+		s.tokens.drop(key)
+		return nil, ig.RefreshTokenEnc, ErrAccessDisconnected
+	}
+	if err != nil {
+		return nil, ig.RefreshTokenEnc, fmt.Errorf("check refreshed integration: %w", err)
+	}
+	if !forRevoke {
+		s.tokens.put(key, cacheEnc, tok, time.Now())
+	}
+	return tok, cacheEnc, nil
 }
 
 // rotate stores a refresh token the provider rotated and returns the ciphertext
@@ -113,21 +134,21 @@ func (s *Service) refreshLocked(ctx context.Context, userID, bot string, ig Inte
 // token when the provider sends none, so a non-rotating provider (Google)
 // never gets here. A failure is logged, not returned: the access token is
 // already in hand, and the old refresh token stays in the store.
-func (s *Service) rotate(ctx context.Context, userID, bot string, oldEnc []byte, newRefresh string) []byte {
+func (s *Service) rotate(ctx context.Context, userID, bot string, ig Integration, newRefresh string) []byte {
 	newEnc, err := s.enc.encrypt([]byte(newRefresh))
 	if err != nil {
 		s.log.ErrorContext(ctx, "encrypt rotated refresh token", "err", err, "user_id", userID)
-		return oldEnc
+		return ig.RefreshTokenEnc
 	}
 	// The provider may have already invalidated the old token, so a rotation
 	// it handed out must reach the store even if the caller's ctx ends right
 	// now (a job cancelled mid-refresh); the write keeps its own bound.
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer cancel()
-	swap := TokenSwap{Old: oldEnc, New: newEnc}
+	swap := TokenSwap{Old: ig.RefreshTokenEnc, New: newEnc, Status: ig.Status}
 	if err := s.store.ReplaceRefreshToken(wctx, userID, bot, s.provider.Name, swap); err != nil {
-		s.log.ErrorContext(ctx, "store rotated refresh token", "err", err, "user_id", userID)
-		return oldEnc
+		s.log.ErrorContext(ctx, "store rotated refresh token failed", "user_id", userID)
+		return ig.RefreshTokenEnc
 	}
 	return newEnc
 }
@@ -141,3 +162,10 @@ func isInvalidGrant(err error) bool {
 	}
 	return false
 }
+
+// providerError preserves the cause for classification without exposing a
+// provider response body or request details to application logs.
+type providerError struct{ cause error }
+
+func (e providerError) Error() string { return "oauth provider request failed" }
+func (e providerError) Unwrap() error { return e.cause }

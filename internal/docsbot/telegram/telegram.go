@@ -17,6 +17,7 @@ import (
 // the domain never sees OAuth.
 type Authorizer interface {
 	AuthURL(ctx context.Context, userID, bot string) (string, error)
+	Cancel(ctx context.Context, userID, bot, provider, cancellationID string) error
 }
 
 // Deps are the required collaborators of the adapter.

@@ -12,6 +12,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -42,9 +43,9 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 			e := newNotifierEnv(t)
 			var logs lockedBuffer
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.NewJSONHandler(&logs, nil)),
-				telegram.WithConnectSettings(msgs, e.svc, docsbottest.FakeAuth{}))
+				telegram.WithConnectSettings(msgs, e.svc))
 
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
 			require.Regexp(t, `"msg":"storage connected"[^\n]*"provider":"google"`, logs.String(), "the connected cloud is named")
 
 			sends := e.api.callsOf("sendMessage")
@@ -76,9 +77,9 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 		e := newNotifierEnv(t)
 		e.api.editErr = "Bad Request: message to edit not found"
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
-			telegram.WithConnectSettings(msgs, e.svc, docsbottest.FakeAuth{}))
+			telegram.WithConnectSettings(msgs, e.svc))
 
-		require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
+		require.NoError(t, notify(t.Context(), currentNotice("google")))
 		require.Len(t, e.api.callsOf("editMessageText"), 1)
 	})
 
@@ -86,9 +87,9 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 		msgs := remember(t)
 		e := newNotifierEnv(t)
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
-			telegram.WithConnectSettings(msgs, failingSettings{}, docsbottest.FakeAuth{}))
+			telegram.WithConnectSettings(msgs, failingSettings{}))
 
-		require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
+		require.NoError(t, notify(t.Context(), currentNotice("google")))
 		require.Empty(t, e.api.callsOf("editMessageText"))
 	})
 }
@@ -116,7 +117,7 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 			}
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
 
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, "google"))
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
 
 			sends := e.api.callsOf("sendMessage")
 			if tt.want == "" {
@@ -131,102 +132,29 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 	}
 }
 
-// clearedChoice is the service after the user disconnected the chosen cloud
-// between the refusal and its message: there is no cloud to name.
-type clearedChoice struct{ *docsbot.Service }
-
-func (clearedChoice) ChosenStorage(context.Context, docsbot.UserID) (docsbot.Provider, error) {
-	return "", nil
+func currentNotice(provider string) oauth.Notice {
+	return oauth.Notice{UserID: docsbottest.TestUserID, Provider: provider, GuardProvider: provider,
+		Current: func(context.Context) (bool, error) { return true, nil }}
 }
 
-// failingAuth is a consent-page builder that is down.
-type failingAuth struct{}
-
-func (failingAuth) AuthURL(context.Context, string, string) (string, error) {
-	return "", errors.New("auth down")
-}
-
-// A second cloud connected while Google is chosen is refused in the domain; the
-// user is told why and what to do: disconnect Google in /settings while it
-// works, or reconnect or disconnect it right here when it lost its access.
 func TestNotifyConnected_busyCloud(t *testing.T) {
-	const disconnect = `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`
-	// Disconnect first, reconnect in the row below.
-	const disconnectThenReconnect = disconnect + `}],[{"text":"☁️ Переподключить облако","url":"https://auth.example/consent"`
-	tests := []struct {
-		name       string
-		google     docsbottest.FakeStorage
-		auth       telegram.Authorizer
-		cleared    bool
-		chosen     docsbot.Provider // the refused cloud is the other one; Google when empty
-		blocked    bool
-		wantText   string // "" for no message
-		wantMarkup []string
-		noMarkup   []string
-	}{
-		{"google works", docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeAuth{}, false, "", false,
-			"Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. " +
-				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings.",
-			nil, []string{"d:dca", "url"}},
-		{"google lost its access", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", false,
-			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
-				"Подключи его заново или отключи — тогда можно будет подключить Яндекс Диск.",
-			[]string{disconnectThenReconnect}, nil},
-		{"no consent link: disconnect only", docsbottest.FakeStorage{}, nil, false, "", false,
-			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
-				"Отключи его — тогда можно будет подключить Яндекс Диск.",
-			[]string{disconnect}, []string{"url"}},
-		{"choice cleared in between: only logged", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, true, "", false, "", nil, nil},
-		{"consent link fails: disconnect only", docsbottest.FakeStorage{}, failingAuth{}, false, "", false,
-			"Не подключил Яндекс Диск: выбран Google Диск, а доступ к нему я потерял. " +
-				"Отключи его — тогда можно будет подключить Яндекс Диск.",
-			[]string{disconnect}, []string{"url"}},
-		{"user blocked the bot: no error", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, "", true, "", nil, nil},
-		{"yandex chosen, google refused", docsbottest.FakeStorage{}, docsbottest.FakeAuth{}, false, docsbot.ProviderYandex, false,
-			"Не подключил Google Диск: выбран Яндекс Диск, а доступ к нему я потерял. " +
-				"Подключи его заново или отключи — тогда можно будет подключить Google Диск.",
-			[]string{`"text":"🔌 Отключить Яндекс Диск","callback_data":"d:dca"`}, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newNotifierEnvGoogle(t, tt.google)
-			if tt.chosen != "" {
-				e.repo.Chosen = tt.chosen
-			}
-			e.api.blocked = tt.blocked
-			var opts []telegram.ConnectOption
-			if tt.auth != nil {
-				opts = append(opts, telegram.WithConnectSettings(telegram.NewSettingsMessages(), e.svc, tt.auth))
-			}
-			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), opts...)
-			refused := docsbot.ProviderYandex
-			if tt.chosen == docsbot.ProviderYandex {
-				refused = docsbot.ProviderGoogle
-			}
-			if tt.cleared {
-				notify = telegram.NotifyConnected(e.bot, chatLookup{}, clearedChoice{e.svc}, slog.New(slog.DiscardHandler), opts...)
-			}
-
-			require.NoError(t, notify(t.Context(), docsbottest.TestUserID, string(refused)))
-
-			require.Empty(t, e.api.callsOf("editMessageText"))
+	for _, current := range []bool{true, false} {
+		t.Run(fmt.Sprint(current), func(t *testing.T) {
+			e := newNotifierEnv(t)
+			notice := currentNotice("yandex")
+			notice.Busy = true
+			notice.GuardProvider = "google"
+			notice.Current = func(context.Context) (bool, error) { return current, nil }
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
+			require.NoError(t, notify(t.Context(), notice))
 			sends := e.api.callsOf("sendMessage")
-			if tt.blocked {
-				require.Len(t, sends, 1, "the send was tried")
-				return
-			}
-			if tt.wantText == "" {
+			if !current {
 				require.Empty(t, sends)
 				return
 			}
 			require.Len(t, sends, 1)
-			require.Equal(t, tt.wantText, sends[0].text)
-			for _, m := range tt.wantMarkup {
-				require.Contains(t, sends[0].markup, m)
-			}
-			for _, m := range tt.noMarkup {
-				require.NotContains(t, sends[0].markup, m)
-			}
+			require.Equal(t, "Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. "+
+				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings.", sends[0].text)
 		})
 	}
 }
@@ -338,3 +266,5 @@ func TestSettings_switchCloud(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(inGoogle.ID)))
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл остался на Google Диске — удали его вручную.")
 }
+
+func (yandexAuth) Cancel(context.Context, string, string, string, string) error { return nil }

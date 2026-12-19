@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,63 @@ func TestDisconnectBestEffort(t *testing.T) {
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 	})
+}
+
+func TestDisconnectBestEffort_previousUserLifecycle(t *testing.T) {
+	for _, completed := range []bool{true, false} {
+		t.Run(fmt.Sprint(completed), func(t *testing.T) {
+			store := newFakeStore()
+			oldService := newTestService(t, store, nil, &fakeGoogle{})
+			newService := newTestService(t, store, nil, &fakeGoogle{})
+			seedIntegration(t, oldService, store, StatusActive)
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			oldService.provider.Revoke = func(ctx context.Context, _ *http.Client, _ *oauth2.Token) error {
+				close(entered)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- oldService.DisconnectBestEffort(ctx, "user-1", "docs") }()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("provider revoke did not start")
+			}
+			store.mu.Lock()
+			clear(store.states)
+			clear(store.integrations)
+			store.states["fresh"] = validState("fresh")
+			store.mu.Unlock()
+			var before Integration
+			if completed {
+				doCallback(t, newService, "?code=fresh-code&state=fresh")
+				var err error
+				before, err = store.Integration(t.Context(), "user-1", "docs", "google")
+				require.NoError(t, err)
+				require.Equal(t, StatusActive, before.Status)
+			}
+			close(release)
+			require.ErrorIs(t, <-done, ErrDisconnectSuperseded)
+			if completed {
+				after, err := store.Integration(t.Context(), "user-1", "docs", "google")
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+			} else {
+				require.Contains(t, store.states, "fresh", "fresh pending consent survives stale disconnect")
+				doCallback(t, newService, "?code=fresh-code&state=fresh")
+				ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+				require.NoError(t, err)
+				require.Equal(t, StatusActive, ig.Status)
+			}
+		})
+	}
 }
 
 func TestRevoke_hungEndpointTimesOut(t *testing.T) {
@@ -285,4 +343,21 @@ func TestRevoke_needsAccessToken(t *testing.T) {
 			require.Empty(t, svc.tokens.locks, "the lock is taken once and released")
 		})
 	}
+}
+
+func TestRevoke_needsAccessTokenAfterDisconnect(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{}
+	svc := newTestService(t, store, nil, g)
+	svc.provider.RevokeNeedsAccess = true
+	seedIntegration(t, svc, store, StatusDisconnected)
+	_, err := svc.AccessToken(t.Context(), "user-1", "docs")
+	require.ErrorIs(t, err, ErrAccessDisconnected)
+	require.NoError(t, svc.RevokeBestEffort(t.Context(), "user-1", "docs"))
+	require.EqualValues(t, 1, g.refreshes.Load())
+	require.EqualValues(t, 1, g.revokes.Load())
+	require.Empty(t, svc.tokens.entries)
+	ig, err := store.Integration(t.Context(), "user-1", "docs", "google")
+	require.NoError(t, err)
+	require.Equal(t, StatusDisconnected, ig.Status)
 }

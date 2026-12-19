@@ -22,7 +22,7 @@ select coalesce(
 -- name: SetStorageProvider :exec
 -- Records the cloud the user connected; other settings of an existing row stay.
 -- Another chosen cloud is kept while its integration is active: one cloud at a
--- time, and the domain disconnects the newcomer. A revoked or disconnected one
+-- time; OAuth finalization refuses the newcomer. A revoked or disconnected one
 -- gives way.
 insert into docs_settings as s (user_id, storage_provider)
 values (@user_id, @storage_provider)

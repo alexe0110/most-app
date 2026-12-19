@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ type Config struct {
 	ClientSecret string
 	TokenEncKey  string // base64-encoded 32-byte key for refresh-token encryption
 	PublicURL    string // base URL; the callback redirect URI is derived from it
+	Bot          string // bot that owns this callback
 	BotURL       string // t.me deep link the user is sent back to after consent
 }
 
@@ -48,6 +50,7 @@ type Service struct {
 	clientSecret string
 	publicURL    string
 	botURL       string
+	bot          string
 	store        Store
 	onConnected  OnConnected
 	enc          *encryptor
@@ -69,6 +72,9 @@ func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
+	if cfg.Bot == "" {
+		return nil, errors.New("oauth: empty bot")
+	}
 	enc, err := newEncryptor(cfg.TokenEncKey)
 	if err != nil {
 		return nil, fmt.Errorf("token cipher: %w", err)
@@ -78,6 +84,7 @@ func New(cfg Config, p Provider, store Store, onConnected OnConnected, log *slog
 		clientSecret: cfg.ClientSecret,
 		publicURL:    strings.TrimRight(cfg.PublicURL, "/"),
 		botURL:       cfg.BotURL,
+		bot:          cfg.Bot,
 		store:        store,
 		onConnected:  onConnected,
 		enc:          enc,
@@ -117,6 +124,9 @@ func (s *Service) config() *oauth2.Config {
 // AuthURL stores a one-time state with PKCE and returns the provider's consent
 // URL, with the provider's extra and per-user parameters.
 func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, error) {
+	if bot != s.bot || bot == "" {
+		return "", ErrStateNotFound
+	}
 	state, err := randomToken(stateBytes)
 	if err != nil {
 		return "", fmt.Errorf("generate state: %w", err)
@@ -166,4 +176,23 @@ func randomToken(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// CancellationID is the public state's one-way digest. It identifies a
+// cancellation without giving Telegram a usable OAuth state.
+func CancellationID(state string) string {
+	if state == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(state))
+	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+// Cancel cancels only this user's attempt, including one exchanging a code.
+// The exact provider is matched by the shared store even when its service is disabled.
+func (s *Service) Cancel(ctx context.Context, userID, bot, provider, cancellationID string) error {
+	if bot != s.bot || cancellationID == "" {
+		return nil
+	}
+	return s.store.CancelState(ctx, userID, bot, provider, cancellationID)
 }

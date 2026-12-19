@@ -15,7 +15,7 @@
 |---|---|---|
 | `users` | Пользователь Most Files: один Telegram-аккаунт — один пользователь. `deleted_at` — мягкое удаление; `source` — метка из ссылки первого `/start`; `first_start_at` — время первого `/start` | platform (порт `tg.Users`, реализация — `postgres.Users`) |
 | `integrations` | Подключение облака к боту: `(user_id, bot, provider)`, зашифрованный refresh token, статус | platform (`platform/oauth`, хранилище — `postgres.OAuthStore`) |
-| `oauth_states` | Одноразовый `state` + PKCE verifier, привязан к пользователю, боту и провайдеру | platform (`platform/oauth`) |
+| `oauth_states` | Попытка OAuth: SHA-256 одноразового state, PKCE verifier до обмена и внутренний идентификатор до финализации; привязка к пользователю, боту и провайдеру | platform (`platform/oauth`) |
 | `events` | Продуктовые события для метрик; `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
@@ -108,14 +108,14 @@ stateDiagram-v2
 
 | Из → в | Когда | Где в коде |
 |---|---|---|
-| — → `active` | Подключение облака (OAuth callback) | `oauth.Service.Callback` → `SaveIntegration` (`UpsertIntegration`) |
-| `active` → `revoked` | Провайдер вернул `invalid_grant`; удаление данных пользователя | `platform/oauth/client.go`; `RevokeBestEffort` → `UpdateIntegrationStatus` |
-| `active` → `disconnected` | Пользователь отключил облако; второе облако при активном первом | `Service.Disconnect`, `Service.OnStorageConnected` → `DisconnectBestEffort` |
-| `revoked` / `disconnected` → `active` | Повторное подключение | `oauth.Service.Callback` → `SaveIntegration` |
+| — → `active` | Подключение облака (OAuth callback) | `oauth.Service.Callback` → `Finalize` (`UpsertIntegration`) |
+| `active` → `revoked` | Провайдер вернул `invalid_grant`; удаление данных пользователя | `platform/oauth/client.go`; `RevokeBestEffort` → `RevokeMatching` |
+| `active` → `disconnected` | Пользователь отключил облако | `Service.Disconnect` → `DisconnectBestEffort` |
+| `revoked` / `disconnected` → `active` | Повторное подключение | `oauth.Service.Callback` → `Finalize` |
 
 - `revoked` — доступ отозван у провайдера (или при удалении данных); выбор облака сохраняется, пользователя просят подключить заново.
-- `disconnected` — пользователь отключил облако сам, или второе облако отклонено при активном первом; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако. Выгрузки тихо остаются в Telegram.
-- Новое подключение перезаписывает токен и статус (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`).
+- `disconnected` — пользователь отключил облако сам; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако. Выгрузки тихо остаются в Telegram.
+- Новое подключение перезаписывает токен и статус (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`). При активном другом облаке интеграция не меняется.
 
 ## Необязательные поля
 
@@ -135,7 +135,7 @@ stateDiagram-v2
 | Закрытые статус-сообщения | 24 ч после закрытия; с `failed`-документами остаются: их «Повторить» ищет строку | `purge_pending` |
 | `events`, `feedback_messages` | 180 дней | `purge_users` |
 | Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
-| `oauth_states` | 10 мин (`expires_at`); использованный удаляется сразу | callback (`TakeOAuthState`), `purge_oauth_states` |
+| `oauth_states` | 10 мин (`expires_at`); verifier заменяется при захвате, запись удаляется при завершении/отказе, отмене согласия, отключении провайдера или удалении пользователя | callback (`ClaimState`, `Finalize`, `DiscardClaim`), `purge_oauth_states` |
 | Данные пользователя | по его запросу | `DeleteUserData` — одна транзакция |
 
 ## Инварианты
@@ -152,5 +152,5 @@ stateDiagram-v2
 
 - Миграции: `migrations/docsbot/*.sql`, `migrations/stickerbot/*.sql`; запросы: `internal/docsbot/postgres/queries/*.sql` (`documents.sql`, `status_messages.sql`, `docs_settings.sql`, `integrations.sql`).
 - Статусы в домене: `internal/docsbot/document.go` (`Status`, `BackupStatus`, `BackupReason`, `SyncStatus`); статусы интеграций: `internal/platform/oauth/oauth.go`.
-- Адаптеры: `internal/docsbot/postgres/documents_backup.go`, `documents_sync.go`, `settings.go` (`DeleteUserData`), `oauth.go` (`SaveIntegration`, `UpdateIntegrationStatus`).
+- Адаптеры: `internal/docsbot/postgres/documents_backup.go`, `documents_sync.go`, `settings.go` (`DeleteUserData`), `oauth.go` (`Finalize`, `CompleteDisconnect`).
 - Очистки: `internal/docsbot/jobs/purge_pending.go`, `internal/platform/jobs/purge.go`, `purge_oauth.go`.

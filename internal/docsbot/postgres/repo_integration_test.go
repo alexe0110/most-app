@@ -44,7 +44,7 @@ func newAdapters(pool *pgxpool.Pool, jobs postgres.JobInserter) *adapters {
 		Documents:      postgres.NewDocuments(pool, jobs),
 		StatusMessages: postgres.NewStatusMessages(pool),
 		Users:          postgres.NewUsers(pool),
-		OAuthStore:     postgres.NewOAuthStore(pool),
+		OAuthStore:     postgres.NewOAuthStore(pool, noJobs{}),
 		FolderCache:    postgres.NewFolderCache(pool),
 		q:              postgres.New(pool),
 	}
@@ -187,6 +187,8 @@ func TestSaveChosen_parallelTapsSaveOnce(t *testing.T) {
 
 // noJobs is a JobInserter for tests where no job may be needed.
 type noJobs struct{}
+
+func (noJobs) CancelUploadsTx(context.Context, pgx.Tx, docsbot.UserID) error { return nil }
 
 var (
 	errUnexpectedJob = errors.New("unexpected job insert")

@@ -27,3 +27,8 @@ set deleted_at     = now(),
     source         = null,
     first_start_at = null
 where id = $1;
+
+-- name: LockUserActive :one
+select (deleted_at is null)::boolean as active
+from users where id = $1
+for no key update;

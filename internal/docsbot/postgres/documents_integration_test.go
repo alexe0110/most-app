@@ -13,6 +13,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 // domainRepo exercises *adapters through the docsbot.Repo port.
@@ -217,7 +218,8 @@ func TestDocuments_resetPendingUploads(t *testing.T) {
 		ids[i] = mk(i, s)
 	}
 
-	require.NoError(t, repo.ResetPendingUploads(ctx, user))
+	require.NoError(t, connectGrant(t, repo, oauth.State{UserID: string(user), Bot: docsbot.BotName, Provider: "google"}, []byte("grant")))
+	require.NoError(t, disconnectGrant(ctx, repo, string(user), docsbot.BotName, "google"))
 
 	want := []docsbot.BackupStatus{
 		docsbot.BackupNone, docsbot.BackupNone, docsbot.BackupBackedUp,

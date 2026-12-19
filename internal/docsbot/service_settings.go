@@ -8,36 +8,6 @@ import (
 	"slices"
 )
 
-// OnStorageConnected is the use case of a finished connect of provider. A user
-// keeps one cloud at a time: when saving the integration did not make provider
-// the chosen cloud (another one was active, see SetStorageProvider), the new
-// one is disconnected again and ErrStorageBusy returned. The choice made under
-// that guard decides, not a fresh connection check: the old cloud may have been
-// revoked since, but the choice still names it. Otherwise it clears the user's
-// cached folder ids of provider, so folders are found or created afresh (the
-// cloud may now belong to another account); other clouds keep theirs.
-func (s *Service) OnStorageConnected(ctx context.Context, user UserID, provider Provider) error {
-	st, ok := s.storages[provider]
-	if !ok {
-		return fmt.Errorf("no storage for provider %q", provider)
-	}
-	chosen, err := s.repo.StorageProvider(ctx, user)
-	if err != nil {
-		return fmt.Errorf("storage provider: %w", err)
-	}
-	if chosen != "" && chosen != provider {
-		if err := st.Disconnect(ctx, user); err != nil {
-			return fmt.Errorf("disconnect storage %q: %w", provider, err)
-		}
-		return ErrStorageBusy
-	}
-	if err := s.folders.DeleteFolders(ctx, user, provider); err != nil {
-		return fmt.Errorf("delete folders: %w", err)
-	}
-	s.track(ctx, Event{User: user, Name: EventDriveConnected, Props: EventProps{Provider: provider}})
-	return nil
-}
-
 // ActiveStorage returns the user's active cloud: the chosen one while it is
 // connected, "" otherwise.
 func (s *Service) ActiveStorage(ctx context.Context, user UserID) (Provider, error) {
@@ -103,29 +73,19 @@ func otherClouds(byProvider map[Provider]int) []CloudCount {
 	return out
 }
 
-// Disconnect turns the user's chosen cloud off at their request, cancels the user's pending
-// uploads (sync and trash jobs stay: their workers see the disconnect and settle
-// the document) and resets stuck documents back to Telegram-only. Provider failures are
-// already swallowed below this layer, so a storage error means the local
-// integration status was not updated (still active): it is returned before
-// anything is cancelled. Without a chosen cloud no cloud is touched.
+// Disconnect turns the chosen cloud off. The storage adapter atomically
+// applies the status, cancels queued uploads and resets pending documents.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	provider, storage, err := s.chosen(ctx, user)
+	_, storage, err := s.chosen(ctx, user)
 	if err != nil {
 		return err
 	}
-	if storage != nil {
-		if err := storage.Disconnect(ctx, user); err != nil {
-			return fmt.Errorf("disconnect storage: %w", err)
-		}
+	if storage == nil {
+		return nil
 	}
-	if err := s.jobs.CancelUploads(ctx, user); err != nil {
-		return fmt.Errorf("cancel uploads: %w", err)
+	if err := storage.Disconnect(ctx, user); err != nil {
+		return fmt.Errorf("disconnect storage: %w", err)
 	}
-	if err := s.repo.ResetPendingUploads(ctx, user); err != nil {
-		return fmt.Errorf("reset pending uploads: %w", err)
-	}
-	s.track(ctx, Event{User: user, Name: EventDriveDisconnected, Props: EventProps{Provider: provider}})
 	return nil
 }
 

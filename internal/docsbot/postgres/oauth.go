@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,13 +20,14 @@ import (
 type OAuthStore struct {
 	pool *pgxpool.Pool
 	q    *Queries
+	jobs UploadCanceller
 }
 
 var _ oauth.Store = (*OAuthStore)(nil)
 
 // NewOAuthStore wires OAuthStore around an existing pool.
-func NewOAuthStore(pool *pgxpool.Pool) *OAuthStore {
-	return &OAuthStore{pool: pool, q: New(pool)}
+func NewOAuthStore(pool *pgxpool.Pool, jobs UploadCanceller) *OAuthStore {
+	return &OAuthStore{pool: pool, q: New(pool), jobs: jobs}
 }
 
 // This file implements the platform/oauth Store port over the oauth_states and
@@ -37,67 +39,147 @@ func (r *OAuthStore) SaveState(ctx context.Context, s oauth.State) error {
 	if err != nil {
 		return err
 	}
-	if err := r.q.CreateOAuthState(ctx, CreateOAuthStateParams{
-		State:     s.Value,
-		UserID:    uid,
-		Bot:       s.Bot,
-		Provider:  s.Provider,
-		Verifier:  s.Verifier,
-		ExpiresAt: pgtype.Timestamptz{Time: s.ExpiresAt, Valid: true},
-	}); err != nil {
-		return fmt.Errorf("create oauth state: %w", err)
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := lockActiveOAuthUser(ctx, q, uid); err != nil {
+			return err
+		}
+		if err := q.CreateOAuthState(ctx, CreateOAuthStateParams{
+			State: oauth.CancellationID(s.Value), UserID: uid, Bot: s.Bot, Provider: s.Provider,
+			Verifier: s.Verifier, ExpiresAt: pgtype.Timestamptz{Time: s.ExpiresAt, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("create oauth state: %w", err)
+		}
+		return nil
+	})
+}
+
+func lockActiveOAuthUser(ctx context.Context, q *Queries, uid pgtype.UUID) error {
+	active, err := q.LockUserActive(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
+		return oauth.ErrStateNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock oauth user: %w", err)
 	}
 	return nil
 }
 
-// TakeState fetches and deletes a state, translating "no rows" into the domain
-// error the service expects.
-func (r *OAuthStore) TakeState(ctx context.Context, state string) (oauth.State, error) {
-	row, err := r.q.TakeOAuthState(ctx, state)
+// ClaimState atomically replaces the public state with a private claim.
+func (r *OAuthStore) ClaimState(ctx context.Context, c oauth.Claim) (oauth.State, error) {
+	row, err := r.q.ClaimOAuthState(ctx, ClaimOAuthStateParams{
+		State: oauth.CancellationID(c.State), Claim: c.Private, Bot: c.Bot, Provider: c.Provider,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return oauth.State{}, oauth.ErrStateNotFound
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return oauth.State{}, oauth.ErrStateNotFound
-		}
-		return oauth.State{}, fmt.Errorf("take oauth state: %w", err)
+		return oauth.State{}, fmt.Errorf("claim oauth state: %w", err)
 	}
 	return oauth.State{
-		Value:     state,
-		UserID:    row.UserID.String(),
-		Bot:       row.Bot,
-		Provider:  row.Provider,
-		Verifier:  row.Verifier,
-		ExpiresAt: row.ExpiresAt.Time,
+		Value: oauth.CancellationID(c.State), ClaimID: c.Private, UserID: row.UserID.String(), Bot: row.Bot,
+		Provider: row.Provider, Verifier: row.Verifier, ExpiresAt: row.ExpiresAt.Time,
 	}, nil
 }
 
-// SaveIntegration upserts the encrypted token and status for (user, bot,
-// provider). An active one of the docs bot also becomes the user's chosen cloud,
-// so the sweeper picks up their stuck uploads.
-func (r *OAuthStore) SaveIntegration(ctx context.Context, userID, bot, provider, status string, refreshTokenEnc []byte) error {
+// DiscardClaim removes a claimed state after an unsuccessful exchange.
+func (r *OAuthStore) DiscardClaim(ctx context.Context, st oauth.State) error {
+	if err := r.q.DeleteOAuthClaim(ctx, DeleteOAuthClaimParams{State: st.Value, Claim: st.ClaimID}); err != nil {
+		return fmt.Errorf("discard oauth claim: %w", err)
+	}
+	return nil
+}
+
+// CancelState cancels one exact attempt, pending or claimed, for an active user.
+func (r *OAuthStore) CancelState(ctx context.Context, userID, bot, provider, id string) error {
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
 	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
-		if _, err := q.UpsertIntegration(ctx, UpsertIntegrationParams{
-			UserID:          uid,
-			Bot:             bot,
-			Provider:        provider,
-			RefreshTokenEnc: refreshTokenEnc,
-			Status:          status,
-		}); err != nil {
-			return fmt.Errorf("upsert integration: %w", err)
-		}
-		if bot != docsbot.BotName || status != oauth.StatusActive {
+		if err := lockActiveOAuthUser(ctx, q, uid); errors.Is(err, oauth.ErrStateNotFound) {
 			return nil
+		} else if err != nil {
+			return err
 		}
-		if err := q.SetStorageProvider(ctx, SetStorageProviderParams{
-			UserID: uid, StorageProvider: pgtype.Text{String: provider, Valid: true},
-		}); err != nil {
-			return fmt.Errorf("set storage provider: %w", err)
+		if err := q.CancelOAuthState(ctx, CancelOAuthStateParams{State: id, UserID: uid, Bot: bot, Provider: provider}); err != nil {
+			return fmt.Errorf("cancel oauth attempt: %w", err)
 		}
 		return nil
 	})
+}
+
+// Finalize consumes a still-valid claim and atomically applies the connection.
+func (r *OAuthStore) Finalize(ctx context.Context, st oauth.State, enc []byte) (oauth.ConnectionResult, error) {
+	uid, err := parseUUID(st.UserID)
+	if err != nil {
+		return oauth.ConnectionResult{}, err
+	}
+	var result oauth.ConnectionResult
+	err = inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		// Deletion, issuance and disconnect take this same lock before writes.
+		if err := lockActiveOAuthUser(ctx, q, uid); err != nil {
+			return err
+		}
+		createdAt, err := q.ConsumeOAuthClaim(ctx, ConsumeOAuthClaimParams{
+			State: st.Value, Claim: st.ClaimID, UserID: uid, Bot: st.Bot, Provider: st.Provider,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return oauth.ErrStateNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("consume oauth claim: %w", err)
+		}
+		result, err = finalizeIntegration(ctx, q, uid, st, enc)
+		if err != nil || result.Busy {
+			return err
+		}
+		if err := q.DeleteOlderProviderOAuthStates(ctx, DeleteOlderProviderOAuthStatesParams{
+			UserID: uid, Bot: st.Bot, Provider: st.Provider, CreatedAt: createdAt,
+		}); err != nil {
+			return fmt.Errorf("delete older oauth states: %w", err)
+		}
+		return nil
+	})
+	return result, err
+}
+
+func finalizeIntegration(ctx context.Context, q *Queries, uid pgtype.UUID, st oauth.State, enc []byte) (oauth.ConnectionResult, error) {
+	if st.Bot == docsbot.BotName {
+		chosen, err := q.GetStorageProvider(ctx, uid)
+		if err != nil {
+			return oauth.ConnectionResult{}, fmt.Errorf("get storage provider: %w", err)
+		}
+		if chosen != "" && chosen != st.Provider {
+			ig, err := q.GetIntegration(ctx, GetIntegrationParams{UserID: uid, Bot: st.Bot, Provider: chosen})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return oauth.ConnectionResult{}, fmt.Errorf("get chosen integration: %w", err)
+			}
+			if err == nil && ig.Status == oauth.StatusActive {
+				return oauth.ConnectionResult{Busy: true, GuardProvider: chosen,
+					Guard: oauth.Integration{Status: ig.Status, RefreshTokenEnc: ig.RefreshTokenEnc}}, nil
+			}
+		}
+	}
+	if _, err := q.UpsertIntegration(ctx, UpsertIntegrationParams{
+		UserID: uid, Bot: st.Bot, Provider: st.Provider, RefreshTokenEnc: enc, Status: oauth.StatusActive,
+	}); err != nil {
+		return oauth.ConnectionResult{}, fmt.Errorf("upsert integration: %w", err)
+	}
+	if st.Bot == docsbot.BotName {
+		if err := q.SetStorageProvider(ctx, SetStorageProviderParams{
+			UserID: uid, StorageProvider: pgtype.Text{String: st.Provider, Valid: true},
+		}); err != nil {
+			return oauth.ConnectionResult{}, fmt.Errorf("set storage provider: %w", err)
+		}
+		if err := q.DeleteUserProviderFolders(ctx, DeleteUserProviderFoldersParams{UserID: uid, Provider: st.Provider}); err != nil {
+			return oauth.ConnectionResult{}, fmt.Errorf("delete provider folders: %w", err)
+		}
+		if err := storeEvent(ctx, q, docsbot.Event{User: docsbot.UserID(st.UserID), Name: docsbot.EventDriveConnected,
+			Props: docsbot.EventProps{Provider: docsbot.Provider(st.Provider)}}); err != nil {
+			return oauth.ConnectionResult{}, err
+		}
+	}
+	return oauth.ConnectionResult{GuardProvider: st.Provider, Guard: oauth.Integration{Status: oauth.StatusActive, RefreshTokenEnc: enc}}, nil
 }
 
 // Integration returns the stored connection or oauth.ErrNoIntegration.
@@ -116,33 +198,96 @@ func (r *OAuthStore) Integration(ctx context.Context, userID, bot, provider stri
 	return oauth.Integration{RefreshTokenEnc: ig.RefreshTokenEnc, Status: ig.Status}, nil
 }
 
-// UpdateIntegrationStatus sets the status for (user, bot, provider). A docs bot
-// disconnect also clears the user's chosen cloud if it is this provider; a
-// revoked grant keeps it: the user is asked to reconnect the same cloud.
-func (r *OAuthStore) UpdateIntegrationStatus(ctx context.Context, userID, bot, provider, status string) error {
+// BeginDisconnect captures the grant before provider HTTP. If no grant exists,
+// provider-only cancellation is completed under the same lock and the method
+// returns ErrNoIntegration after commit.
+func (r *OAuthStore) BeginDisconnect(ctx context.Context, userID, bot, provider string) (oauth.Integration, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return oauth.Integration{}, err
+	}
+	target := LockIntegrationParams{UserID: uid, Bot: bot, Provider: provider}
+	var grant oauth.Integration
+	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockActiveOAuthUser(ctx, q, uid); err != nil {
+			return disconnectUserError(err)
+		}
+		ig, err := q.LockIntegration(ctx, target)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return r.disconnectEffects(ctx, q, tx, target)
+		}
+		if err != nil {
+			return fmt.Errorf("lock integration: %w", err)
+		}
+		grant = oauth.Integration{RefreshTokenEnc: ig.RefreshTokenEnc, Status: ig.Status}
+		return nil
+	})
+	if err == nil && grant.Status == "" {
+		err = oauth.ErrNoIntegration
+	}
+	return grant, err
+}
+
+// CompleteDisconnect only applies local effects if the grant used by provider
+// HTTP still matches. Deletion and issuance take the same user lock.
+func (r *OAuthStore) CompleteDisconnect(ctx context.Context, userID, bot, provider string, expected oauth.Integration) error {
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
-	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
-		if err := q.SetIntegrationStatus(ctx, SetIntegrationStatusParams{
-			UserID:   uid,
-			Bot:      bot,
-			Provider: provider,
-			Status:   status,
-		}); err != nil {
-			return fmt.Errorf("set integration status: %w", err)
+	target := LockIntegrationParams{UserID: uid, Bot: bot, Provider: provider}
+	return inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockActiveOAuthUser(ctx, q, uid); err != nil {
+			return disconnectUserError(err)
 		}
-		if bot != docsbot.BotName || status != oauth.StatusDisconnected {
-			return nil
+		ig, err := q.LockIntegration(ctx, target)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (ig.Status != expected.Status || !bytes.Equal(ig.RefreshTokenEnc, expected.RefreshTokenEnc))) {
+			return oauth.ErrDisconnectSuperseded
 		}
-		if err := q.ClearStorageProvider(ctx, ClearStorageProviderParams{
-			UserID: uid, StorageProvider: pgtype.Text{String: provider, Valid: true},
-		}); err != nil {
-			return fmt.Errorf("clear storage provider: %w", err)
+		if err != nil {
+			return fmt.Errorf("lock integration: %w", err)
 		}
-		return nil
+		return r.disconnectEffects(ctx, q, tx, target)
 	})
+}
+
+func disconnectUserError(err error) error {
+	if errors.Is(err, oauth.ErrStateNotFound) {
+		return oauth.ErrDisconnectSuperseded
+	}
+	return err
+}
+
+func (r *OAuthStore) disconnectEffects(ctx context.Context, q *Queries, tx pgx.Tx, target LockIntegrationParams) error {
+	uid, bot, provider := target.UserID, target.Bot, target.Provider
+	if err := q.DeleteProviderOAuthStates(ctx, DeleteProviderOAuthStatesParams{UserID: uid, Bot: bot, Provider: provider}); err != nil {
+		return fmt.Errorf("delete provider oauth states: %w", err)
+	}
+	if err := q.SetIntegrationStatus(ctx, SetIntegrationStatusParams{UserID: uid, Bot: bot, Provider: provider, Status: oauth.StatusDisconnected}); err != nil {
+		return fmt.Errorf("disconnect integration: %w", err)
+	}
+	if bot != docsbot.BotName {
+		return nil
+	}
+	chosen, err := q.GetStorageProvider(ctx, uid)
+	if err != nil {
+		return fmt.Errorf("get storage provider: %w", err)
+	}
+	if chosen != provider {
+		return nil
+	}
+	if err := q.ClearStorageProvider(ctx, ClearStorageProviderParams{UserID: uid, StorageProvider: pgtype.Text{String: provider, Valid: true}}); err != nil {
+		return fmt.Errorf("clear storage provider: %w", err)
+	}
+	// Document writes precede queue writes, as in SaveChosen and grouped upload.
+	if err := q.ResetPendingUploads(ctx, uid); err != nil {
+		return fmt.Errorf("reset pending uploads: %w", err)
+	}
+	if err := r.jobs.CancelUploadsTx(ctx, tx, docsbot.UserID(uid.String())); err != nil {
+		return fmt.Errorf("cancel uploads: %w", err)
+	}
+	return storeEvent(ctx, q, docsbot.Event{User: docsbot.UserID(uid.String()), Name: docsbot.EventDriveDisconnected,
+		Props: docsbot.EventProps{Provider: docsbot.Provider(provider)}})
 }
 
 // ReplaceRefreshToken stores a rotated refresh token if the row still holds
@@ -153,9 +298,24 @@ func (r *OAuthStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provi
 		return err
 	}
 	if err := r.q.ReplaceRefreshToken(ctx, ReplaceRefreshTokenParams{
-		NewEnc: swap.New, UserID: uid, Bot: bot, Provider: provider, OldEnc: swap.Old,
+		NewEnc: swap.New, UserID: uid, Bot: bot, Provider: provider, OldEnc: swap.Old, Status: swap.Status,
 	}); err != nil {
 		return fmt.Errorf("replace refresh token: %w", err)
 	}
 	return nil
+}
+
+// RevokeMatching marks only the grant used by the failed refresh as revoked.
+func (r *OAuthStore) RevokeMatching(ctx context.Context, userID, bot, provider string, enc []byte) (bool, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.q.RevokeMatchingIntegration(ctx, RevokeMatchingIntegrationParams{
+		UserID: uid, Bot: bot, Provider: provider, RefreshTokenEnc: enc,
+	})
+	if err != nil {
+		return false, fmt.Errorf("revoke matching integration: %w", err)
+	}
+	return n != 0, nil
 }

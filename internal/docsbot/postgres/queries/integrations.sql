@@ -8,11 +8,13 @@ on conflict (user_id, bot, provider) do update
 returning *;
 
 -- name: GetIntegration :one
-select *
-from integrations
-where user_id = $1
-  and bot = $2
-  and provider = $3;
+select i.*
+from integrations i
+join users u on u.id = i.user_id
+where i.user_id = $1
+  and i.bot = $2
+  and i.provider = $3
+  and u.deleted_at is null;
 
 -- name: SetIntegrationStatus :exec
 update integrations
@@ -32,9 +34,22 @@ set refresh_token_enc = @new_enc,
 where user_id = @user_id
   and bot = @bot
   and provider = @provider
+  and status = @status
   and refresh_token_enc = @old_enc;
 
 -- name: DeleteUserIntegrations :exec
 delete
 from integrations
 where user_id = @user_id;
+
+-- name: RevokeMatchingIntegration :execrows
+update integrations
+set status = 'revoked', updated_at = now()
+where user_id = @user_id and bot = @bot and provider = @provider
+  and status = 'active' and refresh_token_enc = @refresh_token_enc;
+
+-- name: LockIntegration :one
+select *
+from integrations
+where user_id = @user_id and bot = @bot and provider = @provider
+for no key update;
