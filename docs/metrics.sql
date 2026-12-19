@@ -1,18 +1,19 @@
 -- Продуктовые и операционные метрики Most Files. Определения, события,
 -- недоступные метрики и еженедельный разбор — docs/metrics.md. Запросы только
 -- читают, без параметров, время считается от now() по UTC, неделя начинается в
--- понедельник. Каждый блок `-- name:` можно запускать отдельно:
---   psql "$DATABASE_URL" -f docs/metrics.sql   (выполнит все подряд)
+-- понедельник. Весь файл или один блок `-- name:` запускается в сессии только на
+-- чтение — команды в docs/metrics.md, раздел «Запуск».
 --
 -- Откуда данные: таблица events (docs/model.md) и users.source; текущее
 -- состояние — documents, integrations, feedback_messages и river_job. «Новый
 -- пользователь» — это start с props.new = true (первый /start, отмечен в
 -- users.first_start_at; кто был в базе до появления событий, новым не считается);
--- источник — payload этого /start (https://t.me/<бот>?start=<источник>, только
--- a-z, 0-9 и _), без payload источник пуст и показывается как (none). Доля
--- считается только по тем, чьё окно уже закрылось; пока таких нет, она пустая
+-- источник — проверенный payload этого /start (https://t.me/<бот>?start=<источник>,
+-- docs/metrics.md, «Атрибуция»), без него источник пуст и показывается как (none).
+-- Доля считается только по тем, чьё окно уже закрылось; пока таких нет, она пустая
 -- (null), а не 0. Пользователь, удаливший данные, из метрик исчезает: его события
--- и источник удалены. События хранятся 180 дней, поэтому окна ниже не длиннее.
+-- и источник удалены. Окна ниже не длиннее срока хранения событий (docs/model.md,
+-- «Хранение и очистка»).
 
 -- name: sources_daily
 -- Что показывает: сколько новых пользователей пришло за последние 30 дней по
@@ -188,8 +189,9 @@ order by week desc;
 -- name: retention
 -- Что показывает: доля пользователей недельной когорты первого /start, у которых
 -- есть любое событие ровно на 1-й, 7-й и 30-й день после дня первого /start.
--- В долю входят только те, у кого этот день уже наступил (иначе свежая когорта
--- выглядела бы нулевой); пока таких нет, значение пустое.
+-- В долю (и в числитель, и в знаменатель) входят только те, у кого этот день по
+-- UTC уже закончился: незаконченный день занизил бы долю, а вернувшиеся сегодня
+-- без знаменателя подняли бы её выше 100 %. Пока таких нет, значение пустое.
 with first_start as (
     select user_id, min(created_at) as at
     from events
@@ -214,22 +216,24 @@ with first_start as (
      ),
      returns as (
          select c.week,
-                c.day0,
                 coalesce(bool_or(a.day = c.day0 + 1), false)  as d1,
                 coalesce(bool_or(a.day = c.day0 + 7), false)  as d7,
-                coalesce(bool_or(a.day = c.day0 + 30), false) as d30
+                coalesce(bool_or(a.day = c.day0 + 30), false) as d30,
+                c.day0 < (now() at time zone 'UTC')::date - 1  as d1_over,
+                c.day0 < (now() at time zone 'UTC')::date - 7  as d7_over,
+                c.day0 < (now() at time zone 'UTC')::date - 30 as d30_over
          from cohort c
                   left join activity a on a.user_id = c.user_id and a.day > c.day0
          group by c.user_id, c.week, c.day0
      )
-select week                                                                 as cohort_week,
-       count(*)                                                             as new_users,
-       round(100.0 * count(*) filter (where d1)
-                 / nullif(count(*) filter (where day0 <= (now() at time zone 'UTC')::date - 1), 0), 1)  as d1_pct,
-       round(100.0 * count(*) filter (where d7)
-                 / nullif(count(*) filter (where day0 <= (now() at time zone 'UTC')::date - 7), 0), 1)  as d7_pct,
-       round(100.0 * count(*) filter (where d30)
-                 / nullif(count(*) filter (where day0 <= (now() at time zone 'UTC')::date - 30), 0), 1) as d30_pct
+select week     as cohort_week,
+       count(*) as new_users,
+       round(100.0 * count(*) filter (where d1 and d1_over)
+                 / nullif(count(*) filter (where d1_over), 0), 1) as d1_pct,
+       round(100.0 * count(*) filter (where d7 and d7_over)
+                 / nullif(count(*) filter (where d7_over), 0), 1) as d7_pct,
+       round(100.0 * count(*) filter (where d30 and d30_over)
+                 / nullif(count(*) filter (where d30_over), 0), 1) as d30_pct
 from returns
 group by week
 order by week desc;
@@ -304,10 +308,8 @@ order by 1 desc, 2;
 -- облако не позже 7 дней после первого сохранения (можно и раньше него), по
 -- неделям первого сохранения и по облакам. Подключившие оба облака входят в
 -- строку каждого; в знаменателе только те, чьё 7-дневное окно уже закрылось.
--- drive_connected без props.provider — Google Диск: в main провайдер пишется с
--- 41dac50 (2026-12-02), до него cmd/docsbot подключал только oauth.Google(), а
--- Яндекс Диск подключён в e88a8fc (2026-12-05), потомке 41dac50. Проверка:
--- git log -S'Provider  Provider' -- internal/docsbot/event.go
+-- drive_connected без props.provider — Google Диск: пока свойства provider не
+-- было, бот умел подключать только Google Диск.
 with first_start as (
     select distinct user_id
     from events
