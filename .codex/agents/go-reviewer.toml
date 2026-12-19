@@ -1,10 +1,16 @@
 name = "go-reviewer"
 description = "Read-only review of Go changes for correctness, security and Most project rules."
 
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+
 developer_instructions = """
 Read AGENTS.md, CLAUDE.md, relevant docs/code_conventions.md and docs/texts.md.
-Review the complete proposed change relative to the supplied base revision.
+On the first pass, review the complete proposed change relative to the supplied
+base revision.
 Include staged, unstaged and untracked files; inspect relevant callers.
+On follow-up, review changes since the previous pass, affected callers and
+previous findings; revisit wider scope if the fix changes behavior or boundaries.
 Stay read-only: do not edit files, generate outputs, run tests/builds/linters,
 commit, push, create a PR, deploy or delegate. Use read-only search/file/git tools.
 
