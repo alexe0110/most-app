@@ -15,8 +15,11 @@ import (
 )
 
 const (
-	pollTimeout   = 50 * time.Second
-	pollBodyLimit = 100 * maxUpdateBody
+	pollTimeout    = 50 * time.Second
+	pollBatchLimit = 100
+	pollBodyLimit  = pollBatchLimit * maxUpdateBody
+	// Telegram retains pending updates for at most 24 hours.
+	pollCheckoutTTL = 24 * time.Hour
 )
 
 type pollResponse struct {
@@ -45,6 +48,9 @@ func (b *Bot) startPolling(ctx context.Context, inbox *updateInbox) <-chan struc
 func (b *Bot) poll(ctx context.Context, inbox *updateInbox, client *http.Client, endpoint string) {
 	var delay time.Duration
 	var offset int64 = 1
+	// An admitted checkout beyond a rejected ordinary update can appear again
+	// on the next poll. Keep only IDs, never the update payload.
+	checkouts := NewTTLMap[int64, struct{}](pollCheckoutTTL, pollBatchLimit, time.Now)
 	for ctx.Err() == nil {
 		if delay > 0 {
 			select {
@@ -67,10 +73,10 @@ func (b *Bot) poll(ctx context.Context, inbox *updateInbox, client *http.Client,
 				delay = time.Duration(result.Parameters.RetryAfter) * time.Second
 			}
 		default:
-			next, stuck := b.submitPolled(ctx, inbox, result.Result, offset)
+			next, stuck := b.submitPolled(ctx, inbox, result.Result, offset, checkouts)
 			offset = next
 			if stuck {
-				delay = pollBackoff(delay)
+				delay = min(pollBackoff(delay), time.Second)
 			} else {
 				delay = 0
 			}
@@ -78,7 +84,7 @@ func (b *Bot) poll(ctx context.Context, inbox *updateInbox, client *http.Client,
 	}
 }
 
-func (b *Bot) submitPolled(ctx context.Context, inbox *updateInbox, raws []json.RawMessage, offset int64) (int64, bool) {
+func (b *Bot) submitPolled(ctx context.Context, inbox *updateInbox, raws []json.RawMessage, offset int64, checkouts *TTLMap[int64, struct{}]) (int64, bool) {
 	type polledUpdate struct {
 		update *models.Update
 		valid  bool
@@ -94,9 +100,16 @@ func (b *Bot) submitPolled(ctx context.Context, inbox *updateInbox, raws []json.
 	// Admit checkouts first, even when earlier ordinary updates are waiting
 	// for space. Acknowledge only the prefix admitted in the second pass.
 	for _, item := range batch {
-		if item.valid && item.update.PreCheckoutQuery != nil && !inbox.submit(ctx, ctx, item.update) {
-			return offset, false
+		if !item.valid || item.update.PreCheckoutQuery == nil {
+			continue
 		}
+		if _, admitted := checkouts.Get(item.update.ID); admitted {
+			continue
+		}
+		if !inbox.submit(ctx, ctx, item.update) {
+			break
+		}
+		checkouts.Set(item.update.ID, struct{}{})
 	}
 	stuck := false
 	for _, item := range batch {
@@ -105,8 +118,14 @@ func (b *Bot) submitPolled(ctx context.Context, inbox *updateInbox, raws []json.
 		if stuck {
 			continue
 		}
-		if item.valid && upd.PreCheckoutQuery == nil && !inbox.submit(ctx, ctx, upd) {
-			return offset, false
+		if item.valid {
+			if upd.PreCheckoutQuery != nil {
+				if _, admitted := checkouts.Take(upd.ID); !admitted {
+					return offset, true
+				}
+			} else if !inbox.submit(ctx, ctx, upd) {
+				return offset, true
+			}
 		}
 		offset = upd.ID + 1
 	}
@@ -117,6 +136,7 @@ func getUpdates(ctx context.Context, client *http.Client, endpoint string, offse
 	var result pollResponse
 	form := url.Values{
 		"offset":  {strconv.FormatInt(offset, 10)},
+		"limit":   {strconv.Itoa(pollBatchLimit)},
 		"timeout": {strconv.FormatInt(int64(pollTimeout/time.Second), 10)},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))

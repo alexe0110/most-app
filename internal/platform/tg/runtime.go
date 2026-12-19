@@ -13,11 +13,25 @@ import (
 	"github.com/go-telegram/bot"
 )
 
-const shutdownTimeout = 10 * time.Second
+const (
+	shutdownTimeout   = 10 * time.Second
+	readHeaderTimeout = 2 * time.Second
+	readTimeout       = 5 * time.Second
+	// OAuth callbacks can spend 30 seconds on the exchange and notification
+	// and another 10 seconds on claim cleanup before redirecting.
+	writeTimeout     = 45 * time.Second
+	idleTimeout      = 30 * time.Second
+	readinessTimeout = time.Second
+)
 
 type workQueue interface {
 	Start(context.Context) error
 	Stop(context.Context) error
+	Stopped() <-chan struct{}
+}
+
+type databasePinger interface {
+	Ping(context.Context) error
 }
 
 // ServerConfig wires a bot's HTTP routes and optional background queue.
@@ -25,6 +39,7 @@ type ServerConfig struct {
 	Addr, Env string
 	Mux       *http.ServeMux
 	Queue     workQueue
+	DB        databasePinger
 }
 
 // Serve runs HTTP and Telegram intake, then drains accepted updates before
@@ -87,7 +102,7 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	intakeCtx, cancelIntake := context.WithCancel(ctx)
 	defer cancelIntake()
 	inbox := newUpdateInbox()
-	srv := b.server(intakeCtx, cfg.Mux, inbox)
+	srv := b.server(intakeCtx, cfg, inbox)
 	pollDone := b.startPolling(intakeCtx, inbox)
 	updatesDone := inbox.start(workCtx, b.api.ProcessUpdate)
 
@@ -115,23 +130,72 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	return errors.Join(listenerError(serveErr), shutdownErr)
 }
 
-func (b *Bot) server(intakeCtx context.Context, mux *http.ServeMux, inbox *updateInbox) *http.Server {
+func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateInbox) *http.Server {
+	mux := cfg.Mux
 	if mux == nil {
 		mux = http.NewServeMux()
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		if intakeCtx.Err() != nil {
-			http.Error(w, "shutting down", http.StatusServiceUnavailable)
-			return
-		}
-		if _, err := w.Write([]byte("ok")); err != nil {
-			logErrorKind(b.log, "write health response", err)
-		}
+		b.writeProbeOK(w)
 	})
+	mux.HandleFunc("GET /readyz", b.readiness(intakeCtx, cfg))
 	if b.cfg.Mode == ModeWebhook {
 		mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, b.receiveWebhook(intakeCtx, inbox)))
 	}
-	return &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	return &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
+func (b *Bot) readiness(intakeCtx context.Context, cfg ServerConfig) http.HandlerFunc {
+	// Read the lifecycle channel only after Start, before the HTTP handlers run.
+	var stopped <-chan struct{}
+	if cfg.Queue != nil {
+		stopped = cfg.Queue.Stopped()
+	}
+	accepting := func() bool {
+		if intakeCtx.Err() != nil || (cfg.Queue != nil && stopped == nil) {
+			return false
+		}
+		select {
+		case <-stopped:
+			return false
+		default:
+			return true
+		}
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !accepting() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		if cfg.DB != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
+			defer cancel()
+			stop := context.AfterFunc(intakeCtx, cancel)
+			defer stop()
+			if err := cfg.DB.Ping(ctx); err != nil || ctx.Err() != nil {
+				http.Error(w, "not ready", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		// Intake or the queue may have stopped during the database round trip.
+		if !accepting() || r.Context().Err() != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		b.writeProbeOK(w)
+	}
+}
+
+func (b *Bot) writeProbeOK(w http.ResponseWriter) {
+	if _, err := w.Write([]byte("ok")); err != nil {
+		logErrorKind(b.log, "write probe response", err)
+	}
 }
 
 func listenerError(err error) error {

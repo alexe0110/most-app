@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -110,6 +111,62 @@ func TestReceiveWebhookRejectsWaitingUpdateOnShutdown(t *testing.T) {
 		cancel()
 		inbox.close()
 		<-finished
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.Len(t, inbox.items, 1)
+		require.Equal(t, int64(1), (<-inbox.items).ID)
+	})
+}
+
+func TestReceiveWebhookFullLane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inbox := newUpdateInbox()
+		inbox.items = make(chan *models.Update, 1)
+		inbox.items <- &models.Update{ID: 1}
+		b := &Bot{log: discardLog()}
+		handler := b.receiveWebhook(t.Context(), inbox)
+		start := time.Now()
+		rec := httptest.NewRecorder()
+		handler(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, strings.NewReader(`{"update_id":2}`)))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.Equal(t, admissionTimeout, time.Since(start))
+		require.Len(t, inbox.items, 1)
+
+		rec = httptest.NewRecorder()
+		handler(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, webhookPath, strings.NewReader(`{"update_id":3,"pre_checkout_query":{"id":"query"}}`)))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, admissionTimeout, time.Since(start))
+		require.Equal(t, int64(3), (<-inbox.checkouts).ID)
+	})
+}
+
+func TestReceiveWebhookCancelledRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	b := &Bot{log: discardLog()}
+	inbox := newUpdateInbox()
+	rec := httptest.NewRecorder()
+	b.receiveWebhook(t.Context(), inbox)(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, webhookPath, strings.NewReader(`{"update_id":2}`)))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Empty(t, inbox.items)
+}
+
+func TestReceiveWebhookCancelsWhileWaitingForLane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inbox := newUpdateInbox()
+		inbox.items = make(chan *models.Update, 1)
+		inbox.items <- &models.Update{ID: 1}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		b := &Bot{log: discardLog()}
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			b.receiveWebhook(t.Context(), inbox)(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, webhookPath, strings.NewReader(`{"update_id":2}`)))
+		}()
+		synctest.Wait()
+		cancel()
+		<-done
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		require.Len(t, inbox.items, 1)
 		require.Equal(t, int64(1), (<-inbox.items).ID)

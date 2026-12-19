@@ -92,6 +92,12 @@ func (c *Client) Stop(ctx context.Context) error {
 	return nil
 }
 
+// Stopped is the River lifecycle signal. Read it after Start; a closed channel
+// means the client stopped. It does not measure whether jobs are progressing.
+func (c *Client) Stopped() <-chan struct{} {
+	return c.river.Stopped()
+}
+
 // Insert enqueues a job on its own connection.
 func (i *Inserter) Insert(ctx context.Context, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error) {
 	res, err := i.river.Insert(ctx, args, opts)

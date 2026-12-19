@@ -33,7 +33,7 @@ func TestSubmitPolled(t *testing.T) {
 			var logs bytes.Buffer
 			b := &Bot{log: slog.New(slog.NewJSONHandler(&logs, nil))}
 			inbox := newUpdateInbox()
-			offset, stuck := b.submitPolled(t.Context(), inbox, batch, 1)
+			offset, stuck := b.submitPolled(t.Context(), inbox, batch, 1, NewTTLMap[int64, struct{}](pollCheckoutTTL, pollBatchLimit, time.Now))
 			require.Equal(t, tt.wantOffset, offset)
 			require.Equal(t, tt.wantStuck, stuck)
 			require.Len(t, inbox.items, len(tt.wantIDs))
@@ -92,7 +92,7 @@ func TestPolledCheckoutBypassesFullInbox(t *testing.T) {
 		}
 		offset := make(chan int64, 1)
 		go func() {
-			next, _ := b.submitPolled(ctx, inbox, batch, 4)
+			next, _ := b.submitPolled(ctx, inbox, batch, 4, NewTTLMap[int64, struct{}](pollCheckoutTTL, pollBatchLimit, time.Now))
 			offset <- next
 		}()
 		synctest.Wait()
@@ -100,5 +100,50 @@ func TestPolledCheckoutBypassesFullInbox(t *testing.T) {
 		require.Equal(t, int64(5), (<-inbox.checkouts).ID)
 		cancel()
 		require.Equal(t, int64(4), <-offset)
+	})
+}
+
+func TestSubmitPolledRetriesRejectedPrefix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &Bot{log: discardLog()}
+		inbox := newUpdateInbox()
+		inbox.items = make(chan *models.Update, 1)
+		inbox.items <- &models.Update{ID: 3}
+		batch := []json.RawMessage{
+			json.RawMessage(`{"update_id":4}`),
+			json.RawMessage(`{"update_id":5,"pre_checkout_query":{"id":"query"}}`),
+		}
+		checkouts := NewTTLMap[int64, struct{}](pollCheckoutTTL, pollBatchLimit, time.Now)
+		offset, stuck := b.submitPolled(t.Context(), inbox, batch, 4, checkouts)
+		require.True(t, stuck)
+		require.Equal(t, int64(4), offset)
+		require.Equal(t, int64(5), (<-inbox.checkouts).ID)
+
+		require.Equal(t, int64(3), (<-inbox.items).ID)
+		offset, stuck = b.submitPolled(t.Context(), inbox, batch, offset, checkouts)
+		require.False(t, stuck)
+		require.Equal(t, int64(6), offset)
+		require.Equal(t, int64(4), (<-inbox.items).ID)
+		require.Empty(t, inbox.checkouts)
+		require.Zero(t, checkouts.Len())
+	})
+}
+
+func TestSubmitPolledDoesNotAcknowledgeFullCheckoutLane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &Bot{log: discardLog()}
+		inbox := newUpdateInbox()
+		inbox.checkouts = make(chan *models.Update, 1)
+		inbox.checkouts <- &models.Update{ID: 2}
+		batch := []json.RawMessage{
+			json.RawMessage(`{"update_id":4}`),
+			json.RawMessage(`{"update_id":5,"pre_checkout_query":{"id":"query"}}`),
+		}
+		checkouts := NewTTLMap[int64, struct{}](pollCheckoutTTL, pollBatchLimit, time.Now)
+		offset, stuck := b.submitPolled(t.Context(), inbox, batch, 4, checkouts)
+		require.True(t, stuck)
+		require.Equal(t, int64(5), offset)
+		require.Equal(t, int64(4), (<-inbox.items).ID)
+		require.Equal(t, int64(2), (<-inbox.checkouts).ID)
 	})
 }

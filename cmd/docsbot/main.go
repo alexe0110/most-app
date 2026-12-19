@@ -67,7 +67,7 @@ func run() error {
 		log.Error("set bot commands", "err", err) // not fatal
 	}
 
-	return app.bot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, Mux: app.mux, Queue: app.queue})
+	return app.bot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue})
 }
 
 func migrate(ctx context.Context, databaseURL string, pool *pgxpool.Pool) error {
