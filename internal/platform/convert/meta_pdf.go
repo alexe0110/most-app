@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -71,48 +72,60 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	return nil
 }
 
-// pageDicts returns the dicts of all pages, found by following the Kids of the
-// page tree. pdfcpu's PageDict trusts the /Count of inner nodes, which
-// validation repairs only at the root: a wrong one would skip pages, and Strip
-// and the check of its result would skip the same ones. Validation has walked
-// these Kids already and capped the pages at MaxPDFPages; seen stops a cycle.
+// pageDicts returns the dicts of all pages. It walks the page tree as pdfcpu's
+// validation does, by the /Type of each kid: a /Pages node is descended, a /Page
+// is a leaf whatever else it holds, and anything else is an error. pdfcpu's
+// PageDict trusts the /Count of inner nodes, which validation repairs only at
+// the root: a wrong one would skip pages, and Strip and the check of its result
+// would skip the same ones. Validation has walked this tree already and capped
+// the pages at MaxPDFPages; seen stops a cycle.
 func pageDicts(ctx context.Context, pctx *model.Context) ([]types.Dict, error) {
-	root, err := pctx.Pages()
+	rootRef, err := pctx.Pages()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("page tree: %w", err)
+	}
+	root, err := pctx.DereferenceDict(*rootRef)
+	if err != nil {
+		return nil, fmt.Errorf("page tree: %w", err)
 	}
 	var pages []types.Dict
-	seen := map[int]bool{}
-	stack := []types.IndirectRef{*root}
-	for len(stack) > 0 {
+	seen := map[int]bool{rootRef.ObjectNumber.Value(): true}
+	nodes := []types.Dict{root}
+	for len(nodes) > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("page tree: %w", err)
 		}
-		ref := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if seen[ref.ObjectNumber.Value()] {
-			continue
-		}
-		seen[ref.ObjectNumber.Value()] = true
-		d, err := pctx.DereferenceDict(ref)
+		node := nodes[len(nodes)-1]
+		nodes = nodes[:len(nodes)-1]
+		kids, err := pctx.DereferenceArray(node["Kids"])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("page tree: %w", err)
 		}
-		kids, ok := d.Find("Kids")
-		if !ok {
-			pages = append(pages, d)
-			continue
-		}
-		arr, err := pctx.DereferenceArray(kids)
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range arr {
-			kid, ok := k.(types.IndirectRef)
+		for _, k := range kids {
+			ref, ok := k.(types.IndirectRef)
 			if !ok {
 				return nil, errors.New("page tree: a kid is not a reference")
 			}
-			stack = append(stack, kid)
+			if seen[ref.ObjectNumber.Value()] {
+				continue
+			}
+			seen[ref.ObjectNumber.Value()] = true
+			kid, err := pctx.DereferenceDict(ref)
+			if err != nil {
+				return nil, fmt.Errorf("page tree: %w", err)
+			}
+			typ, _, err := pctx.DereferenceNameEntry(kid, "Type")
+			if err != nil {
+				return nil, fmt.Errorf("page tree: %w", err)
+			}
+			switch {
+			case typ != nil && typ.Value() == "Page":
+				pages = append(pages, kid)
+			case typ != nil && typ.Value() == "Pages":
+				nodes = append(nodes, kid)
+			default:
+				return nil, fmt.Errorf("page tree: object %d is neither a page nor a node", ref.ObjectNumber.Value())
+			}
 		}
 	}
 	return pages, nil

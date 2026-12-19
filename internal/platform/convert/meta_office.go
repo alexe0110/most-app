@@ -20,33 +20,36 @@ const (
 // declared sizes are the stranger's word, so a bomb can't be left to Read.
 const maxOfficePartBytes = 1 << 20
 
-// coreProps is docProps/core.xml; elements match by local name.
-type coreProps struct {
-	Creator        string `xml:"creator"`
-	LastModifiedBy string `xml:"lastModifiedBy"`
-	Created        string `xml:"created"`
-	Modified       string `xml:"modified"`
-	Title          string `xml:"title"`
-	Subject        string `xml:"subject"`
-	Keywords       string `xml:"keywords"`
-	Description    string `xml:"description"`
-	Category       string `xml:"category"`
-	Revision       string `xml:"revision"`
-	LastPrinted    string `xml:"lastPrinted"`
+// propsPart is a properties part as the list of its child elements, every
+// one of them: a property the screen has no label for (dc:language,
+// cp:contentStatus, TotalTime, …) is metadata all the same, and Strip
+// empties the whole part. Elements match by local name.
+type propsPart struct {
+	Props []struct {
+		XMLName xml.Name
+		Value   string `xml:",chardata"`
+	} `xml:",any"`
 }
 
-// appProps is docProps/app.xml.
-type appProps struct {
-	Company     string `xml:"Company"`
-	Manager     string `xml:"Manager"`
-	Application string `xml:"Application"`
-	AppVersion  string `xml:"AppVersion"`
-	Template    string `xml:"Template"`
+// value is the text of the first property with the local name, "" if none.
+func (p *propsPart) value(name string) string {
+	for _, e := range p.Props {
+		if e.XMLName.Local == name {
+			return e.Value
+		}
+	}
+	return ""
 }
 
-// customProps is docProps/custom.xml: only whether it holds any property.
-type customProps struct {
-	Props []struct{} `xml:"property"`
+// count is how many properties have the local name.
+func (p *propsPart) count(name string) int {
+	n := 0
+	for _, e := range p.Props {
+		if e.XMLName.Local == name {
+			n++
+		}
+	}
+	return n
 }
 
 // inspectOffice reads docProps of a DOCX, XLSX or PPTX.
@@ -55,11 +58,9 @@ func inspectOffice(data []byte, info *FileInfo) error {
 	if err != nil {
 		return unreadable(err)
 	}
-	var core coreProps
-	var app appProps
-	var custom customProps
+	var core, app, custom propsPart
 	for _, f := range zr.File {
-		var dst any
+		var dst *propsPart
 		switch f.Name {
 		case officeCorePart:
 			dst = &core
@@ -76,35 +77,36 @@ func inspectOffice(data []byte, info *FileInfo) error {
 	}
 
 	fs := newFieldSet()
-	fs.add(GroupAuthor, "Office:Creator", sanitizeText(core.Creator), true)
-	fs.add(GroupAuthor, "Office:LastModifiedBy", sanitizeText(core.LastModifiedBy), true)
-	fs.add(GroupAuthor, "Office:Company", sanitizeText(app.Company), true)
-	fs.add(GroupAuthor, "Office:Manager", sanitizeText(app.Manager), true)
-	addOfficeMoment(fs, "Office:Created", core.Created)
-	addOfficeMoment(fs, "Office:Modified", core.Modified)
-	addOfficeMoment(fs, "Office:LastPrinted", core.LastPrinted)
-	fs.add(GroupDocument, "Office:Title", sanitizeText(core.Title), false)
-	fs.add(GroupDocument, "Office:Subject", sanitizeText(core.Subject), false)
-	fs.add(GroupDocument, "Office:Keywords", sanitizeText(core.Keywords), false)
-	fs.add(GroupDocument, "Office:Description", sanitizeText(core.Description), false)
-	fs.add(GroupDocument, "Office:Category", sanitizeText(core.Category), false)
-	fs.add(GroupDocument, "Office:Revision", sanitizeText(core.Revision), false)
-	fs.add(GroupDevice, "Office:Application", sanitizeText(app.Application), false)
-	fs.add(GroupDevice, "Office:AppVersion", sanitizeText(app.AppVersion), false)
-	fs.add(GroupDocument, "Office:Template", sanitizeText(app.Template), looksLikeUserPath(app.Template))
-	if n := len(custom.Props); n > 0 {
+	fs.add(GroupAuthor, "Office:Creator", sanitizeText(core.value("creator")), true)
+	fs.add(GroupAuthor, "Office:LastModifiedBy", sanitizeText(core.value("lastModifiedBy")), true)
+	fs.add(GroupAuthor, "Office:Company", sanitizeText(app.value("Company")), true)
+	fs.add(GroupAuthor, "Office:Manager", sanitizeText(app.value("Manager")), true)
+	addOfficeMoment(fs, "Office:Created", core.value("created"))
+	addOfficeMoment(fs, "Office:Modified", core.value("modified"))
+	addOfficeMoment(fs, "Office:LastPrinted", core.value("lastPrinted"))
+	fs.add(GroupDocument, "Office:Title", sanitizeText(core.value("title")), false)
+	fs.add(GroupDocument, "Office:Subject", sanitizeText(core.value("subject")), false)
+	fs.add(GroupDocument, "Office:Keywords", sanitizeText(core.value("keywords")), false)
+	fs.add(GroupDocument, "Office:Description", sanitizeText(core.value("description")), false)
+	fs.add(GroupDocument, "Office:Category", sanitizeText(core.value("category")), false)
+	fs.add(GroupDocument, "Office:Revision", sanitizeText(core.value("revision")), false)
+	fs.add(GroupDevice, "Office:Application", sanitizeText(app.value("Application")), false)
+	fs.add(GroupDevice, "Office:AppVersion", sanitizeText(app.value("AppVersion")), false)
+	template := app.value("Template")
+	fs.add(GroupDocument, "Office:Template", sanitizeText(template), looksLikeUserPath(template))
+	if n := custom.count("property"); n > 0 {
 		fs.add(GroupOther, "Office:CustomProperties", int64(n), false)
 	}
 	info.Groups, info.Dropped = fs.result(), fs.dropped
 
-	if core != (coreProps{}) || app != (appProps{}) || len(custom.Props) > 0 {
+	if len(core.Props)+len(app.Props)+len(custom.Props) > 0 {
 		info.Blocks = append(info.Blocks, BlockOfficeProps)
 	}
 	return nil
 }
 
 // decodePart parses one XML part, reading at most maxOfficePartBytes.
-func decodePart(f *zip.File, dst any) error {
+func decodePart(f *zip.File, dst *propsPart) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err

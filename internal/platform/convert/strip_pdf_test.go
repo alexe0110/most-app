@@ -158,50 +158,77 @@ func rawPDF(bodies []string) []byte {
 	return b.Bytes()
 }
 
-// hostilePageTrees are trees where the page with /Metadata (object 5) hides from
-// a walker that trusts /Count or follows Kids naively.
-func hostilePageTrees() map[string][]string {
+// hostileTree is a page tree where a page with /Metadata hides from a walker
+// that trusts /Count or follows Kids naively. pageXMP > 0 is how many pages
+// with /Metadata Inspect must find, and Strip must leave none; 0 means the
+// file may also be refused.
+type hostileTree struct {
+	bodies  []string
+	pageXMP int64
+}
+
+func hostilePageTrees() map[string]hostileTree {
 	const xmp = `<</Type/Metadata/Subtype/XML/Length 3>>stream` + "\nabc\nendstream"
 	page := func(extra string) string { return `<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]` + extra + `>>` }
 	catalog := `<</Type/Catalog/Pages 2 0 R>>`
-	return map[string][]string{
-		"wrong inner count": {catalog,
+	return map[string]hostileTree{
+		"wrong inner count": {[]string{catalog,
 			`<</Type/Pages/Kids[3 0 R]/Count 1>>`,
 			`<</Type/Pages/Parent 2 0 R/Kids[4 0 R 5 0 R]/Count 0>>`,
-			page(""), page(`/Metadata 6 0 R`), xmp},
-		"page shared by two nodes": {catalog,
+			page(""), page(`/Metadata 6 0 R`), xmp}, 1},
+		// A /Page is a leaf whatever else it holds, as for pdfcpu's validation.
+		"page with /Kids": {[]string{catalog,
+			`<</Type/Pages/Kids[3 0 R]/Count 1>>`,
+			page(`/Kids[4 0 R]/Metadata 5 0 R`), page(""), xmp}, 1},
+		"page with /Kids null": {[]string{catalog,
+			`<</Type/Pages/Kids[3 0 R]/Count 1>>`,
+			page(`/Kids null/Metadata 4 0 R`), xmp}, 1},
+		"page shared by two nodes": {[]string{catalog,
 			`<</Type/Pages/Kids[3 0 R 3 0 R 5 0 R]/Count 3>>`,
-			page(`/Metadata 6 0 R`), page(""), page(`/Metadata 7 0 R`), xmp, xmp},
-		"cycle back to the root": {catalog,
+			page(`/Metadata 6 0 R`), page(""), page(`/Metadata 7 0 R`), xmp, xmp}, 0},
+		"cycle back to the root": {[]string{catalog,
 			`<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>`,
 			`<</Type/Pages/Parent 2 0 R/Kids[2 0 R 4 0 R]/Count 1>>`,
-			page(""), page(`/Metadata 6 0 R`), xmp},
-		"kid is not a dictionary": {catalog,
+			page(""), page(`/Metadata 6 0 R`), xmp}, 0},
+		"kid is not a dictionary": {[]string{catalog,
 			`<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>`,
-			`42`, page(""), page(`/Metadata 6 0 R`), xmp},
+			`42`, page(""), page(`/Metadata 6 0 R`), xmp}, 0},
 	}
 }
 
 // Every hostile tree ends in one of two ways: the file is refused, or Strip and
 // Inspect agree on the pages, so no page with /Metadata passes the check.
 func TestStrip_pdfHostilePageTreeNeverPassesDirty(t *testing.T) {
-	for name, bodies := range hostilePageTrees() {
+	for name, tree := range hostilePageTrees() {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			src := rawPDF(bodies)
+			src := rawPDF(tree.bodies)
 
 			before, err := convert.Inspect(ctx, src)
+			if tree.pageXMP > 0 {
+				require.NoError(t, err)
+				require.Equal(t, tree.pageXMP, fieldValue(t, before, "PDF:PageMetadata"))
+			}
 			if err != nil {
 				_, err = convert.Strip(ctx, src)
 				require.Error(t, err, "a tree Inspect refuses is not rewritten either")
 				return
 			}
 			out, err := convert.Strip(ctx, src)
+			if tree.pageXMP > 0 {
+				require.NoError(t, err)
+			}
 			if err != nil {
 				return
 			}
 			after, err := convert.Inspect(ctx, out)
+			if tree.pageXMP > 0 {
+				require.NoError(t, err)
+				pctx, err := api.ReadAndValidate(ctx, bytes.NewReader(out), model.NewDefaultConfiguration())
+				require.NoError(t, err)
+				require.NotContains(t, pdfObjectsText(t, pctx), "/Metadata", "the page's XMP is gone from every object")
+			}
 			if err != nil {
 				return
 			}
@@ -227,6 +254,8 @@ func TestStrip_pdfDeepPageTreeIsBounded(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// Only termination is checked: refusing the tree and reading it are
+		// both fine, so the results are not.
 		_, _ = convert.Inspect(ctx, src)
 		_, _ = convert.Strip(ctx, src)
 	}()
