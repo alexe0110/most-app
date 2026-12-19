@@ -11,6 +11,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOpenPaymentCases = `-- name: CountOpenPaymentCases :one
+select count(*)
+from stickers.payments
+where issue is not null
+  and refunded_at is null
+`
+
+func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenPaymentCases)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getPayment = `-- name: GetPayment :one
 select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
 from stickers.payments

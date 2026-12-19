@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -49,7 +50,7 @@ func run() error {
 	}
 	log.Info("migrations applied")
 
-	tgbot, err := wire(ctx, cfg, pool, log)
+	tgbot, stars, err := wire(ctx, cfg, pool, log)
 	if err != nil {
 		return err
 	}
@@ -58,10 +59,26 @@ func run() error {
 		log.Error("set bot commands", "err", err) // not fatal
 	}
 
+	// The watch writes through the pool, so run waits for it before the
+	// deferred pool.Close; it stops once Serve returns.
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	defer stopWatch()
+	watch.Go(func() { stars.payments.Watch(watchCtx, stars.deps, stars.next, telegram.ReconcileSchedule()) })
+
 	return tgbot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env})
 }
 
-func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slog.Logger) (*tg.Bot, error) {
+// starsLedger is what the uptime reconciliation needs to go on from where the
+// startup pass stopped.
+type starsLedger struct {
+	payments telegram.Payments
+	deps     telegram.Reconciliation
+	next     int
+}
+
+func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slog.Logger) (*tg.Bot, starsLedger, error) {
 	users, repo := postgres.NewUsers(pool), postgres.NewRepo(pool)
 
 	tgbot, err := tg.New(tg.Config{
@@ -72,7 +89,7 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		GroupNotice:   telegram.GroupNotice(),
 	}, users, log)
 	if err != nil {
-		return nil, err
+		return nil, starsLedger{}, err
 	}
 	api := tgbot.Client()
 
@@ -88,8 +105,12 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 	telegram.Register(api, telegram.Deps{
 		Log: log, Svc: svc, Support: cfg.Support, AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
 	})
-	if err := payments.Reconcile(ctx, telegram.Reconciliation{Users: users, Repo: repo, Service: svc}); err != nil {
-		return nil, fmt.Errorf("reconcile stars: %w", err)
+	stars := starsLedger{payments: payments, deps: telegram.Reconciliation{Users: users, Repo: repo, Service: svc}}
+	pass, err := payments.Reconcile(ctx, stars.deps, 0)
+	if err != nil {
+		return nil, starsLedger{}, fmt.Errorf("reconcile stars: %w", err)
 	}
-	return tgbot, nil
+	pass.Log(ctx, log)
+	stars.next = pass.Next
+	return tgbot, stars, nil
 }

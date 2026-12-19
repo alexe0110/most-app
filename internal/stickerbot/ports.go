@@ -45,6 +45,9 @@ type Repo interface {
 	// end move back by as much, in one transaction. ErrAlreadyRefunded if it
 	// was refunded before.
 	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
+	// OpenPaymentCases counts the charges that wait for support: recorded
+	// with an issue and not refunded.
+	OpenPaymentCases(ctx context.Context) (int, error)
 	// DeleteUserData deletes the user with their packs and settings and unlinks
 	// their payments, atomically. A later update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error

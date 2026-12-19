@@ -137,6 +137,18 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	set, err := f.repo.Settings(ctx, u)
 	require.NoError(t, err)
 	require.True(t, set.ProUntil.IsZero(), "no Pro")
+
+	refunded := stickerbot.Payment{
+		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1), Amount: 149,
+		Issue: stickerbot.IssueUnknownOffer,
+	}
+	_, err = f.repo.AddPayment(ctx, refunded, 0, time.Now())
+	require.NoError(t, err)
+	_, err = f.repo.RefundPayment(ctx, refunded.ChargeID, 1, time.Now())
+	require.NoError(t, err)
+	open, err := f.repo.OpenPaymentCases(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, open, "only the unrefunded support case is open")
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {

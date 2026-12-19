@@ -121,6 +121,15 @@ func (r *Repo) Payments(ctx context.Context, chargeIDs []string) ([]stickerbot.P
 	return payments, nil
 }
 
+// OpenPaymentCases counts the unrefunded charges recorded with an issue.
+func (r *Repo) OpenPaymentCases(ctx context.Context) (int, error) {
+	n, err := r.q.CountOpenPaymentCases(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count open payment cases: %w", err)
+	}
+	return int(n), nil
+}
+
 func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	out := stickerbot.Payment{
 		TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,

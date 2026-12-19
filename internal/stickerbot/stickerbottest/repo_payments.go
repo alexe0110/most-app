@@ -85,6 +85,22 @@ func (r *FakeRepo) Payments(ctx context.Context, chargeIDs []string) ([]stickerb
 	return payments, nil
 }
 
+// OpenPaymentCases counts the unrefunded payments recorded with an issue.
+func (r *FakeRepo) OpenPaymentCases(ctx context.Context) (int, error) {
+	if err := r.before(ctx, "OpenPaymentCases"); err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, p := range r.PaymentsByCharge {
+		if p.Issue != "" && p.RefundedAt.IsZero() {
+			n++
+		}
+	}
+	return n, r.after("OpenPaymentCases")
+}
+
 func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
 	if err := r.before(ctx, "RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err

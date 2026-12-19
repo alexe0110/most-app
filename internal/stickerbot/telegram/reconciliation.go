@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -18,59 +20,64 @@ const (
 	ledgerCallTimeout = 15 * time.Second
 )
 
+// Payers finds a payer's account without creating one: a charge found for
+// someone who deleted their data is recorded unlinked rather than bringing
+// the account back.
+type Payers interface {
+	Lookup(ctx context.Context, tgUserID int64) (id string, found bool, err error)
+}
+
 // Reconciliation contains the storage and use case shared with live payments.
 type Reconciliation struct {
-	Users   tg.Users
+	Users   Payers
 	Repo    stickerbot.Repo
 	Service *stickerbot.Service
 }
 
-// Reconcile records invoice charges missed by the update handler: a valid one
-// grants Pro, any other waits for support.
-func (p Payments) Reconcile(ctx context.Context, d Reconciliation) error {
-	history, err := p.scanHistory(ctx, d.Repo)
-	if err != nil {
-		return err
-	}
-	for charge, payer := range history.activeRefunds {
-		if err := d.recordRefund(ctx, charge, payer); err != nil {
-			return err
-		}
-	}
-	for _, payment := range history.missing {
-		if _, refunded := history.refunds[payment.ChargeID]; refunded {
-			if err := d.recordRefund(ctx, payment.ChargeID, payment.TgUserID); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := d.restore(ctx, payment); err != nil {
-			return err
-		}
-	}
-	return nil
+// Pass is what one reconciliation pass did.
+type Pass struct {
+	Next      int // the ledger offset the next pass reads from
+	Restored  int // missed charges recorded with Pro
+	Refunded  int // missed refunds recorded
+	Cases     int // missed charges recorded for support
+	Failed    int // charges whose write failed; the next pass retries them
+	OpenCases int // charges waiting for support, missed or not
 }
 
-type starHistory struct {
-	missing       []stickerbot.Payment
-	refunds       map[string]struct{}
-	activeRefunds map[string]int64
-}
-
-func (p Payments) scanHistory(ctx context.Context, repo stickerbot.Repo) (starHistory, error) {
-	history := starHistory{refunds: make(map[string]struct{}), activeRefunds: make(map[string]int64)}
-	for offset := 0; ; offset += starPageSize {
+// Reconcile records the invoice charges and refunds the update handler
+// missed, reading the Stars ledger page by page from offset from. A valid
+// charge grants Pro, any other waits for support, and the payer hears of it
+// once. Every write is idempotent, so a failed pass is simply repeated: it
+// returns an error with Next = from.
+func (p Payments) Reconcile(ctx context.Context, d Reconciliation, from int) (Pass, error) {
+	pass := Pass{Next: from}
+	for offset := from; ; offset += starPageSize {
 		page, err := p.starPage(ctx, offset)
 		if err != nil {
-			return starHistory{}, err
+			return pass, err
 		}
-		if err := history.addPage(ctx, repo, page); err != nil {
-			return starHistory{}, err
+		if err := p.reconcilePage(ctx, d, page, &pass); err != nil {
+			return pass, err
 		}
 		if len(page) < starPageSize {
-			return history, nil
+			// Telegram lists transactions in chronological order, so new
+			// ones land at the tail: the next pass rereads the last page and
+			// the one before it.
+			pass.Next = max(0, offset-starPageSize)
+			break
 		}
 	}
+	if pass.Failed > 0 {
+		pass.Next = from
+		return pass, fmt.Errorf("%d stars charges not recorded", pass.Failed)
+	}
+	open, err := d.openCases(ctx)
+	if err != nil {
+		pass.Next = from
+		return pass, err
+	}
+	pass.OpenCases = open
+	return pass, nil
 }
 
 func (p Payments) starPage(ctx context.Context, offset int) ([]models.StarTransaction, error) {
@@ -85,49 +92,69 @@ func (p Payments) starPage(ctx context.Context, offset int) ([]models.StarTransa
 	return page.Transactions, nil
 }
 
-func (h *starHistory) addPage(ctx context.Context, repo stickerbot.Repo, page []models.StarTransaction) error {
-	var purchases []stickerbot.Payment
-	ids := make([]string, 0, len(page))
+// reconcilePage applies one page with one lookup of its charges and keeps
+// nothing of it, so a pass holds one page at a time. Refunds go first and
+// a purchase refunded on the same page is skipped: the refund's marker
+// blocks it, and a refund that failed must not leave it granted. A purchase
+// refunded on a later page is granted and then retracted in the same pass.
+func (p Payments) reconcilePage(ctx context.Context, d Reconciliation, page []models.StarTransaction, pass *Pass) error {
+	var refunds, purchases []stickerbot.Payment
 	for _, tx := range page {
-		if tx.ID != "" && tx.Receiver != nil && tx.Receiver.User != nil {
-			h.refunds[tx.ID] = struct{}{}
-			ids = append(ids, tx.ID)
+		if refund, ok := chargeRefund(tx); ok {
+			refunds = append(refunds, refund)
 		} else if payment, ok := invoiceCharge(tx); ok {
 			purchases = append(purchases, payment)
-			ids = append(ids, payment.ChargeID)
 		}
 	}
-	if len(ids) == 0 {
+	if len(refunds)+len(purchases) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
-	defer cancel()
-	rows, err := repo.Payments(ctx, ids)
+	recorded, err := d.recorded(ctx, slices.Concat(refunds, purchases))
 	if err != nil {
-		return fmt.Errorf("lookup stars ledger payments: %w", err)
+		return err
 	}
-	existing := make(map[string]struct{}, len(rows))
-	for _, payment := range rows {
-		existing[payment.ChargeID] = struct{}{}
-		if _, refunded := h.refunds[payment.ChargeID]; refunded && payment.RefundedAt.IsZero() {
-			h.activeRefunds[payment.ChargeID] = payment.TgUserID
+	refunded := make(map[string]struct{}, len(refunds))
+	for _, refund := range refunds {
+		refunded[refund.ChargeID] = struct{}{}
+		if row, ok := recorded[refund.ChargeID]; !ok || row.RefundedAt.IsZero() {
+			p.applyRefund(ctx, d, refund, pass)
 		}
 	}
 	for _, payment := range purchases {
-		if _, hasRow := existing[payment.ChargeID]; !hasRow {
-			h.missing = append(h.missing, payment)
+		_, hasRow := recorded[payment.ChargeID]
+		if _, isRefunded := refunded[payment.ChargeID]; !hasRow && !isRefunded {
+			p.restore(ctx, d, payment, pass)
 		}
 	}
 	return nil
 }
 
-func (d Reconciliation) recordRefund(ctx context.Context, charge string, payer int64) error {
+// recorded returns the rows of the charges, by charge id.
+func (d Reconciliation) recorded(ctx context.Context, charges []stickerbot.Payment) (map[string]stickerbot.Payment, error) {
+	ids := make([]string, 0, len(charges))
+	for _, c := range charges {
+		ids = append(ids, c.ChargeID)
+	}
 	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
 	defer cancel()
-	if _, err := d.Service.RecordRefund(ctx, charge, payer); err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
-		return fmt.Errorf("restore stars refund: %w", err)
+	rows, err := d.Repo.Payments(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("lookup stars ledger payments: %w", err)
 	}
-	return nil
+	byCharge := make(map[string]stickerbot.Payment, len(rows))
+	for _, row := range rows {
+		byCharge[row.ChargeID] = row
+	}
+	return byCharge, nil
+}
+
+// chargeRefund reads the bot's refund of a charge: the transaction keeps the
+// charge's id, and the payer is its receiver.
+func chargeRefund(tx models.StarTransaction) (stickerbot.Payment, bool) {
+	if tx.ID == "" || tx.Receiver == nil || tx.Receiver.User == nil {
+		return stickerbot.Payment{}, false
+	}
+	return stickerbot.Payment{ChargeID: tx.ID, TgUserID: tx.Receiver.User.User.ID}, true
 }
 
 // invoiceCharge reads a user's payment of one of the bot's invoices. Every one
@@ -153,22 +180,84 @@ func invoiceCharge(tx models.StarTransaction) (stickerbot.Payment, bool) {
 	return payment, true
 }
 
-func (d Reconciliation) restore(ctx context.Context, payment stickerbot.Payment) error {
+// applyRefund records a refund through the one idempotent refund path. A
+// failure is logged here and counted, and the pass goes on.
+func (p Payments) applyRefund(ctx context.Context, d Reconciliation, refund stickerbot.Payment, pass *Pass) {
+	writeCtx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	defer cancel()
+	_, err := d.Service.RecordRefund(writeCtx, refund.ChargeID, refund.TgUserID)
+	switch {
+	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
+	case err != nil:
+		pass.Failed++
+		p.log.ErrorContext(ctx, "restore stars refund", "err", err, "charge_id", refund.ChargeID)
+	default:
+		pass.Refunded++
+	}
+}
+
+// restore records a missed charge and tells the payer what it did. A failure
+// is logged here and counted, and the pass goes on.
+func (p Payments) restore(ctx context.Context, d Reconciliation, payment stickerbot.Payment, pass *Pass) {
+	st, err := d.complete(ctx, payment)
+	switch {
+	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
+		return
+	case err != nil:
+		pass.Failed++
+		p.log.ErrorContext(ctx, "restore stars payment", "err", err, "charge_id", payment.ChargeID)
+		return
+	case !st.Added:
+		return
+	}
+	var text string
+	switch {
+	case st.Payment.Issue != "":
+		pass.Cases++
+		text = textPaidCase
+	case !st.ProUntil.IsZero():
+		pass.Restored++
+		text = fmt.Sprintf(textPaidRecovered, st.ProUntil.UTC().Format(dateLayout))
+	default:
+		return
+	}
+	p.notify(ctx, st.Payment, text)
+}
+
+// complete settles a charge for the payer's account, if they still have one.
+func (d Reconciliation) complete(ctx context.Context, payment stickerbot.Payment) (stickerbot.Settlement, error) {
 	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
 	defer cancel()
 	user, found, err := d.Users.Lookup(ctx, payment.TgUserID)
 	if err != nil {
-		return fmt.Errorf("lookup stars payer: %w", err)
+		return stickerbot.Settlement{}, fmt.Errorf("lookup stars payer: %w", err)
 	}
-	if !found {
-		user, err = d.Users.Ensure(ctx, payment.TgUserID, "")
-		if err != nil {
-			return fmt.Errorf("restore stars payer: %w", err)
-		}
+	if found {
+		payment.User = stickerbot.UserID(user)
 	}
-	payment.User = stickerbot.UserID(user)
-	if _, err := d.Service.CompletePayment(ctx, payment); err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
-		return fmt.Errorf("restore stars payment: %w", err)
+	st, err := d.Service.CompletePayment(ctx, payment)
+	if err != nil {
+		return stickerbot.Settlement{}, fmt.Errorf("restore stars payment: %w", err)
 	}
-	return nil
+	return st, nil
+}
+
+// notify tells the payer privately about a charge just recorded. It is sent
+// at most once: the charge is recorded either way, and a rerun finds its row.
+func (p Payments) notify(ctx context.Context, payment stickerbot.Payment, text string) {
+	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	defer cancel()
+	out := tg.NewSender(p.api, p.log)
+	_, err := out.TrySend(ctx, payment.TgUserID, text)
+	out.LogFailure(ctx, slog.LevelWarn, "notify restored payment", err, "charge_id", payment.ChargeID)
+}
+
+func (d Reconciliation) openCases(ctx context.Context) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	defer cancel()
+	n, err := d.Repo.OpenPaymentCases(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("stars reconcile open cases: %w", err)
+	}
+	return n, nil
 }

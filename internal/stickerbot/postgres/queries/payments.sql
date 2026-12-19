@@ -56,3 +56,9 @@ where user_id = @user_id
   and refunded_at is null
   and charge_id <> @charge_id
   and period_start >= @stacked_from;
+
+-- name: CountOpenPaymentCases :one
+select count(*)
+from stickers.payments
+where issue is not null
+  and refunded_at is null;

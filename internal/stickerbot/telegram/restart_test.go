@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
 // The drafts and title waits live in memory. After a restart every old
@@ -25,6 +28,30 @@ func TestRestart_oldButtons(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
 	e.press("st:tc")
 	require.Contains(t, e.api.lastText(t).form["text"], "не начинаю")
+}
+
+// The ledger cursor lives in memory. After a restart the first pass reads the
+// whole ledger from 0 again and finds every charge and refund recorded.
+func TestRestart_reconcileFromStart(t *testing.T) {
+	ctx := t.Context()
+	ledger := ledgerAPI(t, map[int][]ledgerRow{
+		0:   fullPage(invoicePayment("paid", 100), invoiceRefund("returned", 200)),
+		100: {invoicePayment("returned", 200), invoicePayment("case", 300)},
+	})
+	repo := stickerbottest.NewFakeRepo(ledgerNow)
+	users := payers(100, 200) // 300 has no profile: a support case
+	before, err := ledger.Reconcile(ctx, ledgerDeps(ledger, repo, users), 0)
+	require.NoError(t, err)
+	state, notices := dbOf(repo), len(ledger.api.all("sendMessage"))
+	writes := repo.Count("AddPayment") + repo.Count("RefundPayment")
+
+	pass, err := ledger.Reconcile(ctx, ledgerDeps(ledger, repo, users), 0)
+
+	require.NoError(t, err)
+	require.Equal(t, telegram.Pass{Next: before.Next, OpenCases: 1}, pass)
+	require.Equal(t, state, dbOf(repo))
+	require.Equal(t, writes, repo.Count("AddPayment")+repo.Count("RefundPayment"), "nothing is written")
+	require.Len(t, ledger.api.all("sendMessage"), notices, "nothing is sent")
 }
 
 func TestStrangerCannotUseDraft(t *testing.T) {
