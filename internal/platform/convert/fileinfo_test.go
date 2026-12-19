@@ -225,6 +225,7 @@ func TestInspect_fixtures(t *testing.T) {
 		require.Equal(t, true, fieldValue(t, info, "PDF:JavaScript"))
 		require.Equal(t, true, fieldValue(t, info, "PDF:EmbeddedFiles"))
 		require.Equal(t, true, fieldValue(t, info, "PDF:Signature"))
+		require.True(t, info.Signed, "a signature value, even a placeholder, marks the file signed")
 		require.EqualValues(t, 1, fieldValue(t, info, "PDF:Annotations"), "the comment, not the link-free form fields")
 		require.Equal(t, false, fieldValue(t, info, "PDF:Encrypted"))
 	}
@@ -243,6 +244,10 @@ func TestInspect_fixtures(t *testing.T) {
 		{"text.png", convert.FilePNG, phone, []convert.MetaBlock{convert.BlockEXIF, convert.BlockText}},
 		{"exif.webp", convert.FileWebP, phone, []convert.MetaBlock{convert.BlockEXIF, convert.BlockXMP}},
 		{"gps.heic", convert.FileHEIC, phone, []convert.MetaBlock{convert.BlockEXIF, convert.BlockXMP}},
+		{"tiny.webp", convert.FileWebP, func(t testing.TB, i convert.FileInfo) {
+			require.Equal(t, convert.Dimensions{Width: 1, Height: 1}, fieldValue(t, i, "Image:Size"))
+			require.Equal(t, 1, i.FieldCount(), "the size is a fact, not metadata")
+		}, nil},
 		{"word.pdf", convert.FilePDF, func(t testing.TB, i convert.FileInfo) {
 			require.Equal(t, "Ann Author", fieldValue(t, i, "PDF:Author"))
 			require.Equal(t, "Microsoft Word 2016", fieldValue(t, i, "PDF:Creator"))
@@ -250,6 +255,7 @@ func TestInspect_fixtures(t *testing.T) {
 			require.EqualValues(t, 1, fieldValue(t, i, "PDF:Pages"))
 			require.Equal(t, convert.ContentText, fieldValue(t, i, "PDF:Content"))
 			require.False(t, i.Encrypted)
+			require.False(t, i.Signed)
 			require.Equal(t, 2026, fieldValue(t, i, "PDF:CreationDate").(convert.Moment).Time.Year())
 			require.Equal(t, time.February, fieldValue(t, i, "PDF:ModDate").(convert.Moment).Time.Month())
 		}, []convert.MetaBlock{convert.BlockPDFInfo, convert.BlockXMP}},

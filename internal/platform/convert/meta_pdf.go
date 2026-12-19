@@ -14,8 +14,9 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
-// inspectPDF reads the document info dictionary and the page facts. A PDF that
-// needs a password is reported as encrypted, not as an error.
+// inspectPDF reads the document info dictionary, the XMP streams of the catalog
+// and of the pages, and the page facts. A PDF that needs a password is reported
+// as encrypted, not as an error.
 func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	pctx, err := api.ReadAndValidate(ctx, bytes.NewReader(data), pdfConf())
 	if errors.Is(err, pdfcpu.ErrWrongPassword) {
@@ -31,6 +32,16 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	if pctx.PageCount > MaxPDFPages {
 		return ErrPDFTooManyPages
 	}
+	pages, err := pageDicts(ctx, pctx)
+	if err != nil {
+		return unreadable(err)
+	}
+	pageXMP := 0
+	for _, p := range pages {
+		if _, ok := p["Metadata"]; ok {
+			pageXMP++
+		}
+	}
 	// Optimizing collects the fonts; a document with none is a scan.
 	if err := api.OptimizeContext(ctx, pctx); err != nil {
 		return unreadable(err)
@@ -39,7 +50,10 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	fs := newFieldSet()
 	info.Encrypted = pctx.Encrypt != nil
 	addPDFInfo(fs, pctx)
-	addPDFFacts(ctx, fs, pctx, data, info.Encrypted)
+	info.Signed = addPDFFacts(ctx, fs, pctx, data, info.Encrypted).signed
+	if pageXMP > 0 {
+		fs.add(GroupDocument, "PDF:PageMetadata", int64(pageXMP), false)
+	}
 	for _, p := range xmpProps(pctx) {
 		addValue(fs, "XMP:"+sanitizeText(p.Name), p.Name, normalize(p.Value), "")
 	}
@@ -51,11 +65,62 @@ func inspectPDF(ctx context.Context, data []byte, info *FileInfo) error {
 	if _, ok := pctx.RootDict["Metadata"]; ok {
 		info.Blocks = append(info.Blocks, BlockXMP)
 	}
+	if pageXMP > 0 {
+		info.Blocks = append(info.Blocks, BlockPageXMP)
+	}
 	return nil
 }
 
-// addPDFFacts adds what the document is and what it can do.
-func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []byte, encrypted bool) {
+// pageDicts returns the dicts of all pages, found by following the Kids of the
+// page tree. pdfcpu's PageDict trusts the /Count of inner nodes, which
+// validation repairs only at the root: a wrong one would skip pages, and Strip
+// and the check of its result would skip the same ones. Validation has walked
+// these Kids already and capped the pages at MaxPDFPages; seen stops a cycle.
+func pageDicts(ctx context.Context, pctx *model.Context) ([]types.Dict, error) {
+	root, err := pctx.Pages()
+	if err != nil {
+		return nil, err
+	}
+	var pages []types.Dict
+	seen := map[int]bool{}
+	stack := []types.IndirectRef{*root}
+	for len(stack) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ref := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[ref.ObjectNumber.Value()] {
+			continue
+		}
+		seen[ref.ObjectNumber.Value()] = true
+		d, err := pctx.DereferenceDict(ref)
+		if err != nil {
+			return nil, err
+		}
+		kids, ok := d.Find("Kids")
+		if !ok {
+			pages = append(pages, d)
+			continue
+		}
+		arr, err := pctx.DereferenceArray(kids)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range arr {
+			kid, ok := k.(types.IndirectRef)
+			if !ok {
+				return nil, errors.New("page tree: a kid is not a reference")
+			}
+			stack = append(stack, kid)
+		}
+	}
+	return pages, nil
+}
+
+// addPDFFacts adds what the document is and what it can do, and returns what
+// the scan of its objects found.
+func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []byte, encrypted bool) pdfRisks {
 	risks := scanPDFObjects(pctx)
 	content := ContentText
 	if len(pctx.Optimize.Fonts) == 0 {
@@ -77,6 +142,7 @@ func addPDFFacts(ctx context.Context, fs *fieldSet, pctx *model.Context, data []
 	fs.add(GroupSecurity, "PDF:JavaScript", risks.javascript, false)
 	fs.add(GroupSecurity, "PDF:EmbeddedFiles", risks.embedded, false)
 	fs.add(GroupSecurity, "PDF:Signature", risks.signed, false)
+	return risks
 }
 
 // addPDFInfo adds every entry of the document info dictionary, standard or

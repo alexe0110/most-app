@@ -37,6 +37,7 @@ const (
 	BlockText        MetaBlock = "text"
 	BlockComment     MetaBlock = "comment"
 	BlockPDFInfo     MetaBlock = "pdf_info"
+	BlockPageXMP     MetaBlock = "pdf_page_xmp" // an XMP stream of a single PDF page
 	BlockOfficeProps MetaBlock = "office_props"
 )
 
@@ -65,6 +66,11 @@ type FileInfo struct {
 	// read (the Security group only); with an owner password alone the file reads
 	// in full, but Strip refuses it.
 	Encrypted bool
+	// Signed marks a PDF with a signature value: some object holds both
+	// /ByteRange and /Contents, as a digital signature or a document timestamp
+	// does. The signature itself is not verified, so a placeholder counts too.
+	// Any rewrite, Strip included, makes a real signature stop matching the file.
+	Signed bool
 	// Groups holds every field found, by group in display order; empty groups
 	// are left out.
 	Groups []GroupFields

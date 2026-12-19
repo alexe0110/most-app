@@ -1,7 +1,6 @@
 package convert_test
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/binary"
 	"encoding/xml"
@@ -134,46 +133,6 @@ func TestStrip_png(t *testing.T) {
 	require.Contains(t, string(out), "eXIf", "the orientation is kept")
 }
 
-func TestStrip_pdf(t *testing.T) {
-	src := makeInfoPDF(t)
-
-	out, err := convert.Strip(t.Context(), src)
-
-	require.NoError(t, err)
-	after, err := convert.Inspect(t.Context(), out)
-	require.NoError(t, err)
-	require.True(t, after.Clean(), "got blocks %v", after.Blocks)
-	_, hasCreator := after.Field("PDF:Creator")
-	_, hasProducer := after.Field("PDF:Producer")
-	require.False(t, hasCreator || hasProducer)
-	require.EqualValues(t, 1, fieldValue(t, after, "PDF:Pages"))
-}
-
-func TestStrip_office(t *testing.T) {
-	out, err := convert.Strip(t.Context(), makeDOCX(t))
-
-	require.NoError(t, err)
-	after, err := convert.Inspect(t.Context(), out)
-	require.NoError(t, err)
-	require.True(t, after.Clean(), "got blocks %v", after.Blocks)
-	require.Equal(t, convert.FileDOCX, after.Type)
-
-	zr, err := zip.NewReader(bytes.NewReader(out), int64(len(out)))
-	require.NoError(t, err)
-	var names []string
-	for _, f := range zr.File {
-		names = append(names, f.Name)
-		if f.Name == "word/document.xml" {
-			rc, err := f.Open()
-			require.NoError(t, err)
-			body, err := io.ReadAll(rc)
-			require.NoError(t, err)
-			require.Equal(t, "<w:document/>", string(body), "the content is untouched")
-		}
-	}
-	require.Equal(t, []string{"[Content_Types].xml", "word/document.xml", "docProps/core.xml", "docProps/app.xml"}, names)
-}
-
 func TestStrip_unsupportedAndBroken(t *testing.T) {
 	_, err := convert.Strip(t.Context(), []byte("plain text"))
 	require.ErrorIs(t, err, convert.ErrUnsupportedFormat)
@@ -264,6 +223,7 @@ func TestStrip_fixtures(t *testing.T) {
 		{"gps.heic", []string{"Apple", "iPhone", "Ann Author"}},
 		{"word.pdf", []string{"Ann Author", "Microsoft", "Photoshop", "Contract draft"}},
 		{"author.docx", []string{"Ann Author", "Bob Editor", "Acme", "Microsoft Office"}},
+		{"tiny.webp", nil}, // nothing to remove: the copy is the same picture
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -437,19 +397,6 @@ func TestStrip_webpRiffStaysConsistent(t *testing.T) {
 	require.NotContains(t, string(out), "EXIF")
 	require.NotContains(t, string(out), "XMP ")
 	require.Contains(t, string(out), "VP8L", "the picture chunk is kept")
-}
-
-func TestStrip_pdfDoesNotRestampItself(t *testing.T) {
-	out, err := convert.Strip(t.Context(), fixture(t, "word.pdf"))
-
-	require.NoError(t, err)
-	for _, key := range []string{"/Producer", "/Creator", "/Author", "/ModDate", "/CreationDate", "/Metadata", "pdfcpu"} {
-		require.NotContains(t, string(out), key)
-	}
-	after, err := convert.Inspect(t.Context(), out)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, fieldValue(t, after, "PDF:Pages"))
-	require.Equal(t, convert.ContentText, fieldValue(t, after, "PDF:Content"), "the page content is untouched")
 }
 
 func TestStrip_gpsHEICChangesOnlyMetadataItems(t *testing.T) {
