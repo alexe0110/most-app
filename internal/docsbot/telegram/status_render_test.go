@@ -458,7 +458,8 @@ func TestRenderStatusMessage_fourIndependentCopies(t *testing.T) {
 		lines[i] = docsbot.Document{ID: docsbot.DocumentID(fmt.Sprint(i)), Title: "Фото", Category: docsbot.CatWork, BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent, RemoteID: "app:/Работа/photo.jpg", BackupProvider: docsbot.ProviderYandex, BackupAccount: "a"}
 	}
 	text, keyboard := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: lines, Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files")
-	require.Contains(t, text, "Создано копий: 4 из 4")
-	require.Equal(t, 4, strings.Count(text, "создана отдельная копия"))
+	require.Contains(t, text, "✅ Загрузил 4 из 4")
+	require.Equal(t, 4, strings.Count(text, "• ✅ Фото"))
+	require.NotContains(t, text, "отдельная копия")
 	require.Equal(t, [][]string{{btnMyDocs}}, buttonTexts(keyboard.InlineKeyboard))
 }

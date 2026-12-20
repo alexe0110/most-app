@@ -49,8 +49,8 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 				OtherClouds: []docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 79}},
 			},
 			screenInfo{},
-			[]string{"☁️ В облаке: 1 (по записям)\n⛅ Ещё на Google Диске: 79\n📥 Только в Telegram: 1"},
-			nil,
+			[]string{"☁️ В облаке: 1\n⛅ Ещё на Google Диске: 79\n📥 Только в Telegram: 1"},
+			[]string{"по записям"},
 		},
 		{
 			"another account of the active cloud is counted apart",

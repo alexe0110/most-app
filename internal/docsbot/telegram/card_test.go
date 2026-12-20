@@ -431,7 +431,7 @@ func TestCard_yandexManualRecovery(t *testing.T) {
 		reason docsbot.BackupReason
 		text   string
 	}{
-		{docsbot.BackupReasonIndependent, "подтвердил создание отдельной копии"},
+		{docsbot.BackupReasonIndependent, "☁️ Загружен на Яндекс Диск · копия в Telegram"},
 		{docsbot.BackupReasonManual, "Связанную копию на Яндекс Диске подтвердить не удалось"},
 	} {
 		doc := docsbot.Document{ID: "copy-id", Title: "Документ", BackupStatus: docsbot.BackupFailed, BackupReason: tt.reason}
