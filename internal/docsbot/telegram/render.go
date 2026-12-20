@@ -77,11 +77,7 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
-		if v.Storage == docsbot.ProviderYandex {
-			fmt.Fprintf(b, "\n"+textSettingsRecordedCopies, v.InDrive)
-		} else {
-			fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
-		}
+		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
 		if v.Unverified > 0 {
 			fmt.Fprintf(b, "\n"+textSettingsUnverified, v.Unverified)
 		}

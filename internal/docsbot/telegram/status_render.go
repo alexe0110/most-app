@@ -130,7 +130,7 @@ func statusLine(d docsbot.Document, b docsbot.Binding) string {
 			if d.BackupAccount != "" && b.Account != "" && d.BackupAccount != b.Account {
 				return fmt.Sprintf(textStatusLineOtherAccount, title)
 			}
-			return fmt.Sprintf(textStatusLineIndependent, title)
+			return fmt.Sprintf(textStatusLineDone, title)
 		}
 		return fmt.Sprintf(textStatusLineFailed, title, failureText(d, cloudOf(docCloud(d, b.Provider))))
 	default:
@@ -148,8 +148,6 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 		return fmt.Sprintf(textReasonQuota, cloud.Loc)
 	case docsbot.BackupReasonRevoked:
 		return textReasonRevoked
-	case docsbot.BackupReasonIndependent:
-		return textReasonIndependent
 	case docsbot.BackupReasonManual:
 		return textReasonManual
 	default:
@@ -160,7 +158,7 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 // failReason normalizes a stored backup reason; unknown and empty read as unavailable.
 func failReason(r docsbot.BackupReason) docsbot.BackupReason {
 	switch r {
-	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonIndependent, docsbot.BackupReasonManual:
+	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonManual:
 		return r
 	}
 	return docsbot.BackupReasonUnavailable
@@ -189,12 +187,10 @@ func statusHeader(st statusTally) string {
 	switch {
 	case st.done < st.total || st.total == 0:
 		return fmt.Sprintf(textStatusProgress, st.cloud.Acc, st.done, st.total) + "\n" + progressBar(st.done, st.total)
-	case st.independent && st.notDone > 0:
-		return fmt.Sprintf(textStatusCopiesPartial, st.backedUp, st.total)
-	case st.independent:
-		return fmt.Sprintf(textStatusCopies, st.backedUp, st.total)
 	case st.notDone > 0:
 		return fmt.Sprintf(textStatusPartial, st.backedUp, st.total)
+	case st.independent:
+		return fmt.Sprintf(textStatusCompleteCount, st.backedUp, st.total)
 	default:
 		return fmt.Sprintf(textStatusDone, st.cloud.Acc, st.backedUp, plural(st.backedUp, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 	}
