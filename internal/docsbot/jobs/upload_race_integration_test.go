@@ -125,7 +125,12 @@ func (d *statefulDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
 		id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
-		writeFake(w, map[string]any{"id": id, "trashed": false})
+		folder, ok := d.folders[id]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeFake(w, map[string]any{"id": id, "trashed": false, "ownedByMe": true, "parents": []string{folder.parent}})
 	case r.Method == http.MethodGet && r.URL.Path == "/drive/v3/files":
 		q := r.URL.Query().Get("q")
 		var name, parent string
@@ -177,10 +182,9 @@ func (plainClients) Client(context.Context, string) (*http.Client, error) {
 // raceStorage adapts gdrive to docsbot.Storage, like gdriveStorage in cmd/docsbot.
 type raceStorage struct{ gd *gdrive.Service }
 
-func (raceStorage) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
-
 func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
+		Account:    string(in.Account),
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
 		Name:       in.Name,
@@ -208,6 +212,10 @@ func (raceStorage) Replace(context.Context, docsbot.UserID, docsbot.Replacement)
 	return docsbot.ReplacementResult{}, nil
 }
 
+func (raceStorage) Owner(context.Context, docsbot.UserID, docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	return testAccount, nil
+}
+
 func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }
 
 func (raceStorage) Disconnect(context.Context, docsbot.UserID) error { return nil }
@@ -226,6 +234,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
 	chooseGoogle(t, pool, uid)
+	connectGoogle(t, pool, uid, "active")
 	user := docsbot.UserID(uid)
 
 	// 6 distinct categories, then 4 more in already used ones.

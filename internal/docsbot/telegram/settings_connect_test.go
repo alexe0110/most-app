@@ -137,24 +137,56 @@ func currentNotice(provider string) oauth.Notice {
 		Current: func(context.Context) (bool, error) { return true, nil }}
 }
 
-func TestNotifyConnected_busyCloud(t *testing.T) {
-	for _, current := range []bool{true, false} {
-		t.Run(fmt.Sprint(current), func(t *testing.T) {
+// What the user reads after a consent the bot refused or accepted for another
+// account. A refusal is skipped once its guard is no longer current.
+func TestNotifyConnected_outcomeText(t *testing.T) {
+	tests := []struct {
+		name       string
+		provider   string
+		notice     func(*oauth.Notice)
+		current    bool
+		want       string // the first message; "" for none
+		wantMarkup string
+	}{
+		{name: "another cloud is busy", provider: "yandex", current: true,
+			notice: func(n *oauth.Notice) { n.GuardProvider, n.Busy = "google", true },
+			want: "Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. " +
+				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings."},
+		{name: "another cloud was busy", provider: "yandex", current: false,
+			notice: func(n *oauth.Notice) { n.GuardProvider, n.Busy = "google", true }},
+		{name: "another account is connected", provider: "google", current: true,
+			notice: func(n *oauth.Notice) { n.Busy, n.OtherAccount = true, true },
+			want: "Не подключил Google Диск: не удалось подтвердить, что это тот же аккаунт. " +
+				"Чтобы сменить аккаунт, сначала отключи Google Диск — файлы в прежнем аккаунте останутся.",
+			wantMarkup: `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`},
+		{name: "another account was connected", provider: "google", current: false,
+			notice: func(n *oauth.Notice) { n.Busy, n.OtherAccount = true, true }},
+		{name: "connected another account", provider: "yandex", current: true,
+			notice: func(n *oauth.Notice) { n.AccountChanged = true },
+			want: "Яндекс Диск подключён ✅\n\nЭто другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
+				"правки и удаление в боте их не затронут."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
-			notice := currentNotice("yandex")
-			notice.Busy = true
-			notice.GuardProvider = "google"
-			notice.Current = func(context.Context) (bool, error) { return current, nil }
+			notice := currentNotice(tt.provider)
+			tt.notice(&notice)
+			notice.Current = func(context.Context) (bool, error) { return tt.current, nil }
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
 			require.NoError(t, notify(t.Context(), notice))
 			sends := e.api.callsOf("sendMessage")
-			if !current {
+			if tt.want == "" {
 				require.Empty(t, sends)
 				return
 			}
-			require.Len(t, sends, 1)
-			require.Equal(t, "Не подключил Яндекс Диск: копии уже сохраняются на Google Диске. "+
-				"Одновременно работает только одно облако — сначала отключи Google Диск в /settings.", sends[0].text)
+			require.NotEmpty(t, sends)
+			if notice.Busy {
+				require.Len(t, sends, 1, "a refusal is the only message")
+			}
+			require.Equal(t, tt.want, sends[0].text)
+			if tt.wantMarkup != "" {
+				require.Contains(t, sends[0].markup, tt.wantMarkup)
+			}
 		})
 	}
 }

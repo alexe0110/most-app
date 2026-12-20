@@ -1,0 +1,138 @@
+package gdrive
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+)
+
+// This file resolves the folders files go into: "<root>/<category folder>",
+// the category folder cached per account.
+
+// FolderCache caches resolved Drive folder ids per (user, account, cacheKey):
+// a folder belongs to the Drive account it was found in. Declared here,
+// implemented by the bot's postgres adapter over drive_folders.
+type FolderCache interface {
+	FolderID(ctx context.Context, userID, account, cacheKey string) (id string, ok bool, err error)
+	SaveFolderID(ctx context.Context, userID, account, cacheKey, id string) error
+	DeleteFolderID(ctx context.Context, userID, account, cacheKey string) error
+}
+
+// folderSlot is where a resolved folder id is cached: a user's account and a
+// cache key. An empty key or account skips the cache: a connection whose
+// account is not known yet must never find another account's folders.
+type folderSlot struct {
+	userID, account, key string
+}
+
+func (f folderSlot) cached() bool { return f.key != "" && f.account != "" }
+
+// resolveFolder returns the id of "<root>/<folderName>", the category folder
+// cached in slot; the root folder is never cached.
+func (s *Service) resolveFolder(ctx context.Context, httpc *http.Client, slot folderSlot, folderName string) (string, error) {
+	rootID, err := s.ensureFolder(ctx, httpc, folderSlot{userID: slot.userID}, s.rootFolder, "root")
+	if err != nil {
+		return "", fmt.Errorf("ensure root folder: %w", err)
+	}
+	id, err := s.ensureFolder(ctx, httpc, slot, folderName, rootID)
+	if err != nil {
+		return "", fmt.Errorf("ensure category folder: %w", err)
+	}
+	return id, nil
+}
+
+// ensureFolder resolves a folder id: cache, then lookup by name, then create.
+// A slot that is not cached skips the cache.
+func (s *Service) ensureFolder(ctx context.Context, httpc *http.Client, slot folderSlot, name, parentID string) (string, error) {
+	if slot.cached() {
+		id, ok, err := s.cache.FolderID(ctx, slot.userID, slot.account, slot.key)
+		if err != nil {
+			return "", fmt.Errorf("read folder cache: %w", err)
+		}
+		if ok {
+			alive, err := s.folderAlive(ctx, httpc, id, parentID)
+			if err != nil {
+				return "", err
+			}
+			if alive {
+				return id, nil
+			}
+			if err := s.cache.DeleteFolderID(ctx, slot.userID, slot.account, slot.key); err != nil {
+				return "", fmt.Errorf("reset folder cache: %w", err)
+			}
+		}
+	}
+
+	id, err := s.findFolder(ctx, httpc, name, parentID)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		id, err = s.createFolder(ctx, httpc, name, parentID)
+		if err != nil {
+			return "", err
+		}
+	}
+	if slot.cached() {
+		if err := s.cache.SaveFolderID(ctx, slot.userID, slot.account, slot.key, id); err != nil {
+			return "", fmt.Errorf("save folder cache: %w", err)
+		}
+	}
+	return id, nil
+}
+
+// folderAlive reports whether a cached folder still exists and is not trashed.
+func (s *Service) folderAlive(ctx context.Context, httpc *http.Client, id, parentID string) (bool, error) {
+	var out struct {
+		Trashed   bool     `json:"trashed"`
+		OwnedByMe bool     `json:"ownedByMe"`
+		Parents   []string `json:"parents"`
+	}
+	u := s.baseURL + "/drive/v3/files/" + url.PathEscape(id) + "?fields=id,trashed,ownedByMe,parents"
+	err := s.do(ctx, "files.get", httpc, http.MethodGet, u, "", nil, &out)
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("drive get folder: %w", err)
+	}
+	return !out.Trashed && out.OwnedByMe && slices.Contains(out.Parents, parentID), nil
+}
+
+func (s *Service) findFolder(ctx context.Context, httpc *http.Client, name, parentID string) (string, error) {
+	q := fmt.Sprintf("name='%s' and mimeType='%s' and '%s' in parents and trashed=false and 'me' in owners",
+		escapeQuery(name), folderMIME, parentID)
+	files, err := s.list(ctx, httpc, q, "createdTime")
+	if err != nil {
+		return "", fmt.Errorf("drive find folder: %w", err)
+	}
+	if len(files) == 0 {
+		return "", nil
+	}
+	return files[0], nil
+}
+
+func (s *Service) createFolder(ctx context.Context, httpc *http.Client, name, parentID string) (string, error) {
+	body, err := json.Marshal(map[string]any{
+		"name":     name,
+		"mimeType": folderMIME,
+		"parents":  []string{parentID},
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode folder: %w", err)
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	err = s.do(ctx, "files.create", httpc, http.MethodPost, s.baseURL+"/drive/v3/files?fields=id",
+		"application/json; charset=UTF-8", bytes.NewReader(body), &out)
+	if err != nil {
+		return "", fmt.Errorf("drive create folder: %w", err)
+	}
+	return out.ID, nil
+}

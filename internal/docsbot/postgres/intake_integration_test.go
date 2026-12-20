@@ -136,7 +136,7 @@ func TestDocuments_duplicateAfterDeleteCreatesNewDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: first}, dup, "a live duplicate answers by its document")
 
-	_, err = repo.DeleteDocument(ctx, user, first.ID, "")
+	_, err = repo.DeleteDocument(ctx, user, first.ID, docsbot.Binding{})
 	require.NoError(t, err)
 	again, err := createDoc(ctx, repo, in)
 	require.NoError(t, err, "deletion is hard, so the same file can be stored again")

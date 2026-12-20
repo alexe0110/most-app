@@ -19,17 +19,18 @@ type fakeTrasher struct {
 	user     docsbot.UserID
 	provider docsbot.Provider
 	remoteID string
+	account  docsbot.AccountKey
 }
 
 func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
-	t.user, t.provider, t.remoteID = user, provider, file.RemoteID
+	t.user, t.provider, t.remoteID, t.account = user, provider, file.RemoteID, file.Account
 	return t.err
 }
 
 func trashJob(attempt, maxAttempts int) *river.Job[StorageTrashArgs] {
 	return &river.Job[StorageTrashArgs]{
 		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: maxAttempts},
-		Args:   StorageTrashArgs{UserID: "u1", RemoteID: "remote-1", Provider: "google"},
+		Args:   StorageTrashArgs{UserID: "u1", RemoteID: "remote-1", Provider: "google", Generation: new(int64)},
 	}
 }
 
@@ -69,6 +70,7 @@ func TestTrashWorker_work(t *testing.T) {
 			require.Equal(t, docsbot.UserID("u1"), svc.user)
 			require.Equal(t, docsbot.ProviderGoogle, svc.provider)
 			require.Equal(t, "remote-1", svc.remoteID)
+			require.Empty(t, svc.account, "account keys are not stored in retained jobs")
 			require.Equal(t, tt.wantKept, notify.kept)
 			if tt.wantKept > 0 {
 				require.Equal(t, docsbot.ProviderGoogle, notify.keptIn, "the notice names the job's cloud")

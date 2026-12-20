@@ -94,7 +94,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		return fmt.Errorf("status view: %w", err)
 	}
 	if !view.Grouped {
-		return n.singleOutcome(ctx, user, view.Doc, view.Chosen)
+		return n.singleOutcome(ctx, user, view)
 	}
 	text, kb := renderStatusMessage(view, n.yandexFolder)
 	n.throttle(view.Message.ID)
@@ -127,7 +127,8 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 
 // singleOutcome is the per-document notice for a document without a status
 // message; chosen names the cloud of a document whose upload failed.
-func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.Document, chosen docsbot.Provider) error {
+func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view docsbot.StatusView) error {
+	doc, chosen := view.Doc, view.Chosen
 	var (
 		text  string
 		kb    *models.InlineKeyboardMarkup
@@ -135,6 +136,9 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, doc d
 	)
 	switch doc.BackupStatus {
 	case docsbot.BackupBackedUp:
+		if (docsbot.Binding{Provider: chosen, Account: view.Account}).Copy(doc) != docsbot.CopyOwn {
+			return nil
+		}
 		text, kb = fmt.Sprintf(textBackedUp, doc.Title, cloud.Loc), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
 		if doc.BackupReason.Manual() {
@@ -168,7 +172,7 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
 	var url string
-	if revoked(card.Doc) {
+	if revoked(card.Doc) && !card.OtherAccount && !card.Unverified {
 		var uErr error
 		if url, uErr = n.auth.AuthURL(ctx, string(user), docsbot.BotName); uErr != nil {
 			n.log.ErrorContext(ctx, "build auth url", "err", uErr)
@@ -176,8 +180,9 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 		}
 	}
 	// The card goes out as a new message: no folder row, it would push the actions down.
-	kb := cardKeyboardWith(docsbot.Card{Doc: card.Doc, Chosen: card.Chosen}, "", url, n.yandexFolder)
-	_, err = n.out.TrySend(ctx, chatID, cardText(card.Doc, card.Chosen), tg.WithHTML(), tg.WithKeyboard(kb))
+	card.CategoryFolderID = ""
+	kb := cardKeyboardWith(card, "", url, n.yandexFolder)
+	_, err = n.out.TrySend(ctx, chatID, cardText(card), tg.WithHTML(), tg.WithKeyboard(kb))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
@@ -189,7 +194,7 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
 	keyboard := deletedRemoteKeyboard(provider, n.yandexFolder, nil)
-	_, err = n.out.TrySend(ctx, chatID, deletedRemoteText(provider), tg.WithKeyboard(keyboard))
+	_, err = n.out.TrySend(ctx, chatID, deletedRemoteText(docsbot.Deleted{Provider: provider}), tg.WithKeyboard(keyboard))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 

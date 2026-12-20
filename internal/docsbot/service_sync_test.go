@@ -444,7 +444,7 @@ func TestService_TrashRemote(t *testing.T) {
 			}
 			var calls []string
 			svc, _ := syncService(repo, docsbottest.FakeStorage{TrashErr: tt.err, Calls: &calls}, docsbottest.FakeFiles{})
-			err := svc.TrashRemote(t.Context(), user, tt.provider, docsbot.RemoteRef{DocID: "doc-1", RemoteID: "remote-1"})
+			err := svc.TrashRemote(t.Context(), user, tt.provider, docsbot.RemoteRef{DocID: "doc-1", RemoteID: "remote-1", Account: docsbottest.AccountA})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 			} else {
@@ -553,7 +553,7 @@ func TestService_Backup_yandexOrphanCleanupCarriesExpectedDocument(t *testing.T)
 	require.NoError(t, err)
 	require.True(t, res.Noop)
 	require.ErrorIs(t, res.OrphanTrashErr, docsbot.ErrStorageManual)
-	require.Equal(t, []docsbot.RemoteRef{{DocID: doc.ID, RemoteID: remote}}, refs)
+	require.Equal(t, []docsbot.RemoteRef{{DocID: doc.ID, RemoteID: remote, Account: docsbottest.AccountA}}, refs)
 	require.Empty(t, repo.Docs)
 }
 
@@ -579,7 +579,7 @@ func TestService_SyncRemote_staleManualOutcomeKeepsNewerEditPending(t *testing.T
 	st := inspectingStore{
 		FakeStorage: docsbottest.FakeStorage{IsConnected: true},
 		inspect: func() error {
-			_, err := syncs.SetTitle(t.Context(), user, doc.ID, "New title", docsbot.ProviderYandex)
+			_, err := syncs.SetTitle(t.Context(), user, doc.ID, "New title", docsbot.Binding{Provider: docsbot.ProviderYandex, Active: true, Account: docsbottest.AccountA})
 			require.NoError(t, err)
 			return docsbot.ErrStorageManual
 		},

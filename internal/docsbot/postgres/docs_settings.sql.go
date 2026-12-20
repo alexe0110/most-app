@@ -41,6 +41,40 @@ func (q *Queries) DeleteUserDocsSettings(ctx context.Context, userID pgtype.UUID
 	return err
 }
 
+const getCloudBinding = `-- name: GetCloudBinding :one
+select s.storage_provider::text                 as provider,
+       coalesce(i.status = 'active', false)::boolean as active,
+       i.account_key,
+       coalesce(i.generation, 0)::bigint        as generation
+from docs_settings s
+         join users u on u.id = s.user_id and u.deleted_at is null
+         left join integrations i
+                   on i.user_id = s.user_id and i.bot = 'docs' and i.provider = s.storage_provider
+where s.user_id = $1
+  and s.storage_provider is not null
+`
+
+type GetCloudBindingRow struct {
+	Provider   string
+	Active     bool
+	AccountKey pgtype.Text
+	Generation int64
+}
+
+// The chosen cloud with its connection. No chosen cloud, or no live user, is no
+// row; a chosen cloud without an integration row is inactive at generation 0.
+func (q *Queries) GetCloudBinding(ctx context.Context, userID pgtype.UUID) (GetCloudBindingRow, error) {
+	row := q.db.QueryRow(ctx, getCloudBinding, userID)
+	var i GetCloudBindingRow
+	err := row.Scan(
+		&i.Provider,
+		&i.Active,
+		&i.AccountKey,
+		&i.Generation,
+	)
+	return i, err
+}
+
 const getInlineEnabled = `-- name: GetInlineEnabled :one
 select coalesce(
     (select inline_enabled from docs_settings where user_id = $1),

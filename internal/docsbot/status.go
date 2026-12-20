@@ -54,11 +54,11 @@ func (s *Service) StatusView(ctx context.Context, user UserID, doc DocumentID) (
 		return StatusView{}, fmt.Errorf("load document: %w", err)
 	}
 	if d.StatusMessageID == "" {
-		chosen, _, err := s.chosen(ctx, user)
+		b, _, err := s.binding(ctx, user)
 		if err != nil {
 			return StatusView{}, err
 		}
-		return StatusView{Doc: d, Chosen: chosen}, nil
+		return StatusView{Doc: d, Chosen: b.Provider, Account: b.Account}, nil
 	}
 	v, err := s.StatusViewByID(ctx, user, d.StatusMessageID)
 	if err != nil {
@@ -81,20 +81,27 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 	}
 	// The documents of a status message go to the chosen cloud, so its folders
 	// are the ones to link.
-	chosen, _, err := s.chosen(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return StatusView{}, err
 	}
 	folders := make(map[Category]string)
+	historical := make(map[Category]bool)
 	allTerminal := true
 	for _, l := range lines {
 		if !l.BackupStatus.Terminal() {
 			allTerminal = false
 		}
-		if _, seen := folders[l.Category]; seen || l.Category == "" {
+		class := b.Copy(l)
+		if l.InDrive() && class != CopyOwn {
+			historical[l.Category] = true
+			delete(folders, l.Category)
 			continue
 		}
-		fid, err := s.categoryFolder(ctx, user, chosen, l.Category)
+		if _, seen := folders[l.Category]; historical[l.Category] || seen || l.Category == "" {
+			continue
+		}
+		fid, err := s.categoryFolder(ctx, user, b, l.Category)
 		if err != nil {
 			return StatusView{}, err
 		}
@@ -102,7 +109,7 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 			folders[l.Category] = fid
 		}
 	}
-	return StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: chosen}, nil
+	return StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: b.Provider, Account: b.Account}, nil
 }
 
 // SetStatusMessageID records the new Telegram message id after the status

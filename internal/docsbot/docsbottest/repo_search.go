@@ -86,13 +86,3 @@ func (r *FakeRepo) SetInlineEnabled(_ context.Context, user docsbot.UserID, on b
 	r.InlineOff[user] = !on
 	return nil
 }
-
-// StorageProvider returns Chosen for every user, or ChosenErr when set.
-func (r *FakeRepo) StorageProvider(context.Context, docsbot.UserID) (docsbot.Provider, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.ChosenErr != nil {
-		return "", r.ChosenErr
-	}
-	return r.Chosen, nil
-}

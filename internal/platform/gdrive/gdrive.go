@@ -39,14 +39,6 @@ type Clients interface {
 	Client(ctx context.Context, userID string) (*http.Client, error)
 }
 
-// FolderCache caches resolved Drive folder ids per (user, cacheKey). Declared
-// here, implemented by the bot's postgres adapter over drive_folders.
-type FolderCache interface {
-	FolderID(ctx context.Context, userID, cacheKey string) (id string, ok bool, err error)
-	SaveFolderID(ctx context.Context, userID, cacheKey, id string) error
-	DeleteFolderID(ctx context.Context, userID, cacheKey string) error
-}
-
 // ErrAccessRevoked means Google rejected the grant (revoked / 401). The caller
 // translates it into its own domain meaning and should not retry.
 var ErrAccessRevoked = errors.New("gdrive: access revoked")
@@ -62,6 +54,9 @@ var ErrStorageFull = errors.New("gdrive: storage full")
 // ErrFileNotFound means the file itself is gone from Drive (404). The caller maps
 // it to its own "remote missing" meaning.
 var ErrFileNotFound = errors.New("gdrive: file not found")
+
+// ErrNotOwner means Drive cannot confirm the current account owns the file.
+var ErrNotOwner = errors.New("gdrive: file owner differs")
 
 // errNotFound is an internal signal for a 404 response.
 var errNotFound = errors.New("gdrive: not found")
@@ -109,6 +104,7 @@ func New(clients Clients, cache FolderCache, opts ...Option) *Service {
 
 // Upload is a file to put into "<root>/<FolderName>".
 type Upload struct {
+	Account    string // opaque key of the connection's account for FolderCache ("" skips it)
 	CacheKey   string // stable key for FolderCache (the category slug)
 	FolderName string // human folder name under the root folder (e.g. "Паспорт и ID")
 	Name       string // desired file name
@@ -135,8 +131,8 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 		// drop the category cache and retry the whole resolve+upload once.
 		// The root folder is not cached (its cacheKey is empty), so the
 		// retry re-resolves it via findFolder and needs no separate cache reset.
-		if up.CacheKey != "" {
-			if derr := s.cache.DeleteFolderID(ctx, userID, up.CacheKey); derr != nil {
+		if slot := (folderSlot{userID, up.Account, up.CacheKey}); slot.cached() {
+			if derr := s.cache.DeleteFolderID(ctx, userID, up.Account, up.CacheKey); derr != nil {
 				return File{}, fmt.Errorf("reset folder cache: %w", derr)
 			}
 			s.log.InfoContext(ctx, "drive folder cache reset", "user_id", userID, "reason", "stale_folder")
@@ -167,11 +163,7 @@ func (s *Service) client(ctx context.Context, userID string) (*http.Client, erro
 // resolveAndUpload resolves the root and category folders, then uploads the
 // file unless a previous attempt already did.
 func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, userID string, up Upload) (File, error) {
-	rootID, err := s.ensureFolder(ctx, httpc, userID, "", s.rootFolder, "root")
-	if err != nil {
-		return File{}, fmt.Errorf("ensure root folder: %w", err)
-	}
-	folderID, err := s.ensureFolder(ctx, httpc, userID, up.CacheKey, up.FolderName, rootID)
+	folderID, err := s.resolveFolder(ctx, httpc, folderSlot{userID, up.Account, up.CacheKey}, up.FolderName)
 	if err != nil {
 		return File{}, fmt.Errorf("ensure category folder: %w", err)
 	}
@@ -197,95 +189,6 @@ func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, user
 		return File{}, fmt.Errorf("pick file name: %w", err)
 	}
 	return s.upload(ctx, httpc, folderID, name, up)
-}
-
-// ensureFolder resolves a folder id: cache, then lookup by name, then create.
-// An empty cacheKey skips the cache.
-func (s *Service) ensureFolder(ctx context.Context, httpc *http.Client, userID, cacheKey, name, parentID string) (string, error) {
-	if cacheKey != "" {
-		id, ok, err := s.cache.FolderID(ctx, userID, cacheKey)
-		if err != nil {
-			return "", fmt.Errorf("read folder cache: %w", err)
-		}
-		if ok {
-			alive, err := s.folderAlive(ctx, httpc, id)
-			if err != nil {
-				return "", err
-			}
-			if alive {
-				return id, nil
-			}
-			if err := s.cache.DeleteFolderID(ctx, userID, cacheKey); err != nil {
-				return "", fmt.Errorf("reset folder cache: %w", err)
-			}
-		}
-	}
-
-	id, err := s.findFolder(ctx, httpc, name, parentID)
-	if err != nil {
-		return "", err
-	}
-	if id == "" {
-		id, err = s.createFolder(ctx, httpc, name, parentID)
-		if err != nil {
-			return "", err
-		}
-	}
-	if cacheKey != "" {
-		if err := s.cache.SaveFolderID(ctx, userID, cacheKey, id); err != nil {
-			return "", fmt.Errorf("save folder cache: %w", err)
-		}
-	}
-	return id, nil
-}
-
-// folderAlive reports whether a cached folder still exists and is not trashed.
-func (s *Service) folderAlive(ctx context.Context, httpc *http.Client, id string) (bool, error) {
-	var out struct {
-		Trashed bool `json:"trashed"`
-	}
-	u := s.baseURL + "/drive/v3/files/" + url.PathEscape(id) + "?fields=id,trashed"
-	err := s.do(ctx, "files.get", httpc, http.MethodGet, u, "", nil, &out)
-	if errors.Is(err, errNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("drive get folder: %w", err)
-	}
-	return !out.Trashed, nil
-}
-
-func (s *Service) findFolder(ctx context.Context, httpc *http.Client, name, parentID string) (string, error) {
-	q := fmt.Sprintf("name='%s' and mimeType='%s' and '%s' in parents and trashed=false",
-		escapeQuery(name), folderMIME, parentID)
-	files, err := s.list(ctx, httpc, q, "createdTime")
-	if err != nil {
-		return "", fmt.Errorf("drive find folder: %w", err)
-	}
-	if len(files) == 0 {
-		return "", nil
-	}
-	return files[0], nil
-}
-
-func (s *Service) createFolder(ctx context.Context, httpc *http.Client, name, parentID string) (string, error) {
-	body, err := json.Marshal(map[string]any{
-		"name":     name,
-		"mimeType": folderMIME,
-		"parents":  []string{parentID},
-	})
-	if err != nil {
-		return "", fmt.Errorf("encode folder: %w", err)
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	err = s.do(ctx, "files.create", httpc, http.MethodPost, s.baseURL+"/drive/v3/files?fields=id",
-		"application/json; charset=UTF-8", bytes.NewReader(body), &out)
-	if err != nil {
-		return "", fmt.Errorf("drive create folder: %w", err)
-	}
-	return out.ID, nil
 }
 
 // uniqueName inserts " (n)" before the extension ("scan (1).pdf") until no non-trashed file in the folder has the name.
@@ -355,11 +258,11 @@ type listedFile struct {
 // was active. drive.file scope only shows app-created files, so the lookup
 // stays within the bot's own uploads.
 func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, docID string) (listedFile, bool, error) {
-	q := fmt.Sprintf("appProperties has { key='%s' and value='%s' } and trashed=false",
+	q := fmt.Sprintf("appProperties has { key='%s' and value='%s' } and trashed=false and 'me' in owners",
 		docIDProperty, escapeQuery(docID))
 	v := url.Values{}
 	v.Set("q", q)
-	v.Set("fields", "files(id,name,parents)")
+	v.Set("fields", "files(id,name,parents,ownedByMe)")
 	v.Set("spaces", "drive")
 
 	var out struct {

@@ -16,10 +16,15 @@ type FakeRepo struct {
 	// YandexFolders are the cached folder ids of the second cloud, Yandex.
 	YandexFolders map[docsbot.Category]string
 	Docs          map[docsbot.DocumentID]docsbot.Document
-	// Chosen is every user's chosen cloud (StorageProvider); NewFakeRepo makes it
+	// Chosen is every user's chosen cloud (CloudBinding); NewFakeRepo makes it
 	// Google, so whether a cloud is active depends on the storage fake alone.
-	Chosen            docsbot.Provider
-	ChosenErr         error                   // returned by StorageProvider when set
+	Chosen    docsbot.Provider
+	ChosenErr error // returned by CloudBinding when set
+	// Account and Generation are the chosen cloud's connection; NewFakeRepo
+	// connects AccountA. Folders and YandexFolders are cached for Account.
+	Account           docsbot.AccountKey
+	Generation        int64
+	clouds            docsbot.Storages        // set by NewCloudsService, read by CloudBinding
 	GoneUsers         map[docsbot.UserID]bool // users without an active row: Admit returns ErrNotFound
 	seq               int
 	lastCreated       time.Time
@@ -47,11 +52,14 @@ func NewFakeRepo() *FakeRepo {
 	return &FakeRepo{
 		Docs:    map[docsbot.DocumentID]docsbot.Document{},
 		Chosen:  docsbot.ProviderGoogle,
+		Account: AccountA,
 		Started: map[docsbot.UserID]bool{},
 	}
 }
 
-// Seed stores a document, assigning an id and creation time if absent.
+// Seed stores a document, assigning an id and creation time if absent. A cloud
+// copy without an account gets the connection's (Account), as one uploaded
+// under it would; SeedUnverified keeps it unknown.
 func (r *FakeRepo) Seed(d docsbot.Document) docsbot.Document {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -80,6 +88,9 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 	if d.RemoteID != "" && d.BackupProvider == "" {
 		// Like the check constraint: a remote id always comes with its provider.
 		d.BackupProvider = docsbot.ProviderGoogle
+	}
+	if d.BackupProvider != "" && d.BackupAccount == "" {
+		d.BackupAccount = r.Account
 	}
 	r.Docs[d.ID] = d
 	return d

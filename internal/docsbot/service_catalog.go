@@ -12,33 +12,39 @@ import (
 // goes. Folder links follow the chosen cloud, connected or not: a revoked grant
 // leaves the folders where they are.
 func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, error) {
+	card, _, _, err := s.card(ctx, user, id)
+	return card, err
+}
+
+// card is Card with the binding it was read under and the chosen cloud's storage.
+func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, Binding, Storage, error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if err != nil {
-		return Card{}, fmt.Errorf("load document: %w", err)
+		return Card{}, Binding{}, nil, fmt.Errorf("load document: %w", err)
 	}
-	chosen, _, err := s.chosen(ctx, user)
+	b, storage, err := s.binding(ctx, user)
 	if err != nil {
-		return Card{}, err
+		return Card{}, Binding{}, nil, err
 	}
+	card := Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
 	if doc.InDrive() {
 		// The file may still sit in an older category folder until the sync worker
 		// moves it, so link only to the file itself.
-		return Card{Doc: doc, Chosen: chosen}, nil
+		return card, b, storage, nil
 	}
-	folderID, err := s.categoryFolder(ctx, user, chosen, doc.Category)
-	if err != nil {
-		return Card{}, err
+	if card.CategoryFolderID, err = s.categoryFolder(ctx, user, b, doc.Category); err != nil {
+		return Card{}, Binding{}, nil, err
 	}
-	return Card{Doc: doc, CategoryFolderID: folderID, Chosen: chosen}, nil
+	return card, b, storage, nil
 }
 
-// categoryFolder returns the cached id of the category's folder in provider, ""
-// when it is not known or there is no cloud.
-func (s *Service) categoryFolder(ctx context.Context, user UserID, provider Provider, cat Category) (string, error) {
-	if provider == "" {
+// categoryFolder returns the cached id of the category's folder in the chosen
+// cloud's account, "" when it is not known or there is no cloud.
+func (s *Service) categoryFolder(ctx context.Context, user UserID, b Binding, cat Category) (string, error) {
+	if b.Provider == "" {
 		return "", nil
 	}
-	id, _, err := s.folders.CategoryFolderID(ctx, user, provider, cat)
+	id, _, err := s.folders.CategoryFolderID(ctx, user, b.Provider, b.Account, cat)
 	if err != nil {
 		return "", fmt.Errorf("category folder: %w", err)
 	}
@@ -48,65 +54,126 @@ func (s *Service) categoryFolder(ctx context.Context, user UserID, provider Prov
 // OpenCard is Card for a card the user opens from a list or search: when the
 // document has a live remote file it also checks, at most once a minute and within
 // remoteCheckTimeout, that the file still exists, and flips the sync status
-// ok <-> missing accordingly. A failure of the check itself (network, timeout,
-// revoked or disconnected storage) is not an error: the card stays as it is. A
-// database error comes back together with the card read so far (Card.Doc.ID set),
-// which the caller may still show; nothing is re-uploaded here.
+// ok <-> missing accordingly. An unverified Google copy is checked by its owner
+// instead, which also records whose it is. A copy in another account is not
+// checked: the connection cannot see it. A failure of the check itself
+// (network, timeout, revoked or disconnected storage) is not an error: the card
+// stays as it is. A database error comes back together with the card read so
+// far (Card.Doc.ID set), which the caller may still show; nothing is
+// re-uploaded here.
 func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Card, error) {
-	card, err := s.Card(ctx, user, id)
+	card, b, storage, err := s.card(ctx, user, id)
 	if err != nil {
 		return Card{}, err
 	}
 	s.track(ctx, Event{User: user, Name: EventDocOpened})
 	doc := card.Doc
-	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing) {
+	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
+		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
+	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing && !recoverable) {
 		return card, nil
 	}
-	if !s.allowRemoteCheck(doc.ID) {
+	if !b.Acts(doc) || !s.allowRemoteCheck(doc.ID, b) {
+		// A file outside the active cloud or its account is not ours to check.
 		return card, nil
 	}
-	active, err := s.activeCloud(ctx, user)
-	if err != nil {
-		return card, err
-	}
-	if active == "" || doc.BackupProvider != active {
-		// A file outside the active cloud is not ours to check.
+	ctx = WithBinding(ctx, b)
+	if b.Provider == ProviderYandex && b.Copy(doc) != CopyOwn {
 		return card, nil
+	}
+	if needsProof(b, doc) || recoverable {
+		return s.checkOwner(ctx, user, card, b, storage)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
 	defer cancel()
-	exists, err := s.storages[active].FileExists(checkCtx, user, remotePlacement(doc))
+	exists, err := storage.FileExists(checkCtx, user, remotePlacement(doc))
 	if err != nil && !errors.Is(err, ErrStorageManual) {
 		return card, nil
 	}
-
-	change := SyncTransition{RemoteID: doc.RemoteID, MetaVersion: doc.MetaVersion, From: SyncOK, To: SyncMissing}
+	to, reason := SyncMissing, ""
 	switch {
 	case errors.Is(err, ErrStorageManual):
-		change.From, change.To, change.Reason = doc.SyncStatus, SyncFailed, SyncReasonManual
+		to, reason = SyncFailed, SyncReasonManual
 	case exists && doc.ContentDirty:
 		return card, nil
 	case exists:
-		change.From, change.To = SyncMissing, SyncOK
+		to = SyncOK
 	}
-	if doc.SyncStatus != change.From {
+	return s.moveCardSync(ctx, user, card, b, to, reason)
+}
+
+// checkOwner is OpenCard's check of an unverified Google copy: its owner,
+// within remoteCheckTimeout. The owner's account is recorded on the copy;
+// another account's copy is shown as such, never as missing. A gone file is
+// missing as with FileExists.
+func (s *Service) checkOwner(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (Card, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
+	defer cancel()
+	own, err := s.proveCopy(checkCtx, user, b, storage, card.Doc)
+	switch {
+	case errors.Is(err, ErrRemoteMissing):
+		return s.moveCardSync(ctx, user, card, b, SyncMissing, "")
+	case err != nil:
+		return card, nil
+	case !own:
+		card.Unverified = false
+		card.OtherAccount = true
 		return card, nil
 	}
-	moved, err := s.repo.TransitionSyncStatus(ctx, user, doc.ID, change)
-	if err != nil {
-		return card, fmt.Errorf("transition sync status: %w", err)
-	}
-	if !moved {
+	card.Unverified = false
+	if card.Doc.SyncStatus == SyncFailed && card.Doc.SyncReason == SyncReasonManual {
+		// The owner has now been verified. Keep the dirty content and let the
+		// user explicitly retry the failed sync.
+		moved, err := s.transitionSync(ctx, user, b, card.Doc, SyncFailed, "")
+		if errors.Is(err, ErrBindingChanged) {
+			return card, nil
+		}
+		if err != nil {
+			return card, err
+		}
+		if moved {
+			card.Doc.SyncReason = ""
+		}
 		return card, nil
 	}
-	card.Doc.SyncStatus, card.Doc.SyncReason = change.To, change.Reason
+	return s.moveCardSync(ctx, user, card, b, SyncOK, "")
+}
+
+// moveCardSync applies a check's verdict to the card's document, fenced like
+// transitionSync: ok <-> missing, or to manual from whatever the card read.
+func (s *Service) moveCardSync(ctx context.Context, user UserID, card Card, b Binding, to SyncStatus, reason string) (Card, error) {
+	doc := card.Doc
+	from := SyncOK
+	switch {
+	case reason == SyncReasonManual:
+		from = doc.SyncStatus
+	case to == SyncOK:
+		from = SyncMissing
+	}
+	if doc.SyncStatus != from {
+		return card, nil
+	}
+	moved, err := s.transitionSync(ctx, user, b, doc, to, reason)
+	if errors.Is(err, ErrBindingChanged) {
+		return card, nil
+	}
+	if err != nil || !moved {
+		return card, err
+	}
+	card.Doc.SyncStatus, card.Doc.SyncReason = to, reason
 	return card, nil
 }
 
 // allowRemoteCheck reports whether the document's remote file may be checked now,
 // and records the attempt. Entries older than the throttle window are dropped on
 // the way, so the map does not grow without bound.
-func (s *Service) allowRemoteCheck(id DocumentID) bool {
+type remoteCheckKey struct {
+	id      DocumentID
+	binding Binding
+}
+
+func (s *Service) allowRemoteCheck(id DocumentID, b Binding) bool {
+	key := remoteCheckKey{id: id, binding: b}
 	now := s.now()
 	s.checksMu.Lock()
 	defer s.checksMu.Unlock()
@@ -115,10 +182,13 @@ func (s *Service) allowRemoteCheck(id DocumentID) bool {
 			delete(s.checks, k)
 		}
 	}
-	if _, recent := s.checks[id]; recent {
+	if _, recent := s.checks[key]; recent {
 		return false
 	}
-	s.checks[id] = now
+	if len(s.checks) >= MaxDocumentsPerUser {
+		return false
+	}
+	s.checks[key] = now
 	return true
 }
 
@@ -133,11 +203,11 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 	if len([]rune(title)) > MaxTitleRunes {
 		return Card{}, ErrTitleTooLong
 	}
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Card{}, err
 	}
-	if _, err = s.syncs.SetTitle(ctx, user, id, title, active); err != nil {
+	if _, err = s.syncs.SetTitle(ctx, user, id, title, b); err != nil {
 		return Card{}, fmt.Errorf("rename document: %w", err)
 	}
 	return s.Card(ctx, user, id)
@@ -154,20 +224,21 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	if err != nil {
 		return Card{}, fmt.Errorf("load document: %w", err)
 	}
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Card{}, err
 	}
-	if _, err = s.syncs.SetCategory(ctx, user, id, cat, active); err != nil {
+	if _, err = s.syncs.SetCategory(ctx, user, id, cat, b); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
 	}
 	card, err := s.Card(ctx, user, id)
 	if err != nil {
 		return Card{}, err
 	}
-	// Outside the active cloud nothing moves the file: it stays in its old folder.
-	// The card links to the file itself, and the new category's folder would mislead.
-	if card.Doc.InDrive() && (active == "" || card.Doc.BackupProvider != active) && old.Category != cat {
+	// Outside the active cloud or its account nothing moves the file: it stays
+	// in its old folder. The card links to the file itself, and the new
+	// category's folder would mislead.
+	if card.Doc.InDrive() && !b.Acts(old) && old.Category != cat {
 		card.FileInOldFolder = true
 		card.CategoryFolderID = ""
 	}
@@ -176,14 +247,14 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 
 // Delete removes a document, scoped to the user. The file of a document backed
 // up to the active cloud is moved to the trash by a job queued with the row
-// deletion; a file in no active cloud or another one stays and the result says
-// so, naming that cloud.
+// deletion; a file in no active cloud, another one or another account stays
+// and the result says so, naming that cloud.
 func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Deleted, error) {
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Deleted{}, err
 	}
-	deleted, err := s.syncs.DeleteDocument(ctx, user, id, active)
+	deleted, err := s.syncs.DeleteDocument(WithBinding(ctx, b), user, id, b)
 	if err != nil {
 		return Deleted{}, fmt.Errorf("delete document: %w", err)
 	}
@@ -197,10 +268,11 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, fmt.Errorf("category counts: %w", err)
 	}
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Catalog{}, err
 	}
+	active := b.Cloud()
 	var notInDrive int
 	if active != "" {
 		if notInDrive, err = s.repo.CountNotBackedUp(ctx, user); err != nil {
@@ -230,17 +302,17 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	if err != nil {
 		return CategoryPage{}, fmt.Errorf("list by category: %w", err)
 	}
-	chosen, active, err := s.clouds(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return CategoryPage{}, err
 	}
-	folderID, err := s.categoryFolder(ctx, user, chosen, cat)
+	folderID, err := s.categoryFolder(ctx, user, b, cat)
 	if err != nil {
 		return CategoryPage{}, err
 	}
 	return CategoryPage{
-		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, Storage: active,
-		FolderID: folderID, Chosen: chosen,
+		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, Storage: b.Cloud(),
+		FolderID: folderID, Chosen: b.Provider, Account: b.Account,
 	}, nil
 }
 
@@ -255,11 +327,11 @@ func (s *Service) Search(ctx context.Context, user UserID, query string) (Found,
 	if err != nil {
 		return Found{}, fmt.Errorf("search documents: %w", err)
 	}
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Found{}, err
 	}
-	return Found{Query: query, Docs: docs, Storage: active}, nil
+	return Found{Query: query, Docs: docs, Storage: b.Cloud(), Account: b.Account}, nil
 }
 
 // normalizeQuery trims a search query and cuts it to maxQueryRunes.

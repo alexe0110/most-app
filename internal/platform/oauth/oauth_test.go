@@ -220,7 +220,7 @@ func TestCallback_invalidatedDuringExchange(t *testing.T) {
 				case "new consent wins":
 					claim, err := store.ClaimState(t.Context(), Claim{State: "new", Private: "new-claim", Bot: "docs", Provider: "google"})
 					if err == nil {
-						_, err = store.Finalize(t.Context(), claim, []byte("new-encrypted-token"))
+						_, err = store.Finalize(t.Context(), claim, Grant{RefreshTokenEnc: []byte("new-encrypted-token")})
 					}
 					hookErr <- err
 				}

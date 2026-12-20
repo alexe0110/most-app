@@ -19,6 +19,20 @@ select coalesce(
     ''
 )::text as storage_provider;
 
+-- name: GetCloudBinding :one
+-- The chosen cloud with its connection. No chosen cloud, or no live user, is no
+-- row; a chosen cloud without an integration row is inactive at generation 0.
+select s.storage_provider::text                 as provider,
+       coalesce(i.status = 'active', false)::boolean as active,
+       i.account_key,
+       coalesce(i.generation, 0)::bigint        as generation
+from docs_settings s
+         join users u on u.id = s.user_id and u.deleted_at is null
+         left join integrations i
+                   on i.user_id = s.user_id and i.bot = 'docs' and i.provider = s.storage_provider
+where s.user_id = @user_id
+  and s.storage_provider is not null;
+
 -- name: SetStorageProvider :exec
 -- Records the cloud the user connected; other settings of an existing row stay.
 -- Another chosen cloud is kept while its integration is active: one cloud at a

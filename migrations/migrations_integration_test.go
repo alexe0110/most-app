@@ -3,6 +3,7 @@
 package migrations_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -290,4 +291,111 @@ func TestStorageMigrations_downKeepsGoogleFoldersAndUpReapplies(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `select provider from drive_folders where user_id = $1::uuid`, user).Scan(&cloud))
 	require.Equal(t, "google", cloud)
 	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'yandex', 'passport', 'p')`, user)
+}
+
+// accounts is 0019: the provider account of connections, copies and folders.
+const accounts int64 = 19
+
+// Rows written before accounts were known stay unknown: no connection, copy or
+// folder is claimed for an account, jobs queued by the old binary keep their
+// arguments, and the old binary's writes still apply.
+func TestAccountMigration_upLeavesAccountsUnknown(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	_, err := provider.DownTo(ctx, accounts-1)
+	require.NoError(t, err)
+	var user string
+	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&user))
+	exec(t, pool, `insert into integrations (user_id, bot, provider, refresh_token_enc, status) values ($1::uuid, 'docs', 'google', '\x01', 'active')`, user)
+	exec(t, pool, `insert into integrations (user_id, bot, provider, refresh_token_enc, status) values ($1::uuid, 'docs', 'yandex', '\x02', 'disconnected')`, user)
+	exec(t, pool, `insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider)
+		values ($1::uuid, 'saved', 'document', 'other', 't', 'b', 'b', 'backed_up', 'remote-b', 'google'),
+		       ($1::uuid, 'saved', 'document', 'other', 't', 'f', 'f', 'failed', null, null),
+		       ($1::uuid, 'saved', 'document', 'other', 't', 'p', 'p', 'pending', null, null),
+		       ($1::uuid, 'saved', 'document', 'other', 't', 'u', 'u', 'uploading', null, null)`, user)
+	exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'google', 'passport', 'folder-1')`, user)
+	jobs := `select kind, args::text, state from river_job order by id`
+	exec(t, pool, `insert into river_job (kind, args, queue, state) values
+		('upload_document', jsonb_build_object('UserID', $1::text, 'DocumentID', 'd-1'), 'drive_upload', 'available'),
+		('storage_sync', jsonb_build_object('UserID', $1::text, 'DocumentID', 'd-1'), 'drive_upload', 'retryable'),
+		('storage_trash', jsonb_build_object('UserID', $1::text, 'RemoteID', 'remote-x', 'Provider', 'google'), 'drive_upload', 'available')`, user)
+	before := queryRows(t, pool, jobs)
+
+	_, err = provider.UpTo(ctx, accounts)
+	require.NoError(t, err)
+
+	var account *string
+	var generation int64
+	require.NoError(t, pool.QueryRow(ctx, `select account_key, generation from integrations where user_id = $1::uuid and provider = 'google'`, user).Scan(&account, &generation))
+	require.Nil(t, account)
+	require.Zero(t, generation)
+	var token []byte
+	require.NoError(t, pool.QueryRow(ctx, `select refresh_token_enc from integrations where user_id = $1::uuid and provider = 'yandex'`, user).Scan(&token))
+	require.Empty(t, token)
+	var pending int
+	require.NoError(t, pool.QueryRow(ctx, `select count(*) from documents where tg_file_unique_id in ('p', 'u') and backup_status = 'none'`).Scan(&pending))
+	require.Equal(t, 2, pending)
+	var bound int
+	require.NoError(t, pool.QueryRow(ctx,
+		`select (select count(*) from documents where backup_account is not null) + (select count(*) from drive_folders where account_key is not null)`).Scan(&bound))
+	require.Zero(t, bound, "no copy or folder is claimed for an account")
+	require.Equal(t, before, queryRows(t, pool, jobs), "queued jobs keep their arguments")
+
+	// An old binary clears remote_id alone, as its retry of a missing file does.
+	exec(t, pool, `update documents set backup_account = 'k' where tg_file_unique_id = 'b'`)
+	exec(t, pool, `update documents set remote_id = null, backup_provider = null where tg_file_unique_id = 'b'`)
+}
+
+// Rolling back would let old code treat one account's copies as another's: the
+// down refuses while any binding exists and applies again once they are gone.
+func TestAccountMigration_downRefusesBindings(t *testing.T) {
+	bindings := []struct {
+		name, set, clear string
+	}{
+		{"connection", `update integrations set account_key = 'k'`, `update integrations set account_key = null`},
+		{"copy", `update documents set backup_account = 'k'`, `update documents set backup_account = null`},
+		{"folder", `update drive_folders set account_key = 'k'`, `update drive_folders set account_key = null`},
+	}
+	for _, tt := range bindings {
+		t.Run(tt.name, func(t *testing.T) {
+			pool, provider := newProvider(t)
+			ctx := t.Context()
+			var user string
+			require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&user))
+			exec(t, pool, `insert into integrations (user_id, bot, provider, status) values ($1::uuid, 'docs', 'google', 'active')`, user)
+			exec(t, pool, `insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, backup_status, remote_id, backup_provider)
+				values ($1::uuid, 'saved', 'document', 'other', 't', 'b', 'b', 'backed_up', 'remote-b', 'google')`, user)
+			exec(t, pool, `insert into drive_folders (user_id, provider, category, drive_folder_id) values ($1::uuid, 'google', 'passport', 'folder-1')`, user)
+			exec(t, pool, tt.set)
+
+			_, err := provider.DownTo(ctx, accounts-1)
+			require.ErrorContains(t, err, "cloud account bindings exist")
+
+			exec(t, pool, tt.clear)
+			_, err = provider.DownTo(ctx, accounts-1)
+			require.NoError(t, err)
+			_, err = provider.UpTo(ctx, accounts)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// queryRows reads every row of a text-only query, in order.
+func queryRows(t *testing.T, pool *pgxpool.Pool, sql string) [][]string {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), sql)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out [][]string
+	for rows.Next() {
+		values, err := rows.Values()
+		require.NoError(t, err)
+		row := make([]string, len(values))
+		for i, v := range values {
+			row[i] = fmt.Sprint(v)
+		}
+		out = append(out, row)
+	}
+	require.NoError(t, rows.Err())
+	return out
 }

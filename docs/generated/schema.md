@@ -52,6 +52,7 @@ erDiagram
         integer image_height
         text backup_reason
         text backup_provider
+        text backup_account
     }
     drive_folders {
         uuid user_id PK, FK
@@ -59,6 +60,7 @@ erDiagram
         text drive_folder_id
         timestamptz created_at
         text provider PK
+        text account_key
     }
     events {
         uuid id PK
@@ -85,6 +87,8 @@ erDiagram
         text status
         timestamptz created_at
         timestamptz updated_at
+        text account_key
+        bigint generation
     }
     oauth_states {
         text state PK
@@ -148,11 +152,13 @@ erDiagram
 | documents | image_height | integer | да | — |
 | documents | backup_reason | text | да | — |
 | documents | backup_provider | text | да | — |
+| documents | backup_account | text | да | — |
 | drive_folders | user_id | uuid | нет | PK, FK → users |
 | drive_folders | category | text | нет | PK |
 | drive_folders | drive_folder_id | text | нет | — |
 | drive_folders | created_at | timestamptz | нет | — |
 | drive_folders | provider | text | нет | PK |
+| drive_folders | account_key | text | да | — |
 | events | id | uuid | нет | PK |
 | events | user_id | uuid | да | FK → users |
 | events | bot | text | нет | — |
@@ -173,6 +179,8 @@ erDiagram
 | integrations | status | text | нет | — |
 | integrations | created_at | timestamptz | нет | — |
 | integrations | updated_at | timestamptz | нет | — |
+| integrations | account_key | text | да | — |
+| integrations | generation | bigint | нет | — |
 | oauth_states | state | text | нет | PK |
 | oauth_states | user_id | uuid | нет | FK → users |
 | oauth_states | bot | text | нет | — |

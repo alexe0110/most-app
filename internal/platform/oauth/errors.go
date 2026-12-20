@@ -15,4 +15,8 @@ var (
 	// ErrAccessDisconnected means the user disconnected the integration
 	// themselves; unlike ErrAccessRevoked there is nothing to reconnect.
 	ErrAccessDisconnected = errors.New("oauth: access disconnected by user")
+	// ErrBindingChanged means the operation expected an older connection.
+	ErrBindingChanged = errors.New("oauth: connection changed")
+	// ErrAccountUnknown means the connection lacks verified identity.
+	ErrAccountUnknown = errors.New("oauth: account unknown")
 )

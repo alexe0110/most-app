@@ -25,6 +25,7 @@ const UploadQueue = "drive_upload"
 type UploadDocumentArgs struct {
 	UserID     string
 	DocumentID string
+	Target     *docsbot.CloudTarget `json:",omitempty"`
 }
 
 // Kind implements river.JobArgs.
@@ -75,8 +76,13 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	start := time.Now()
 	w.log.InfoContext(ctx, "upload started", "job_id", job.ID, "attempt", job.Attempt, "user_id", user, "doc_id", id)
 
-	res, err := w.svc.Backup(ctx, user, id)
+	res, err := w.svc.Backup(docsbot.WithQueuedCloud(ctx, job.Args.Target), user, id)
+	if res.Binding != nil {
+		ctx = docsbot.WithBinding(ctx, *res.Binding)
+	}
 	switch {
+	case errors.Is(err, docsbot.ErrBindingChanged):
+		return river.JobSnooze(5 * time.Second)
 	case admission.Rejected(err):
 		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageManual), errors.Is(err, docsbot.ErrIndependentCopy):
@@ -91,6 +97,12 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 			return fmt.Errorf("record cloud copy outcome: %w", err)
 		}
 		notifyWarn(resultCtx, w.log, "UploadOutcome", w.notify.UploadOutcome(resultCtx, user, id), user, id)
+		return nil
+	case errors.Is(err, docsbot.ErrAccountUnknown):
+		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonUnavailable); err != nil {
+			return err
+		}
+		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonRevoked); err != nil {
@@ -111,7 +123,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
 	case err != nil:
-		if job.Attempt >= job.MaxAttempts {
+		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
 			if markErr := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonUnavailable); markErr != nil {
 				w.log.ErrorContext(ctx, "mark backup failed", "err", markErr, "user_id", user, "doc_id", id)
 			}

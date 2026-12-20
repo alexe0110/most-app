@@ -25,6 +25,12 @@ func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id doc
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
 		n, err := q.ClaimFailedForRetry(ctx, ClaimFailedForRetryParams{ID: docID, UserID: uid})
 		if err != nil {
 			return fmt.Errorf("claim failed for retry: %w", err)
@@ -33,7 +39,7 @@ func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id doc
 			return nil
 		}
 		queued = true
-		_, err = r.jobs.InsertUpload(ctx, tx, user, id)
+		err = r.insertBoundUpload(ctx, q, tx, user, id, uid)
 		return err
 	})
 	return queued && err == nil, err
@@ -49,6 +55,9 @@ func (r *Documents) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpl
 		return "", false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
 		claimed, err := claimGrouped(ctx, q, uid, g.Claim)
 		if err != nil || len(claimed) == 0 {
 			return err
@@ -63,7 +72,7 @@ func (r *Documents) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpl
 			if err := q.AttachDocumentToStatus(ctx, AttachDocumentToStatusParams{ID: c.id, UserID: uid, StatusMessageID: sm.ID}); err != nil {
 				return fmt.Errorf("attach document to status: %w", err)
 			}
-			if _, err := r.jobs.InsertUpload(ctx, tx, g.User, docsbot.DocumentID(c.id.String())); err != nil {
+			if err := r.insertBoundUpload(ctx, q, tx, g.User, docsbot.DocumentID(c.id.String()), uid); err != nil {
 				return err
 			}
 		}

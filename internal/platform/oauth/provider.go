@@ -18,6 +18,13 @@ import (
 
 const (
 	googleRevokeURL = "https://oauth2.googleapis.com/revoke"
+	// googleAboutURL asks Drive only for the user's permissionId: the field mask
+	// keeps the name and email out of the answer. drive.file allows about.get.
+	googleAboutURL = "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)"
+	// yandexInfoURL is Yandex ID's user info. It accepts a token of any Yandex
+	// service and then answers with the standard fields only (id, login,
+	// client_id, psuid), so the app folder scope is enough.
+	yandexInfoURL = "https://login.yandex.ru/info?format=json"
 
 	// Yandex documents its OAuth on oauth.yandex.ru; x/oauth2/yandex points at
 	// .com, which the docs never mention, so the endpoint is spelled out here.
@@ -38,6 +45,8 @@ const (
 	yandexDeviceIDLen = 32
 	// maxRevokeErrorBody caps how much of an error answer is read to find its code.
 	maxRevokeErrorBody = 4 << 10
+	// maxSubjectBody caps how much of an account answer is read.
+	maxSubjectBody = 4 << 10
 )
 
 // RevokeFunc revokes a grant at the provider. hc carries the Service timeout.
@@ -48,6 +57,14 @@ const (
 // is a plain value built in this package, so an interface would add a type per
 // provider with nothing to swap.
 type RevokeFunc func(ctx context.Context, hc *http.Client, tok *oauth2.Token) error
+
+// SubjectFunc returns the provider's stable id of the account that granted tok.
+// hc carries the Service timeout. The id never leaves platform/oauth: the
+// Service stores only its keyed hash.
+//
+// A func field for the same reason as RevokeFunc: each provider answers this
+// with its own endpoint and shape.
+type SubjectFunc func(ctx context.Context, hc *http.Client, tok *oauth2.Token) (string, error)
 
 // Provider describes one OAuth provider. A Service serves exactly one.
 type Provider struct {
@@ -63,6 +80,12 @@ type Provider struct {
 	// RevokeNeedsAccess makes a revoke mint an access token when none is
 	// cached: the provider revokes the access token, not the refresh token.
 	RevokeNeedsAccess bool
+	// Subject identifies the account behind a grant; nil leaves it unknown.
+	Subject SubjectFunc
+	// SubjectOptional connects with an unknown account when Subject fails,
+	// instead of refusing the consent, and asks only at a consent, never on a
+	// token refresh.
+	SubjectOptional bool
 }
 
 // validate rejects a Provider missing what every flow step needs.
@@ -90,6 +113,7 @@ func Google() Provider {
 		CallbackPath: "/oauth/google/callback",
 		AuthParams:   map[string]string{"access_type": "offline", "prompt": "consent"},
 		Revoke:       GoogleRevoke(googleRevokeURL),
+		Subject:      GoogleSubject(googleAboutURL),
 	}
 }
 
@@ -121,7 +145,10 @@ func GoogleRevoke(revokeURL string) RevokeFunc {
 
 // Yandex is the Yandex Disk provider: the app folder scope only. force_confirm
 // lets the user pick the account on every consent; device_id and device_name
-// bind the grant to a device, without which Yandex refuses to revoke it.
+// bind the grant to a device, without which Yandex refuses to revoke it. The
+// account lookup is optional: Yandex documents it for any service's token, but
+// that is not verified against the live API, so a failure keeps the account
+// unknown rather than blocking the connection, until the next consent.
 func Yandex(clientID, clientSecret string) Provider {
 	return Provider{
 		Name:              "yandex",
@@ -132,6 +159,8 @@ func Yandex(clientID, clientSecret string) Provider {
 		UserAuthParams:    yandexDevice,
 		Revoke:            YandexRevoke(yandexRevokeURL, clientID, clientSecret),
 		RevokeNeedsAccess: true,
+		Subject:           YandexSubject(yandexInfoURL),
+		SubjectOptional:   true,
 	}
 }
 
@@ -179,4 +208,57 @@ func YandexRevoke(revokeURL, clientID, clientSecret string) RevokeFunc {
 		}
 		return fmt.Errorf("revoke at yandex: status %d", resp.StatusCode)
 	}
+}
+
+// GoogleSubject reads the user's permissionId from Drive's about.get at
+// aboutURL (a parameter so tests can point it at a fake).
+func GoogleSubject(aboutURL string) SubjectFunc {
+	return func(ctx context.Context, hc *http.Client, tok *oauth2.Token) (string, error) {
+		var body struct {
+			User struct {
+				PermissionID string `json:"permissionId"`
+			} `json:"user"`
+		}
+		if err := getSubject(ctx, hc, aboutURL, "Bearer "+tok.AccessToken, &body); err != nil {
+			return "", fmt.Errorf("account at google: %w", err)
+		}
+		return body.User.PermissionID, nil
+	}
+}
+
+// YandexSubject reads the user's id from Yandex ID at infoURL (a parameter so
+// tests can point it at a fake). Only id is decoded: the login and the other
+// fields of the answer are dropped.
+func YandexSubject(infoURL string) SubjectFunc {
+	return func(ctx context.Context, hc *http.Client, tok *oauth2.Token) (string, error) {
+		var body struct {
+			ID string `json:"id"`
+		}
+		if err := getSubject(ctx, hc, infoURL, "OAuth "+tok.AccessToken, &body); err != nil {
+			return "", fmt.Errorf("account at yandex: %w", err)
+		}
+		return body.ID, nil
+	}
+}
+
+// getSubject decodes a bounded JSON answer of an account lookup into out. The
+// error carries the status only: the body and the token stay out of logs.
+func getSubject(ctx context.Context, hc *http.Client, u, authorization string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", authorization)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return providerError{err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxSubjectBody)).Decode(out); err != nil {
+		return errors.New("unreadable answer")
+	}
+	return nil
 }

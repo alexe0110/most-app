@@ -23,7 +23,6 @@ import (
 
 type fakeDrive struct{}
 
-func (fakeDrive) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
 func (fakeDrive) Upload(context.Context, docsbot.UserID, docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	return docsbot.RemoteFile{ID: "drive-1"}, nil
 }
@@ -39,6 +38,10 @@ func (fakeDrive) FileExists(context.Context, docsbot.UserID, docsbot.Placement) 
 
 func (fakeDrive) Replace(context.Context, docsbot.UserID, docsbot.Replacement) (docsbot.ReplacementResult, error) {
 	return docsbot.ReplacementResult{}, nil
+}
+
+func (fakeDrive) Owner(context.Context, docsbot.UserID, docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	return testAccount, nil
 }
 
 func (fakeDrive) Revoke(context.Context, docsbot.UserID) error { return nil }
@@ -89,8 +92,28 @@ func enqueueUpload(ctx context.Context, pool *pgxpool.Pool, docs *postgres.Docum
 	return docs.RequeueUpload(ctx, user, id)
 }
 
+// testAccount is the account connectGoogle connects, and fakeDrive's owner.
+const testAccount = "account-a"
+
+// active is the binding of a connected cloud p whose account is not known: it
+// acts on every copy in p.
+func active(p docsbot.Provider) docsbot.Binding {
+	return docsbot.Binding{Provider: p, Active: true}
+}
+
+// connectGoogle stores the user's Google connection in status, as OAuthStore
+// does on connect: whether the chosen cloud is active is that row's status.
+func connectGoogle(t *testing.T, pool *pgxpool.Pool, user, status string) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(),
+		`insert into integrations (user_id, bot, provider, status, account_key, generation)
+		 values ($1::uuid, 'docs', 'google', $2, $3, 1)
+		 on conflict (user_id, bot, provider) do update set status = excluded.status`, user, status, testAccount)
+	require.NoError(t, err)
+}
+
 // chooseGoogle makes Google the user's chosen cloud, as OAuthStore does on
-// connect; whether it is connected is up to the test's storage.
+// connect; whether it is connected is up to connectGoogle.
 func chooseGoogle(t *testing.T, pool *pgxpool.Pool, user string) {
 	t.Helper()
 	_, err := pool.Exec(t.Context(),
@@ -126,6 +149,7 @@ func setupUploadWithMedia(t *testing.T, storage docsbot.Storage, log *slog.Logge
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
 	chooseGoogle(t, pool, uid)
+	connectGoogle(t, pool, uid, "active")
 	var did string
 	require.NoError(t, pool.QueryRow(ctx,
 		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id)

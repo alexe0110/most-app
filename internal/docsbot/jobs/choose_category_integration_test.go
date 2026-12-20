@@ -38,7 +38,7 @@ func TestChooseCategory_savesAndQueuesInOneTransaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newTxEnv(t)
-			svc := e.service(e.jq, tt.connected)
+			svc := e.service(t, e.jq, tt.connected)
 			doc := e.receive(t, svc, "a", tt.size)
 
 			saved, err := svc.ChooseCategory(t.Context(), e.user, doc.ID, docsbot.CatPassport)
@@ -63,7 +63,7 @@ func TestChooseCategory_savesAndQueuesInOneTransaction(t *testing.T) {
 
 func TestChooseCategory_parallelTapsQueueOneUpload(t *testing.T) {
 	e := newTxEnv(t)
-	svc := e.service(e.jq, true)
+	svc := e.service(t, e.jq, true)
 	doc := e.receive(t, svc, "a", 10)
 
 	const taps = 8
@@ -98,7 +98,7 @@ func TestChooseCategory_parallelTapsQueueOneUpload(t *testing.T) {
 func TestChooseCategory_failureBetweenStepsLeavesDocumentPending(t *testing.T) {
 	e := newTxEnv(t)
 	boom := errors.New("queue down")
-	failing := e.service(failAfterInsert{JobInserter: e.jq, err: boom}, true)
+	failing := e.service(t, failAfterInsert{JobInserter: e.jq, err: boom}, true)
 	doc := e.receive(t, failing, "a", 10)
 	before := e.snapshot(t, doc.ID)
 
@@ -111,7 +111,7 @@ func TestChooseCategory_failureBetweenStepsLeavesDocumentPending(t *testing.T) {
 	require.Equal(t, before, e.snapshot(t, doc.ID))
 	require.Zero(t, e.jobCount(t, ""))
 
-	healthy := e.service(e.jq, true)
+	healthy := e.service(t, e.jq, true)
 	saved, err := healthy.ChooseCategory(t.Context(), e.user, doc.ID, docsbot.CatPassport)
 	require.NoError(t, err)
 	require.False(t, saved.Already)
@@ -182,7 +182,7 @@ func TestChooseCategory_racesWithAlbumDiscard(t *testing.T) {
 		id := e.albumOriginal(t)
 		locked := make(chan uint32, 1)
 		commit := make(chan struct{})
-		svc := e.service(holdUploadCommit{JobInserter: e.jq, locked: locked, commit: commit}, true)
+		svc := e.service(t, holdUploadCommit{JobInserter: e.jq, locked: locked, commit: commit}, true)
 		saved := make(chan error, 1)
 		go func() {
 			_, err := svc.ChooseCategory(ctx, e.user, id, docsbot.CatReceipts)
@@ -235,7 +235,7 @@ func TestChooseCategory_racesWithAlbumDiscard(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, n)
-		svc := e.service(e.jq, true)
+		svc := e.service(t, e.jq, true)
 		type saveResult struct {
 			saved docsbot.Saved
 			err   error

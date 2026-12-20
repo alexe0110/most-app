@@ -52,6 +52,15 @@ const (
 	// new cloudName.Nom, chosen cloudName.Loc, chosen cloudName.Nom.
 	textStorageBusy = "Не подключил %s: копии уже сохраняются %s. " +
 		"Одновременно работает только одно облако — сначала отключи %s в /settings."
+	// textStorageOtherAccount refuses a consent for another account of the
+	// connected cloud: cloudName.Nom twice.
+	textStorageOtherAccount = "Не подключил %s: не удалось подтвердить, что это тот же аккаунт. " +
+		"Чтобы сменить аккаунт, сначала отключи %s — файлы в прежнем аккаунте останутся."
+	// textAccountChanged follows textDriveConnected when the cloud now belongs
+	// to another account than before.
+	textStorageAccountUnknown = "Не удалось проверить аккаунт %s. Отключи облако и подключи его заново. Документы в Telegram на месте."
+	textAccountChanged        = "Это другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
+		"правки и удаление в боте их не затронут."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
 		"другие файлы на твоём Google Диске я не вижу. " +
@@ -84,13 +93,17 @@ const (
 	textDeleteConfirm = "Удалить «%s»? Вернуть его будет нельзя." // %s = title
 	// textDeleteConfirmDrive is shown for a document in the active cloud whose
 	// trash keeps files for 30 days: title, cloudName.Loc.
-	textDeleteConfirmDrive  = "Удалить «%s»? Файл %s попадёт в корзину — оттуда его можно восстановить в течение 30 дней."
-	textDeleteConfirmYandex = "Удалить «%s» из Telegram? Файл на Яндекс Диске я не меняю. Если нужно, проверь копию в папке приложения."
-	textDeletedYandex       = "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."
+	textDeleteConfirmUnverified = "Удалить «%s»? Если подтвердится аккаунт копии, файл %s попадёт в корзину на 30 дней."
+	textDeleteConfirmDrive      = "Удалить «%s»? Файл %s попадёт в корзину — оттуда его можно восстановить в течение 30 дней."
+	textDeleteConfirmYandex     = "Удалить «%s» из Telegram? Файл на Яндекс Диске я не меняю. Если нужно, проверь копию в папке приложения."
+	textDeletedYandex           = "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."
 	// textDeletedRemoteKept: the cloud file could not be trashed and stays: cloudName.Loc.
 	textDeletedRemoteKept = "Документ удалён. Файл остался %s — удали его вручную."
-	textDeleted           = "Документ удалён 🗑"
-	textGone              = "Этого документа уже нет."
+	// textDeletedOtherAccount: the file is in another account of the connected
+	// cloud, which the bot does not touch: cloudName.Loc.
+	textDeletedOtherAccount = "Документ удалён. Файл остался %s в другом аккаунте — удали его вручную."
+	textDeleted             = "Документ удалён 🗑"
+	textGone                = "Этого документа уже нет."
 
 	// Callback toasts.
 	toastSending = "Отправляю…"
@@ -118,13 +131,14 @@ const (
 	textStatusMore  = "и ещё %d %s"           // hidden documents, plural("документ")
 
 	// Storage lines of a card: %s is a cloudName phrase, the case is in the comment.
-	textStoragePending      = "⏳ Загружаю %s…"                         // Acc
-	textStorageInDrive      = "☁️ %s · копия в Telegram"               // Title
-	textStorageFailed       = "⚠️ Не удалось загрузить %s"             // Acc
-	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ" // docsbot.MaxDriveBytes in MB
-	textStorageSyncing      = "⏳ Обновляю %s…"                         // Loc
-	textStorageSyncFailed   = "⚠️ Не удалось обновить %s"              // Loc
-	textStorageSyncRevoked  = "⚠️ Не удалось обновить %s: нет доступа" // Loc
+	textStoragePending      = "⏳ Загружаю %s…"                          // Acc
+	textStorageInDrive      = "☁️ %s · копия в Telegram"                // Title
+	textStorageInOtherAcc   = "⛅ %s, другой аккаунт · копия в Telegram" // Title
+	textStorageFailed       = "⚠️ Не удалось загрузить %s"              // Acc
+	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ"  // docsbot.MaxDriveBytes in MB
+	textStorageSyncing      = "⏳ Обновляю %s…"                          // Loc
+	textStorageSyncFailed   = "⚠️ Не удалось обновить %s"               // Loc
+	textStorageSyncRevoked  = "⚠️ Не удалось обновить %s: нет доступа"  // Loc
 	textStorageSyncManual   = "Документ в Telegram. Файл на Яндекс Диске не менял. Открой папку и проверь копию."
 	textIndependentCopy     = "Документ в Telegram. Яндекс Диск подтвердил создание отдельной копии «%s» в папке «%s». Проверь её там."
 	textUnconfirmedCopy     = "Документ в Telegram. Связанную копию на Яндекс Диске подтвердить не удалось. Проверь папку приложения, в том числе «%s» и файл «%s»."
@@ -310,20 +324,24 @@ const (
 
 // Batch status message and /settings.
 const (
-	textStatusProgress    = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
-	textStatusDone        = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
-	textStatusPartial     = "⚠️ Загрузил %d из %d"     // backed up, total
-	textStatusLineDone    = "• ✅ %s"                   // title
-	textStatusLinePending = "• ⏳ %s"                   // title
-	textStatusLineFailed  = "• ⚠️ %s — %s"             // title, reason
-	textStatusCategory    = "📁 %s · %d"                // category label (maybe a link), count
-	textReasonQuota       = "нет места %s"             // cloudName.Loc
-	textReasonRevoked     = "доступ отозван"
-	textReasonIndependent = "создана отдельная копия"
-	textReasonManual      = "копию нужно проверить вручную"
-	textStatusManualHint  = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию на Яндекс Диске."
-	textReasonUnavailable = "%s не отвечает" // cloudName.Nom
-	textReasonTooLarge    = "больше %d\u00A0МБ"
+	textStatusProgress         = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
+	textStatusDone             = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
+	textStatusPartial          = "⚠️ Загрузил %d из %d"     // backed up, total
+	textStatusLineDone         = "• ✅ %s"                   // title
+	textStatusLineUnverified   = "• ⚠️ %s — аккаунт копии не проверен"
+	textStatusLineOtherAccount = "• ⛅ %s — копия в другом аккаунте"
+	textStatusLineOtherCloud   = "• ⛅ %s — копия в другом облаке"
+	textStatusLineTelegram     = "• 📥 %s — только в Telegram"
+	textStatusLinePending      = "• ⏳ %s"       // title
+	textStatusLineFailed       = "• ⚠️ %s — %s" // title, reason
+	textStatusCategory         = "📁 %s · %d"    // category label (maybe a link), count
+	textReasonQuota            = "нет места %s" // cloudName.Loc
+	textReasonRevoked          = "доступ отозван"
+	textReasonIndependent      = "создана отдельная копия"
+	textReasonManual           = "копию нужно проверить вручную"
+	textStatusManualHint       = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию на Яндекс Диске."
+	textReasonUnavailable      = "%s не отвечает" // cloudName.Nom
+	textReasonTooLarge         = "больше %d\u00A0МБ"
 	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.
 	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
 
@@ -344,4 +362,10 @@ const (
 	// textSettingsInOtherCloud counts documents left in a cloud other than the
 	// active one: cloudName.Loc, count.
 	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
+	// textSettingsInOtherAccount counts documents left in another account of the
+	// active cloud: cloudName.Loc, count.
+	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен. Отключи облако и подключи его заново."
+	textSettingsUnverified     = "⚠️ Копии с неизвестным аккаунтом: %d"
+	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
+	textSettingsInOtherAccount = "⛅ Ещё %s, в другом аккаунте: %d"
 )

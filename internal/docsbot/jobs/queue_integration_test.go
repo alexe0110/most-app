@@ -55,8 +55,12 @@ func (e txEnv) docs(ji postgres.JobInserter) *postgres.Documents {
 }
 
 // service is a Service whose Documents insert jobs through ji; Drive is connected or not.
-func (e txEnv) service(ji postgres.JobInserter, connected bool) *docsbot.Service {
-	return newService(e.pool, e.docs(ji), e.jq, storageStatus{connected: connected})
+func (e txEnv) service(t *testing.T, ji postgres.JobInserter, connected bool) *docsbot.Service {
+	t.Helper()
+	if connected {
+		connectGoogle(t, e.pool, string(e.user), "active")
+	}
+	return newService(e.pool, e.docs(ji), e.jq, fakeDrive{})
 }
 
 // seed inserts a document with the given states and returns its id.
@@ -118,16 +122,6 @@ func (e txEnv) receive(t *testing.T, svc *docsbot.Service, unique string, size i
 	return need.Doc
 }
 
-// storageStatus is a Storage that is, or is not, connected.
-type storageStatus struct {
-	fakeDrive
-	connected bool
-}
-
-func (d storageStatus) Connected(context.Context, docsbot.UserID) (bool, error) {
-	return d.connected, nil
-}
-
 // failAfterInsert inserts the job for real, then fails, so a test sees whether a
 // job that already reached river_job rolls back with the failed transaction.
 type failAfterInsert struct {
@@ -171,11 +165,11 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 		run                       op
 	}{
 		{"set title", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.SetTitle(ctx, u, id, "Новое", docsbot.ProviderGoogle)
+			_, err := d.SetTitle(ctx, u, id, "Новое", active(docsbot.ProviderGoogle))
 			return err
 		}},
 		{"set category", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.SetCategory(ctx, u, id, docsbot.CatPassport, docsbot.ProviderGoogle)
+			_, err := d.SetCategory(ctx, u, id, docsbot.CatPassport, active(docsbot.ProviderGoogle))
 			return err
 		}},
 		{"mark backed up after a rename", "saved", "uploading", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -183,7 +177,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return err
 		}},
 		{"replace content", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.ReplaceContent(ctx, u, id, in, docsbot.ProviderGoogle)
+			_, err := d.ReplaceContent(ctx, u, id, in, active(docsbot.ProviderGoogle))
 			return err
 		}},
 		{"enqueue sync", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -194,7 +188,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return err
 		}},
 		{"delete with trash", "saved", "backed_up", "ok", trashKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.DeleteDocument(ctx, u, id, docsbot.ProviderGoogle)
+			_, err := d.DeleteDocument(ctx, u, id, active(docsbot.ProviderGoogle))
 			return err
 		}},
 		{"requeue upload", "saved", "none", "ok", upKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
@@ -259,7 +253,7 @@ func TestRequeue_dedupsUploadsAndLeavesTheDocumentAlone(t *testing.T) {
 	require.Equal(t, before, e.snapshot(t, id), "requeue keeps the stuck clock and every status")
 }
 
-func TestDeleteDocument_trashArgsPreserveOwnerProviderAndDocument(t *testing.T) {
+func TestDeleteDocument_trashArgsPreserveOwnerProviderDocumentAndAccount(t *testing.T) {
 	for _, provider := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
 		t.Run(string(provider), func(t *testing.T) {
 			e := newTxEnv(t)
@@ -269,10 +263,11 @@ func TestDeleteDocument_trashArgsPreserveOwnerProviderAndDocument(t *testing.T) 
 			if provider == docsbot.ProviderYandex {
 				remote = "app:/category/file.pdf"
 			}
-			_, err := e.pool.Exec(ctx, "update documents set backup_provider = $1, remote_id = $2 where id = $3::uuid", string(provider), remote, string(id))
+			_, err := e.pool.Exec(ctx, "update documents set backup_provider = $1, remote_id = $2, backup_account = $3 where id = $4::uuid",
+				string(provider), remote, testAccount, string(id))
 			require.NoError(t, err)
 
-			_, err = e.docs(e.jq).DeleteDocument(ctx, e.user, id, provider)
+			_, err = e.docs(e.jq).DeleteDocument(ctx, e.user, id, docsbot.Binding{Provider: provider, Active: true, Account: testAccount})
 			require.NoError(t, err)
 
 			require.Equal(t, "gone", e.snapshot(t, id))
@@ -282,7 +277,7 @@ func TestDeleteDocument_trashArgsPreserveOwnerProviderAndDocument(t *testing.T) 
 			var got jobs.StorageTrashArgs
 			require.NoError(t, json.Unmarshal(raw, &got))
 			require.Equal(t, jobs.StorageTrashArgs{
-				UserID: string(e.user), Provider: string(provider), RemoteID: remote, DocumentID: string(id),
+				UserID: string(e.user), Provider: string(provider), RemoteID: remote, DocumentID: string(id), Generation: new(int64),
 			}, got)
 		})
 	}

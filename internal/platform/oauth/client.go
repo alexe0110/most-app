@@ -40,7 +40,8 @@ func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx
 // stored refresh token, or a fresh refresh. The status is read on every call,
 // under the per-user lock so parallel callers share one refresh. On
 // invalid_grant the integration is marked revoked and ErrAccessRevoked is
-// returned.
+// returned. A refresh also fills in an unknown account where the provider's
+// lookup is not optional.
 func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
 	key := tokenKey(userID, bot)
 	unlock, err := s.tokens.lock(ctx, key)
@@ -53,6 +54,9 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 	if err != nil {
 		return nil, err
 	}
+	if err := checkGeneration(ctx, ig); err != nil {
+		return nil, err
+	}
 	switch ig.Status {
 	case StatusRevoked:
 		return nil, ErrAccessRevoked
@@ -60,10 +64,13 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		return nil, ErrAccessDisconnected
 	}
 	if tok, ok := s.tokens.get(key, ig.RefreshTokenEnc, time.Now()); ok {
+		if err := checkAccount(ctx, ig); err != nil {
+			return nil, err
+		}
 		return tok, nil
 	}
 
-	tok, _, err := s.refreshLocked(ctx, userID, bot, ig, false)
+	tok, enc, err := s.refreshLocked(ctx, userID, bot, ig, false)
 	if isInvalidGrant(err) {
 		matched, uErr := s.store.RevokeMatching(ctx, userID, bot, s.provider.Name, ig.RefreshTokenEnc)
 		if uErr != nil {
@@ -74,7 +81,26 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		}
 		return nil, ErrAccessRevoked
 	}
-	return tok, err
+	if err != nil {
+		return nil, err
+	}
+	// A rotation keeps the grant, its account and generation: expect the
+	// token now stored.
+	ig.RefreshTokenEnc = enc
+	s.fillAccount(ctx, userID, bot, ig, tok)
+	if _, guarded := ctx.Value(connectionExpectationKey{}).(connectionExpectation); guarded {
+		current, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
+		if err != nil {
+			return nil, err
+		}
+		if current.Status != StatusActive {
+			return nil, ErrBindingChanged
+		}
+		if err := checkAccount(ctx, current); err != nil {
+			return nil, err
+		}
+	}
+	return tok, nil
 }
 
 // AccessToken returns a live access token for the user, for a client that
@@ -116,7 +142,7 @@ func (s *Service) refreshLocked(ctx context.Context, userID, bot string, ig Inte
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer cancel()
 	current, err := s.store.Integration(checkCtx, userID, bot, s.provider.Name)
-	if errors.Is(err, ErrNoIntegration) || (err == nil && (current.Status != ig.Status || !bytes.Equal(current.RefreshTokenEnc, cacheEnc))) {
+	if errors.Is(err, ErrNoIntegration) || (err == nil && (current.Generation != ig.Generation || current.Status != ig.Status || !bytes.Equal(current.RefreshTokenEnc, cacheEnc))) {
 		s.tokens.drop(key)
 		return nil, ig.RefreshTokenEnc, ErrAccessDisconnected
 	}
@@ -169,3 +195,34 @@ type providerError struct{ cause error }
 
 func (e providerError) Error() string { return "oauth provider request failed" }
 func (e providerError) Unwrap() error { return e.cause }
+
+// connectionExpectation is request-scoped authorization for cloud operations.
+type connectionExpectation struct {
+	generation int64
+}
+
+type connectionExpectationKey struct{}
+
+// WithGeneration constrains token acquisition to the connection a cloud
+// operation started with. It also requires a verified account before use.
+func WithGeneration(ctx context.Context, generation int64) context.Context {
+	return context.WithValue(ctx, connectionExpectationKey{}, connectionExpectation{generation: generation})
+}
+
+func checkGeneration(ctx context.Context, ig Integration) error {
+	expected, ok := ctx.Value(connectionExpectationKey{}).(connectionExpectation)
+	if ok && expected.generation != ig.Generation {
+		return ErrBindingChanged
+	}
+	return nil
+}
+
+func checkAccount(ctx context.Context, ig Integration) error {
+	if err := checkGeneration(ctx, ig); err != nil {
+		return err
+	}
+	if _, ok := ctx.Value(connectionExpectationKey{}).(connectionExpectation); ok && ig.AccountKey == "" {
+		return ErrAccountUnknown
+	}
+	return nil
+}

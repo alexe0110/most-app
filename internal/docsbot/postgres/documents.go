@@ -165,6 +165,11 @@ func toDocument(d Document) docsbot.Document {
 	if d.StatusMessageID.Valid {
 		statusID = docsbot.StatusMessageID(d.StatusMessageID.String())
 	}
+	var account docsbot.AccountKey
+	if d.RemoteID.Valid {
+		// Without a copy the account is a leftover (see migration 0019).
+		account = docsbot.AccountKey(d.BackupAccount.String)
+	}
 	return docsbot.Document{
 		StatusMessageID: statusID,
 		ID:              docsbot.DocumentID(d.ID.String()),
@@ -177,6 +182,7 @@ func toDocument(d Document) docsbot.Document {
 		TgFileUniqueID:  d.TgFileUniqueID,
 		RemoteID:        d.RemoteID.String,
 		BackupProvider:  docsbot.Provider(d.BackupProvider.String),
+		BackupAccount:   account,
 		FileSize:        d.FileSize.Int64,
 		PageCount:       int(d.PageCount.Int32),
 		Width:           int(d.ImageWidth.Int32),

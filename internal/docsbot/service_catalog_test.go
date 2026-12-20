@@ -123,7 +123,8 @@ func TestService_Search(t *testing.T) {
 func TestService_Search_driveStatusFailure(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	boom := errors.New("drive status down")
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Err: boom}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	repo.ChosenErr = boom
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.Search(t.Context(), user, "паспорт")
 
@@ -178,7 +179,7 @@ type failingFolders struct {
 	err error
 }
 
-func (f failingFolders) CategoryFolderID(context.Context, docsbot.UserID, docsbot.Provider, docsbot.Category) (string, bool, error) {
+func (f failingFolders) CategoryFolderID(context.Context, docsbot.UserID, docsbot.Provider, docsbot.AccountKey, docsbot.Category) (string, bool, error) {
 	return "", false, f.err
 }
 

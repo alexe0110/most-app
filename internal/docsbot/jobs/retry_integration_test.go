@@ -93,7 +93,7 @@ func TestYandexTerminalCopyOutcomesFollowChosenProvider(t *testing.T) {
 				require.NoError(t, err)
 				_, err = e.pool.Exec(ctx, `update docs_settings set storage_provider = 'yandex' where user_id = $1::uuid`, string(e.user))
 				require.NoError(t, err)
-				svc := e.service(e.jq, true)
+				svc := e.service(t, e.jq, true)
 				before := e.snapshot(t, id)
 
 				count, err := svc.NotBackedUpCount(ctx, e.user)

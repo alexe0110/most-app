@@ -40,19 +40,19 @@ func TestOAuthStore_cancelExactAttempt(t *testing.T) {
 			yandex := claimGrant(t, repo, oauth.State{Value: "independent", UserID: uid, Bot: docsbot.BotName, Provider: "yandex"})
 			require.NoError(t, repo.CancelState(ctx, uid, cancelled.Bot, cancelled.Provider, id))
 			if claimed {
-				_, err := repo.Finalize(ctx, attempt, []byte("obsolete"))
+				_, err := repo.Finalize(ctx, attempt, oauth.Grant{RefreshTokenEnc: []byte("obsolete")})
 				require.ErrorIs(t, err, oauth.ErrStateNotFound)
 			} else {
 				_, err := repo.ClaimState(ctx, claim)
 				require.ErrorIs(t, err, oauth.ErrStateNotFound)
 			}
-			_, err := repo.Finalize(ctx, fresh, []byte("current"))
+			_, err := repo.Finalize(ctx, fresh, oauth.Grant{RefreshTokenEnc: []byte("current")})
 			require.NoError(t, err)
 			require.NoError(t, repo.CancelState(ctx, uid, fresh.Bot, fresh.Provider, fresh.Value))
 			ig, err := repo.Integration(ctx, uid, fresh.Bot, fresh.Provider)
 			require.NoError(t, err)
 			require.Equal(t, []byte("current"), ig.RefreshTokenEnc)
-			result, err := repo.Finalize(ctx, yandex, []byte("independent"))
+			result, err := repo.Finalize(ctx, yandex, oauth.Grant{RefreshTokenEnc: []byte("independent")})
 			require.NoError(t, err)
 			require.True(t, result.Busy, "independent attempt was not cancelled")
 		})

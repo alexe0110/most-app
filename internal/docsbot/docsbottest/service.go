@@ -47,6 +47,10 @@ func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, op
 	if !ok {
 		jobs = NoJobs{}
 	}
+	// A FakeRepo, or a test type embedding one, reads the connection from storages.
+	if r, ok := repo.(interface{ LinkClouds(docsbot.Storages) }); ok {
+		r.LinkClouds(storages)
+	}
 	// A grouped upload opens its status message where the service reads it.
 	if u, ok := p.Uploads.(*FakeUploads); ok && u.Status == nil {
 		if st, ok := p.Status.(*FakeStatus); ok {

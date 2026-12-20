@@ -12,7 +12,7 @@ import (
 )
 
 func statusDoc(title string, st docsbot.BackupStatus) docsbot.Document {
-	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1", BackupProvider: docsbot.ProviderGoogle}
+	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1", BackupProvider: docsbot.ProviderGoogle, BackupAccount: "a"}
 }
 
 func TestRenderStatusMessage_single(t *testing.T) {
@@ -39,11 +39,11 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	yandexDoc := statusDoc("a.pdf", docsbot.BackupBackedUp)
 	yandexDoc.BackupProvider, yandexDoc.RemoteID = docsbot.ProviderYandex, "app:/Паспорт и ID/a.pdf"
 	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
-		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex}, "")
+		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex, Account: "a"}, "")
 	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
 	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
 
-	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex}, "Most Files")
+	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files")
 	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
 	require.Equal(t, yandexPassportURL, kb.InlineKeyboard[0][1].URL)
 
@@ -118,14 +118,18 @@ func TestRenderStatusMessage_worstCaseKeepsEssentials(t *testing.T) {
 
 // renderGoogleStatus renders a status message of a user whose chosen cloud is Google Drive.
 func renderGoogleStatus(sm docsbot.StatusMessage, lines []docsbot.Document, folders map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
-	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle}, "")
+	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle, Account: "a"}, "")
 }
 
 // googleQuotaHint is the quota hint of a batch uploading to Google Drive.
 func googleQuotaHint() string { return fmt.Sprintf(textStatusQuotaHint, cloudGoogleLoc) }
 
 func batchDoc(title string, cat docsbot.Category, st docsbot.BackupStatus, reason docsbot.BackupReason) docsbot.Document {
-	return docsbot.Document{ID: "d", Title: title, Category: cat, BackupStatus: st, BackupReason: reason}
+	doc := docsbot.Document{ID: "d", Title: title, Category: cat, BackupStatus: st, BackupReason: reason}
+	if st == docsbot.BackupBackedUp {
+		doc.BackupProvider, doc.BackupAccount = docsbot.ProviderGoogle, "a"
+	}
+	return doc
 }
 
 var batchMsg = docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusBatch}
@@ -298,7 +302,12 @@ func TestRenderStatusMessage_failures(t *testing.T) {
 			if chosen == "" {
 				chosen = docsbot.ProviderGoogle
 			}
-			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: chosen}, "")
+			for i := range tt.lines {
+				if tt.lines[i].BackupStatus == docsbot.BackupBackedUp {
+					tt.lines[i].BackupProvider = chosen
+				}
+			}
+			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: chosen, Account: "a"}, "")
 			require.Equal(t, tt.want, text)
 			require.NotNil(t, kb)
 			require.Equal(t, tt.wantRows, buttonTexts(kb.InlineKeyboard))
@@ -424,4 +433,21 @@ func buttonTexts(rows [][]models.InlineKeyboardButton) [][]string {
 		}
 	}
 	return out
+}
+
+func TestRenderStatusMessage_historicalCopiesAndTelegramOnly(t *testing.T) {
+	own := batchDoc("own", docsbot.CatWork, docsbot.BackupBackedUp, "")
+	old := batchDoc("old", docsbot.CatWork, docsbot.BackupBackedUp, "")
+	old.BackupAccount = "b"
+	legacy := batchDoc("legacy", docsbot.CatWork, docsbot.BackupBackedUp, "")
+	legacy.BackupAccount = ""
+	local := batchDoc("local", docsbot.CatWork, docsbot.BackupNone, "")
+	text, _ := renderStatusMessage(docsbot.StatusView{
+		Message: batchMsg, Chosen: docsbot.ProviderGoogle, Account: "a",
+		Lines: []docsbot.Document{own, old, legacy, local},
+	}, "")
+	require.Contains(t, text, "Загрузил 1 из 4")
+	require.Contains(t, text, "old — копия в другом аккаунте")
+	require.Contains(t, text, "legacy — аккаунт копии не проверен")
+	require.Contains(t, text, "local — только в Telegram")
 }

@@ -83,7 +83,8 @@ where id = @id
 -- A backed-up document whose Drive file is gone (sync_status missing) is claimed
 -- too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 -- the current Telegram file, so there is no pending content change any more.
--- backup_provider goes with remote_id: the fresh upload may go to another cloud.
+-- backup_provider and backup_account go with remote_id: the fresh upload may go
+-- to another cloud or account.
 update documents
 set backup_status   = 'pending',
     backup_reason   = null,
@@ -91,6 +92,7 @@ set backup_status   = 'pending',
     sync_reason     = null,
     remote_id       = case when backup_status = 'backed_up' then null else remote_id end,
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
+    backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
     updated_at      = now()
 where id = @id
@@ -102,38 +104,46 @@ where id = @id
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
--- follow: a document backed up to @cloud (the user's active cloud, '' for none)
--- with a live file goes to sync_status pending. A file in another cloud stays as
--- it is. The caller enqueues the sync job in the same transaction.
+-- follow: a document backed up to @cloud (the user's active cloud, '' for none),
+-- held by @account or an unknown one ('' unknown), with a live file goes to
+-- sync_status pending; queued reports that. A file in another cloud or account
+-- stays as it is. The caller enqueues the sync job in the same transaction.
 update documents
 set title        = @title,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then null else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, backup_provider;
+returning coalesce(backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status = 'pending'
+    and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))), false)::boolean as queued;
 
 -- name: UpdateDocumentCategory :one
 -- Same as UpdateDocumentTitle, for the category.
 update documents
 set category     = @category,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then null else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, backup_provider;
+returning coalesce(backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status = 'pending'
+    and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))), false)::boolean as queued;
 
 -- name: DeleteDocumentReturning :one
--- Deletes and reports what the cloud copy was and where, decided under the row lock.
+-- Deletes and reports what the cloud copy was, where and whose, decided under
+-- the row lock.
 delete
 from documents
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, remote_id, backup_provider, backup_reason;
+returning backup_status, sync_status, remote_id, backup_provider, backup_account, backup_reason;
 
 -- name: CountSavedDocuments :one
 select count(*)
@@ -206,23 +216,38 @@ limit @lim offset @off;
 -- title or category changed since the upload started (meta_version differs).
 -- Unconditional on purpose: correct only while the upload queue runs one worker
 -- (MaxWorkers: 1), so no second upload of the same document races this one.
+-- The copy's account is the connection's at @generation, null when unknown.
+-- generation returns the connection's current one, read in the same snapshot:
+-- the caller rolls back when it moved on, as the account then may be another's.
 update documents
 set backup_status   = 'backed_up',
     backup_reason   = null,
     remote_id       = @remote_id,
     backup_provider = @backup_provider,
+    backup_account  = (select i.account_key
+                       from integrations i
+                       where i.user_id = @user_id
+                         and i.bot = 'docs'
+                         and i.provider = @backup_provider
+                         and i.generation = @generation::bigint),
     sync_status     = case when meta_version <> @start_version or @needs_placement::boolean then 'pending' else sync_status end,
     sync_reason     = case when meta_version <> @start_version or @needs_placement::boolean then null else sync_reason end,
     page_count      = coalesce(sqlc.narg(page_count)::integer, page_count),
     updated_at      = now()
-where id = @id
-  and user_id = @user_id
-returning meta_version;
+where documents.id = @id
+  and documents.user_id = @user_id
+returning meta_version,
+    coalesce((select i.generation
+              from integrations i
+              where i.user_id = @user_id
+                and i.bot = 'docs'
+                and i.provider = @backup_provider), 0)::bigint as generation;
 
 -- name: ReplaceDocumentContent :one
 -- Swaps the file of a document (id, title, category stay). A document backed up
--- to @cloud (the user's active cloud, '' for none) is marked content_dirty and
--- sync-pending for its remote copy; otherwise only the row changes. 0 rows: the
+-- to @cloud (the user's active cloud, '' for none), held by @account or an
+-- unknown one ('' unknown), is marked content_dirty and sync-pending for its
+-- remote copy; queued reports that. Otherwise only the row changes. 0 rows: the
 -- document is gone, uploading, or already has a sync in flight or a missing file.
 update documents
 set kind              = @kind,
@@ -234,15 +259,18 @@ set kind              = @kind,
     image_width       = nullif(@image_width::integer, 0),
     image_height      = nullif(@image_height::integer, 0),
     meta_version      = meta_version + 1,
-    content_dirty     = coalesce(backup_provider = @cloud::text and backup_status = 'backed_up', false),
-    sync_status       = case when backup_provider = @cloud::text and backup_status = 'backed_up' then 'pending' else sync_status end,
-    sync_reason       = case when backup_provider = @cloud::text and backup_status = 'backed_up' then null else sync_reason end,
+    content_dirty     = coalesce(backup_provider = @cloud::text and backup_status = 'backed_up'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))), false),
+    sync_status       = case when backup_provider = @cloud::text and backup_status = 'backed_up'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
+    sync_reason       = case when backup_provider = @cloud::text and backup_status = 'backed_up'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then null else sync_reason end,
     updated_at        = now()
 where id = @id
   and user_id = @user_id
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
-returning backup_status, backup_provider;
+returning content_dirty as queued;
 
 -- name: MarkSyncPending :execrows
 -- 0 rows: the document is gone, not backed up, or its Drive file is missing.
@@ -306,19 +334,44 @@ where id = @id
   and user_id = @user_id;
 
 -- name: TransitionSyncStatus :execrows
--- Conditional: a concurrent edit that queued a sync (pending), or a re-upload that
--- gave the row another Drive file, is never overwritten. Like SetSyncStatus it
--- leaves updated_at alone (that clock belongs to uploads and the sweeper).
+-- Conditional: a concurrent edit that queued a sync (pending), a re-upload that
+-- gave the row another Drive file, or a new consent to the copy's cloud since
+-- the check started (@generation) is never overwritten. A cloud without an
+-- integration row is at generation 0, as GetCloudBinding reads it. Like
+-- SetSyncStatus it leaves updated_at alone (that clock belongs to uploads and
+-- the sweeper).
 update documents
 set sync_status = @to_status,
     sync_reason = sqlc.narg(reason)
-where id = @id
-  and user_id = @user_id
-  and sync_status = @from_status
-  and backup_status = 'backed_up'
-  and remote_id = @remote_id
-  and meta_version = @meta_version
-  and (@to_status::text <> 'ok' or not content_dirty);
+where documents.id = @id
+  and documents.user_id = @user_id
+  and documents.sync_status = @from_status
+  and documents.backup_status = 'backed_up'
+  and documents.remote_id = @remote_id
+  and documents.meta_version = @meta_version
+  and (@to_status::text <> 'ok' or not documents.content_dirty)
+  and coalesce((select i.generation
+                from integrations i
+                where i.user_id = @user_id
+                  and i.bot = 'docs'
+                  and i.provider = documents.backup_provider), 0) = @generation::bigint;
+
+-- name: BindDocumentAccount :execrows
+-- Records the account that holds an unverified copy, found by its owner. Only the
+-- same copy, still unverified, while the connection to its cloud is at
+-- @generation: a lookup made under an older consent binds nothing.
+update documents
+set backup_account = @account::text
+where documents.id = @id
+  and documents.user_id = @user_id
+  and documents.remote_id = @remote_id
+  and documents.backup_provider = @backup_provider
+  and documents.backup_account is null
+  and coalesce((select i.generation
+                from integrations i
+                where i.user_id = @user_id
+                  and i.bot = 'docs'
+                  and i.provider = @backup_provider), 0) = @generation::bigint;
 
 -- name: ClaimTransferableDocuments :many
 -- Atomically takes every saved document not yet on Drive (none, failed) for
@@ -336,11 +389,16 @@ where documents.user_id = @user_id::uuid
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
-select backup_status, backup_provider, count(*) as n
+-- backup_account ('' unverified) counts only with a remote copy (remote_id,
+-- which comes with backup_provider): an old binary may leave it behind without one.
+select backup_status,
+       backup_provider,
+       coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       count(*)                                                                     as n
 from documents
 where user_id = @user_id
   and status = 'saved'
-group by backup_status, backup_provider;
+group by 1, 2, 3;
 
 -- name: ClaimFailedDocuments :many
 -- Atomically takes every failed upload of the user for retry.
@@ -393,7 +451,7 @@ where user_id = @user_id
 -- name: StuckUploads :many
 -- Uploads pending since before @older_than, for users whose chosen cloud has an
 -- active integration.
-select d.id, d.user_id, d.updated_at
+select d.id, d.user_id, d.updated_at, i.provider, i.generation, i.account_key
 from documents d
          join docs_settings s on s.user_id = d.user_id
          join integrations i
@@ -410,7 +468,7 @@ limit @lim;
 -- name: StuckSyncs :many
 -- Backed-up documents whose sync has been pending since before @older_than, for
 -- users whose chosen cloud has an active integration.
-select d.id, d.user_id, d.updated_at
+select d.id, d.user_id, d.updated_at, i.provider, i.generation, i.account_key
 from documents d
          join docs_settings s on s.user_id = d.user_id
          join integrations i

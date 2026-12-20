@@ -78,8 +78,9 @@ func setupSweep(t *testing.T, storage docsbot.Storage, backup, age, integrationS
 		string(id), backup, age)
 	require.NoError(t, err)
 	if integrationStatus != "" {
-		_, err = pool.Exec(ctx, `insert into integrations (user_id, bot, provider, status) values ($1::uuid, 'docs', 'google', $2)`,
-			string(user), integrationStatus)
+		connectGoogle(t, pool, string(user), integrationStatus)
+	} else {
+		_, err = pool.Exec(ctx, `delete from integrations where user_id = $1::uuid and bot = 'docs' and provider = 'google'`, string(user))
 		require.NoError(t, err)
 	}
 	if integrationStatus == "" || integrationStatus == "disconnected" {

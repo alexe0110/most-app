@@ -36,9 +36,9 @@ const (
 )
 
 // Terminal reports whether the upload has reached a final state: backed up,
-// failed or too large.
+// failed, too large or left in Telegram.
 func (b BackupStatus) Terminal() bool {
-	return b == BackupBackedUp || b == BackupFailed || b == BackupTooLarge
+	return b == BackupBackedUp || b == BackupFailed || b == BackupTooLarge || b == BackupNone
 }
 
 // Provider names a cloud storage service: the one a document was backed up to,
@@ -68,6 +68,10 @@ type BackedUp struct {
 	Pages int
 	// NeedsPlacement means the provider recovered a verified copy at a different name.
 	NeedsPlacement bool
+	// Generation is the connection's generation when the upload started: the
+	// result is recorded, with the account of that connection, only while it is
+	// still current (else ErrBindingChanged).
+	Generation int64
 }
 
 // BackupReason says why a cloud upload failed.
@@ -133,6 +137,9 @@ type Document struct {
 	// only once the document has been uploaded.
 	RemoteID       string
 	BackupProvider Provider
+	// BackupAccount is the account that holds the copy, "" while unverified;
+	// read only with RemoteID set (Binding.Copy).
+	BackupAccount AccountKey
 	// FileSize is the size in bytes, 0 if unknown.
 	FileSize int64
 	// PageCount is the number of pages of a PDF, 0 if unknown.

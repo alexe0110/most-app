@@ -236,9 +236,14 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"quota hint", textStatusQuotaHint, loc, [3]string{"Освободи место на Google Диске и нажми «Повторить».", "Освободи место на Яндекс Диске и нажми «Повторить».", "Освободи место в облаке и нажми «Повторить»."}},
 		{"disconnected", textDisconnected, nom, [3]string{"Отключил Google Диск.", "Отключил Яндекс Диск.", "Отключил облако."}},
 		{"disconnect confirm", textDisconnectConfirm, nom, [3]string{"Отключить Google Диск?", "Отключить Яндекс Диск?", "Отключить облако?"}},
+		{"other account", textStorageOtherAccount, nom, [3]string{"Не подключил Google Диск:", "Не подключил Яндекс Диск:", "Не подключил облако:"}},
+		{"other account disconnect", textStorageOtherAccount, nom, [3]string{"сначала отключи Google Диск —", "сначала отключи Яндекс Диск —", "сначала отключи облако —"}},
 		{"transfer offer", textTransferOffer, acc, [3]string{"Загрузить на Google Диск 2 документа из Telegram?", "Загрузить на Яндекс Диск 2 документа из Telegram?", "Загрузить в облако 2 документа из Telegram?"}},
 		{"reconnect", textReconnect, dat, [3]string{"потерял доступ к Google Диску", "потерял доступ к Яндекс Диску", "потерял доступ к облаку"}},
 		{"settings in other cloud", textSettingsInOtherCloud, loc, [3]string{"⛅ Ещё на Google Диске: 2", "⛅ Ещё на Яндекс Диске: 2", "⛅ Ещё в облаке: 2"}},
+		{"settings in other account", textSettingsInOtherAccount, loc, [3]string{"⛅ Ещё на Google Диске, в другом аккаунте: 2", "⛅ Ещё на Яндекс Диске, в другом аккаунте: 2", "⛅ Ещё в облаке, в другом аккаунте: 2"}},
+		{"storage in other account", textStorageInOtherAcc, title, [3]string{"⛅ Google Диск, другой аккаунт · копия в Telegram", "⛅ Яндекс Диск, другой аккаунт · копия в Telegram", "⛅ Облако, другой аккаунт · копия в Telegram"}},
+		{"delete kept in other account", textDeletedOtherAccount, loc, [3]string{"Документ удалён. Файл остался на Google Диске в другом аккаунте — удали его вручную.", "Документ удалён. Файл остался на Яндекс Диске в другом аккаунте — удали его вручную.", "Документ удалён. Файл остался в облаке в другом аккаунте — удали его вручную."}},
 	}
 	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}
 	for _, tt := range tests {

@@ -38,7 +38,12 @@ func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus
 		}
 		return err
 	}
-	tok, enc, err := s.revokeToken(ctx, userID, bot, ig)
+	// A disconnected grant keeps no token: there is nothing left to revoke.
+	var tok *oauth2.Token
+	enc := ig.RefreshTokenEnc
+	if len(enc) > 0 {
+		tok, enc, err = s.revokeToken(ctx, userID, bot, ig)
+	}
 	if err == nil && tok != nil {
 		err = s.provider.Revoke(ctx, s.httpClient, tok)
 	}

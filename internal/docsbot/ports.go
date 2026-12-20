@@ -54,9 +54,15 @@ type Repo interface {
 	InlineEnabled(ctx context.Context, user UserID) (bool, error)
 	// SetInlineEnabled stores the user's inline-mode switch.
 	SetInlineEnabled(ctx context.Context, user UserID, on bool) error
-	// StorageProvider returns the cloud the user chose (docs_settings.storage_provider),
-	// "" when none. A revoked grant keeps the choice; a disconnect clears it.
-	StorageProvider(ctx context.Context, user UserID) (Provider, error)
+	// CloudBinding returns the user's chosen cloud (docs_settings.storage_provider)
+	// with its connection: whether it is active, its account and generation. The
+	// zero Binding when none is chosen. A revoked grant keeps the choice; a
+	// disconnect clears it.
+	CloudBinding(ctx context.Context, user UserID) (Binding, error)
+	// BindCopy records the account that holds the document's unverified copy.
+	// It reports false, changing nothing, when the copy changed or is bound
+	// already, or the connection's generation moved on.
+	BindCopy(ctx context.Context, user UserID, id DocumentID, b CopyBinding) (bool, error)
 	// MarkSynced records a finished sync (sync_status ok, content_dirty cleared) and
 	// the remote file's current id. It reports false, changing nothing, when
 	// meta_version moved on or the sync is no longer pending.
@@ -70,11 +76,12 @@ type Repo interface {
 	// TransitionSyncStatus moves a backed-up document from one sync_status to
 	// another, clearing sync_reason, only while it still has the from status. It
 	// reports false when the status moved on (e.g. an edit queued a sync), the
-	// row now points at another remote file than remoteID, or the document is gone,
-	// so a stale check never overwrites newer state.
+	// row now points at another remote file than remoteID, the document is gone,
+	// or the connection the check ran under got a new consent, so a stale check
+	// never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, change SyncTransition) (bool, error)
 	// BackupStatusCounts returns the user's saved-document counts grouped by
-	// backup_status and backup_provider.
+	// backup_status, backup_provider and the account of the copy.
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
 	// SavedForExport lists up to limit of the user's saved documents after the
 	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
@@ -96,6 +103,8 @@ type Repo interface {
 // StuckUpload is a saved document stuck mid-upload (pending/uploading) for a
 // user whose cloud storage is connected.
 type StuckUpload struct {
+	// Binding identifies the connection when the stale work was found.
+	Binding   *Binding
 	User      UserID
 	ID        DocumentID
 	UpdatedAt time.Time
@@ -107,17 +116,19 @@ type CategoryCount struct {
 	Count    int
 }
 
-// BackupStatusCount is the number of saved documents in one backup_status and
-// backup_provider; Provider is "" for documents never placed in a cloud.
+// BackupStatusCount is the number of saved documents in one backup_status,
+// backup_provider and copy account; Provider is "" for documents never placed
+// in a cloud, Account "" for copies not verified.
 type BackupStatusCount struct {
 	Status   BackupStatus
 	Provider Provider
+	Account  AccountKey
 	Count    int
 }
 
-// Storage reports a user's connection to one cloud and stores files there.
+// Storage stores files in one cloud. Whether the user's connection to it works
+// is part of Repo.CloudBinding.
 type Storage interface {
-	Connected(ctx context.Context, user UserID) (bool, error)
 	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
 	// returns ErrStorageRevoked.
 	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
@@ -139,29 +150,40 @@ type Storage interface {
 	// Replace applies or verifies the desired bytes. An adapter that verifies
 	// placement in the same operation returns the verified locator.
 	Replace(ctx context.Context, user UserID, r Replacement) (ReplacementResult, error)
+	// Owner returns the account key of the remote file's owner, as the current
+	// connection sees it. A missing or trashed file is ErrRemoteMissing; a cloud
+	// that cannot tell returns ErrStorageManual.
+	Owner(ctx context.Context, user UserID, file RemoteRef) (AccountKey, error)
 }
 
-// RemoteRef identifies the document and the locator of its remote copy.
+// RemoteRef identifies the document and the locator of its remote copy, and the
+// account that holds it ("" unverified).
 type RemoteRef struct {
 	DocID    DocumentID
 	RemoteID string
+	Account  AccountKey
 }
 
-// SyncTransition guards a remote check against a concurrent change or replacement.
+// SyncTransition guards a remote check against a concurrent change or
+// replacement, and against a new consent: Generation is the connection's to the
+// copy's cloud when the check started.
 type SyncTransition struct {
 	RemoteID    string
 	MetaVersion int
 	From, To    SyncStatus
 	Reason      string
+	Generation  int64
 }
 
 // Placement is where Storage.Place puts a remote file. Yandex Disk requires
 // the expected DocID for verification. Google Drive uses its own object ID.
+// Account is the connection's account, which scopes the folder cache ("" skips it).
 type Placement struct {
 	DocID    string
 	RemoteID string
 	Category Category
 	Name     string
+	Account  AccountKey
 }
 
 // Replacement is new content for an existing remote file. DocID is the
@@ -189,6 +211,8 @@ type StorageUpload struct {
 	MIME     string
 	Data     []byte
 	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
+	// Account is the connection's account, which scopes the folder cache ("" skips it).
+	Account AccountKey
 }
 
 // RemoteFile is a stored remote file.
@@ -209,9 +233,10 @@ type FileSource interface {
 	Download(ctx context.Context, fileID string) (data []byte, mime string, err error)
 }
 
-// Folders reports the cached folder id of a user's category in one cloud, if known.
+// Folders reports the cached folder id of a user's category in one cloud
+// account, if known; an unknown account ("") knows none.
 type Folders interface {
-	CategoryFolderID(ctx context.Context, user UserID, provider Provider, cat Category) (id string, ok bool, err error)
+	CategoryFolderID(ctx context.Context, user UserID, provider Provider, account AccountKey, cat Category) (id string, ok bool, err error)
 }
 
 // Uploads writes a document's upload state together with its cloud upload job.
@@ -284,14 +309,14 @@ type JobCanceler interface {
 // Syncs applies changes that the cloud copy must follow. Every method commits
 // the database change together with its job in one transaction; whether a job is
 // needed is decided in SQL under the row lock. Methods taking cloud (the user's
-// active cloud, "" for none) act on the cloud copy too, but only on a document
-// backed up to that cloud; for any other document only the row changes.
+// binding) act on the cloud copy too, but only on a copy the binding acts on
+// (Binding.Acts); for any other document only the row changes.
 type Syncs interface {
 	// SetTitle renames the document; a document backed up to cloud with a live
 	// file also queues a sync. ErrNotFound if the user has no such document.
-	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud Provider) (queued bool, err error)
+	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud Binding) (queued bool, err error)
 	// SetCategory recategorizes the document, queuing a sync like SetTitle.
-	SetCategory(ctx context.Context, user UserID, id DocumentID, cat Category, cloud Provider) (queued bool, err error)
+	SetCategory(ctx context.Context, user UserID, id DocumentID, cat Category, cloud Binding) (queued bool, err error)
 	// EnqueueSync marks a backed-up document sync-pending and queues a sync.
 	EnqueueSync(ctx context.Context, user UserID, id DocumentID) error
 	// RetrySync moves a failed sync back to pending and queues it; false when it was not failed.
@@ -300,7 +325,9 @@ type Syncs interface {
 	// and the remote file id) and, in the same transaction, marks the document
 	// sync-pending and queues a sync when its meta_version differs from
 	// up.StartVersion (title or category changed during the upload). up.Pages > 0
-	// records the PDF's page count. ErrNotFound if the document was deleted meanwhile.
+	// records the PDF's page count. The copy's account is the connection's at
+	// up.Generation. ErrNotFound if the document was deleted meanwhile,
+	// ErrBindingChanged if the connection got a new consent.
 	MarkBackedUp(ctx context.Context, user UserID, id DocumentID, up BackedUp) (queued bool, err error)
 	// ReplaceContent swaps the document's file for in (file ids, size, MIME) and
 	// bumps meta_version; a document backed up to cloud also goes content_dirty
@@ -309,13 +336,14 @@ type Syncs interface {
 	// changing nothing, when the document is gone, uploading, or has a sync in
 	// flight or a missing remote file. ErrDuplicateFile if the user already has
 	// another document with this file.
-	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud Provider) (replaced bool, err error)
+	ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile, cloud Binding) (replaced bool, err error)
 	// DeleteDocument deletes the document row. When the deleted row had a live
-	// remote file in cloud, trashing it is queued in the same transaction; a live
-	// file in no cloud or another one stays, and the result reports that with the
-	// file's cloud, read from the deleted row. A document whose file is missing in
-	// the cloud counts as having none. ErrNotFound if the user has no such document.
-	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud Provider) (Deleted, error)
+	// remote file the binding acts on, trashing it is queued in the same
+	// transaction; a live file in no cloud, another one or another account stays,
+	// and the result reports that with the file's cloud, read from the deleted
+	// row. A document whose file is missing in the cloud counts as having none.
+	// ErrNotFound if the user has no such document.
+	DeleteDocument(ctx context.Context, user UserID, id DocumentID, cloud Binding) (Deleted, error)
 	// RequeueSync inserts the sync job only, unique, without touching the
 	// document, so a live job dedups to a no-op and the stuck clock keeps running.
 	RequeueSync(ctx context.Context, user UserID, id DocumentID) error

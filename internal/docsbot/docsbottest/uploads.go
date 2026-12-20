@@ -143,12 +143,13 @@ type FakeSyncs struct {
 
 var _ docsbot.Syncs = (*FakeSyncs)(nil)
 
-// inCloud reports whether d is backed up to cloud, the active cloud ("" for none).
-func inCloud(d docsbot.Document, cloud docsbot.Provider) bool {
-	return cloud != "" && d.BackupProvider == cloud && d.BackupStatus == docsbot.BackupBackedUp
+// inCloud reports whether d is backed up to a copy the binding acts on, as the
+// SQL predicate of the Syncs queries decides.
+func inCloud(d docsbot.Document, cloud docsbot.Binding) bool {
+	return cloud.Acts(d) && d.BackupStatus == docsbot.BackupBackedUp
 }
 
-func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider, fn func(*docsbot.Document)) (bool, error) {
+func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Binding, fn func(*docsbot.Document)) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -177,11 +178,11 @@ func (s *FakeSyncs) addJob(id docsbot.DocumentID) {
 	s.Jobs = append(s.Jobs, id)
 }
 
-func (s *FakeSyncs) SetTitle(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Provider) (bool, error) {
+func (s *FakeSyncs) SetTitle(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Binding) (bool, error) {
 	return s.change(user, id, cloud, func(d *docsbot.Document) { d.Title = title })
 }
 
-func (s *FakeSyncs) SetCategory(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Provider) (bool, error) {
+func (s *FakeSyncs) SetCategory(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Binding) (bool, error) {
 	return s.change(user, id, cloud, func(d *docsbot.Document) { d.Category = cat })
 }
 
@@ -212,7 +213,11 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 	if !ok || d.UserID != user {
 		return false, docsbot.ErrNotFound
 	}
+	if up.Generation != s.Repo.Generation {
+		return false, docsbot.ErrBindingChanged
+	}
 	d.BackupStatus, d.RemoteID, d.BackupProvider = docsbot.BackupBackedUp, up.RemoteID, up.Provider
+	d.BackupAccount = s.Repo.Account
 	if up.Pages > 0 {
 		d.PageCount = up.Pages
 	}
@@ -229,7 +234,7 @@ func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docs
 
 // ReplaceContent mirrors ReplaceDocumentContent: the guarded update, the unique
 // (user, file) constraint, and the sync job for a backed-up document.
-func (s *FakeSyncs) ReplaceContent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Provider) (bool, error) {
+func (s *FakeSyncs) ReplaceContent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Binding) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err
 	}
@@ -278,7 +283,7 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	return true, nil
 }
 
-func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (docsbot.Deleted, error) {
+func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Binding) (docsbot.Deleted, error) {
 	if s.Err != nil {
 		return docsbot.Deleted{}, s.Err
 	}
@@ -296,7 +301,8 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 		return docsbot.Deleted{}, nil
 	}
 	if !inCloud(d, cloud) {
-		return docsbot.Deleted{RemoteKept: true, Provider: d.BackupProvider}, nil
+		other := cloud.Active && cloud.Copy(d) == docsbot.CopyOtherAccount
+		return docsbot.Deleted{RemoteKept: true, Provider: d.BackupProvider, OtherAccount: other}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

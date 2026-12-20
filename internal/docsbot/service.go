@@ -106,7 +106,7 @@ type Service struct {
 	// checks remembers when each document's remote file was last looked up, to
 	// throttle OpenCard; guarded by checksMu.
 	checksMu sync.Mutex
-	checks   map[DocumentID]time.Time
+	checks   map[remoteCheckKey]time.Time
 
 	media *admission.Budget
 	pages PageCounter // nil: pages are not counted
@@ -162,7 +162,7 @@ func NewService(p Ports, opts ...Option) *Service {
 		now: time.Now,
 		loc: defaultLocation(),
 
-		checks: make(map[DocumentID]time.Time),
+		checks: make(map[remoteCheckKey]time.Time),
 	}
 	for _, opt := range opts {
 		opt(s)

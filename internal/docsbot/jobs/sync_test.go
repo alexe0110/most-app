@@ -78,7 +78,7 @@ func TestSyncWorker_work(t *testing.T) {
 		},
 		{
 			name:   "last attempt marks failed without a reason and tells the user",
-			syncer: fakeSyncer{err: boom}, attempt: 3, wantErr: boom,
+			syncer: fakeSyncer{err: boom, res: docsbot.SyncResult{Binding: &docsbot.Binding{}}}, attempt: 3, wantErr: boom,
 			wantMarked: true, wantOutcome: 1,
 			wantLog: "storage sync failed permanently",
 		},
@@ -143,7 +143,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 	}{
 		{"revoked", fakeSyncer{err: docsbot.ErrStorageRevoked}, 1, []string{"SyncOutcome", "Reconnect"}},
 		{"missing", fakeSyncer{res: docsbot.SyncResult{Missing: true}}, 1, []string{"SyncOutcome"}},
-		{"permanent failure", fakeSyncer{err: errors.New("boom")}, 3, []string{"SyncOutcome"}},
+		{"permanent failure", fakeSyncer{err: errors.New("boom"), res: docsbot.SyncResult{Binding: &docsbot.Binding{}}}, 3, []string{"SyncOutcome"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

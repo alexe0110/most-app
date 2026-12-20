@@ -12,12 +12,15 @@ import (
 )
 
 // StorageTrashArgs records the requested cloud cleanup. The document row is
-// already gone, so the job preserves both the expected document and its locator.
+// already gone, so the job preserves the expected document, its locator and the
+// generation that held the copy (absent for jobs queued before accounts
+// were known).
 type StorageTrashArgs struct {
 	UserID     string
 	RemoteID   string
 	Provider   string
 	DocumentID string `json:",omitempty"`
+	Generation *int64 `json:",omitempty"`
 }
 
 // Kind implements river.JobArgs.
@@ -46,8 +49,16 @@ type trashWorker struct {
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
 	user, provider := docsbot.UserID(job.Args.UserID), docsbot.Provider(job.Args.Provider)
 
-	file := docsbot.RemoteRef{DocID: docsbot.DocumentID(job.Args.DocumentID), RemoteID: job.Args.RemoteID}
-	err := w.svc.TrashRemote(ctx, user, provider, file)
+	file := docsbot.RemoteRef{
+		DocID: docsbot.DocumentID(job.Args.DocumentID), RemoteID: job.Args.RemoteID,
+	}
+	target := &docsbot.CloudTarget{Provider: provider}
+	if job.Args.Generation != nil {
+		target.Generation = *job.Args.Generation
+	} else {
+		target = nil
+	}
+	err := w.svc.TrashRemote(docsbot.WithQueuedCloud(ctx, target), user, provider, file)
 	switch {
 	case err == nil:
 		w.log.InfoContext(ctx, "remote trash completed", "user_id", user, "provider", job.Args.Provider)

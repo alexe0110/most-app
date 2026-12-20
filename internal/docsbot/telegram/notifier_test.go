@@ -159,8 +159,10 @@ func newNotifierEnvGoogle(t *testing.T, google docsbottest.FakeStorage) *notifie
 
 	repo := docsbottest.NewFakeRepo()
 	status := docsbottest.NewFakeStatus(repo)
+	clouds := docsbottest.TwoClouds(google, docsbottest.FakeStorage{})
+	repo.LinkClouds(clouds)
 	svc := docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storages: docsbottest.TwoClouds(google, docsbottest.FakeStorage{}), Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
+		Repo: repo, Storages: clouds, Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
 		Folders: repo, Status: status, Syncs: &docsbottest.FakeSyncs{Repo: repo},
 		Events: docsbottest.NoEvents{},
 	})

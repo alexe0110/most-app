@@ -15,10 +15,6 @@ import (
 // cloud: one oauth.Service per provider, with the bot fixed to docsbot.BotName.
 type oauthConn struct{ oauth *oauth.Service }
 
-func (c oauthConn) Connected(ctx context.Context, user docsbot.UserID) (bool, error) {
-	return c.oauth.Connected(ctx, string(user), docsbot.BotName)
-}
-
 // Revoke best-effort revokes the user's access at the provider and marks the
 // integration revoked locally even if the provider is unreachable.
 func (c oauthConn) Revoke(ctx context.Context, user docsbot.UserID) error {
@@ -39,6 +35,9 @@ func (c oauthConn) Disconnect(ctx context.Context, user docsbot.UserID) error {
 type gdriveClients struct{ oauth *oauth.Service }
 
 func (c gdriveClients) Client(ctx context.Context, userID string) (*http.Client, error) {
+	if b, ok := docsbot.ExpectedBinding(ctx); ok {
+		ctx = oauth.WithGeneration(ctx, b.Generation)
+	}
 	return c.oauth.Client(ctx, userID, docsbot.BotName)
 }
 
@@ -50,6 +49,7 @@ type gdriveStorage struct {
 
 func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
+		Account:    string(in.Account),
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
 		Name:       in.Name,
@@ -64,7 +64,7 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 }
 
 func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
-	to := gdrive.Placement{CacheKey: string(p.Category), FolderName: p.Category.FolderName(), Name: p.Name}
+	to := gdrive.Placement{Account: string(p.Account), CacheKey: string(p.Category), FolderName: p.Category.FolderName(), Name: p.Name}
 	id, err := d.gd.Place(ctx, string(user), p.RemoteID, to)
 	if err != nil {
 		return "", storageErr(err)
@@ -85,10 +85,23 @@ func (d gdriveStorage) Replace(ctx context.Context, user docsbot.UserID, r docsb
 	return docsbot.ReplacementResult{}, storageErr(d.gd.Replace(ctx, string(user), r.RemoteID, r.MIME, r.Data))
 }
 
+// Owner hashes the file owner's permissionId into an account key, as a consent
+// by that account would; the raw id goes no further.
+func (d gdriveStorage) Owner(ctx context.Context, user docsbot.UserID, file docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	owner, err := d.gd.Owner(ctx, string(user), file.RemoteID)
+	if err != nil {
+		return "", storageErr(err)
+	}
+	return docsbot.AccountKey(d.oauth.AccountKeyOf(owner)), nil
+}
+
 // yadiskTokens adapts oauth.Service to yadisk.Tokens, fixing the bot to docsbot.BotName.
 type yadiskTokens struct{ oauth *oauth.Service }
 
 func (t yadiskTokens) AccessToken(ctx context.Context, userID string) (string, error) {
+	if b, ok := docsbot.ExpectedBinding(ctx); ok {
+		ctx = oauth.WithGeneration(ctx, b.Generation)
+	}
 	return t.oauth.AccessToken(ctx, userID, docsbot.BotName)
 }
 
@@ -132,6 +145,12 @@ func (d yadiskStorage) FileExists(ctx context.Context, user docsbot.UserID, file
 	return ok, storageErr(err)
 }
 
+// Owner cannot be told on Yandex Disk: the app folder answers to whoever holds
+// the token. Its copies stay unverified.
+func (yadiskStorage) Owner(context.Context, docsbot.UserID, docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	return "", docsbot.ErrStorageManual
+}
+
 func (d yadiskStorage) Replace(ctx context.Context, user docsbot.UserID, r docsbot.Replacement) (docsbot.ReplacementResult, error) {
 	to := yadisk.Placement{FolderName: r.Category.FolderName(), Name: r.Name, DocID: r.DocID}
 	locator, err := d.yd.Replace(ctx, string(user), r.RemoteID, yadisk.Replacement{Placement: to, Data: r.Data})
@@ -147,6 +166,10 @@ func storageErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, oauth.ErrBindingChanged):
+		return docsbot.ErrBindingChanged
+	case errors.Is(err, oauth.ErrAccountUnknown):
+		return docsbot.ErrAccountUnknown
 	case errors.Is(err, gdrive.ErrAccessRevoked), errors.Is(err, yadisk.ErrAccessRevoked), errors.Is(err, oauth.ErrAccessRevoked):
 		return docsbot.ErrStorageRevoked
 	case errors.Is(err, gdrive.ErrAccessDisconnected), errors.Is(err, yadisk.ErrAccessDisconnected),
@@ -158,7 +181,7 @@ func storageErr(err error) error {
 		return docsbot.ErrRemoteMissing
 	case errors.Is(err, yadisk.ErrIndependentCopy):
 		return docsbot.ErrIndependentCopy
-	case errors.Is(err, yadisk.ErrManual):
+	case errors.Is(err, yadisk.ErrManual), errors.Is(err, gdrive.ErrNotOwner):
 		return docsbot.ErrStorageManual
 	}
 	return err

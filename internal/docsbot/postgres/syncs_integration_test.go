@@ -87,14 +87,24 @@ func (e syncEnv) exists(t *testing.T, id docsbot.DocumentID) bool {
 	return n == 1
 }
 
+// active is the binding of a connected cloud p whose account is not known: it
+// acts on every copy in p. "" is no cloud.
+func active(p docsbot.Provider) docsbot.Binding {
+	if p == "" {
+		return docsbot.Binding{}
+	}
+	return docsbot.Binding{Provider: p, Active: true}
+}
+
 // marker is the "job insert": it writes a row through the same transaction so a
 // test can tell whether it committed or rolled back with the document change.
 type marker struct {
 	pool     *pgxpool.Pool
 	calls    int
 	fail     error
-	remote   string           // the file id of the last trash job
-	provider docsbot.Provider // the cloud of the last trash job
+	remote   string             // the file id of the last trash job
+	provider docsbot.Provider   // the cloud of the last trash job
+	account  docsbot.AccountKey // the copy's account of the last trash job
 }
 
 var _ postgres.JobInserter = (*marker)(nil)
@@ -116,13 +126,13 @@ func (m *marker) InsertSync(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, _ 
 }
 
 func (m *marker) InsertTrash(ctx context.Context, tx pgx.Tx, _ docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
-	m.remote, m.provider = file.RemoteID, provider
+	m.remote, m.provider, m.account = file.RemoteID, provider, file.Account
 	return m.insert(ctx, tx)
 }
 
 // deleteDoc deletes the document with trash wanted, the marker as the trash insert.
 func (m *marker) deleteDoc(ctx context.Context, e syncEnv, user docsbot.UserID, id docsbot.DocumentID) error {
-	_, err := e.with(m).DeleteDocument(ctx, user, id, docsbot.ProviderGoogle)
+	_, err := e.with(m).DeleteDocument(ctx, user, id, active(docsbot.ProviderGoogle))
 	return err
 }
 
@@ -157,7 +167,7 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 
 			titleDoc := e.seed(t, e.user, "t", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
-			queued, err := e.with(m).SetTitle(ctx, e.user, titleDoc, "Новое", docsbot.ProviderGoogle)
+			queued, err := e.with(m).SetTitle(ctx, e.user, titleDoc, "Новое", active(docsbot.ProviderGoogle))
 			require.NoError(t, err)
 			require.Equal(t, tt.wantQueued, queued)
 			r := e.row(t, titleDoc)
@@ -168,7 +178,7 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 
 			catDoc := e.seed(t, e.user, "c", tt.backup, tt.sync)
 			m2 := &marker{pool: e.pool}
-			queued, err = e.with(m2).SetCategory(ctx, e.user, catDoc, docsbot.CatPassport, docsbot.ProviderGoogle)
+			queued, err = e.with(m2).SetCategory(ctx, e.user, catDoc, docsbot.CatPassport, active(docsbot.ProviderGoogle))
 			require.NoError(t, err)
 			require.Equal(t, tt.wantQueued, queued)
 			r = e.row(t, catDoc)
@@ -180,11 +190,11 @@ func TestSyncs_titleAndCategoryDecideSyncInSQL(t *testing.T) {
 			// Without an active cloud only the row changes: no sync state, no job.
 			plain := &marker{pool: e.pool}
 			plainTitle := e.seed(t, e.user, "pt", tt.backup, tt.sync)
-			queued, err = e.with(plain).SetTitle(ctx, e.user, plainTitle, "Новое", "")
+			queued, err = e.with(plain).SetTitle(ctx, e.user, plainTitle, "Новое", docsbot.Binding{})
 			require.NoError(t, err)
 			require.False(t, queued)
 			plainCat := e.seed(t, e.user, "pc", tt.backup, tt.sync)
-			queued, err = e.with(plain).SetCategory(ctx, e.user, plainCat, docsbot.CatPassport, "")
+			queued, err = e.with(plain).SetCategory(ctx, e.user, plainCat, docsbot.CatPassport, docsbot.Binding{})
 			require.NoError(t, err)
 			require.False(t, queued)
 			require.Zero(t, plain.calls)
@@ -214,12 +224,12 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 
 	id := e.seed(t, e.user, "a", "backed_up", "ok")
 	m := &marker{pool: e.pool, fail: boom}
-	_, err := e.with(m).SetTitle(ctx, e.user, id, "Новое", docsbot.ProviderGoogle)
+	_, err := e.with(m).SetTitle(ctx, e.user, id, "Новое", active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, boom)
 	require.Equal(t, row{Title: "Старое", Category: "other", Backup: "backed_up", Sync: "ok", TgFile: "file-a", Remote: "remote-a", Provider: "google"}, e.row(t, id))
 	require.Zero(t, m.committed(t))
 
-	_, err = e.with(m).SetCategory(ctx, e.user, id, docsbot.CatPassport, docsbot.ProviderGoogle)
+	_, err = e.with(m).SetCategory(ctx, e.user, id, docsbot.CatPassport, active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, boom)
 	require.Equal(t, "other", e.row(t, id).Category)
 
@@ -235,7 +245,7 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 	require.Equal(t, "failed", e.row(t, failed).Sync)
 
 	in := docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "new", FileUniqueID: "new-u", FileSize: 5, MIME: "application/pdf"}
-	replaced, err := e.with(m).ReplaceContent(ctx, e.user, id, in, docsbot.ProviderGoogle)
+	replaced, err := e.with(m).ReplaceContent(ctx, e.user, id, in, active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, boom)
 	require.False(t, replaced)
 	require.Equal(t, "file-a", e.row(t, id).TgFile)
@@ -262,7 +272,7 @@ func TestSyncs_markBackedUpComparesVersion(t *testing.T) {
 			id := e.seed(t, e.user, "a", "uploading", "ok")
 			start := e.row(t, id).Meta
 			for range tt.bump {
-				_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Имя", docsbot.ProviderGoogle)
+				_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Имя", active(docsbot.ProviderGoogle))
 				require.NoError(t, err)
 			}
 
@@ -292,7 +302,7 @@ func TestSyncs_markBackedUpGoneAndForeign(t *testing.T) {
 	require.Equal(t, "uploading", e.row(t, id).Backup)
 	require.Empty(t, e.row(t, id).Remote)
 
-	_, err = e.repo.DeleteDocument(ctx, e.user, id, "")
+	_, err = e.repo.DeleteDocument(ctx, e.user, id, docsbot.Binding{})
 	require.NoError(t, err)
 	_, err = e.with(m).MarkBackedUp(ctx, e.user, id, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-1"})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
@@ -308,15 +318,15 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	before := e.row(t, id)
 	m := &marker{pool: e.pool}
 
-	_, err := e.with(m).SetTitle(ctx, e.otherUser, id, "Чужое", docsbot.ProviderGoogle)
+	_, err := e.with(m).SetTitle(ctx, e.otherUser, id, "Чужое", active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	_, err = e.with(m).SetCategory(ctx, e.otherUser, id, docsbot.CatPassport, docsbot.ProviderGoogle)
+	_, err = e.with(m).SetCategory(ctx, e.otherUser, id, docsbot.CatPassport, active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	require.NoError(t, e.with(m).EnqueueSync(ctx, e.otherUser, id))
 	queued, err := e.with(m).RetrySync(ctx, e.otherUser, id)
 	require.NoError(t, err)
 	require.False(t, queued)
-	replaced, err := e.with(m).ReplaceContent(ctx, e.otherUser, id, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "xu"}, docsbot.ProviderGoogle)
+	replaced, err := e.with(m).ReplaceContent(ctx, e.otherUser, id, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "xu"}, active(docsbot.ProviderGoogle))
 	require.NoError(t, err)
 	require.False(t, replaced)
 	require.ErrorIs(t, m.deleteDoc(ctx, e, e.otherUser, id), docsbot.ErrNotFound)
@@ -417,7 +427,7 @@ func TestSyncs_replaceContentGuards(t *testing.T) {
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
 
-			replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id, in, docsbot.ProviderGoogle)
+			replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id, in, active(docsbot.ProviderGoogle))
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantReplaced, replaced)
@@ -445,7 +455,7 @@ func TestSyncs_replaceContentDuplicateFile(t *testing.T) {
 	m := &marker{pool: e.pool}
 
 	replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "taken"}, docsbot.ProviderGoogle)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "x", FileUniqueID: "taken"}, active(docsbot.ProviderGoogle))
 
 	require.ErrorIs(t, err, docsbot.ErrDuplicateFile)
 	require.False(t, replaced)
@@ -455,7 +465,7 @@ func TestSyncs_replaceContentDuplicateFile(t *testing.T) {
 	// The same file id under another user is not a duplicate.
 	e.seed(t, e.otherUser, "other-user-file", "none", "ok")
 	replaced, err = e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "y", FileUniqueID: "other-user-file"}, docsbot.ProviderGoogle)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "y", FileUniqueID: "other-user-file"}, active(docsbot.ProviderGoogle))
 	require.NoError(t, err)
 	require.True(t, replaced)
 }
@@ -464,7 +474,7 @@ func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
 	id := e.seed(t, e.user, "a", "backed_up", "ok")
-	_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", docsbot.ProviderGoogle)
+	_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", active(docsbot.ProviderGoogle))
 	require.NoError(t, err)
 	_, err = e.pool.Exec(ctx, `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
@@ -550,7 +560,7 @@ func TestSyncs_replaceContentChangesKind(t *testing.T) {
 	m := &marker{pool: e.pool}
 
 	replaced, err := e.with(m).ReplaceContent(t.Context(), e.user, id,
-		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "pdf", FileUniqueID: "pdf-u", MIME: "application/pdf"}, docsbot.ProviderGoogle)
+		docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "pdf", FileUniqueID: "pdf-u", MIME: "application/pdf"}, active(docsbot.ProviderGoogle))
 
 	require.NoError(t, err)
 	require.True(t, replaced)
@@ -579,7 +589,7 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
 			m := &marker{pool: e.pool}
 
-			deleted, err := e.with(m).DeleteDocument(t.Context(), e.user, id, tt.cloud)
+			deleted, err := e.with(m).DeleteDocument(t.Context(), e.user, id, active(tt.cloud))
 
 			require.NoError(t, err)
 			require.Equal(t, tt.want, deleted)
@@ -743,14 +753,14 @@ func TestSyncs_pageCountOnBackedUpAndReplace(t *testing.T) {
 	_, err = e.pool.Exec(ctx, `update documents set page_count = 9 where id = $1::uuid`, string(id4))
 	require.NoError(t, err)
 	in := docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "n1", FileUniqueID: "n1u", MIME: "application/pdf", PageCount: 2}
-	replaced, err := e.repo.ReplaceContent(ctx, e.user, id4, in, "")
+	replaced, err := e.repo.ReplaceContent(ctx, e.user, id4, in, docsbot.Binding{})
 	require.NoError(t, err)
 	require.True(t, replaced)
 	require.Equal(t, 2, e.pages(t, id4))
 	_, err = e.pool.Exec(ctx, `update documents set image_width = 800, image_height = 600 where id = $1::uuid`, string(id4))
 	require.NoError(t, err)
 	in = docsbot.IncomingFile{Kind: docsbot.KindPhoto, FileID: "n2", FileUniqueID: "n2u"}
-	replaced, err = e.repo.ReplaceContent(ctx, e.user, id4, in, "")
+	replaced, err = e.repo.ReplaceContent(ctx, e.user, id4, in, docsbot.Binding{})
 	require.NoError(t, err)
 	require.True(t, replaced)
 	require.Zero(t, e.pages(t, id4), "a file of unknown length does not keep the old file's pages")

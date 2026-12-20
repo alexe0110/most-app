@@ -70,7 +70,7 @@ func TestService_StatusView(t *testing.T) {
 			status := docsbottest.NewFakeStatus(repo)
 			sm, err := status.Create(context.Background(), user, 7, 70, docsbot.StatusBatch)
 			require.NoError(t, err)
-			a := repo.Seed(docsbot.Document{UserID: user, Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp, StatusMessageID: sm.ID})
+			a := repo.Seed(docsbot.Document{UserID: user, Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, BackupAccount: docsbottest.AccountA, RemoteID: "p", StatusMessageID: sm.ID})
 			b := repo.Seed(docsbot.Document{UserID: user, Category: docsbot.CatAuto, BackupStatus: tt.second, StatusMessageID: sm.ID})
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 

@@ -49,7 +49,8 @@ func TestService_Delete_errors(t *testing.T) {
 	t.Run("drive status error keeps the row", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := backedUpDoc(repo, nil)
-		svc, syncs := syncService(repo, docsbottest.FakeStorage{Err: errors.New("db down")}, docsbottest.FakeFiles{})
+		repo.ChosenErr = errors.New("db down")
+		svc, syncs := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 
 		_, err := svc.Delete(t.Context(), user, doc.ID)
 

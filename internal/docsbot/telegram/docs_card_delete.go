@@ -32,22 +32,26 @@ func (d *docs) onDeleteAsk(ctx context.Context, b *bot.Bot, p press) {
 		{Text: btnDeleteYes, CallbackData: docCB(actDeleteYes, id)},
 		{Text: btnCancel, CallbackData: docCB(actDeleteNo, id)},
 	}}}
-	d.out(b).Edit(ctx, chatID, msgID, d.deleteConfirmText(ctx, user, card.Doc), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, d.deleteConfirmText(ctx, user, card), tg.WithKeyboard(kb))
 }
 
-// deleteConfirmText names the document and, when it is in the active cloud,
-// warns that the remote file goes to the trash. A failed storage status falls back
-// to the plain text.
-func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, doc docsbot.Document) string {
+// deleteConfirmText names the document and, when it is in the active cloud and
+// its account, warns that the remote file goes to the trash. A failed storage
+// status falls back to the plain text.
+func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, card docsbot.Card) string {
+	doc := card.Doc
 	if doc.BackupProvider == docsbot.ProviderYandex || doc.BackupReason.Manual() {
 		return fmt.Sprintf(textDeleteConfirmYandex, doc.Title)
 	}
-	if !doc.InDrive() {
+	if !doc.InDrive() || card.OtherAccount {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
 	}
 	active, err := d.svc.ActiveStorage(ctx, user)
 	if err != nil || active == "" || active != doc.BackupProvider {
 		return fmt.Sprintf(textDeleteConfirm, doc.Title)
+	}
+	if card.Unverified {
+		return fmt.Sprintf(textDeleteConfirmUnverified, doc.Title, cloudOf(active).Loc)
 	}
 	return fmt.Sprintf(textDeleteConfirmDrive, doc.Title, cloudOf(active).Loc)
 }
@@ -72,7 +76,7 @@ func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
 	defer d.origins.Delete(originKey{chatID, msgID})
 	if deleted.RemoteKept {
 		// Cloud recovery may still be needed after local deletion.
-		text := deletedRemoteText(deleted.Provider)
+		text := deletedRemoteText(deleted)
 		keyboard := deletedRemoteKeyboard(deleted.Provider, d.yandexFolder, myDocsKeyboard())
 		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(keyboard))
 		return

@@ -116,7 +116,7 @@ func TestUploadWorker_failureReasons(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := &revokedBackuper{err: tt.err}
+			svc := &revokedBackuper{err: tt.err, res: docsbot.BackupResult{Binding: &docsbot.Binding{}}}
 			notify := &spyReconnect{}
 			w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			job := &river.Job[UploadDocumentArgs]{

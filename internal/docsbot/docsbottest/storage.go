@@ -12,8 +12,10 @@ import (
 // zero value is "not connected", like the production stub. A pointer or slice
 // field, when set, records what the code under test did.
 type FakeStorage struct {
-	IsConnected bool // IsConnected, not Connected: that is the port method
-	Err         error
+	// IsConnected makes the connection to this cloud active when it is the
+	// chosen one: FakeRepo.CloudBinding reads it, as production reads the
+	// integration row.
+	IsConnected bool
 	UploadFile  docsbot.RemoteFile
 	UploadErr   error
 	Uploads     *int  // counts Upload calls when set
@@ -41,6 +43,23 @@ type FakeStorage struct {
 	ExistsErr     error
 	ExistsCalls   *int
 	CheckDeadline *time.Duration
+
+	// Owner answers OwnerKey (AccountA unless set) or fails with OwnerErr.
+	OwnerKey docsbot.AccountKey
+	OwnerErr error
+}
+
+func (d FakeStorage) connected() bool { return d.IsConnected }
+
+func (d FakeStorage) Owner(_ context.Context, _ docsbot.UserID, file docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	d.record("owner:" + file.RemoteID)
+	if d.OwnerErr != nil {
+		return "", d.OwnerErr
+	}
+	if d.OwnerKey == "" {
+		return AccountA, nil
+	}
+	return d.OwnerKey, nil
 }
 
 func (d FakeStorage) record(op string) {
@@ -84,11 +103,10 @@ func (d FakeStorage) Replace(_ context.Context, _ docsbot.UserID, r docsbot.Repl
 	return docsbot.ReplacementResult{}, d.ReplaceErr
 }
 
-func (d FakeStorage) Connected(context.Context, docsbot.UserID) (bool, error) {
-	return d.IsConnected, d.Err
-}
-
-func (d FakeStorage) Upload(_ context.Context, _ docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+func (d FakeStorage) Upload(ctx context.Context, _ docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+	if b, ok := docsbot.ExpectedBinding(ctx); ok && b.Active && b.Account == "" {
+		return docsbot.RemoteFile{}, docsbot.ErrAccountUnknown
+	}
 	if d.Uploads != nil {
 		*d.Uploads++
 	}

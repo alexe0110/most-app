@@ -96,6 +96,21 @@ func TestDisconnectBestEffort(t *testing.T) {
 
 		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
 	})
+	t.Run("the token is not kept and not revoked twice", func(t *testing.T) {
+		store := newFakeStore()
+		g := &fakeGoogle{}
+		svc := newTestService(t, store, nil, g)
+		seedIntegration(t, svc, store, StatusActive)
+
+		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
+		require.NoError(t, svc.DisconnectBestEffort(context.Background(), "user-1", "docs"))
+
+		ig, err := store.Integration(context.Background(), "user-1", "docs", "google")
+		require.NoError(t, err)
+		require.Equal(t, StatusDisconnected, ig.Status)
+		require.Empty(t, ig.RefreshTokenEnc, "a disconnected account keeps no token")
+		require.Equal(t, int32(1), g.revokes.Load(), "nothing is left to revoke the second time")
+	})
 }
 
 func TestDisconnectBestEffort_previousUserLifecycle(t *testing.T) {

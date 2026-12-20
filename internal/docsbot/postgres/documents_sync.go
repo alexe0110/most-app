@@ -15,28 +15,22 @@ import (
 // This file holds the Documents methods that change a row and queue a job in one
 // transaction (the docsbot Syncs and Uploads ports).
 
-// needsSync reports whether the update left a document backed up to cloud
-// sync-pending. A document in another cloud is never synced.
-func needsSync(cloud docsbot.Provider, backup, sync string, provider pgtype.Text) bool {
-	return cloud != "" && provider.String == string(cloud) &&
-		backup == string(docsbot.BackupBackedUp) && sync == string(docsbot.SyncPending)
-}
-
-// SetTitle renames the document. A document backed up to cloud (the active
-// cloud, "" for none) whose remote file is live also goes sync-pending and a sync
-// job is queued in the same transaction; queued reports that. ErrNotFound if the
-// user has no such document.
-func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Provider) (queued bool, err error) {
+// SetTitle renames the document. A document backed up to a copy the binding
+// acts on (Binding.Acts) whose remote file is live also goes sync-pending and a
+// sync job is queued in the same transaction; queued reports that. ErrNotFound
+// if the user has no such document.
+func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, title string, cloud docsbot.Binding) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		row, err := q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{ID: docID, UserID: uid, Title: title, Cloud: string(cloud)})
+		queued, err = q.UpdateDocumentTitle(ctx, UpdateDocumentTitleParams{
+			ID: docID, UserID: uid, Title: title, Cloud: string(cloud.Cloud()), Account: string(cloud.Account),
+		})
 		if err != nil {
 			return notFoundOr(err, "update document title")
 		}
-		queued = needsSync(cloud, row.BackupStatus, row.SyncStatus, row.BackupProvider)
 		if !queued {
 			return nil
 		}
@@ -46,17 +40,18 @@ func (r *Documents) SetTitle(ctx context.Context, user docsbot.UserID, id docsbo
 }
 
 // SetCategory recategorizes the document, queuing a sync like SetTitle.
-func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Provider) (queued bool, err error) {
+func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cat docsbot.Category, cloud docsbot.Binding) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		row, err := q.UpdateDocumentCategory(ctx, UpdateDocumentCategoryParams{ID: docID, UserID: uid, Category: string(cat), Cloud: string(cloud)})
+		queued, err = q.UpdateDocumentCategory(ctx, UpdateDocumentCategoryParams{
+			ID: docID, UserID: uid, Category: string(cat), Cloud: string(cloud.Cloud()), Account: string(cloud.Account),
+		})
 		if err != nil {
 			return notFoundOr(err, "update document category")
 		}
-		queued = needsSync(cloud, row.BackupStatus, row.SyncStatus, row.BackupProvider)
 		if !queued {
 			return nil
 		}
@@ -67,19 +62,24 @@ func (r *Documents) SetCategory(ctx context.Context, user docsbot.UserID, id doc
 
 // MarkBackedUp records a finished upload and, when meta_version moved since
 // up.StartVersion, leaves the document sync-pending and queues a sync in the same
-// transaction. up.Pages > 0 records the PDF's page count. ErrNotFound if the
-// document is gone.
+// transaction. up.Pages > 0 records the PDF's page count. The copy's account is
+// the connection's at up.Generation. ErrNotFound if the document is gone,
+// ErrBindingChanged (nothing written) if the connection got a new consent.
 func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		version, err := q.MarkDocumentBackedUpSync(ctx, MarkDocumentBackedUpSyncParams{
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
+		row, err := q.MarkDocumentBackedUpSync(ctx, MarkDocumentBackedUpSyncParams{
 			ID:             docID,
 			UserID:         uid,
 			RemoteID:       pgtype.Text{String: up.RemoteID, Valid: true},
 			BackupProvider: pgtype.Text{String: string(up.Provider), Valid: true},
+			Generation:     up.Generation,
 			StartVersion:   int32(up.StartVersion),
 			PageCount:      pgtype.Int4{Int32: int32(up.Pages), Valid: up.Pages > 0},
 			NeedsPlacement: up.NeedsPlacement,
@@ -87,7 +87,10 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 		if err != nil {
 			return notFoundOr(err, "mark document backed up")
 		}
-		queued = up.NeedsPlacement || int(version) != up.StartVersion
+		if row.Generation != up.Generation {
+			return docsbot.ErrBindingChanged // rolls the update back
+		}
+		queued = up.NeedsPlacement || int(row.MetaVersion) != up.StartVersion
 		if !queued {
 			return nil
 		}
@@ -96,18 +99,19 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 	return queued && err == nil, err
 }
 
-// ReplaceContent swaps the document's file and, for a document backed up to
-// cloud (the active cloud, "" for none), queues a sync in the same transaction.
-// replaced is false when the update touched no row (gone, uploading, sync in
-// flight or file missing).
-func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Provider) (replaced bool, err error) {
+// ReplaceContent swaps the document's file and, for a document backed up to a
+// copy the binding acts on (Binding.Acts), queues a sync in the same
+// transaction. replaced is false when the update touched no row (gone,
+// uploading, sync in flight or file missing).
+func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, in docsbot.IncomingFile, cloud docsbot.Binding) (replaced bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
 	}
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		row, err := q.ReplaceDocumentContent(ctx, ReplaceDocumentContentParams{
-			Cloud:          string(cloud),
+		queued, err := q.ReplaceDocumentContent(ctx, ReplaceDocumentContentParams{
+			Cloud:          string(cloud.Cloud()),
+			Account:        string(cloud.Account),
 			Kind:           string(in.Kind),
 			ID:             docID,
 			UserID:         uid,
@@ -129,7 +133,7 @@ func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id 
 			return fmt.Errorf("replace document content: %w", err)
 		}
 		replaced = true
-		if cloud == "" || row.BackupProvider.String != string(cloud) || row.BackupStatus != string(docsbot.BackupBackedUp) {
+		if !queued {
 			return nil
 		}
 		return r.jobs.InsertSync(ctx, tx, user, id)
@@ -146,6 +150,9 @@ func (r *Documents) EnqueueSync(ctx context.Context, user docsbot.UserID, id doc
 		return err
 	}
 	return inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
 		n, err := q.MarkSyncPending(ctx, MarkSyncPendingParams{ID: docID, UserID: uid})
 		if err != nil {
 			return fmt.Errorf("mark sync pending: %w", err)
@@ -179,17 +186,21 @@ func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsb
 }
 
 // DeleteDocument deletes the document row and reports, under the row lock, what
-// its cloud copy was. A live remote file in cloud (the active cloud, "" for
-// none) is trashed by a job queued in the same transaction; a live file anywhere
-// else stays, and the result tells that, naming the row's cloud. ErrNotFound if
-// the user has no such document.
-func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) (docsbot.Deleted, error) {
+// its cloud copy was. A live remote file the binding acts on (Binding.Acts) is
+// trashed by a job queued in the same transaction, which carries the copy's
+// account; a live file anywhere else stays, and the result tells that, naming
+// the row's cloud and whether it is another account of the active one.
+// ErrNotFound if the user has no such document.
+func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Binding) (docsbot.Deleted, error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return docsbot.Deleted{}, err
 	}
 	var deleted docsbot.Deleted
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockCloudBinding(ctx, q, uid, false); err != nil {
+			return err
+		}
 		row, err := q.DeleteDocumentReturning(ctx, DeleteDocumentReturningParams{ID: docID, UserID: uid})
 		if err != nil {
 			return notFoundOr(err, "delete document")
@@ -206,12 +217,14 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 			return nil
 		}
 		provider := docsbot.Provider(row.BackupProvider.String)
-		if cloud == "" || provider != cloud {
-			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider}
+		held := docsbot.Document{BackupProvider: provider, BackupAccount: docsbot.AccountKey(row.BackupAccount.String)}
+		if !cloud.Acts(held) {
+			other := cloud.Active && cloud.Copy(held) == docsbot.CopyOtherAccount
+			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider, OtherAccount: other}
 			return nil
 		}
-		file := docsbot.RemoteRef{DocID: id, RemoteID: row.RemoteID.String}
-		return r.jobs.InsertTrash(ctx, tx, user, provider, file)
+		file := docsbot.RemoteRef{DocID: id, RemoteID: row.RemoteID.String, Account: held.BackupAccount}
+		return r.jobs.InsertTrash(docsbot.WithBinding(ctx, cloud), tx, user, provider, file)
 	})
 	if err != nil {
 		return docsbot.Deleted{}, err
@@ -222,7 +235,14 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 // RequeueSync inserts the sync job only, without touching the document, so the
 // stuck clock keeps running.
 func (r *Documents) RequeueSync(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
-	return inTx(ctx, r.pool, func(_ *Queries, tx pgx.Tx) error {
+	return inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		uid, err := parseUUID(string(user))
+		if err != nil {
+			return err
+		}
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
 		return r.jobs.InsertSync(ctx, tx, user, id)
 	})
 }
@@ -303,7 +323,7 @@ func (r *Documents) applyBackup(ctx context.Context, q *Queries, tx pgx.Tx, c do
 		}
 		// A live job for a document that was pending a moment ago cannot exist; if
 		// one does, it will upload this document, so the insert is not rolled back.
-		_, err = r.jobs.InsertUpload(ctx, tx, c.User, c.ID)
+		err = r.insertBoundUpload(ctx, q, tx, c.User, c.ID, uid)
 		return err
 	default:
 		return fmt.Errorf("save chosen: unsupported backup status %q", c.Backup)
@@ -314,8 +334,28 @@ func (r *Documents) applyBackup(ctx context.Context, q *Queries, tx pgx.Tx, c do
 // and does not touch the document, so a live job dedups to a no-op and the
 // stuck-since clock (updated_at) is preserved.
 func (r *Documents) RequeueUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
-	return inTx(ctx, r.pool, func(_ *Queries, tx pgx.Tx) error {
-		_, err := r.jobs.InsertUpload(ctx, tx, user, id)
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return err
+	}
+	return inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
+		err := r.insertBoundUpload(ctx, q, tx, user, id, uid)
 		return err
 	})
+}
+
+func (r *Documents) insertBoundUpload(ctx context.Context, q *Queries, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID, uid pgtype.UUID) error {
+	row, err := q.GetCloudBinding(ctx, uid)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read upload target: %w", err)
+	}
+	b := docsbot.Binding{Provider: docsbot.Provider(row.Provider), Active: row.Active, Account: docsbot.AccountKey(row.AccountKey.String), Generation: row.Generation}
+	_, err = r.jobs.InsertUpload(docsbot.WithBinding(ctx, b), tx, user, id)
+	return err
 }

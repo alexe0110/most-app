@@ -27,8 +27,11 @@ func (nopStore) ClaimState(context.Context, oauth.Claim) (oauth.State, error) {
 	return oauth.State{}, oauth.ErrStateNotFound
 }
 func (nopStore) DiscardClaim(context.Context, oauth.State) error { return nil }
-func (nopStore) Finalize(context.Context, oauth.State, []byte) (oauth.ConnectionResult, error) {
+func (nopStore) Finalize(context.Context, oauth.State, oauth.Grant) (oauth.ConnectionResult, error) {
 	return oauth.ConnectionResult{}, nil
+}
+func (nopStore) SetAccountKey(context.Context, string, string, string, string, oauth.Integration) error {
+	return nil
 }
 func (nopStore) RevokeMatching(context.Context, string, string, string, []byte) (bool, error) {
 	return false, nil

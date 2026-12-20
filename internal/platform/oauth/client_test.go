@@ -86,32 +86,6 @@ func TestClient_alreadyDisconnected(t *testing.T) {
 	require.NotErrorIs(t, err, ErrAccessRevoked)
 }
 
-func TestConnected(t *testing.T) {
-	tests := []struct {
-		name   string
-		status string // empty means no integration
-		want   bool
-	}{
-		{name: "active", status: StatusActive, want: true},
-		{name: "revoked", status: StatusRevoked, want: false},
-		{name: "disconnected", status: StatusDisconnected, want: false},
-		{name: "no integration", status: "", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			store := newFakeStore()
-			svc := newTestService(t, store, nil, &fakeGoogle{})
-			if tt.status != "" {
-				seedIntegration(t, svc, store, tt.status)
-			}
-
-			got, err := svc.Connected(context.Background(), "user-1", "docs")
-			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
-		})
-	}
-}
-
 // hangingGoogle never answers, so only a client timeout can end a request.
 func hangingGoogle(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -264,6 +238,9 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 			g := &fakeGoogle{rotate: tt.rotate}
 			svc := newTestService(t, store, nil, g)
 			seedIntegration(t, svc, store, StatusActive)
+			seeded := store.integrations[igKey("user-1", "docs", "google")]
+			seeded.AccountKey, seeded.Generation = "key-a", 7
+			store.integrations[igKey("user-1", "docs", "google")] = seeded
 			if tt.reconnect {
 				g.onRefresh = func() {
 					enc, err := svc.enc.encrypt([]byte("refresh-new"))
@@ -296,6 +273,10 @@ func TestClient_refreshTokenRotation(t *testing.T) {
 			require.Equal(t, tt.wantRefresh, string(got))
 			require.Equal(t, tt.wantReplaces, store.replaces)
 			require.Equal(t, tt.wantRefreshes, g.refreshes.Load())
+			if !tt.reconnect {
+				require.Equal(t, "key-a", ig.AccountKey, "a rotation keeps the account")
+				require.Equal(t, int64(7), ig.Generation, "a rotation keeps the generation")
+			}
 		})
 	}
 }
