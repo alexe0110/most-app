@@ -92,11 +92,16 @@ func yandexManualCopyText(doc docsbot.Document) string {
 	return fmt.Sprintf(textUnconfirmedCopy, yadisk.CopiesFolder, doc.ID)
 }
 
-func deletedRemoteText(provider docsbot.Provider) string {
-	if provider == docsbot.ProviderYandex {
+// deletedRemoteText tells where a deleted document's file stayed. A Yandex
+// file is never changed, whoever holds it.
+func deletedRemoteText(d docsbot.Deleted) string {
+	switch {
+	case d.Provider == docsbot.ProviderYandex:
 		return textDeletedYandex
+	case d.OtherAccount:
+		return fmt.Sprintf(textDeletedOtherAccount, cloudOf(d.Provider).Loc)
 	}
-	return fmt.Sprintf(textDeletedRemoteKept, cloudOf(provider).Loc)
+	return fmt.Sprintf(textDeletedRemoteKept, cloudOf(d.Provider).Loc)
 }
 
 func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard *models.InlineKeyboardMarkup) *models.InlineKeyboardMarkup {

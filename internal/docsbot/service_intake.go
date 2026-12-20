@@ -175,11 +175,11 @@ func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID
 	if strings.TrimSpace(doc.Title) == "" {
 		choice.TitleBase = s.autoTitleBase(cat)
 	}
-	active, err := s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Saved{}, err
 	}
-	connected := active != ""
+	connected := b.Cloud() != ""
 	if connected {
 		choice.Backup = BackupPending
 		if doc.FileSize > MaxDriveBytes {
@@ -253,12 +253,13 @@ func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID
 		return nil, fmt.Errorf("lookup document: %w", err)
 	}
 
-	// Outside the active cloud only the row changes, like a rename: the remote file stays old.
-	active, err := s.activeCloud(ctx, user)
+	// Outside the active cloud or its account only the row changes, like a
+	// rename: the remote file stays old.
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return nil, err
 	}
-	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, active)
+	replaced, err := s.syncs.ReplaceContent(ctx, user, id, in, b)
 	if errors.Is(err, ErrDuplicateFile) {
 		// Lost a race with a save of the same file.
 		other, lerr := s.repo.DocumentByFileUniqueID(ctx, user, in.FileUniqueID)

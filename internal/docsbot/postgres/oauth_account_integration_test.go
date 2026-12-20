@@ -28,7 +28,7 @@ import (
 // A consent for the connected cloud, by account: the same account renews the
 // grant, another one is refused while the grant works and replaces it once the
 // grant is revoked or disconnected. An unknown account on either side cannot
-// tell accounts apart and is accepted.
+// prove a renewal, so the active grant is kept.
 func TestOAuthStore_finalizeAccounts(t *testing.T) {
 	tests := []struct {
 		name string
@@ -47,8 +47,8 @@ func TestOAuthStore_finalizeAccounts(t *testing.T) {
 		{"other account after a revoke", []string{"a", "revoke", "b"}, oauth.StatusActive, "b", 2, "b", false, true},
 		{"other account after a disconnect", []string{"a", "disconnect", "b"}, oauth.StatusActive, "b", 2, "b", false, true},
 		{"back to the first account", []string{"a", "disconnect", "b", "disconnect", "a"}, oauth.StatusActive, "a", 3, "a", false, true},
-		{"unknown stored account accepts any", []string{"unknown", "b"}, oauth.StatusActive, "b", 2, "b", false, false},
-		{"unknown new account is stored unknown", []string{"a", "unknown"}, oauth.StatusActive, "", 2, "unknown", false, false},
+		{"unknown stored account must disconnect", []string{"unknown", "b"}, oauth.StatusActive, "", 1, "unknown", true, false},
+		{"unknown new account is refused", []string{"a", "unknown"}, oauth.StatusActive, "a", 1, "a", true, false},
 		{"disconnect drops the token, keeps the account", []string{"a", "disconnect"}, oauth.StatusDisconnected, "a", 1, "", false, false},
 		{"a second disconnect has nothing to drop", []string{"a", "disconnect", "disconnect"}, oauth.StatusDisconnected, "a", 1, "", false, false},
 	}
@@ -126,7 +126,10 @@ func TestOAuthStore_finalizeAccountsRace(t *testing.T) {
 	repo := newAdapters(dbtest.New(t), noJobs{})
 	ctx := t.Context()
 	uid := makeUser(t, repo, 770).ID.String()
-	require.NoError(t, connectGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: "google"}, []byte("a")))
+	// Account a must be known: an unknown stored account proves no change.
+	first := claimGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: "google", Value: "a"})
+	_, err := repo.Finalize(ctx, first, oauth.Grant{RefreshTokenEnc: []byte("a"), AccountKey: "a"})
+	require.NoError(t, err)
 	require.NoError(t, revokeGrant(ctx, repo, uid, docsbot.BotName, "google"))
 	accounts := []string{"b", "c"}
 	claims := make([]oauth.State, len(accounts))
@@ -211,50 +214,73 @@ func TestOAuthStore_SetAccountKey(t *testing.T) {
 	}
 }
 
-// A token refresh learns the account of a grant stored without one, unless a
-// reconnect replaced the grant while the provider was being asked.
+// A Google token refresh learns the account of a grant stored without one,
+// unless a reconnect replaced the grant while the provider was being asked.
+// Yandex, whose lookup is best effort, asks only at a consent.
 func TestOAuthFlow_refreshFillsAccountOnce(t *testing.T) {
-	for i, reconnect := range []bool{false, true} {
-		t.Run(map[bool]string{false: "fills", true: "reconnect wins"}[reconnect], func(t *testing.T) {
+	tests := []struct {
+		name, provider string
+		reconnect      bool
+		wantFilled     bool
+		wantLookups    int32 // account lookups made by the refresh
+	}{
+		{name: "google fills", provider: "google", wantFilled: true, wantLookups: 1},
+		{name: "google reconnect wins", provider: "google", reconnect: true, wantLookups: 1},
+		{name: "yandex waits for a consent", provider: "yandex"},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			pool := dbtest.New(t)
 			repo := newAdapters(pool, noJobs{})
 			ctx := t.Context()
 			uid := makeUser(t, repo, int64(790+i)).ID.String()
-			var infoUp atomic.Bool
-			var onInfo func()
-			yandex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var accountUp atomic.Bool
+			var lookups atomic.Int32
+			var onAccount func()
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/token"):
 					_, _ = io.WriteString(w, `{"access_token":"at","token_type":"bearer","expires_in":3600,"refresh_token":"refresh-1"}`)
-				case strings.HasSuffix(r.URL.Path, "/info") && infoUp.Load():
-					if onInfo != nil {
-						onInfo()
+				case strings.HasSuffix(r.URL.Path, "/about") || strings.HasSuffix(r.URL.Path, "/info"):
+					if !accountUp.Load() {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
 					}
-					_, _ = io.WriteString(w, `{"id":"1000034426","login":"ivan"}`)
+					lookups.Add(1)
+					if onAccount != nil {
+						onAccount()
+					}
+					_, _ = io.WriteString(w, `{"id":"1000034426","login":"ivan","user":{"permissionId":"1000034426"}}`)
 				default:
-					w.WriteHeader(http.StatusServiceUnavailable)
+					w.WriteHeader(http.StatusNotFound)
 				}
 			}))
-			t.Cleanup(yandex.Close)
-			svc := yandexService(t, repo, yandex.URL)
+			t.Cleanup(fake.Close)
+			svc := accountService(t, repo, tt.provider, fake.URL)
+			// Google refuses a consent without its account; Yandex connects unknown.
+			accountUp.Store(tt.provider == "google")
 			require.NoError(t, repo.SaveState(ctx, oauth.State{
-				Value: "s", UserID: uid, Bot: docsbot.BotName, Provider: "yandex",
+				Value: "s", UserID: uid, Bot: docsbot.BotName, Provider: tt.provider,
 				Verifier: oauth2.GenerateVerifier(), ExpiresAt: time.Now().Add(10 * time.Minute),
 			}))
 			rec := httptest.NewRecorder()
 			svc.Callback()(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, svc.CallbackPath()+"?code=c&state=s", nil))
 			require.Equal(t, http.StatusFound, rec.Code)
-			ig, err := repo.Integration(ctx, uid, docsbot.BotName, "yandex")
+			// A grant from before accounts were known.
+			_, err := pool.Exec(ctx, `update integrations set account_key = null where user_id = $1::uuid`, uid)
 			require.NoError(t, err)
-			require.Equal(t, oauth.StatusActive, ig.Status, "Yandex connects without its account")
-			require.Empty(t, ig.AccountKey)
+			ig, err := repo.Integration(ctx, uid, docsbot.BotName, tt.provider)
+			require.NoError(t, err)
+			require.Equal(t, oauth.StatusActive, ig.Status)
 
-			infoUp.Store(true)
-			if reconnect {
+			accountUp.Store(true)
+			lookups.Store(0)
+			if tt.reconnect {
 				// Claimed up front: the hook runs on the server's goroutine.
-				st := claimGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: "yandex", Value: "again"})
-				onInfo = func() {
+				st := claimGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: tt.provider, Value: "again"})
+				onAccount = func() {
+					assert.NoError(t, revokeGrant(ctx, repo, uid, docsbot.BotName, tt.provider))
 					_, err := repo.Finalize(ctx, st, oauth.Grant{RefreshTokenEnc: []byte("newer")})
 					assert.NoError(t, err)
 				}
@@ -262,11 +288,16 @@ func TestOAuthFlow_refreshFillsAccountOnce(t *testing.T) {
 			_, err = svc.AccessToken(ctx, uid, docsbot.BotName)
 			require.NoError(t, err)
 
-			got, err := repo.Integration(ctx, uid, docsbot.BotName, "yandex")
+			got, err := repo.Integration(ctx, uid, docsbot.BotName, tt.provider)
 			require.NoError(t, err)
-			if reconnect {
+			require.Equal(t, tt.wantLookups, lookups.Load())
+			if tt.reconnect {
 				require.Empty(t, got.AccountKey, "the lookup spoke for the older grant")
 				require.Equal(t, []byte("newer"), got.RefreshTokenEnc)
+				return
+			}
+			if !tt.wantFilled {
+				require.Empty(t, got.AccountKey)
 				return
 			}
 			require.NotEmpty(t, got.AccountKey)
@@ -276,13 +307,17 @@ func TestOAuthFlow_refreshFillsAccountOnce(t *testing.T) {
 	}
 }
 
-// yandexService is the Yandex OAuth service against a fake at baseURL.
-func yandexService(t *testing.T, store oauth.Store, baseURL string) *oauth.Service {
+// accountService is the OAuth service of provider ("google" or "yandex")
+// against a fake at baseURL.
+func accountService(t *testing.T, store oauth.Store, provider, baseURL string) *oauth.Service {
 	t.Helper()
-	p := oauth.Yandex("id", "secret")
-	p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
-	p.Revoke = oauth.YandexRevoke(baseURL+"/revoke", "id", "secret")
-	p.Subject = oauth.YandexSubject(baseURL + "/info")
+	p := googleAt(baseURL)
+	if provider == "yandex" {
+		p = oauth.Yandex("id", "secret")
+		p.Endpoint = oauth2.Endpoint{AuthURL: baseURL + "/auth", TokenURL: baseURL + "/token"}
+		p.Revoke = oauth.YandexRevoke(baseURL+"/revoke", "id", "secret")
+		p.Subject = oauth.YandexSubject(baseURL + "/info")
+	}
 	svc, err := oauth.New(oauth.Config{
 		ClientID: "id", ClientSecret: "secret",
 		TokenEncKey: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x07}, 32)),

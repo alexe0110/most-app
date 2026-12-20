@@ -86,7 +86,7 @@ func TestOAuthStore_disconnectSuperseded(t *testing.T) {
 	state.Value = "new"
 	fresh := claimGrant(t, repo, state)
 	require.ErrorIs(t, repo.CompleteDisconnect(ctx, uid, state.Bot, state.Provider, old), oauth.ErrDisconnectSuperseded)
-	_, err = repo.Finalize(ctx, fresh, oauth.Grant{RefreshTokenEnc: []byte("fresh grant")})
+	_, err = repo.Finalize(ctx, fresh, oauth.Grant{RefreshTokenEnc: []byte("fresh grant"), AccountKey: "test-account"})
 	require.NoError(t, err)
 	require.ErrorIs(t, repo.CompleteDisconnect(ctx, uid, state.Bot, state.Provider, old), oauth.ErrDisconnectSuperseded)
 	ig, err := repo.Integration(ctx, uid, state.Bot, state.Provider)

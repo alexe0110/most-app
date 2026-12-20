@@ -82,6 +82,11 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 			_, err := out.TrySend(ctx, chatID, text)
 			return out.IgnoreBlocked(ctx, err)
 		}
+		if notice.AccountUnknown {
+			_, err := out.TrySend(ctx, chatID, fmt.Sprintf(textStorageAccountUnknown, cloud.Nom), tg.WithKeyboard(disconnectAskKeyboard(docsbot.Provider(notice.Provider))))
+			cs.refresh(ctx, out, chatID, notice)
+			return out.IgnoreBlocked(ctx, err)
+		}
 		text := fmt.Sprintf(textDriveConnected, cloud.Title)
 		if notice.AccountChanged {
 			text += "\n\n" + textAccountChanged

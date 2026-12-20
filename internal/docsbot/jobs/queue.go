@@ -48,7 +48,11 @@ func uploadInsertOpts() *river.InsertOpts {
 // InsertUpload enqueues the document's upload in tx. skipped reports that a live
 // upload job already exists, so nothing was inserted.
 func (q *Queue) InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) (skipped bool, err error) {
-	res, err := q.client.InsertTx(ctx, tx, UploadDocumentArgs{UserID: string(user), DocumentID: string(id)}, uploadInsertOpts())
+	args := UploadDocumentArgs{UserID: string(user), DocumentID: string(id)}
+	if b, ok := docsbot.ExpectedBinding(ctx); ok {
+		args.Target = &docsbot.CloudTarget{Provider: b.Provider, Generation: b.Generation}
+	}
+	res, err := q.client.InsertTx(ctx, tx, args, uploadInsertOpts())
 	if err != nil {
 		return false, fmt.Errorf("insert upload job: %w", err)
 	}
@@ -66,7 +70,12 @@ func (q *Queue) InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, 
 
 // InsertTrash enqueues moving the cloud file remoteID to provider's trash in tx.
 func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
-	args := StorageTrashArgs{UserID: string(user), RemoteID: file.RemoteID, Provider: string(provider), DocumentID: string(file.DocID)}
+	args := StorageTrashArgs{
+		UserID: string(user), RemoteID: file.RemoteID, Provider: string(provider), DocumentID: string(file.DocID),
+	}
+	if b, ok := docsbot.ExpectedBinding(ctx); ok {
+		args.Generation = &b.Generation
+	}
 	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: UploadQueue}); err != nil {
 		return fmt.Errorf("insert trash job: %w", err)
 	}

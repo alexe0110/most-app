@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -55,11 +56,14 @@ func TestRepo_DeleteUserData(t *testing.T) {
 	for _, owner := range []postgres.User{u, other} {
 		_, err := repo.q.UpsertIntegration(ctx, postgres.UpsertIntegrationParams{
 			UserID: owner.ID, Bot: "docs", Provider: "google", RefreshTokenEnc: []byte{0x01}, Status: "active",
+			AccountKey: pgtype.Text{String: "account-a", Valid: true},
 		})
 		require.NoError(t, err)
 		_, err = repo.q.UpsertDriveFolder(ctx, postgres.UpsertDriveFolderParams{
-			UserID: owner.ID, Provider: "google", Category: "passport", DriveFolderID: "folder-1",
+			UserID: owner.ID, Provider: "google", Category: "passport", DriveFolderID: "folder-1", AccountKey: "account-a",
 		})
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "update documents set backup_account = 'account-a' where user_id = $1", owner.ID)
 		require.NoError(t, err)
 	}
 	var err error
@@ -113,8 +117,13 @@ func TestRepo_DeleteUserData(t *testing.T) {
 	require.Equal(t, 0, n, "documents deleted")
 	_, err = repo.q.GetIntegration(ctx, postgres.GetIntegrationParams{UserID: u.ID, Bot: "docs", Provider: "google"})
 	require.ErrorIs(t, err, pgx.ErrNoRows, "integration deleted")
-	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Provider: "google", Category: "passport"})
+	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: u.ID, Provider: "google", Category: "passport", AccountKey: "account-a"})
 	require.ErrorIs(t, err, pgx.ErrNoRows, "drive folder deleted")
+	var mappings int
+	require.NoError(t, pool.QueryRow(ctx, `select (select count(*) from integrations where user_id = $1 and account_key is not null)
+		+ (select count(*) from documents where user_id = $1 and backup_account is not null)
+		+ (select count(*) from drive_folders where user_id = $1 and account_key is not null)`, u.ID).Scan(&mappings))
+	require.Zero(t, mappings, "no account key of the user is left")
 	_, err = repo.q.GetUserByTgID(ctx, 400)
 	require.ErrorIs(t, err, pgx.ErrNoRows, "user is soft-deleted (hidden)")
 
@@ -124,8 +133,10 @@ func TestRepo_DeleteUserData(t *testing.T) {
 	require.Equal(t, 1, n, "other user's documents survive")
 	_, err = repo.q.GetIntegration(ctx, postgres.GetIntegrationParams{UserID: other.ID, Bot: "docs", Provider: "google"})
 	require.NoError(t, err, "other user's integration survives")
-	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: other.ID, Provider: "google", Category: "passport"})
+	_, err = repo.q.GetDriveFolder(ctx, postgres.GetDriveFolderParams{UserID: other.ID, Provider: "google", Category: "passport", AccountKey: "account-a"})
 	require.NoError(t, err, "other user's drive folder survives")
+	require.NoError(t, pool.QueryRow(ctx, `select count(*) from documents where user_id = $1 and backup_account is not null`, other.ID).Scan(&mappings))
+	require.Equal(t, 1, mappings, "other user's copy keeps its account")
 	_, err = repo.q.GetUserByTgID(ctx, 401)
 	require.NoError(t, err, "other user is not deleted")
 }
@@ -153,23 +164,80 @@ func TestRepo_EnsureUserRevivesAfterDelete(t *testing.T) {
 }
 
 func TestRepo_BackupStatusCounts(t *testing.T) {
-	repo := newRepo(t)
+	pool := dbtest.New(t)
+	repo := newAdapters(pool, noJobs{})
 	ctx := t.Context()
 	u := makeUser(t, repo, 600)
 	saveDocIn(t, repo, u, "a", docsbot.ProviderGoogle)
 	saveDocIn(t, repo, u, "b", docsbot.ProviderGoogle)
+	saveDocIn(t, repo, u, "f", docsbot.ProviderGoogle)
 	saveDocIn(t, repo, u, "e", docsbot.ProviderYandex)
 	saveDoc(t, repo, u, "c", "failed")
 	saveDoc(t, repo, u, "d", "none")
+	// Two copies of one account; a failed upload keeps an account an old binary
+	// left behind without its copy, which counts as none.
+	_, err := pool.Exec(ctx, `update documents set backup_account = 'k' where tg_file_unique_id in ('a', 'f', 'c')`)
+	require.NoError(t, err)
 
 	counts, err := repo.BackupStatusCounts(ctx, docsbot.UserID(u.ID.String()))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []docsbot.BackupStatusCount{
-		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Count: 2},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Account: "k", Count: 2},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Count: 1},
 		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderYandex, Count: 1},
 		{Status: docsbot.BackupFailed, Count: 1},
 		{Status: docsbot.BackupNone, Count: 1},
 	}, counts)
+}
+
+func TestRepo_CloudBinding(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   string // SQL run with $1 = the user
+		deleted bool
+		want    docsbot.Binding
+	}{
+		{"nothing chosen", "", false, docsbot.Binding{}},
+		{"chosen without a connection row", `insert into docs_settings (user_id, storage_provider) values ($1, 'google')`, false,
+			docsbot.Binding{Provider: docsbot.ProviderGoogle}},
+		{"active connection", `insert into docs_settings (user_id, storage_provider) values ($1, 'google');
+			insert into integrations (user_id, bot, provider, status, account_key, generation) values ($1, 'docs', 'google', 'active', 'k', 3)`, false,
+			docsbot.Binding{Provider: docsbot.ProviderGoogle, Active: true, Account: "k", Generation: 3}},
+		{"unknown account", `insert into docs_settings (user_id, storage_provider) values ($1, 'yandex');
+			insert into integrations (user_id, bot, provider, status, generation) values ($1, 'docs', 'yandex', 'active', 1)`, false,
+			docsbot.Binding{Provider: docsbot.ProviderYandex, Active: true, Generation: 1}},
+		{"revoked keeps the choice, inactive", `insert into docs_settings (user_id, storage_provider) values ($1, 'google');
+			insert into integrations (user_id, bot, provider, status, account_key, generation) values ($1, 'docs', 'google', 'revoked', 'k', 2)`, false,
+			docsbot.Binding{Provider: docsbot.ProviderGoogle, Account: "k", Generation: 2}},
+		{"another bot's connection is not the docs one", `insert into docs_settings (user_id, storage_provider) values ($1, 'google');
+			insert into integrations (user_id, bot, provider, status, account_key, generation) values ($1, 'stickers', 'google', 'active', 'k', 2)`, false,
+			docsbot.Binding{Provider: docsbot.ProviderGoogle}},
+		{"deleted user has none", `insert into docs_settings (user_id, storage_provider) values ($1, 'google')`, true, docsbot.Binding{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			repo := newAdapters(pool, noJobs{})
+			ctx := t.Context()
+			u := makeUser(t, repo, 610)
+			for _, stmt := range strings.Split(tt.setup, ";") {
+				if strings.TrimSpace(stmt) == "" {
+					continue
+				}
+				_, err := pool.Exec(ctx, stmt, u.ID)
+				require.NoError(t, err)
+			}
+			if tt.deleted {
+				_, err := pool.Exec(ctx, `update users set deleted_at = now() where id = $1`, u.ID)
+				require.NoError(t, err)
+			}
+
+			got, err := repo.CloudBinding(ctx, docsbot.UserID(u.ID.String()))
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestRepo_SavedForExport(t *testing.T) {
@@ -192,7 +260,7 @@ func TestRepo_SavedForExport(t *testing.T) {
 	_, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	removed := titled(t, repo, user, "removed", "d")
-	_, err = repo.DeleteDocument(ctx, user, removed.ID, "")
+	_, err = repo.DeleteDocument(ctx, user, removed.ID, docsbot.Binding{})
 	require.NoError(t, err)
 
 	ids := func(after docsbot.ExportCursor, limit int) []docsbot.DocumentID {

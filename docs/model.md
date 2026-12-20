@@ -109,15 +109,15 @@ stateDiagram-v2
 | Из → в | Когда | Где в коде |
 |---|---|---|
 | — → `active` | Подключение облака (OAuth callback) | `oauth.Service.Callback` → `Finalize` (`UpsertIntegration`) |
-| `active` → `active` | Повторное согласие того же аккаунта или с неизвестным ключом | `oauth.Service.Callback` → `Finalize` |
+| `active` → `active` | Повторное согласие подтверждённого того же аккаунта | `oauth.Service.Callback` → `Finalize` |
 | `active` → `revoked` | Провайдер вернул `invalid_grant`; удаление данных пользователя | `platform/oauth/client.go`; `RevokeBestEffort` → `RevokeMatching` |
 | `active` → `disconnected` | Пользователь отключил облако | `Service.Disconnect` → `DisconnectBestEffort` (`DisconnectIntegration`) |
 | `revoked` / `disconnected` → `active` | Повторное подключение, любой аккаунт | `oauth.Service.Callback` → `Finalize` |
 
 - `revoked` — доступ отозван у провайдера (или при удалении данных); выбор облака сохраняется, пользователя просят подключить заново.
 - `disconnected` — пользователь отключил облако сам; в той же транзакции снимается `docs_settings.storage_provider`, если он указывал на это облако, и удаляется refresh token. Выгрузки тихо остаются в Telegram.
-- Новое подключение перезаписывает токен, статус и ключ аккаунта, увеличивает `generation` (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`). При активном другом облаке или другом аккаунте активного подключения интеграция не меняется. Правила аккаунтов — [flows.md](flows.md#аккаунт-облака).
-- `account_key` пуст — аккаунт неизвестен: подключение старше ключей или Яндекс ID не ответил. Его заполняет обновление access token (`SetIntegrationAccountKey`), только для того же токена и поколения.
+- Новое подключение перезаписывает токен, статус и ключ аккаунта, увеличивает `generation` (`UpsertIntegration`) и делает облако выбранным, если другое не активно (`SetStorageProvider`). При активном другом облаке или когда нельзя подтвердить тот же аккаунт активного подключения интеграция не меняется. Правила аккаунтов — [flows.md](flows.md#аккаунт-облака).
+- `account_key` пуст — аккаунт неизвестен: подключение старше ключей или Яндекс ID не ответил. У Google его заполняет обновление access token (`SetIntegrationAccountKey`), только для того же токена и поколения; у Яндекса — только новое подключение.
 
 ## Необязательные поля
 
@@ -145,7 +145,8 @@ stateDiagram-v2
 
 - Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`) и поиск автора обратной связи по сообщению в чате.
 - `(user_id, tg_file_unique_id)` уникален в `documents`; `(user_id, bot, provider)` — в `integrations`.
-- `remote_id is null` ⇔ `backup_provider is null` (CHECK); `backup_account` — только при `remote_id` (CHECK).
+- `remote_id is null` ⇔ `backup_provider is null` (CHECK).
+- `backup_account` что-то значит, только пока задан `remote_id`; CHECK нет, чтобы старая версия могла стереть `remote_id` одна. Каждый новый запрос, который стирает `remote_id`, стирает и `backup_account`; читатели без `remote_id` его не учитывают.
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
 - Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).

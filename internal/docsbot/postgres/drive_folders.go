@@ -12,12 +12,17 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 )
 
-// FolderCache stores the folder ids found or created per user, cloud and cache
-// key (the category slug, or another key the Drive adapter picks); it implements
-// gdrive.FolderCache and the domain's Folders port. The gdrive.FolderCache
-// methods are a Google Drive cache by definition, so every row they touch is
-// docsbot.ProviderGoogle; the Folders methods name the cloud.
-type FolderCache struct{ q *Queries }
+// FolderCache stores the folder ids found or created per user, cloud, account
+// and cache key (the category slug, or another key the Drive adapter picks); it
+// implements gdrive.FolderCache and the domain's Folders port. A folder belongs
+// to the account it was found in: reads match the account only, and an unknown
+// account ("") matches nothing. The gdrive.FolderCache methods are a Google
+// Drive cache by definition, so every row they touch is docsbot.ProviderGoogle;
+// the Folders methods name the cloud.
+type FolderCache struct {
+	q    *Queries
+	pool *pgxpool.Pool
+}
 
 var (
 	_ gdrive.FolderCache = (*FolderCache)(nil)
@@ -26,21 +31,24 @@ var (
 
 // NewFolderCache wires FolderCache around an existing pool.
 func NewFolderCache(pool *pgxpool.Pool) *FolderCache {
-	return &FolderCache{q: New(pool)}
+	return &FolderCache{q: New(pool), pool: pool}
 }
 
-// FolderID returns the cached Drive folder id for (user, cacheKey).
-func (r *FolderCache) FolderID(ctx context.Context, userID, cacheKey string) (string, bool, error) {
-	return r.folderID(ctx, userID, docsbot.ProviderGoogle, cacheKey)
+// FolderID returns the cached Drive folder id for (user, account, cacheKey).
+func (r *FolderCache) FolderID(ctx context.Context, userID, account, cacheKey string) (string, bool, error) {
+	return r.folderID(ctx, userID, docsbot.ProviderGoogle, account, cacheKey)
 }
 
-// folderID returns the cached folder id for (user, provider, cacheKey).
-func (r *FolderCache) folderID(ctx context.Context, userID string, provider docsbot.Provider, cacheKey string) (string, bool, error) {
+// folderID returns the cached folder id for (user, provider, account, cacheKey).
+func (r *FolderCache) folderID(ctx context.Context, userID string, provider docsbot.Provider, account, cacheKey string) (string, bool, error) {
+	if account == "" {
+		return "", false, nil
+	}
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return "", false, err
 	}
-	row, err := r.q.GetDriveFolder(ctx, GetDriveFolderParams{UserID: uid, Provider: string(provider), Category: cacheKey})
+	row, err := r.q.GetDriveFolder(ctx, GetDriveFolderParams{UserID: uid, Provider: string(provider), Category: cacheKey, AccountKey: account})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -50,33 +58,48 @@ func (r *FolderCache) folderID(ctx context.Context, userID string, provider docs
 	return row.DriveFolderID, true, nil
 }
 
-// SaveFolderID stores (or replaces) the Drive folder id for (user, cacheKey).
-func (r *FolderCache) SaveFolderID(ctx context.Context, userID, cacheKey, id string) error {
+// SaveFolderID stores (or replaces) the Drive folder id for (user, cacheKey),
+// found in account. An unknown account stores nothing.
+func (r *FolderCache) SaveFolderID(ctx context.Context, userID, account, cacheKey, id string) error {
+	if account == "" {
+		return nil
+	}
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
-	if _, err := r.q.UpsertDriveFolder(ctx, UpsertDriveFolderParams{
-		UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey, DriveFolderID: id,
-	}); err != nil {
-		return fmt.Errorf("upsert drive folder: %w", err)
-	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
+		if _, err := q.UpsertDriveFolder(ctx, UpsertDriveFolderParams{
+			UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey, DriveFolderID: id, AccountKey: account,
+		}); err != nil {
+			return fmt.Errorf("upsert drive folder: %w", err)
+		}
+		return nil
+	})
 }
 
-// DeleteFolderID drops the cached folder id for (user, cacheKey).
-func (r *FolderCache) DeleteFolderID(ctx context.Context, userID, cacheKey string) error {
+// DeleteFolderID drops the cached folder id for (user, account, cacheKey).
+func (r *FolderCache) DeleteFolderID(ctx context.Context, userID, account, cacheKey string) error {
 	uid, err := parseUUID(userID)
 	if err != nil {
 		return err
 	}
-	if err := r.q.DeleteDriveFolder(ctx, DeleteDriveFolderParams{UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey}); err != nil {
+	if err := r.q.DeleteDriveFolder(ctx, DeleteDriveFolderParams{
+		UserID: uid, Provider: string(docsbot.ProviderGoogle), Category: cacheKey, AccountKey: account,
+	}); err != nil {
 		return fmt.Errorf("delete drive folder: %w", err)
 	}
 	return nil
 }
 
-// CategoryFolderID returns the cached folder id of the user's category in provider.
-func (r *FolderCache) CategoryFolderID(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, cat docsbot.Category) (string, bool, error) {
-	return r.folderID(ctx, string(user), provider, string(cat))
+// CategoryFolderID returns the cached folder id of the user's category in
+// provider, found in account.
+func (r *FolderCache) CategoryFolderID(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, account docsbot.AccountKey, cat docsbot.Category) (string, bool, error) {
+	return r.folderID(ctx, string(user), provider, string(account), string(cat))
 }

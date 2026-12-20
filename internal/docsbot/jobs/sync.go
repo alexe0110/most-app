@@ -54,7 +54,12 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 
 	start := time.Now()
 	res, err := w.svc.SyncRemote(ctx, user, id)
+	if res.Binding != nil {
+		ctx = docsbot.WithBinding(ctx, *res.Binding)
+	}
 	switch {
+	case errors.Is(err, docsbot.ErrBindingChanged):
+		return river.JobSnooze(5 * time.Second)
 	case admission.Rejected(err):
 		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageRevoked):
@@ -67,7 +72,7 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 			"user_id", user, "doc_id", id)
 		return nil
 	case err != nil:
-		if job.Attempt >= job.MaxAttempts {
+		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
 			if markErr := w.svc.MarkSyncFailed(ctx, user, id, ""); markErr != nil {
 				w.log.ErrorContext(ctx, "mark sync failed", "err", markErr, "user_id", user, "doc_id", id)
 			}

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -15,7 +16,7 @@ import (
 // deletion of all of a user's data.
 
 // BackupStatusCounts returns the user's saved-document counts grouped by
-// backup_status and backup_provider.
+// backup_status, backup_provider and the copy's account.
 func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID) ([]docsbot.BackupStatusCount, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
@@ -30,6 +31,7 @@ func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID)
 		out = append(out, docsbot.BackupStatusCount{
 			Status:   docsbot.BackupStatus(row.BackupStatus),
 			Provider: docsbot.Provider(row.BackupProvider.String),
+			Account:  docsbot.AccountKey(row.BackupAccount),
 			Count:    int(row.N),
 		})
 	}
@@ -154,6 +156,26 @@ func (r *Documents) SetInlineEnabled(ctx context.Context, user docsbot.UserID, o
 		return fmt.Errorf("set inline enabled: %w", err)
 	}
 	return nil
+}
+
+// CloudBinding returns the user's chosen cloud with its connection; the zero
+// Binding when none is chosen or the user is gone.
+func (r *Documents) CloudBinding(ctx context.Context, user docsbot.UserID) (docsbot.Binding, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return docsbot.Binding{}, err
+	}
+	row, err := r.q.GetCloudBinding(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return docsbot.Binding{}, nil
+	}
+	if err != nil {
+		return docsbot.Binding{}, fmt.Errorf("get cloud binding: %w", err)
+	}
+	return docsbot.Binding{
+		Provider: docsbot.Provider(row.Provider), Active: row.Active,
+		Account: docsbot.AccountKey(row.AccountKey.String), Generation: row.Generation,
+	}, nil
 }
 
 // StorageProvider returns the cloud the user chose, "" when none.

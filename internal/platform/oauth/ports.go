@@ -82,7 +82,9 @@ type Store interface {
 type Notice struct {
 	UserID, Provider, GuardProvider    string
 	Busy, OtherAccount, AccountChanged bool
-	Current                            func(context.Context) (bool, error)
+	// AccountUnknown indicates the provider could not confirm the new grant.
+	AccountUnknown bool
+	Current        func(context.Context) (bool, error)
 }
 
 // OnConnected reports a committed outcome to the bot.

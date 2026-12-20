@@ -11,6 +11,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindDocumentAccount = `-- name: BindDocumentAccount :execrows
+update documents
+set backup_account = $1::text
+where documents.id = $2
+  and documents.user_id = $3
+  and documents.remote_id = $4
+  and documents.backup_provider = $5
+  and documents.backup_account is null
+  and coalesce((select i.generation
+                from integrations i
+                where i.user_id = $3
+                  and i.bot = 'docs'
+                  and i.provider = $5), 0) = $6::bigint
+`
+
+type BindDocumentAccountParams struct {
+	Account        string
+	ID             pgtype.UUID
+	UserID         pgtype.UUID
+	RemoteID       pgtype.Text
+	BackupProvider pgtype.Text
+	Generation     int64
+}
+
+// Records the account that holds an unverified copy, found by its owner. Only the
+// same copy, still unverified, while the connection to its cloud is at
+// @generation: a lookup made under an older consent binds nothing.
+func (q *Queries) BindDocumentAccount(ctx context.Context, arg BindDocumentAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindDocumentAccount,
+		arg.Account,
+		arg.ID,
+		arg.UserID,
+		arg.RemoteID,
+		arg.BackupProvider,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimFailedDocuments = `-- name: ClaimFailedDocuments :many
 update documents
 set backup_status = 'pending',
@@ -59,6 +101,7 @@ set backup_status   = 'pending',
     sync_reason     = null,
     remote_id       = case when backup_status = 'backed_up' then null else remote_id end,
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
+    backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
     updated_at      = now()
 where id = $1
@@ -79,7 +122,8 @@ type ClaimFailedForRetryParams struct {
 // A backed-up document whose Drive file is gone (sync_status missing) is claimed
 // too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 // the current Telegram file, so there is no pending content change any more.
-// backup_provider goes with remote_id: the fresh upload may go to another cloud.
+// backup_provider and backup_account go with remote_id: the fresh upload may go
+// to another cloud or account.
 func (q *Queries) ClaimFailedForRetry(ctx context.Context, arg ClaimFailedForRetryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID)
 	if err != nil {
@@ -215,7 +259,7 @@ delete
 from documents
 where id = $1
   and user_id = $2
-returning backup_status, sync_status, remote_id, backup_provider, backup_reason
+returning backup_status, sync_status, remote_id, backup_provider, backup_account, backup_reason
 `
 
 type DeleteDocumentReturningParams struct {
@@ -228,10 +272,12 @@ type DeleteDocumentReturningRow struct {
 	SyncStatus     string
 	RemoteID       pgtype.Text
 	BackupProvider pgtype.Text
+	BackupAccount  pgtype.Text
 	BackupReason   pgtype.Text
 }
 
-// Deletes and reports what the cloud copy was and where, decided under the row lock.
+// Deletes and reports what the cloud copy was, where and whose, decided under
+// the row lock.
 func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumentReturningParams) (DeleteDocumentReturningRow, error) {
 	row := q.db.QueryRow(ctx, deleteDocumentReturning, arg.ID, arg.UserID)
 	var i DeleteDocumentReturningRow
@@ -240,6 +286,7 @@ func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumen
 		&i.SyncStatus,
 		&i.RemoteID,
 		&i.BackupProvider,
+		&i.BackupAccount,
 		&i.BackupReason,
 	)
 	return i, err
@@ -298,19 +345,25 @@ func (q *Queries) DeleteUserDocuments(ctx context.Context, userID pgtype.UUID) e
 }
 
 const documentBackupStatusCounts = `-- name: DocumentBackupStatusCounts :many
-select backup_status, backup_provider, count(*) as n
+select backup_status,
+       backup_provider,
+       coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       count(*)                                                                     as n
 from documents
 where user_id = $1
   and status = 'saved'
-group by backup_status, backup_provider
+group by 1, 2, 3
 `
 
 type DocumentBackupStatusCountsRow struct {
 	BackupStatus   string
 	BackupProvider pgtype.Text
+	BackupAccount  string
 	N              int64
 }
 
+// backup_account (” unverified) counts only with a remote copy (remote_id,
+// which comes with backup_provider): an old binary may leave it behind without one.
 func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.UUID) ([]DocumentBackupStatusCountsRow, error) {
 	rows, err := q.db.Query(ctx, documentBackupStatusCounts, userID)
 	if err != nil {
@@ -320,7 +373,12 @@ func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.
 	items := []DocumentBackupStatusCountsRow{}
 	for rows.Next() {
 		var i DocumentBackupStatusCountsRow
-		if err := rows.Scan(&i.BackupStatus, &i.BackupProvider, &i.N); err != nil {
+		if err := rows.Scan(
+			&i.BackupStatus,
+			&i.BackupProvider,
+			&i.BackupAccount,
+			&i.N,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -845,42 +903,63 @@ set backup_status   = 'backed_up',
     backup_reason   = null,
     remote_id       = $1,
     backup_provider = $2,
-    sync_status     = case when meta_version <> $3 or $4::boolean then 'pending' else sync_status end,
-    sync_reason     = case when meta_version <> $3 or $4::boolean then null else sync_reason end,
-    page_count      = coalesce($5::integer, page_count),
+    backup_account  = (select i.account_key
+                       from integrations i
+                       where i.user_id = $3
+                         and i.bot = 'docs'
+                         and i.provider = $2
+                         and i.generation = $4::bigint),
+    sync_status     = case when meta_version <> $5 or $6::boolean then 'pending' else sync_status end,
+    sync_reason     = case when meta_version <> $5 or $6::boolean then null else sync_reason end,
+    page_count      = coalesce($7::integer, page_count),
     updated_at      = now()
-where id = $6
-  and user_id = $7
-returning meta_version
+where documents.id = $8
+  and documents.user_id = $3
+returning meta_version,
+    coalesce((select i.generation
+              from integrations i
+              where i.user_id = $3
+                and i.bot = 'docs'
+                and i.provider = $2), 0)::bigint as generation
 `
 
 type MarkDocumentBackedUpSyncParams struct {
 	RemoteID       pgtype.Text
 	BackupProvider pgtype.Text
+	UserID         pgtype.UUID
+	Generation     int64
 	StartVersion   int32
 	NeedsPlacement bool
 	PageCount      pgtype.Int4
 	ID             pgtype.UUID
-	UserID         pgtype.UUID
+}
+
+type MarkDocumentBackedUpSyncRow struct {
+	MetaVersion int32
+	Generation  int64
 }
 
 // Marks the document backed up and, in the same statement, queues a sync when the
 // title or category changed since the upload started (meta_version differs).
 // Unconditional on purpose: correct only while the upload queue runs one worker
 // (MaxWorkers: 1), so no second upload of the same document races this one.
-func (q *Queries) MarkDocumentBackedUpSync(ctx context.Context, arg MarkDocumentBackedUpSyncParams) (int32, error) {
+// The copy's account is the connection's at @generation, null when unknown.
+// generation returns the connection's current one, read in the same snapshot:
+// the caller rolls back when it moved on, as the account then may be another's.
+func (q *Queries) MarkDocumentBackedUpSync(ctx context.Context, arg MarkDocumentBackedUpSyncParams) (MarkDocumentBackedUpSyncRow, error) {
 	row := q.db.QueryRow(ctx, markDocumentBackedUpSync,
 		arg.RemoteID,
 		arg.BackupProvider,
+		arg.UserID,
+		arg.Generation,
 		arg.StartVersion,
 		arg.NeedsPlacement,
 		arg.PageCount,
 		arg.ID,
-		arg.UserID,
 	)
-	var meta_version int32
-	err := row.Scan(&meta_version)
-	return meta_version, err
+	var i MarkDocumentBackedUpSyncRow
+	err := row.Scan(&i.MetaVersion, &i.Generation)
+	return i, err
 }
 
 const markDocumentUploading = `-- name: MarkDocumentUploading :exec
@@ -1065,15 +1144,18 @@ set kind              = $1,
     image_width       = nullif($7::integer, 0),
     image_height      = nullif($8::integer, 0),
     meta_version      = meta_version + 1,
-    content_dirty     = coalesce(backup_provider = $9::text and backup_status = 'backed_up', false),
-    sync_status       = case when backup_provider = $9::text and backup_status = 'backed_up' then 'pending' else sync_status end,
-    sync_reason       = case when backup_provider = $9::text and backup_status = 'backed_up' then null else sync_reason end,
+    content_dirty     = coalesce(backup_provider = $9::text and backup_status = 'backed_up'
+        and (backup_account = nullif($10::text, '') or ($9::text = 'google' and (backup_account is null or $10::text = ''))), false),
+    sync_status       = case when backup_provider = $9::text and backup_status = 'backed_up'
+        and (backup_account = nullif($10::text, '') or ($9::text = 'google' and (backup_account is null or $10::text = ''))) then 'pending' else sync_status end,
+    sync_reason       = case when backup_provider = $9::text and backup_status = 'backed_up'
+        and (backup_account = nullif($10::text, '') or ($9::text = 'google' and (backup_account is null or $10::text = ''))) then null else sync_reason end,
     updated_at        = now()
-where id = $10
-  and user_id = $11
+where id = $11
+  and user_id = $12
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
-returning backup_status, backup_provider
+returning content_dirty as queued
 `
 
 type ReplaceDocumentContentParams struct {
@@ -1086,20 +1168,17 @@ type ReplaceDocumentContentParams struct {
 	ImageWidth     int32
 	ImageHeight    int32
 	Cloud          string
+	Account        string
 	ID             pgtype.UUID
 	UserID         pgtype.UUID
 }
 
-type ReplaceDocumentContentRow struct {
-	BackupStatus   string
-	BackupProvider pgtype.Text
-}
-
 // Swaps the file of a document (id, title, category stay). A document backed up
-// to @cloud (the user's active cloud, ” for none) is marked content_dirty and
-// sync-pending for its remote copy; otherwise only the row changes. 0 rows: the
+// to @cloud (the user's active cloud, ” for none), held by @account or an
+// unknown one (” unknown), is marked content_dirty and sync-pending for its
+// remote copy; queued reports that. Otherwise only the row changes. 0 rows: the
 // document is gone, uploading, or already has a sync in flight or a missing file.
-func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumentContentParams) (ReplaceDocumentContentRow, error) {
+func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumentContentParams) (bool, error) {
 	row := q.db.QueryRow(ctx, replaceDocumentContent,
 		arg.Kind,
 		arg.TgFileID,
@@ -1110,12 +1189,13 @@ func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumen
 		arg.ImageWidth,
 		arg.ImageHeight,
 		arg.Cloud,
+		arg.Account,
 		arg.ID,
 		arg.UserID,
 	)
-	var i ReplaceDocumentContentRow
-	err := row.Scan(&i.BackupStatus, &i.BackupProvider)
-	return i, err
+	var queued bool
+	err := row.Scan(&queued)
+	return queued, err
 }
 
 const resetPendingUploads = `-- name: ResetPendingUploads :exec
@@ -1289,7 +1369,7 @@ func (q *Queries) SetSyncStatus(ctx context.Context, arg SetSyncStatusParams) er
 }
 
 const stuckSyncs = `-- name: StuckSyncs :many
-select d.id, d.user_id, d.updated_at
+select d.id, d.user_id, d.updated_at, i.provider, i.generation, i.account_key
 from documents d
          join docs_settings s on s.user_id = d.user_id
          join integrations i
@@ -1311,9 +1391,12 @@ type StuckSyncsParams struct {
 }
 
 type StuckSyncsRow struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	UpdatedAt pgtype.Timestamptz
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	UpdatedAt  pgtype.Timestamptz
+	Provider   string
+	Generation int64
+	AccountKey pgtype.Text
 }
 
 // Backed-up documents whose sync has been pending since before @older_than, for
@@ -1327,7 +1410,14 @@ func (q *Queries) StuckSyncs(ctx context.Context, arg StuckSyncsParams) ([]Stuck
 	items := []StuckSyncsRow{}
 	for rows.Next() {
 		var i StuckSyncsRow
-		if err := rows.Scan(&i.ID, &i.UserID, &i.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.UpdatedAt,
+			&i.Provider,
+			&i.Generation,
+			&i.AccountKey,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1339,7 +1429,7 @@ func (q *Queries) StuckSyncs(ctx context.Context, arg StuckSyncsParams) ([]Stuck
 }
 
 const stuckUploads = `-- name: StuckUploads :many
-select d.id, d.user_id, d.updated_at
+select d.id, d.user_id, d.updated_at, i.provider, i.generation, i.account_key
 from documents d
          join docs_settings s on s.user_id = d.user_id
          join integrations i
@@ -1360,9 +1450,12 @@ type StuckUploadsParams struct {
 }
 
 type StuckUploadsRow struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	UpdatedAt pgtype.Timestamptz
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	UpdatedAt  pgtype.Timestamptz
+	Provider   string
+	Generation int64
+	AccountKey pgtype.Text
 }
 
 // Uploads pending since before @older_than, for users whose chosen cloud has an
@@ -1376,7 +1469,14 @@ func (q *Queries) StuckUploads(ctx context.Context, arg StuckUploadsParams) ([]S
 	items := []StuckUploadsRow{}
 	for rows.Next() {
 		var i StuckUploadsRow
-		if err := rows.Scan(&i.ID, &i.UserID, &i.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.UpdatedAt,
+			&i.Provider,
+			&i.Generation,
+			&i.AccountKey,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1429,13 +1529,18 @@ const transitionSyncStatus = `-- name: TransitionSyncStatus :execrows
 update documents
 set sync_status = $1,
     sync_reason = $2
-where id = $3
-  and user_id = $4
-  and sync_status = $5
-  and backup_status = 'backed_up'
-  and remote_id = $6
-  and meta_version = $7
-  and ($1::text <> 'ok' or not content_dirty)
+where documents.id = $3
+  and documents.user_id = $4
+  and documents.sync_status = $5
+  and documents.backup_status = 'backed_up'
+  and documents.remote_id = $6
+  and documents.meta_version = $7
+  and ($1::text <> 'ok' or not documents.content_dirty)
+  and coalesce((select i.generation
+                from integrations i
+                where i.user_id = $4
+                  and i.bot = 'docs'
+                  and i.provider = documents.backup_provider), 0) = $8::bigint
 `
 
 type TransitionSyncStatusParams struct {
@@ -1446,11 +1551,15 @@ type TransitionSyncStatusParams struct {
 	FromStatus  string
 	RemoteID    pgtype.Text
 	MetaVersion int32
+	Generation  int64
 }
 
-// Conditional: a concurrent edit that queued a sync (pending), or a re-upload that
-// gave the row another Drive file, is never overwritten. Like SetSyncStatus it
-// leaves updated_at alone (that clock belongs to uploads and the sweeper).
+// Conditional: a concurrent edit that queued a sync (pending), a re-upload that
+// gave the row another Drive file, or a new consent to the copy's cloud since
+// the check started (@generation) is never overwritten. A cloud without an
+// integration row is at generation 0, as GetCloudBinding reads it. Like
+// SetSyncStatus it leaves updated_at alone (that clock belongs to uploads and
+// the sweeper).
 func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncStatusParams) (int64, error) {
 	result, err := q.db.Exec(ctx, transitionSyncStatus,
 		arg.ToStatus,
@@ -1460,6 +1569,7 @@ func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncSt
 		arg.FromStatus,
 		arg.RemoteID,
 		arg.MetaVersion,
+		arg.Generation,
 	)
 	if err != nil {
 		return 0, err
@@ -1494,79 +1604,78 @@ const updateDocumentCategory = `-- name: UpdateDocumentCategory :one
 update documents
 set category     = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then null else sync_reason end,
     updated_at   = now()
-where id = $3
-  and user_id = $4
-returning backup_status, sync_status, backup_provider
+where id = $4
+  and user_id = $5
+returning coalesce(backup_provider = $2::text and backup_status = 'backed_up' and sync_status = 'pending'
+    and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))), false)::boolean as queued
 `
 
 type UpdateDocumentCategoryParams struct {
 	Category string
 	Cloud    string
+	Account  string
 	ID       pgtype.UUID
 	UserID   pgtype.UUID
 }
 
-type UpdateDocumentCategoryRow struct {
-	BackupStatus   string
-	SyncStatus     string
-	BackupProvider pgtype.Text
-}
-
 // Same as UpdateDocumentTitle, for the category.
-func (q *Queries) UpdateDocumentCategory(ctx context.Context, arg UpdateDocumentCategoryParams) (UpdateDocumentCategoryRow, error) {
+func (q *Queries) UpdateDocumentCategory(ctx context.Context, arg UpdateDocumentCategoryParams) (bool, error) {
 	row := q.db.QueryRow(ctx, updateDocumentCategory,
 		arg.Category,
 		arg.Cloud,
+		arg.Account,
 		arg.ID,
 		arg.UserID,
 	)
-	var i UpdateDocumentCategoryRow
-	err := row.Scan(&i.BackupStatus, &i.SyncStatus, &i.BackupProvider)
-	return i, err
+	var queued bool
+	err := row.Scan(&queued)
+	return queued, err
 }
 
 const updateDocumentTitle = `-- name: UpdateDocumentTitle :one
 update documents
 set title        = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' then null else sync_reason end,
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then null else sync_reason end,
     updated_at   = now()
-where id = $3
-  and user_id = $4
-returning backup_status, sync_status, backup_provider
+where id = $4
+  and user_id = $5
+returning coalesce(backup_provider = $2::text and backup_status = 'backed_up' and sync_status = 'pending'
+    and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))), false)::boolean as queued
 `
 
 type UpdateDocumentTitleParams struct {
-	Title  string
-	Cloud  string
-	ID     pgtype.UUID
-	UserID pgtype.UUID
-}
-
-type UpdateDocumentTitleRow struct {
-	BackupStatus   string
-	SyncStatus     string
-	BackupProvider pgtype.Text
+	Title   string
+	Cloud   string
+	Account string
+	ID      pgtype.UUID
+	UserID  pgtype.UUID
 }
 
 // Renames and, in the same statement, decides whether the remote file must
-// follow: a document backed up to @cloud (the user's active cloud, ” for none)
-// with a live file goes to sync_status pending. A file in another cloud stays as
-// it is. The caller enqueues the sync job in the same transaction.
-func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTitleParams) (UpdateDocumentTitleRow, error) {
+// follow: a document backed up to @cloud (the user's active cloud, ” for none),
+// held by @account or an unknown one (” unknown), with a live file goes to
+// sync_status pending; queued reports that. A file in another cloud or account
+// stays as it is. The caller enqueues the sync job in the same transaction.
+func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTitleParams) (bool, error) {
 	row := q.db.QueryRow(ctx, updateDocumentTitle,
 		arg.Title,
 		arg.Cloud,
+		arg.Account,
 		arg.ID,
 		arg.UserID,
 	)
-	var i UpdateDocumentTitleRow
-	err := row.Scan(&i.BackupStatus, &i.SyncStatus, &i.BackupProvider)
-	return i, err
+	var queued bool
+	err := row.Scan(&queued)
+	return queued, err
 }
 
 const userIntakeStats = `-- name: UserIntakeStats :one

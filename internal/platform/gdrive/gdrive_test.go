@@ -26,26 +26,49 @@ func (f fakeClients) Client(context.Context, string) (*http.Client, error) {
 	return http.DefaultClient, nil
 }
 
+// testAccount is the account whose folders fakeCache holds.
+const testAccount = "account-a"
+
+// fakeCache holds testAccount's folders by cache key; a call for any other
+// account finds nothing, stores nothing and is recorded in foreign.
 type fakeCache struct {
 	ids     map[string]string
 	saved   []string
 	deleted []string
+	foreign []string
 }
 
 func newFakeCache() *fakeCache { return &fakeCache{ids: map[string]string{}} }
 
-func (c *fakeCache) FolderID(_ context.Context, _, key string) (string, bool, error) {
+func (c *fakeCache) mine(op, account, key string) bool {
+	if account == testAccount {
+		return true
+	}
+	c.foreign = append(c.foreign, op+":"+account+":"+key)
+	return false
+}
+
+func (c *fakeCache) FolderID(_ context.Context, _, account, key string) (string, bool, error) {
+	if !c.mine("get", account, key) {
+		return "", false, nil
+	}
 	id, ok := c.ids[key]
 	return id, ok, nil
 }
 
-func (c *fakeCache) SaveFolderID(_ context.Context, _, key, id string) error {
+func (c *fakeCache) SaveFolderID(_ context.Context, _, account, key, id string) error {
+	if !c.mine("save", account, key) {
+		return nil
+	}
 	c.ids[key] = id
 	c.saved = append(c.saved, key)
 	return nil
 }
 
-func (c *fakeCache) DeleteFolderID(_ context.Context, _, key string) error {
+func (c *fakeCache) DeleteFolderID(_ context.Context, _, account, key string) error {
+	if !c.mine("delete", account, key) {
+		return nil
+	}
 	delete(c.ids, key)
 	c.deleted = append(c.deleted, key)
 	return nil
@@ -53,23 +76,25 @@ func (c *fakeCache) DeleteFolderID(_ context.Context, _, key string) error {
 
 // fakeDrive emulates the slice of the Drive API the client uses.
 type fakeDrive struct {
-	t            *testing.T
-	gone         map[string]int      // folder id -> status for files/{id} (404)
-	trashed      map[string]bool     // folder id -> trashed
-	existingName string              // a file name already present in the category folder
-	folders      []map[string]string // folders Drive already has, oldest first (as orderBy=createdTime returns them)
-	lastOrderBy  string              // orderBy of the last folder query
-	created      []string            // folder names created, in order
-	uploadedName string
-	uploadedBody string
-	uploadedMIME string
-	uploadParent string
-	hasAppProps  bool         // last upload carried appProperties
-	uploads      int          // number of upload POSTs
-	stored       []storedFile // files created by uploads
-	lastFileQ    string       // last appProperties query
-	patches      []patchCall  // files.update calls
-	patch404     int          // the next n files.update calls answer 404 (a folder vanished)
+	t              *testing.T
+	gone           map[string]int  // folder id -> status for files/{id} (404)
+	trashed        map[string]bool // folder id -> trashed
+	foreignFolders map[string]bool
+	folderParents  map[string][]string
+	existingName   string              // a file name already present in the category folder
+	folders        []map[string]string // folders Drive already has, oldest first (as orderBy=createdTime returns them)
+	lastOrderBy    string              // orderBy of the last folder query
+	created        []string            // folder names created, in order
+	uploadedName   string
+	uploadedBody   string
+	uploadedMIME   string
+	uploadParent   string
+	hasAppProps    bool         // last upload carried appProperties
+	uploads        int          // number of upload POSTs
+	stored         []storedFile // files created by uploads
+	lastFileQ      string       // last appProperties query
+	patches        []patchCall  // files.update calls
+	patch404       int          // the next n files.update calls answer 404 (a folder vanished)
 }
 
 type storedFile struct {
@@ -86,7 +111,18 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, map[string]any{"id": id, "trashed": d.trashed[id]})
+		root := "folder-" + DefaultRootFolder
+		for _, f := range d.folders {
+			if f["name"] == DefaultRootFolder && f["trashed"] != "true" {
+				root = f["id"]
+				break
+			}
+		}
+		parents, ok := d.folderParents[id]
+		if !ok {
+			parents = []string{root}
+		}
+		writeJSON(w, map[string]any{"id": id, "trashed": d.trashed[id], "ownedByMe": !d.foreignFolders[id], "parents": parents})
 	case r.Method == http.MethodGet && r.URL.Path == "/drive/v3/files":
 		q := r.URL.Query().Get("q")
 		files := []map[string]string{}
@@ -110,7 +146,7 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					continue // the query excludes trashed files
 				}
 				if strings.Contains(q, "value='"+f.docID+"'") && strings.Contains(q, "trashed=false") {
-					found := map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...)}
+					found := map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...), "ownedByMe": true}
 					writeJSON(w, map[string]any{"files": []map[string]any{found}})
 					return
 				}
@@ -192,7 +228,7 @@ func newService(t *testing.T, d *fakeDrive, clients Clients, cache FolderCache, 
 }
 
 func testUpload() Upload {
-	return Upload{CacheKey: "passport", FolderName: "Паспорт и ID", Name: "scan.pdf", MIME: "application/pdf", Data: []byte("pdf-bytes")}
+	return Upload{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт и ID", Name: "scan.pdf", MIME: "application/pdf", Data: []byte("pdf-bytes")}
 }
 
 func TestUpload_happyPath(t *testing.T) {

@@ -105,8 +105,10 @@ func TestDeleteYes_forgetsTheOriginOfTheMessage(t *testing.T) {
 }
 
 // The confirmation warns that the remote file goes to the trash only when it will:
-// the document is in the active cloud; the 30 days are promised only where the
-// trash keeps files that long. A file left in a cloud is named after the deletion.
+// the document is in the active cloud and its account (or the copy is
+// unverified: the trash job proves its owner first); the 30 days are promised
+// only where the trash keeps files that long. A file left in a cloud is named
+// after the deletion.
 func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -115,13 +117,17 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 		provider  docsbot.Provider
 		wantTrash bool
 		want30    bool
-		wantKept  string // the note after the deletion; empty: back to the card's origin
+		wantKept  string             // the note after the deletion; empty: back to the card's origin
+		account   docsbot.AccountKey // the copy's account: "" the connection's, "?" unverified
 	}{
-		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, ""},
-		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
-		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл на Яндекс Диске не менял"},
-		{"active Yandex promises no remote change", docsbot.ProviderYandex, true, docsbot.ProviderYandex, false, false, ""},
-		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске"},
+		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, "", ""},
+		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске", ""},
+		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл на Яндекс Диске не менял", ""},
+		{"active Yandex promises no remote change", docsbot.ProviderYandex, true, docsbot.ProviderYandex, false, false, "", ""},
+		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске", ""},
+		{"in another account of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, false, false,
+			"Файл остался на Google Диске в другом аккаунте", "account-b"},
+		{"unverified copy in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, "", "?"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,10 +135,15 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud))
 			repo.Chosen = tt.chosen
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			doc := repo.Seed(docsbot.Document{
+			seed := repo.Seed
+			if tt.account == "?" {
+				seed, tt.account = repo.SeedUnverified, ""
+			}
+			doc := seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
 				Category: docsbot.CatPassport, Title: "Паспорт", TgFileID: "u1", TgFileUniqueID: "u1",
 				BackupStatus: docsbot.BackupBackedUp, RemoteID: "r1", BackupProvider: tt.provider, SyncStatus: docsbot.SyncOK,
+				BackupAccount: tt.account,
 			})
 
 			b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))

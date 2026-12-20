@@ -150,8 +150,8 @@ func TestRender_hostileTitle(t *testing.T) {
 			doc.ID = "d1"
 			doc.CreatedAt = time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
 
-			require.Contains(t, cardText(doc, docsbot.ProviderGoogle), "<b>"+html.EscapeString(title)+"</b>\n", "card is HTML: the title is escaped")
-			require.NotContains(t, cardText(doc, docsbot.ProviderGoogle), "<b>"+title+"</b>")
+			require.Contains(t, cardText(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderGoogle}), "<b>"+html.EscapeString(title)+"</b>\n", "card is HTML: the title is escaped")
+			require.NotContains(t, cardText(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderGoogle}), "<b>"+title+"</b>")
 
 			listText, listKB := renderCategoryPage(docsbot.CategoryPage{Category: docsbot.CatPassport, Docs: []docsbot.Document{doc}, Page: 1, Pages: 1, Total: 1})
 			require.NotContains(t, listText, title)
@@ -187,30 +187,36 @@ func TestPlural(t *testing.T) {
 func TestListLabel(t *testing.T) {
 	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
 	tests := []struct {
-		name   string
-		doc    docsbot.Document
-		active docsbot.Provider // "" when no cloud is connected
-		want   string
+		name    string
+		doc     docsbot.Document
+		active  docsbot.Provider   // "" when no cloud is connected
+		account docsbot.AccountKey // the active cloud's account, "" unknown
+		want    string
 	}{
-		{"pdf in drive", docsbot.Document{Title: "ВНЖ", MIME: "application/pdf", Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, google, "☁️ 📄 ВНЖ"},
-		{"photo in telegram", docsbot.Document{Title: "Фото", Kind: docsbot.KindPhoto}, google, "📥 🖼 Фото"},
-		{"image document", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, google, "📥 🖼 Скан"},
-		{"drive file deleted", docsbot.Document{Title: "Договор", MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, google, "📥 📄 Договор"},
-		{"drive sync pending still cloud", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncPending}, google, "☁️ 📄 Х"},
-		{"not connected: no storage icon", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, "", "🖼 Скан"},
-		{"not connected, file in drive keeps its icon", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, "", "☁️ 📄 ВНЖ"},
-		{"too large", docsbot.Document{Title: "Огромный", BackupStatus: docsbot.BackupTooLarge}, google, "📥 📄 Огромный"},
-		{"in the active yandex", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, yandex, "☁️ 📄 ВНЖ"},
-		{"in google while yandex is active", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, yandex, "⛅ 📄 ВНЖ"},
-		{"in another cloud but its file is gone", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, yandex, "📥 📄 ВНЖ"},
-		{"failed upload with an old provider is still telegram-only", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupFailed, BackupProvider: google}, yandex, "📥 📄 Х"},
-		{"in the other cloud, google active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, google, "⛅ 📄 Х"},
-		{"in the other cloud, sync pending", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncPending}, google, "⛅ 📄 Х"},
-		{"in the other cloud, none active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, "", "☁️ 📄 Х"},
+		{"pdf in drive", docsbot.Document{Title: "ВНЖ", MIME: "application/pdf", Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, google, "", "☁️ 📄 ВНЖ"},
+		{"photo in telegram", docsbot.Document{Title: "Фото", Kind: docsbot.KindPhoto}, google, "", "📥 🖼 Фото"},
+		{"image document", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, google, "", "📥 🖼 Скан"},
+		{"drive file deleted", docsbot.Document{Title: "Договор", MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, google, "", "📥 📄 Договор"},
+		{"drive sync pending still cloud", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncPending}, google, "", "☁️ 📄 Х"},
+		{"not connected: no storage icon", docsbot.Document{Title: "Скан", MIME: "image/png", Kind: docsbot.KindDocument}, "", "", "🖼 Скан"},
+		{"not connected, file in drive keeps its icon", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, "", "", "☁️ 📄 ВНЖ"},
+		{"too large", docsbot.Document{Title: "Огромный", BackupStatus: docsbot.BackupTooLarge}, google, "", "📥 📄 Огромный"},
+		{"in the active yandex", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, BackupAccount: "a", SyncStatus: docsbot.SyncOK}, yandex, "a", "☁️ 📄 ВНЖ"},
+		{"in google while yandex is active", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, yandex, "", "⛅ 📄 ВНЖ"},
+		{"in another cloud but its file is gone", docsbot.Document{Title: "ВНЖ", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncMissing}, yandex, "", "📥 📄 ВНЖ"},
+		{"failed upload with an old provider is still telegram-only", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupFailed, BackupProvider: google}, yandex, "", "📥 📄 Х"},
+		{"in the other cloud, google active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, google, "", "⛅ 📄 Х"},
+		{"in the other cloud, sync pending", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncPending}, google, "", "⛅ 📄 Х"},
+		{"in the other cloud, none active", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: yandex, SyncStatus: docsbot.SyncOK}, "", "", "☁️ 📄 Х"},
+		{"in the active account", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, BackupAccount: "a", SyncStatus: docsbot.SyncOK}, google, "a", "☁️ 📄 Х"},
+		{"in another account of the active cloud", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, BackupAccount: "b", SyncStatus: docsbot.SyncOK}, google, "a", "⛅ 📄 Х"},
+		{"unverified copy counts as the active account's", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, SyncStatus: docsbot.SyncOK}, google, "a", "☁️ 📄 Х"},
+		{"unknown active account proves nothing", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, BackupAccount: "b", SyncStatus: docsbot.SyncOK}, google, "", "☁️ 📄 Х"},
+		{"another account's missing file is telegram-only", docsbot.Document{Title: "Х", BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, BackupAccount: "b", SyncStatus: docsbot.SyncMissing}, google, "a", "📥 📄 Х"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, listLabel(tt.doc, tt.active))
+			require.Equal(t, tt.want, listLabel(tt.doc, activeCloud(tt.active, tt.account)))
 		})
 	}
 }

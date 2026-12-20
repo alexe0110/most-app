@@ -106,11 +106,12 @@ func (s *Service) notice(st State, result ConnectionResult) Notice {
 		if err != nil {
 			return false, err
 		}
-		return ig.Status == result.Guard.Status && bytes.Equal(ig.RefreshTokenEnc, result.Guard.RefreshTokenEnc), nil
+		return ig.Generation == result.Guard.Generation && ig.Status == result.Guard.Status && bytes.Equal(ig.RefreshTokenEnc, result.Guard.RefreshTokenEnc), nil
 	}
 	return Notice{
 		UserID: st.UserID, Provider: st.Provider, GuardProvider: result.GuardProvider,
 		Busy: result.Busy, OtherAccount: result.OtherAccount, AccountChanged: result.AccountChanged,
-		Current: current,
+		AccountUnknown: !result.Busy && result.Guard.AccountKey == "",
+		Current:        current,
 	}
 }

@@ -115,7 +115,7 @@ func (r *OAuthStore) Finalize(ctx context.Context, st oauth.State, grant oauth.G
 		return oauth.ConnectionResult{}, err
 	}
 	var result oauth.ConnectionResult
-	err = inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
 		// Deletion, issuance and disconnect take this same lock before writes.
 		if err := lockActiveOAuthUser(ctx, q, uid); err != nil {
 			return err
@@ -129,9 +129,24 @@ func (r *OAuthStore) Finalize(ctx context.Context, st oauth.State, grant oauth.G
 		if err != nil {
 			return fmt.Errorf("consume oauth claim: %w", err)
 		}
+		var previous GetCloudBindingRow
+		if st.Bot == docsbot.BotName {
+			previous, err = q.GetCloudBinding(ctx, uid)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read prior connection: %w", err)
+			}
+		}
 		result, err = finalizeIntegration(ctx, q, uid, st, grant)
 		if err != nil || result.Busy {
 			return err
+		}
+		if previous.Provider != "" {
+			if err := q.ResetPendingUploads(ctx, uid); err != nil {
+				return fmt.Errorf("reset prior uploads: %w", err)
+			}
+			if err := r.jobs.CancelUploadsTx(ctx, tx, docsbot.UserID(uid.String())); err != nil {
+				return fmt.Errorf("cancel prior uploads: %w", err)
+			}
 		}
 		if err := q.DeleteOlderProviderOAuthStates(ctx, DeleteOlderProviderOAuthStatesParams{
 			UserID: uid, Bot: st.Bot, Provider: st.Provider, CreatedAt: createdAt,
@@ -201,15 +216,13 @@ func chosenElsewhere(ctx context.Context, q *Queries, uid pgtype.UUID, st oauth.
 }
 
 // connectDocsCloud makes the connected provider the docs bot's chosen cloud,
-// in the connection's transaction.
+// in the connection's transaction. Cached folders stay: each belongs to the
+// account that found it, and another account never reads them.
 func connectDocsCloud(ctx context.Context, q *Queries, uid pgtype.UUID, st oauth.State) error {
 	if err := q.SetStorageProvider(ctx, SetStorageProviderParams{
 		UserID: uid, StorageProvider: pgtype.Text{String: st.Provider, Valid: true},
 	}); err != nil {
 		return fmt.Errorf("set storage provider: %w", err)
-	}
-	if err := q.DeleteUserProviderFolders(ctx, DeleteUserProviderFoldersParams{UserID: uid, Provider: st.Provider}); err != nil {
-		return fmt.Errorf("delete provider folders: %w", err)
 	}
 	return storeEvent(ctx, q, docsbot.Event{User: docsbot.UserID(st.UserID), Name: docsbot.EventDriveConnected,
 		Props: docsbot.EventProps{Provider: docsbot.Provider(st.Provider)}})
@@ -295,7 +308,7 @@ func (r *OAuthStore) CompleteDisconnect(ctx context.Context, userID, bot, provid
 			return disconnectUserError(err)
 		}
 		ig, err := q.LockIntegration(ctx, target)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (ig.Status != expected.Status || !bytes.Equal(ig.RefreshTokenEnc, expected.RefreshTokenEnc))) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (ig.Generation != expected.Generation || ig.Status != expected.Status || !bytes.Equal(ig.RefreshTokenEnc, expected.RefreshTokenEnc))) {
 			return oauth.ErrDisconnectSuperseded
 		}
 		if err != nil {

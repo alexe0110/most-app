@@ -177,10 +177,9 @@ func (plainClients) Client(context.Context, string) (*http.Client, error) {
 // raceStorage adapts gdrive to docsbot.Storage, like gdriveStorage in cmd/docsbot.
 type raceStorage struct{ gd *gdrive.Service }
 
-func (raceStorage) Connected(context.Context, docsbot.UserID) (bool, error) { return true, nil }
-
 func (d raceStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
+		Account:    string(in.Account),
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
 		Name:       in.Name,
@@ -206,6 +205,10 @@ func (raceStorage) FileExists(context.Context, docsbot.UserID, docsbot.Placement
 
 func (raceStorage) Replace(context.Context, docsbot.UserID, docsbot.Replacement) (docsbot.ReplacementResult, error) {
 	return docsbot.ReplacementResult{}, nil
+}
+
+func (raceStorage) Owner(context.Context, docsbot.UserID, docsbot.RemoteRef) (docsbot.AccountKey, error) {
+	return testAccount, nil
 }
 
 func (raceStorage) Revoke(context.Context, docsbot.UserID) error { return nil }

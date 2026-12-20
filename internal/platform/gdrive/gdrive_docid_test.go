@@ -107,7 +107,7 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 		{name: "in the category folder is returned as is", first: testUpload()},
 		{
 			name:        "in the category folder under an old name is renamed",
-			first:       Upload{CacheKey: "passport", FolderName: "Паспорт и ID", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт и ID", Name: "old.pdf", Data: []byte("x")},
 			wantPatches: 1, wantNoMove: true,
 			wantBody: `{"name":"scan.pdf"}`,
 		},
@@ -115,28 +115,28 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 			// The category folder vanished between the alive-check and the move:
 			// Upload drops the cache, resolves the folder again and moves once more.
 			name:        "vanished folder on move is retried",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			patch404:    1,
 			wantPatches: 2,
 			wantQuery:   []string{"addParents=folder-%D0%9F"},
 		},
 		{
 			name:        "in another folder is moved",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			wantPatches: 1,
 			wantQuery:   []string{"addParents=folder-%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82+%D0%B8+ID", "removeParents=folder-%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
 			wantBody:    `{"name":"scan.pdf"}`,
 		},
 		{
 			name:        "moved under a free name",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			existing:    "scan.pdf",
 			wantPatches: 1,
 			wantBody:    `{"name":"scan (1).pdf"}`,
 		},
 		{
 			name:        "several parents are all replaced",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			extraParent: "side",
 			wantPatches: 1,
 			wantQuery:   []string{"addParents=folder-%D0%9F", "removeParents=folder-%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5%2Cside"},
@@ -144,7 +144,7 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 		},
 		{
 			name:        "category folder among several parents is kept",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			extraParent: "folder-Паспорт и ID",
 			wantPatches: 1,
 			wantQuery:   []string{"removeParents=folder-%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"},
@@ -152,7 +152,7 @@ func TestUpload_docIDFoundFile(t *testing.T) {
 		},
 		{
 			name:        "trashed file is not reused",
-			first:       Upload{CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
+			first:       Upload{Account: testAccount, CacheKey: "other", FolderName: "Другое", Name: "old.pdf", Data: []byte("x")},
 			trashed:     true,
 			wantUploads: 2,
 		},

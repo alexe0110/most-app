@@ -98,7 +98,7 @@ func TestPlace(t *testing.T) {
 				tt.drive.folderID = "target"
 			}
 			svc := newSyncSvc(t, tt.drive, fakeClients{})
-			id, err := svc.Place(context.Background(), "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: to})
+			id, err := svc.Place(context.Background(), "u1", "f1", Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: to})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				require.Empty(t, tt.drive.patches)
@@ -140,7 +140,7 @@ func TestPlace_rootFolder(t *testing.T) {
 			d := &syncDrive{name: "new.pdf", parents: []string{"old"}, folderID: "target"}
 			svc := newSyncSvc(t, d, fakeClients{}, tt.opts...)
 
-			_, err := svc.Place(context.Background(), "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+			_, err := svc.Place(context.Background(), "u1", "f1", Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
 			require.NoError(t, err)
 
 			require.NotEmpty(t, d.listQs)
@@ -156,7 +156,7 @@ func TestPlace_twiceIsIdempotent(t *testing.T) {
 	t.Parallel()
 	d := &syncDrive{name: "new.pdf", parents: []string{"target"}, folderID: "target"}
 	svc := newSyncSvc(t, d, fakeClients{})
-	to := Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"}
+	to := Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"}
 	for range 2 {
 		_, err := svc.Place(context.Background(), "u1", "f1", to)
 		require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestPlace_staleCachedFolder(t *testing.T) {
 			cache.ids["passport"] = "stale"
 			svc := New(fakeClients{}, cache, WithBaseURL(serve(t, tt.drive)))
 
-			id, err := svc.Place(context.Background(), "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+			id, err := svc.Place(context.Background(), "u1", "f1", Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
 
 			require.Contains(t, cache.deleted, "passport")
 			require.Len(t, tt.drive.patches, tt.wantPatches)
@@ -216,7 +216,7 @@ func TestPlace_staleCachedFolder(t *testing.T) {
 
 func TestPlace_serverErrorAndOAuth(t *testing.T) {
 	t.Parallel()
-	to := Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "x"}
+	to := Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "x"}
 	d := &syncDrive{fileStatus: http.StatusServiceUnavailable}
 	_, err := newSyncSvc(t, d, fakeClients{}).Place(context.Background(), "u1", "f1", to)
 	require.Error(t, err)

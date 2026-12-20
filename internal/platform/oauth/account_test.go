@@ -52,8 +52,8 @@ func TestAdmit(t *testing.T) {
 		{"other account, active", Integration{Status: StatusActive, AccountKey: "a"}, "b", Admission{OtherAccount: true}},
 		{"other account, revoked", Integration{Status: StatusRevoked, AccountKey: "a"}, "b", Admission{AccountChanged: true}},
 		{"other account, disconnected", Integration{Status: StatusDisconnected, AccountKey: "a"}, "b", Admission{AccountChanged: true}},
-		{"stored account unknown", Integration{Status: StatusActive}, "b", Admission{}},
-		{"new account unknown", Integration{Status: StatusActive, AccountKey: "a"}, "", Admission{}},
+		{"stored account unknown", Integration{Status: StatusActive}, "b", Admission{OtherAccount: true}},
+		{"new account unknown", Integration{Status: StatusActive, AccountKey: "a"}, "", Admission{OtherAccount: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,11 +155,11 @@ func TestCallback_accounts(t *testing.T) {
 		{name: "other account after a disconnect", providers: both, seed: &seeded{StatusDisconnected, "a", 3}, subject: "b",
 			want: &stored{StatusActive, "b", 4, true}, notice: "connected", changed: true},
 		{name: "unknown legacy account", providers: both, seed: &seeded{StatusActive, "", 0}, subject: "b",
-			want: &stored{StatusActive, "b", 1, true}, notice: "connected"},
+			want: &stored{StatusActive, "", 0, false}, notice: "other account"},
 		{name: "google lookup fails", providers: []string{"google"}, seed: &seeded{StatusActive, "a", 3}, accountStatus: http.StatusInternalServerError,
 			want: &stored{StatusActive, "a", 3, false}},
 		{name: "yandex lookup fails", providers: []string{"yandex"}, seed: &seeded{StatusActive, "a", 3}, accountStatus: http.StatusInternalServerError,
-			want: &stored{StatusActive, "", 4, true}, notice: "connected"},
+			want: &stored{StatusActive, "a", 3, false}, notice: "other account"},
 		{name: "cancelled during the lookup", providers: both, subject: "a",
 			during: func(f *fakeStore, provider string) {
 				_ = f.CancelState(context.Background(), "user-1", "docs", provider, CancellationID("st"))
@@ -258,19 +258,22 @@ func TestCallback_accountReturn(t *testing.T) {
 
 				ig := store.integrations[igKey("user-1", "docs", provider)]
 				require.Equal(t, StatusActive, ig.Status)
-				require.Equal(t, svc.keys.key(provider, subject), ig.AccountKey)
+				// A file owner's id hashes to the key of that owner's own consent.
+				require.Equal(t, svc.AccountKeyOf(subject), ig.AccountKey)
 				require.Equal(t, int64(i+1), ig.Generation)
 				require.Len(t, notices, i+1)
 				require.Equal(t, i > 0, notices[i].AccountChanged)
 				require.False(t, notices[i].Busy)
 				require.NoError(t, svc.DisconnectBestEffort(t.Context(), "user-1", "docs"))
 			}
+			require.Empty(t, svc.AccountKeyOf(""), "an unknown id names no account")
 		})
 	}
 }
 
-// A grant stored before accounts were known learns its account on the next
-// token refresh, only while it is still the grant the lookup used.
+// A Google grant stored before accounts were known learns its account on the
+// next token refresh, only while it is still the grant the lookup used. Yandex
+// asks only at a consent.
 func TestClient_fillsUnknownAccount(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -282,7 +285,7 @@ func TestClient_fillsUnknownAccount(t *testing.T) {
 		wantLookups   int32
 	}{
 		{name: "google learns it", provider: "google", want: "account-a", wantLookups: 1},
-		{name: "yandex learns it", provider: "yandex", want: "account-a", wantLookups: 1},
+		{name: "yandex waits for the next consent", provider: "yandex"},
 		{name: "a known account is not asked again", provider: "google", account: "account-b", want: "account-b"},
 		{name: "a failed lookup keeps it unknown", provider: "google", accountStatus: http.StatusBadGateway, wantLookups: 1},
 		{name: "a reconnect during the lookup is not labelled", provider: "google", reconnect: true, wantLookups: 1},

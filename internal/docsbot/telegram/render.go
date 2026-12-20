@@ -69,12 +69,21 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	default:
 		b.WriteString(textSettingsOff)
 	}
+	if v.AccountUnknown {
+		b.WriteString("\n" + textSettingsUnknownAccount)
+	}
 	if v.Chosen != "" && len(info.clouds) > 1 {
 		b.WriteString("\n" + textSettingsSwitch)
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
+		if v.Unverified > 0 {
+			fmt.Fprintf(b, "\n"+textSettingsUnverified, v.Unverified)
+		}
+		if v.OtherAccount > 0 {
+			fmt.Fprintf(b, "\n"+textSettingsInOtherAccount, cloudOf(v.Storage).Loc, v.OtherAccount)
+		}
 		for _, c := range v.OtherClouds {
 			fmt.Fprintf(b, "\n"+textSettingsInOtherCloud, cloudOf(c.Provider).Loc, c.Count)
 		}
@@ -108,7 +117,7 @@ func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, i
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
-	if v.Storage != "" && v.Failed > 0 {
+	if v.Storage != "" && v.Failed > 0 && !v.AccountUnknown {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Failed), CallbackData: docCB(actRetryAll, ""),
 		}})
@@ -168,7 +177,7 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range p.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, p.Storage),
+			Text:         listLabel(doc, activeCloud(p.Storage, p.Account)),
 			CallbackData: docCB(actOpenCard, doc.ID, "l", string(p.Category), strconv.Itoa(p.Page)),
 		}})
 	}
@@ -215,7 +224,7 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range f.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         listLabel(doc, f.Storage),
+			Text:         listLabel(doc, activeCloud(f.Storage, f.Account)),
 			CallbackData: docCB(actOpenCard, doc.ID, "s"),
 		}})
 	}
@@ -228,10 +237,11 @@ const listTitleRunes = 30
 // listLabel is a document's button text in a list or search result:
 // "<storage> <type> <title>", e.g. "☁️ 📄 ВНЖ". The storage icon says where the
 // file lives relative to the active cloud ("" for none): ☁️ in it, ⛅ in another
-// cloud, 📥 only in Telegram, also when its remote file is gone. The type icon
+// cloud or another account of it, 📥 only in Telegram, also when its remote
+// file is gone. An unverified copy counts as the active account's. The type icon
 // says what it is (🖼 image, 📄 anything else). Without an active cloud any
 // cloud copy is ☁️, and 📥 would tell nothing, so it is left out.
-func listLabel(doc docsbot.Document, active docsbot.Provider) string {
+func listLabel(doc docsbot.Document, active docsbot.Binding) string {
 	label := typeIcon(doc) + " " + truncateMiddle(doc.Title, listTitleRunes)
 	if icon := storageIcon(doc, active); icon != "" {
 		return icon + " " + label
@@ -239,14 +249,20 @@ func listLabel(doc docsbot.Document, active docsbot.Provider) string {
 	return label
 }
 
-func storageIcon(doc docsbot.Document, active docsbot.Provider) string {
+// activeCloud is the binding a list marks copies against: the active cloud
+// ("" for none) and its account ("" unknown).
+func activeCloud(p docsbot.Provider, account docsbot.AccountKey) docsbot.Binding {
+	return docsbot.Binding{Provider: p, Active: p != "", Account: account}
+}
+
+func storageIcon(doc docsbot.Document, active docsbot.Binding) string {
 	inCloud := doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing
 	switch {
-	case inCloud && (active == "" || doc.BackupProvider == active):
+	case inCloud && (active.Provider == "" || active.Acts(doc)):
 		return "☁️"
-	case inCloud:
+	case inCloud: // another cloud, or another account of the active one
 		return "⛅"
-	case active != "":
+	case active.Provider != "":
 		return "📥"
 	}
 	return ""

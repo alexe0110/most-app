@@ -57,17 +57,23 @@ type Admission struct {
 }
 
 // Admit compares a new grant's account with the provider's stored integration
-// (the zero Integration when there is none). Only two known, different keys
-// differ: an unknown key on either side proves nothing, and work under an
-// unknown account never binds anything to it.
+// (the zero Integration when there is none). An active grant can only be
+// replaced by a verified consent for the same account.
 func Admit(stored Integration, accountKey string) Admission {
-	if stored.AccountKey == "" || accountKey == "" || stored.AccountKey == accountKey {
-		return Admission{}
-	}
 	if stored.Status == StatusActive {
-		return Admission{OtherAccount: true}
+		return Admission{OtherAccount: stored.AccountKey == "" || accountKey == "" || stored.AccountKey != accountKey}
 	}
-	return Admission{AccountChanged: true}
+	return Admission{AccountChanged: stored.AccountKey != "" && accountKey != "" && stored.AccountKey != accountKey}
+}
+
+// AccountKeyOf returns the account key of subject, the provider's id of an
+// account (such as a file owner's), as a grant by that account would get it.
+// "" stays "": an unknown id names no account.
+func (s *Service) AccountKeyOf(subject string) string {
+	if subject == "" {
+		return ""
+	}
+	return s.keys.key(s.provider.Name, subject)
 }
 
 // errNoSubject means the provider answered without an account id.
@@ -86,7 +92,7 @@ func (s *Service) accountKey(ctx context.Context, tok *oauth2.Token) (string, er
 	if subject == "" {
 		return "", errNoSubject
 	}
-	return s.keys.key(s.provider.Name, subject), nil
+	return s.AccountKeyOf(subject), nil
 }
 
 // grantAccount is the account key of a fresh consent. A failed lookup refuses
@@ -107,9 +113,11 @@ func (s *Service) grantAccount(ctx context.Context, tok *oauth2.Token) (string, 
 
 // fillAccount records the account of a grant stored before accounts were
 // known, once its token was refreshed. Best effort: a failure keeps the account
-// unknown until the next refresh. The caller holds the per-user lock.
+// unknown until the next refresh. An optional lookup is not repeated here: it
+// may never work, and every refresh would pay for it. The caller holds the
+// per-user lock.
 func (s *Service) fillAccount(ctx context.Context, userID, bot string, ig Integration, tok *oauth2.Token) {
-	if ig.AccountKey != "" || ig.Status != StatusActive || s.provider.Subject == nil {
+	if ig.AccountKey != "" || ig.Status != StatusActive || s.provider.Subject == nil || s.provider.SubjectOptional {
 		return
 	}
 	key, err := s.accountKey(ctx, tok)

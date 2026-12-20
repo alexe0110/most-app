@@ -32,7 +32,7 @@ func renderStatusMessage(v docsbot.StatusView, yandexFolder string) (string, *mo
 	if sm.Kind == docsbot.StatusSingle && len(lines) == 1 {
 		return renderSingleStatus(v, yandexFolder)
 	}
-	st := tallyStatus(lines, v.Chosen)
+	st := tallyStatus(lines, docsbot.Binding{Provider: v.Chosen, Account: v.Account})
 	var text string
 	for _, limit := range statusLineCaps {
 		text = statusText(st, v.FolderByCat, limit)
@@ -60,7 +60,8 @@ type statusTally struct {
 	lines map[docsbot.Category][]string
 }
 
-func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
+func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
+	chosen := b.Provider
 	st := statusTally{chosen: chosen, cloud: cloudOf(chosen), total: len(docs), lines: map[docsbot.Category][]string{}}
 	for _, d := range docs {
 		if d.BackupStatus.Terminal() {
@@ -68,7 +69,11 @@ func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
 		}
 		switch d.BackupStatus {
 		case docsbot.BackupBackedUp:
-			st.backedUp++
+			if b.Copy(d) == docsbot.CopyOwn {
+				st.backedUp++
+			} else {
+				st.notDone++
+			}
 		case docsbot.BackupFailed:
 			if d.BackupReason.Manual() {
 				st.manual = true
@@ -77,27 +82,38 @@ func tallyStatus(docs []docsbot.Document, chosen docsbot.Provider) statusTally {
 			}
 			st.notDone++
 			st.quota = st.quota || failReason(d.BackupReason) == docsbot.BackupReasonQuota
-		case docsbot.BackupTooLarge:
+		case docsbot.BackupTooLarge, docsbot.BackupNone:
 			st.notDone++
 		}
 		cat := d.Category
 		if !cat.Valid() {
 			cat = docsbot.CatOther
 		}
-		st.lines[cat] = append(st.lines[cat], statusLine(d, chosen))
+		st.lines[cat] = append(st.lines[cat], statusLine(d, b))
 	}
 	return st
 }
 
 // statusLine is «• <state> <title>» of one document; a document that did not
 // reach the cloud says why.
-func statusLine(d docsbot.Document, chosen docsbot.Provider) string {
+func statusLine(d docsbot.Document, b docsbot.Binding) string {
 	title := html.EscapeString(truncateMiddle(d.Title, listTitleRunes))
 	switch d.BackupStatus {
 	case docsbot.BackupBackedUp:
-		return fmt.Sprintf(textStatusLineDone, title)
+		switch b.Copy(d) {
+		case docsbot.CopyOwn:
+			return fmt.Sprintf(textStatusLineDone, title)
+		case docsbot.CopyUnverified:
+			return fmt.Sprintf(textStatusLineUnverified, title)
+		case docsbot.CopyOtherAccount:
+			return fmt.Sprintf(textStatusLineOtherAccount, title)
+		default:
+			return fmt.Sprintf(textStatusLineOtherCloud, title)
+		}
+	case docsbot.BackupNone:
+		return fmt.Sprintf(textStatusLineTelegram, title)
 	case docsbot.BackupFailed, docsbot.BackupTooLarge:
-		return fmt.Sprintf(textStatusLineFailed, title, failureText(d, cloudOf(docCloud(d, chosen))))
+		return fmt.Sprintf(textStatusLineFailed, title, failureText(d, cloudOf(docCloud(d, b.Provider))))
 	default:
 		return fmt.Sprintf(textStatusLinePending, title)
 	}
@@ -214,11 +230,12 @@ func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 // storage line; yandexFolder is as in cardKeyboard.
 func renderSingleStatus(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
 	doc := v.Lines[0]
-	kb := cardKeyboard(docsbot.Card{Doc: doc, CategoryFolderID: v.FolderByCat[doc.Category], Chosen: v.Chosen}, "", yandexFolder)
+	card := v.Card(doc)
+	kb := cardKeyboard(card, "", yandexFolder)
 	if doc.BackupStatus == docsbot.BackupFailed && !doc.BackupReason.Manual() {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(v.Message.ID).InlineKeyboard...)
 	}
-	return cardText(doc, v.Chosen), kb
+	return cardText(card), kb
 }
 
 func retryBatchKeyboard(id docsbot.StatusMessageID) *models.InlineKeyboardMarkup {

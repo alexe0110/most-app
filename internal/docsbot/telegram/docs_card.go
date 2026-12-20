@@ -41,7 +41,7 @@ func (d *docs) onSetCategory(ctx context.Context, b *bot.Bot, p press) {
 	orig := d.origin(chatID, msgID)
 	if card.FileInOldFolder {
 		stayed := fmt.Sprintf(textDriveFileStayed, cloudOf(docCloud(card.Doc, card.Chosen)).Loc)
-		d.editCardText(ctx, b, chatID, msgID, cardText(card.Doc, card.Chosen)+"\n"+stayed, d.cardKB(ctx, card, orig), orig)
+		d.editCardText(ctx, b, chatID, msgID, cardText(card)+"\n"+stayed, d.cardKB(ctx, card, orig), orig)
 		return
 	}
 	d.editCard(ctx, b, chatID, msgID, card, orig)
@@ -261,7 +261,7 @@ func (d *docs) trySendFile(ctx context.Context, b *bot.Bot, chatID int64, doc do
 }
 
 func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docsbot.Card, header string) {
-	text := cardText(card.Doc, card.Chosen)
+	text := cardText(card)
 	if header != "" {
 		text = header + "\n\n" + text
 	}
@@ -271,7 +271,7 @@ func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docs
 // editCard replaces a message with a document's card and remembers where the
 // card was opened from (orig) so "Назад" and returns survive later edits.
 func (d *docs) editCard(ctx context.Context, b *bot.Bot, chatID int64, msgID int, card docsbot.Card, orig string) {
-	d.editCardText(ctx, b, chatID, msgID, cardText(card.Doc, card.Chosen), d.cardKB(ctx, card, orig), orig)
+	d.editCardText(ctx, b, chatID, msgID, cardText(card), d.cardKB(ctx, card, orig), orig)
 }
 
 // editCardText is editCard with a prepared HTML text (the card plus a note).

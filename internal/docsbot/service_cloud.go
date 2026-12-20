@@ -2,50 +2,89 @@ package docsbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
 // Storages are the clouds the service can store documents in, by provider. A
 // user keeps documents in one of them at a time: the chosen one
-// (Repo.StorageProvider). A document backed up to another cloud stays there,
+// (Repo.CloudBinding). A document backed up to another cloud stays there,
 // untouched: it is neither synced nor trashed.
 type Storages map[Provider]Storage
 
-// chosen returns the user's chosen cloud and its storage, without checking that
-// it is connected. It returns "" and a nil Storage when the user chose none, or a
-// cloud this build has no storage for: such a choice cannot be acted on, which
-// is the same as having none.
-func (s *Service) chosen(ctx context.Context, user UserID) (Provider, Storage, error) {
-	p, err := s.repo.StorageProvider(ctx, user)
+// binding returns the user's chosen cloud with its connection, and its storage.
+// A cloud this build has no storage for cannot be acted on, which is the same
+// as choosing none: the zero Binding and a nil Storage.
+func (s *Service) binding(ctx context.Context, user UserID) (Binding, Storage, error) {
+	b, err := s.repo.CloudBinding(ctx, user)
 	if err != nil {
-		return "", nil, fmt.Errorf("storage provider: %w", err)
+		return Binding{}, nil, fmt.Errorf("cloud binding: %w", err)
 	}
-	st, ok := s.storages[p]
-	if p == "" || !ok {
-		return "", nil, nil
+	st, ok := s.storages[b.Provider]
+	if b.Provider == "" || !ok {
+		return Binding{}, nil, nil
 	}
-	return p, st, nil
+	return b, st, nil
 }
 
-// activeCloud returns the user's chosen cloud when it is connected, else "".
-func (s *Service) activeCloud(ctx context.Context, user UserID) (Provider, error) {
-	_, active, err := s.clouds(ctx, user)
-	return active, err
+// ownerProof asks the provider who owns a copy and compares it with the
+// binding's account. owner is that account's key, own whether it is the
+// binding's. A connection whose account is not known yet is read once more:
+// the lookup itself refreshed the token, which learns a Google account. A
+// failed lookup is returned wrapped (ErrRemoteMissing for a gone file).
+func (s *Service) ownerProof(ctx context.Context, user UserID, b Binding, storage Storage, file RemoteRef) (owner AccountKey, own bool, err error) {
+	owner, err = storage.Owner(ctx, user, file)
+	if errors.Is(err, ErrRemoteMissing) {
+		return "", false, ErrAccountUnknown
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("copy owner: %w", err)
+	}
+	if b.Account == "" {
+		cur, _, err := s.binding(ctx, user)
+		if err != nil {
+			return "", false, err
+		}
+		if cur.Provider != b.Provider || cur.Generation != b.Generation || !cur.Active {
+			return "", false, ErrBindingChanged
+		}
+		b.Account = cur.Account
+	}
+	if b.Account == "" || owner == "" {
+		return "", false, ErrAccountUnknown
+	}
+	return owner, owner == b.Account, nil
 }
 
-// clouds returns the user's chosen cloud and, while it is connected, the same
-// cloud as active ("" otherwise).
-func (s *Service) clouds(ctx context.Context, user UserID) (chosen, active Provider, err error) {
-	p, st, err := s.chosen(ctx, user)
-	if err != nil || p == "" {
-		return "", "", err
-	}
-	ok, err := st.Connected(ctx, user)
+// proveCopy settles an unverified Google copy before the bot changes it: the
+// owner's account is recorded on the document (BindCopy, fenced by the
+// generation), so the copy is the connection's own or another account's from
+// now on. own reports the first. Yandex cannot tell an owner; its copies stay
+// unverified and keep their own safeguards.
+func (s *Service) proveCopy(ctx context.Context, user UserID, b Binding, storage Storage, doc Document) (own bool, err error) {
+	ref := RemoteRef{DocID: doc.ID, RemoteID: doc.RemoteID}
+	owner, own, err := s.ownerProof(ctx, user, b, storage, ref)
 	if err != nil {
-		return "", "", fmt.Errorf("storage status: %w", err)
+		return false, err
 	}
-	if !ok {
-		return p, "", nil
+	if doc.BackupAccount != "" {
+		return own && owner == doc.BackupAccount, nil
 	}
-	return p, p, nil
+	bound, err := s.repo.BindCopy(ctx, user, doc.ID, CopyBinding{
+		Provider: doc.BackupProvider, RemoteID: doc.RemoteID, Account: owner, Generation: b.Generation,
+	})
+	if err != nil {
+		return false, fmt.Errorf("bind copy: %w", err)
+	}
+	if !bound {
+		// The copy changed, was bound meanwhile, or a new consent came: decide again.
+		return false, ErrBindingChanged
+	}
+	return own, nil
+}
+
+// needsProof reports whether changing the copy first needs proof of its owner:
+// an unverified copy on Google Drive, the one cloud that can tell.
+func needsProof(b Binding, doc Document) bool {
+	return doc.BackupProvider == ProviderGoogle && b.Copy(doc) == CopyUnverified
 }

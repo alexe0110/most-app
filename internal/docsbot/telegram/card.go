@@ -21,12 +21,17 @@ import (
 //	☁️ Google Диск · копия в Telegram
 //
 // chosen is the user's chosen cloud: the one a document not uploaded yet is about.
-func cardText(doc docsbot.Document, chosen docsbot.Provider) string {
+func cardText(card docsbot.Card) string {
+	doc := card.Doc
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "%s <b>%s</b>\n", typeIcon(doc), html.EscapeString(doc.Title))
 	fmt.Fprintf(b, textFactCategory+"\n", html.EscapeString(strings.Join(cardFacts(doc), " · ")))
 	fmt.Fprintf(b, textFactSaved+"\n", formatDate(doc.CreatedAt))
-	b.WriteString(html.EscapeString(storageLine(doc, chosen)))
+	if card.Unverified {
+		b.WriteString(html.EscapeString(textStorageUnverified))
+	} else {
+		b.WriteString(html.EscapeString(storageLine(doc, card.Chosen, card.OtherAccount)))
+	}
 	return b.String()
 }
 
@@ -49,12 +54,15 @@ func cardFacts(doc docsbot.Document) []string {
 }
 
 // storageLine says where the document lives right now (plain text), naming the
-// document's cloud (docCloud).
-func storageLine(doc docsbot.Document, chosen docsbot.Provider) string {
+// document's cloud (docCloud). A copy in another account (otherAccount) is not
+// the bot's to sync: its sync state is not shown, only that it is there.
+func storageLine(doc docsbot.Document, chosen docsbot.Provider, otherAccount bool) string {
 	cloud := cloudOf(docCloud(doc, chosen))
 	switch {
 	case doc.BackupStatus == docsbot.BackupPending || doc.BackupStatus == docsbot.BackupUploading:
 		return fmt.Sprintf(textStoragePending, cloud.Acc)
+	case otherAccount && doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing:
+		return fmt.Sprintf(textStorageInOtherAcc, cloud.Title)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncPending:
 		return fmt.Sprintf(textStorageSyncing, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked:
@@ -173,7 +181,8 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 		top = append(top, btn)
 	}
 	rows := [][]models.InlineKeyboardButton{top}
-	if doc.InDrive() {
+	// Another account's copy is left as it is: no retry or reconnect for it.
+	if doc.InDrive() && !card.OtherAccount && !card.Unverified {
 		switch doc.SyncStatus {
 		case docsbot.SyncFailed:
 			switch {

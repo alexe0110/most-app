@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -18,7 +20,9 @@ func (r *Documents) SetBackupStatus(ctx context.Context, user docsbot.UserID, id
 	if err != nil {
 		return err
 	}
-	if err := r.q.UpdateDocumentBackupStatus(ctx, UpdateDocumentBackupStatusParams{ID: docID, UserID: uid, BackupStatus: string(s)}); err != nil {
+	if err := r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		return q.UpdateDocumentBackupStatus(ctx, UpdateDocumentBackupStatusParams{ID: docID, UserID: uid, BackupStatus: string(s)})
+	}); err != nil {
 		return fmt.Errorf("update backup status: %w", err)
 	}
 	return nil
@@ -30,7 +34,9 @@ func (r *Documents) FailBackup(ctx context.Context, user docsbot.UserID, id docs
 	if err != nil {
 		return err
 	}
-	if err := r.q.FailDocumentBackup(ctx, FailDocumentBackupParams{ID: docID, UserID: uid, BackupReason: pgtype.Text{String: string(reason), Valid: reason != ""}}); err != nil {
+	if err := r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		return q.FailDocumentBackup(ctx, FailDocumentBackupParams{ID: docID, UserID: uid, BackupReason: pgtype.Text{String: string(reason), Valid: reason != ""}})
+	}); err != nil {
 		return fmt.Errorf("fail document backup: %w", err)
 	}
 	return nil
@@ -43,7 +49,9 @@ func (r *Documents) MarkUploading(ctx context.Context, user docsbot.UserID, id d
 	if err != nil {
 		return err
 	}
-	if err := r.q.MarkDocumentUploading(ctx, MarkDocumentUploadingParams{ID: docID, UserID: uid}); err != nil {
+	if err := r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		return q.MarkDocumentUploading(ctx, MarkDocumentUploadingParams{ID: docID, UserID: uid})
+	}); err != nil {
 		return fmt.Errorf("mark document uploading: %w", err)
 	}
 	return nil
@@ -65,6 +73,7 @@ func (r *Documents) StuckUploads(ctx context.Context, olderThan time.Time, limit
 			User:      docsbot.UserID(row.UserID.String()),
 			ID:        docsbot.DocumentID(row.ID.String()),
 			UpdatedAt: row.UpdatedAt.Time,
+			Binding:   &docsbot.Binding{Provider: docsbot.Provider(row.Provider), Generation: row.Generation, Account: docsbot.AccountKey(row.AccountKey.String), Active: true},
 		})
 	}
 	return out, nil
@@ -86,6 +95,7 @@ func (r *Documents) StuckSyncs(ctx context.Context, olderThan time.Time, limit i
 			User:      docsbot.UserID(row.UserID.String()),
 			ID:        docsbot.DocumentID(row.ID.String()),
 			UpdatedAt: row.UpdatedAt.Time,
+			Binding:   &docsbot.Binding{Provider: docsbot.Provider(row.Provider), Generation: row.Generation, Account: docsbot.AccountKey(row.AccountKey.String), Active: true},
 		})
 	}
 	return out, nil
@@ -98,8 +108,13 @@ func (r *Documents) MarkSynced(ctx context.Context, user docsbot.UserID, id docs
 	if err != nil {
 		return false, err
 	}
-	n, err := r.q.MarkSynced(ctx, MarkSyncedParams{
-		ID: docID, UserID: uid, MetaVersion: int32(version), RemoteID: pgtype.Text{String: remoteID, Valid: true},
+	var n int64
+	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+		var err error
+		n, err = q.MarkSynced(ctx, MarkSyncedParams{
+			ID: docID, UserID: uid, MetaVersion: int32(version), RemoteID: pgtype.Text{String: remoteID, Valid: true},
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("mark synced: %w", err)
@@ -114,10 +129,12 @@ func (r *Documents) SetRemoteID(ctx context.Context, user docsbot.UserID, id doc
 	if err != nil {
 		return err
 	}
-	err = r.q.SetRemoteID(ctx, SetRemoteIDParams{
-		ID: docID, UserID: uid,
-		BackupProvider: pgtype.Text{String: string(provider), Valid: true},
-		RemoteID:       pgtype.Text{String: remoteID, Valid: true},
+	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+		return q.SetRemoteID(ctx, SetRemoteIDParams{
+			ID: docID, UserID: uid,
+			BackupProvider: pgtype.Text{String: string(provider), Valid: true},
+			RemoteID:       pgtype.Text{String: remoteID, Valid: true},
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("set remote id: %w", err)
@@ -131,8 +148,10 @@ func (r *Documents) SetSyncStatus(ctx context.Context, user docsbot.UserID, id d
 	if err != nil {
 		return err
 	}
-	err = r.q.SetSyncStatus(ctx, SetSyncStatusParams{
-		ID: docID, UserID: uid, SyncStatus: string(s), SyncReason: pgtype.Text{String: reason, Valid: reason != ""},
+	err = r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		return q.SetSyncStatus(ctx, SetSyncStatusParams{
+			ID: docID, UserID: uid, SyncStatus: string(s), SyncReason: pgtype.Text{String: reason, Valid: reason != ""},
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("set sync status: %w", err)
@@ -147,13 +166,87 @@ func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserI
 	if err != nil {
 		return false, err
 	}
-	n, err := r.q.TransitionSyncStatus(ctx, TransitionSyncStatusParams{
-		ID: docID, UserID: uid, FromStatus: string(change.From), ToStatus: string(change.To),
-		RemoteID: pgtype.Text{String: change.RemoteID, Valid: true}, MetaVersion: int32(change.MetaVersion),
-		Reason: pgtype.Text{String: change.Reason, Valid: change.Reason != ""},
+	var n int64
+	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+		var err error
+		n, err = q.TransitionSyncStatus(ctx, TransitionSyncStatusParams{
+			ID: docID, UserID: uid, FromStatus: string(change.From), ToStatus: string(change.To),
+			RemoteID: pgtype.Text{String: change.RemoteID, Valid: true}, MetaVersion: int32(change.MetaVersion),
+			Reason: pgtype.Text{String: change.Reason, Valid: change.Reason != ""}, Generation: change.Generation,
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("transition sync status: %w", err)
 	}
 	return n > 0, nil
+}
+
+// BindCopy records the account that holds the document's unverified copy, only
+// while the copy and the connection's generation are still b's.
+func (r *Documents) BindCopy(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, b docsbot.CopyBinding) (bool, error) {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return false, err
+	}
+	var n int64
+	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+		var err error
+		n, err = q.BindDocumentAccount(ctx, BindDocumentAccountParams{
+			ID: docID, UserID: uid, Account: string(b.Account), Generation: b.Generation,
+			RemoteID:       pgtype.Text{String: b.RemoteID, Valid: true},
+			BackupProvider: pgtype.Text{String: string(b.Provider), Valid: true},
+		})
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("bind document account: %w", err)
+	}
+	return n > 0, nil
+}
+
+// lockCloudBinding serializes a cloud result with consent, disconnect and
+// deletion. The owner lock comes before the integration and document locks.
+func lockCloudBinding(ctx context.Context, q *Queries, uid pgtype.UUID, requireActive bool) error {
+	expected, ok := docsbot.ExpectedBinding(ctx)
+	if !ok {
+		return nil
+	}
+	if err := lockOwner(ctx, q, uid); err != nil {
+		return err
+	}
+	chosen, err := q.GetStorageProvider(ctx, uid)
+	if err != nil {
+		return fmt.Errorf("read chosen cloud: %w", err)
+	}
+	if chosen != string(expected.Provider) {
+		return docsbot.ErrBindingChanged
+	}
+	if chosen == "" {
+		return nil
+	}
+	ig, err := q.LockIntegration(ctx, LockIntegrationParams{UserID: uid, Bot: docsbot.BotName, Provider: chosen})
+	if errors.Is(err, pgx.ErrNoRows) && expected.Generation == 0 && !expected.Active && !requireActive {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock cloud connection: %w", err)
+	}
+	if ig.Generation != expected.Generation || (expected.Account != "" && ig.AccountKey.String != string(expected.Account)) ||
+		(requireActive && ig.Status != "active") {
+		return docsbot.ErrBindingChanged
+	}
+	return nil
+}
+
+func (r *Documents) cloudWrite(ctx context.Context, uid pgtype.UUID, requireActive bool, fn func(*Queries) error) error {
+	if _, ok := docsbot.ExpectedBinding(ctx); !ok {
+		return fn(r.q)
+	}
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := lockCloudBinding(ctx, q, uid, requireActive); err != nil {
+			return err
+		}
+		return fn(q)
+	})
 }

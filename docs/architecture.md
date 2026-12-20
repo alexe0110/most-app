@@ -158,3 +158,5 @@ flowchart TD
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
 - Очередь: `internal/platform/jobs/jobs.go`, `internal/docsbot/jobs/queue.go`.
+
+Облачные вызовы Most Files передают ожидаемое поколение подключения через контекст в адаптеры OAuth и Postgres. Задания загрузки и корзины сохраняют провайдера и поколение. Контракт и восстановление — [flows.md](flows.md#аккаунт-облака).

@@ -83,7 +83,8 @@ type Provider struct {
 	// Subject identifies the account behind a grant; nil leaves it unknown.
 	Subject SubjectFunc
 	// SubjectOptional connects with an unknown account when Subject fails,
-	// instead of refusing the consent.
+	// instead of refusing the consent, and asks only at a consent, never on a
+	// token refresh.
 	SubjectOptional bool
 }
 
@@ -147,7 +148,7 @@ func GoogleRevoke(revokeURL string) RevokeFunc {
 // bind the grant to a device, without which Yandex refuses to revoke it. The
 // account lookup is optional: Yandex documents it for any service's token, but
 // that is not verified against the live API, so a failure keeps the account
-// unknown rather than blocking the connection.
+// unknown rather than blocking the connection, until the next consent.
 func Yandex(clientID, clientSecret string) Provider {
 	return Provider{
 		Name:              "yandex",

@@ -71,11 +71,13 @@ type SavedGroup struct {
 }
 
 // Deleted is the outcome of deleting a document. RemoteKept is true when the
-// document had a file in a cloud that could not be trashed (not the active one),
-// so the user has to remove it by hand; Provider is that cloud.
+// document had a file in a cloud that could not be trashed (not the active one,
+// or another account of it: OtherAccount), so the user has to remove it by
+// hand; Provider is that cloud.
 type Deleted struct {
-	RemoteKept bool
-	Provider   Provider
+	RemoteKept   bool
+	Provider     Provider
+	OtherAccount bool
 }
 
 // Card is one document's detail view.
@@ -91,6 +93,11 @@ type Card struct {
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where
 	// CategoryFolderID is and where an upload of the document goes.
 	Chosen Provider
+	// OtherAccount means the copy is in the chosen cloud, but in another account
+	// than the connection's: the bot leaves it as it is.
+	OtherAccount bool
+	// Unverified means ownership of the copy could not be confirmed.
+	Unverified bool
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
@@ -114,6 +121,9 @@ type CategoryPage struct {
 	FolderID string // the category's folder in the chosen cloud; empty if not created yet
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where FolderID is.
 	Chosen Provider
+	// Account is the chosen cloud's account ("" unknown): a copy there in
+	// another account is marked as elsewhere.
+	Account AccountKey
 }
 
 // Found holds search results for a query. BlankQuery is set when the query was
@@ -125,6 +135,8 @@ type Found struct {
 	Docs       []Document
 	BlankQuery bool
 	Storage    Provider
+	// Account is the active cloud's account, like CategoryPage.Account.
+	Account AccountKey
 }
 
 // SettingsView is the /settings screen: storage state and document counts.
@@ -140,6 +152,13 @@ type SettingsView struct {
 	// OtherClouds is saved documents backed up to clouds other than the active
 	// one, by provider, without empty entries; nil without an active cloud.
 	OtherClouds []CloudCount
+	// OtherAccount is saved documents backed up to the active cloud, but in
+	// another account than the connection's; 0 without an active cloud.
+	OtherAccount int
+	// Unverified copies have no confirmed ownership under this connection.
+	Unverified int
+	// AccountUnknown means the chosen grant works but identity is unknown.
+	AccountUnknown bool
 	// OnlyTelegram is saved documents neither backed up (to any cloud) nor failed.
 	OnlyTelegram int
 	Failed       int
@@ -187,4 +206,17 @@ type StatusView struct {
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where
 	// the uploads go and FolderByCat's folders are.
 	Chosen Provider
+	// Account is the verified account of the selected cloud.
+	Account AccountKey
+}
+
+// Card returns a status document with its account-aware card fields.
+func (v StatusView) Card(doc Document) Card {
+	b := Binding{Provider: v.Chosen, Account: v.Account}
+	class := b.Copy(doc)
+	card := Card{Doc: doc, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
+	if class == CopyOwn || class == CopyNone {
+		card.CategoryFolderID = v.FolderByCat[doc.Category]
+	}
+	return card
 }

@@ -265,7 +265,7 @@ func connectGrant(t *testing.T, repo oauth.Store, st oauth.State, enc []byte) er
 	t.Helper()
 	st.Value = oauth2.GenerateVerifier()
 	st = claimGrant(t, repo, st)
-	_, err := repo.Finalize(t.Context(), st, oauth.Grant{RefreshTokenEnc: enc})
+	_, err := repo.Finalize(t.Context(), st, oauth.Grant{RefreshTokenEnc: enc, AccountKey: "test-account"})
 	return err
 }
 

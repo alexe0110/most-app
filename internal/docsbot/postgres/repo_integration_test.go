@@ -238,7 +238,7 @@ func TestSaveChosen_autoTitlesAreDistinct(t *testing.T) {
 	pending, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: base + " (2)", FileID: "f", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	elsewhere := titled(t, repo, user, "elsewhere", base+" (3)")
-	_, err = repo.SetCategory(ctx, user, elsewhere.ID, docsbot.CatReceipts, "")
+	_, err = repo.SetCategory(ctx, user, elsewhere.ID, docsbot.CatReceipts, docsbot.Binding{})
 	require.NoError(t, err)
 
 	const saves = 6

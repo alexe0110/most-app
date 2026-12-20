@@ -23,6 +23,7 @@ type syncDrive struct {
 	taken      map[string]string // folder id + "/" + name -> other file id
 	folderID   string
 	trashed    bool // the file sits in the Drive trash (still answers 200)
+	foreign    bool
 
 	goneFolders map[string]bool // ids that answer 404 on GET (stale cache)
 	patch404    int             // the next n PATCHes answer 404 (the target folder vanished)
@@ -61,7 +62,11 @@ func (d *syncDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(d.fileStatus)
 			return
 		}
-		b, _ := json.Marshal(map[string]any{"name": d.name, "parents": d.parents, "trashed": d.trashed})
+		parents := d.parents
+		if strings.HasSuffix(r.URL.Path, "/stale") {
+			parents = []string{d.folderID}
+		}
+		b, _ := json.Marshal(map[string]any{"name": d.name, "parents": parents, "trashed": d.trashed, "ownedByMe": !d.foreign})
 		_, _ = w.Write(b)
 	case r.Method == http.MethodPatch:
 		body, _ := io.ReadAll(r.Body)
@@ -104,7 +109,7 @@ func syncOps() []syncOp {
 	ctx := context.Background()
 	return []syncOp{
 		{"place", func(s *Service) error {
-			_, err := s.Place(ctx, "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+			_, err := s.Place(ctx, "u1", "f1", Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
 			return err
 		}},
 		{"trash", func(s *Service) error { return s.Trash(ctx, "u1", "f1") }},
@@ -159,7 +164,7 @@ func TestSyncOps_cancelledContext(t *testing.T) {
 	cancel()
 	d := &syncDrive{name: "old.pdf", parents: []string{"p1"}}
 	svc := newSyncSvc(t, d, fakeClients{})
-	_, err := svc.Place(ctx, "u1", "f1", Placement{CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
+	_, err := svc.Place(ctx, "u1", "f1", Placement{Account: testAccount, CacheKey: "passport", FolderName: "Паспорт", Name: "new.pdf"})
 	require.Error(t, err)
 	require.Error(t, svc.Trash(ctx, "u1", "f1"))
 	require.Error(t, svc.Replace(ctx, "u1", "f1", "", nil))
@@ -263,6 +268,17 @@ func TestSyncOps_userTrashedFileIsMissing(t *testing.T) {
 			err := op.call(newSyncSvc(t, d, fakeClients{}))
 			require.ErrorIs(t, err, ErrFileNotFound)
 			require.Empty(t, d.patches, "a trashed file is left alone")
+		})
+	}
+}
+
+func TestSyncOps_foreignOwnerNoWrite(t *testing.T) {
+	for _, op := range syncOps() {
+		t.Run(op.name, func(t *testing.T) {
+			drive := &syncDrive{foreign: true, folderID: "folder"}
+			svc := newSyncSvc(t, drive, fakeClients{})
+			require.ErrorIs(t, op.call(svc), ErrNotOwner)
+			require.Empty(t, drive.patches)
 		})
 	}
 }

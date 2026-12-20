@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"cmp"
 	"fmt"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestCardText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := cardText(tt.doc, docsbot.ProviderGoogle)
+			got := cardText(docsbot.Card{Doc: tt.doc, Chosen: docsbot.ProviderGoogle})
 			for _, w := range tt.want {
 				require.Contains(t, got, w)
 			}
@@ -185,29 +186,39 @@ func TestStorageLine(t *testing.T) {
 		uploaded docsbot.Provider // the document's own cloud
 		chosen   docsbot.Provider
 		want     string
+		other    bool               // the copy is in another account of the chosen cloud
+		sync     docsbot.SyncStatus // "" is ok
 	}{
-		{docsbot.BackupPending, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…"},
-		{docsbot.BackupUploading, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…"},
-		{docsbot.BackupBackedUp, "", docsbot.ProviderGoogle, "☁️ Google Диск · копия в Telegram"},
-		{docsbot.BackupFailed, "", docsbot.ProviderGoogle, "⚠️ Не удалось загрузить на Google Диск"},
-		{docsbot.BackupTooLarge, "", docsbot.ProviderGoogle, "📥 Только в Telegram: больше 20\u00a0МБ"},
-		{docsbot.BackupNone, "", docsbot.ProviderGoogle, "📥 Только в Telegram"},
-		{docsbot.BackupPending, "", docsbot.ProviderYandex, "⏳ Загружаю на Яндекс Диск…"},
-		{docsbot.BackupFailed, "", docsbot.ProviderYandex, "⚠️ Не удалось загрузить на Яндекс Диск"},
-		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderYandex, "☁️ Яндекс Диск · копия в Telegram"},
-		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderGoogle, "☁️ Яндекс Диск · копия в Telegram"},
-		{docsbot.BackupBackedUp, docsbot.ProviderGoogle, docsbot.ProviderYandex, "☁️ Google Диск · копия в Telegram"},
-		{docsbot.BackupFailed, "", "", "⚠️ Не удалось загрузить в облако"},
+		{docsbot.BackupPending, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…", false, ""},
+		{docsbot.BackupUploading, "", docsbot.ProviderGoogle, "⏳ Загружаю на Google Диск…", false, ""},
+		{docsbot.BackupBackedUp, "", docsbot.ProviderGoogle, "☁️ Google Диск · копия в Telegram", false, ""},
+		{docsbot.BackupFailed, "", docsbot.ProviderGoogle, "⚠️ Не удалось загрузить на Google Диск", false, ""},
+		{docsbot.BackupTooLarge, "", docsbot.ProviderGoogle, "📥 Только в Telegram: больше 20\u00a0МБ", false, ""},
+		{docsbot.BackupNone, "", docsbot.ProviderGoogle, "📥 Только в Telegram", false, ""},
+		{docsbot.BackupPending, "", docsbot.ProviderYandex, "⏳ Загружаю на Яндекс Диск…", false, ""},
+		{docsbot.BackupFailed, "", docsbot.ProviderYandex, "⚠️ Не удалось загрузить на Яндекс Диск", false, ""},
+		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderYandex, "☁️ Яндекс Диск · копия в Telegram", false, ""},
+		{docsbot.BackupBackedUp, docsbot.ProviderYandex, docsbot.ProviderGoogle, "☁️ Яндекс Диск · копия в Telegram", false, ""},
+		{docsbot.BackupBackedUp, docsbot.ProviderGoogle, docsbot.ProviderYandex, "☁️ Google Диск · копия в Telegram", false, ""},
+		{docsbot.BackupFailed, "", "", "⚠️ Не удалось загрузить в облако", false, ""},
+		{st: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, chosen: docsbot.ProviderGoogle, other: true,
+			want: "⛅ Google Диск, другой аккаунт · копия в Telegram"},
+		{st: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, chosen: docsbot.ProviderGoogle, other: true, sync: docsbot.SyncFailed,
+			want: "⛅ Google Диск, другой аккаунт · копия в Telegram"},
+		{st: docsbot.BackupBackedUp, uploaded: docsbot.ProviderYandex, chosen: docsbot.ProviderYandex, other: true, sync: docsbot.SyncPending,
+			want: "⛅ Яндекс Диск, другой аккаунт · копия в Telegram"},
+		{st: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, chosen: docsbot.ProviderGoogle, other: true, sync: docsbot.SyncMissing,
+			want: "📥 Файла нет на Google Диске, копия осталась в Telegram"},
 	}
 	for _, tt := range tests {
-		doc := docsbot.Document{BackupStatus: tt.st, BackupProvider: tt.uploaded}
-		require.Equal(t, tt.want, storageLine(doc, tt.chosen), "%s in %q, chosen %q", tt.st, tt.uploaded, tt.chosen)
+		doc := docsbot.Document{BackupStatus: tt.st, BackupProvider: tt.uploaded, SyncStatus: cmp.Or(tt.sync, docsbot.SyncOK)}
+		require.Equal(t, tt.want, storageLine(doc, tt.chosen, tt.other), "%s in %q, chosen %q, other account %v", tt.st, tt.uploaded, tt.chosen, tt.other)
 	}
 }
 
 func TestStorageLine_fileDeletedInDrive(t *testing.T) {
 	doc := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, BackupProvider: docsbot.ProviderYandex}
-	require.Equal(t, "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", storageLine(doc, docsbot.ProviderGoogle))
+	require.Equal(t, "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", storageLine(doc, docsbot.ProviderGoogle, false))
 }
 
 func TestHumanSize_boundaries(t *testing.T) {
@@ -323,31 +334,35 @@ func TestCardKeyboard_layout(t *testing.T) {
 		orig   string
 		want   [][]string       // button labels per row
 		chosen docsbot.Provider // "" keeps Google
+		other  bool             // the copy is in another account of the chosen cloud
 	}{
 		{"telegram only, not convertible",
 			docsbot.Document{ID: "d1", MIME: "text/plain"}, "", "",
-			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, ""},
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, "", false},
 		{"in drive, convertible, with folder and back",
 			drive, "fld", "s",
-			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, ""},
+			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
 		{"sync failed",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
 		{"file deleted in drive",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }), "", "",
-			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
+			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
 		{"revoked without link has no retry",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed; d.SyncReason = docsbot.SyncReasonRevoked }), "", "l:auto:2",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, ""},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
 		{"in yandex: no links to open",
 			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
-			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex},
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
 		{"google file after switching to yandex keeps its link",
 			drive, "fld", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
 		{"yandex file while google is chosen: the google folder only",
 			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
-			[][]string{{btnCardSend}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, ""},
+			[][]string{{btnCardSend}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
+		{"another account's failed sync offers no retry",
+			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -356,6 +371,7 @@ func TestCardKeyboard_layout(t *testing.T) {
 			if tt.chosen != "" {
 				card.Chosen = tt.chosen
 			}
+			card.OtherAccount = tt.other
 			for _, row := range cardKeyboard(card, tt.orig, "").InlineKeyboard {
 				require.LessOrEqual(t, len(row), 2, "at most two buttons per row")
 				var labels []string
@@ -419,15 +435,15 @@ func TestCard_yandexManualRecovery(t *testing.T) {
 		{docsbot.BackupReasonManual, "Связанную копию на Яндекс Диске подтвердить не удалось"},
 	} {
 		doc := docsbot.Document{ID: "copy-id", Title: "Документ", BackupStatus: docsbot.BackupFailed, BackupReason: tt.reason}
-		require.Contains(t, cardText(doc, docsbot.ProviderYandex), tt.text)
-		require.Contains(t, cardText(doc, docsbot.ProviderYandex), "copy-id")
+		require.Contains(t, cardText(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}), tt.text)
+		require.Contains(t, cardText(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}), "copy-id")
 		kb := cardKeyboard(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}, "", "Most")
 		require.Len(t, kb.InlineKeyboard[0], 2)
 		require.Contains(t, kb.InlineKeyboard[0][1].URL, "disk.yandex.ru/client/disk")
 	}
 	doc := docsbot.Document{ID: "saved", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed,
 		SyncReason: docsbot.SyncReasonManual, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/old/file.pdf"}
-	require.Contains(t, cardText(doc, docsbot.ProviderYandex), "Файл на Яндекс Диске не менял")
+	require.Contains(t, cardText(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}), "Файл на Яндекс Диске не менял")
 	for _, row := range cardKeyboard(docsbot.Card{Doc: doc, Chosen: docsbot.ProviderYandex}, "", "Most").InlineKeyboard {
 		for _, btn := range row {
 			require.NotEqual(t, btnRetryBackup, btn.Text)

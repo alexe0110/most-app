@@ -12,9 +12,12 @@ import (
 )
 
 // MarkSynced mirrors MarkSynced: only a pending sync at the same meta_version.
-func (r *FakeRepo) MarkSynced(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
+func (r *FakeRepo) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if b, ok := docsbot.ExpectedBinding(ctx); ok && (b.Generation != r.Generation || b.Provider != r.Chosen) {
+		return false, docsbot.ErrBindingChanged
+	}
 	d, ok := r.Docs[id]
 	if !ok || d.UserID != user || d.MetaVersion != version || d.SyncStatus != docsbot.SyncPending {
 		return false, nil
@@ -43,7 +46,8 @@ func (r *FakeRepo) TransitionSyncStatus(_ context.Context, user docsbot.UserID, 
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
 	if !ok || d.UserID != user || d.SyncStatus != change.From || d.BackupStatus != docsbot.BackupBackedUp ||
-		d.RemoteID != change.RemoteID || d.MetaVersion != change.MetaVersion || (change.To == docsbot.SyncOK && d.ContentDirty) {
+		d.RemoteID != change.RemoteID || d.MetaVersion != change.MetaVersion || (change.To == docsbot.SyncOK && d.ContentDirty) ||
+		change.Generation != r.Generation {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = change.To, change.Reason
@@ -83,14 +87,15 @@ func (r *FakeRepo) BackupStatusCounts(_ context.Context, user docsbot.UserID) ([
 	type group struct {
 		status   docsbot.BackupStatus
 		provider docsbot.Provider
+		account  docsbot.AccountKey
 	}
 	groups := map[group]int{}
 	for _, d := range r.SavedFor(user) {
-		groups[group{d.BackupStatus, d.BackupProvider}]++
+		groups[group{d.BackupStatus, d.BackupProvider, d.BackupAccount}]++
 	}
 	out := make([]docsbot.BackupStatusCount, 0, len(groups))
 	for g, n := range groups {
-		out = append(out, docsbot.BackupStatusCount{Status: g.status, Provider: g.provider, Count: n})
+		out = append(out, docsbot.BackupStatusCount{Status: g.status, Provider: g.provider, Account: g.account, Count: n})
 	}
 	return out, nil
 }
@@ -152,9 +157,14 @@ func (r *FakeRepo) folders(provider docsbot.Provider) map[docsbot.Category]strin
 	return nil
 }
 
-func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, provider docsbot.Provider, cat docsbot.Category) (string, bool, error) {
+// CategoryFolderID finds folders cached for Account only: an unknown account
+// knows none, another account's are not its own.
+func (r *FakeRepo) CategoryFolderID(_ context.Context, _ docsbot.UserID, provider docsbot.Provider, account docsbot.AccountKey, cat docsbot.Category) (string, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if account == "" || account != r.Account {
+		return "", false, nil
+	}
 	id, ok := r.folders(provider)[cat]
 	return id, ok, nil
 }

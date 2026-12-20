@@ -14,13 +14,15 @@ import (
 
 // fileMeta is the part of a Drive file the sync operations care about.
 type fileMeta struct {
-	Name    string   `json:"name"`
-	Parents []string `json:"parents"`
-	Trashed bool     `json:"trashed"`
+	Name      string   `json:"name"`
+	Parents   []string `json:"parents"`
+	Trashed   bool     `json:"trashed"`
+	OwnedByMe bool     `json:"ownedByMe"`
 }
 
 // Placement is where a file belongs: "<root>/<FolderName>" under Name.
 type Placement struct {
+	Account    string // opaque key of the connection's account for FolderCache ("" skips it)
 	CacheKey   string // stable key for FolderCache (the category slug)
 	FolderName string // human folder name under the root folder
 	Name       string // desired file name
@@ -36,11 +38,11 @@ func (s *Service) Place(ctx context.Context, userID, fileID string, to Placement
 		return "", err
 	}
 	err = s.resolveAndPlace(ctx, httpc, userID, fileID, to)
-	if errors.Is(err, errNotFound) && to.CacheKey != "" {
+	if errors.Is(err, errNotFound) && (folderSlot{userID, to.Account, to.CacheKey}).cached() {
 		// A cached folder vanished between the alive-check and use (resolve or
 		// the move into it): drop the cache and run once more (same recovery as
 		// Upload). A file that is really gone fails getMeta on the second run.
-		if derr := s.cache.DeleteFolderID(ctx, userID, to.CacheKey); derr != nil {
+		if derr := s.cache.DeleteFolderID(ctx, userID, to.Account, to.CacheKey); derr != nil {
 			return "", fmt.Errorf("reset folder cache: %w", derr)
 		}
 		err = s.resolveAndPlace(ctx, httpc, userID, fileID, to)
@@ -58,7 +60,7 @@ func (s *Service) resolveAndPlace(ctx context.Context, httpc *http.Client, userI
 	if err != nil {
 		return err
 	}
-	target, err := s.resolveFolder(ctx, httpc, userID, to.CacheKey, to.FolderName)
+	target, err := s.resolveFolder(ctx, httpc, folderSlot{userID, to.Account, to.CacheKey}, to.FolderName)
 	if err != nil {
 		return err
 	}
@@ -70,6 +72,9 @@ func (s *Service) resolveAndPlace(ctx context.Context, httpc *http.Client, userI
 // the update stays errNotFound: it may be the target folder (addParents) that
 // vanished, not the file, so the caller resets the folder cache and retries.
 func (s *Service) place(ctx context.Context, httpc *http.Client, fileID string, meta fileMeta, target, name string) error {
+	if !meta.OwnedByMe {
+		return ErrNotOwner
+	}
 	final, err := s.uniqueName(ctx, httpc, target, name, fileID)
 	if err != nil {
 		return fmt.Errorf("pick file name: %w", err)
@@ -118,6 +123,9 @@ func (s *Service) Trash(ctx context.Context, userID, fileID string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := s.getMeta(ctx, httpc, fileID); err != nil {
+		return err
+	}
 	if err := s.patch(ctx, httpc, "files.trash", fileID, "", map[string]any{"trashed": true}); err != nil {
 		return fileErr("drive trash file", err)
 	}
@@ -147,27 +155,18 @@ func (s *Service) Replace(ctx context.Context, userID, fileID, mime string, data
 	return nil
 }
 
-func (s *Service) resolveFolder(ctx context.Context, httpc *http.Client, userID, cacheKey, folderName string) (string, error) {
-	rootID, err := s.ensureFolder(ctx, httpc, userID, "", s.rootFolder, "root")
-	if err != nil {
-		return "", fmt.Errorf("ensure root folder: %w", err)
-	}
-	id, err := s.ensureFolder(ctx, httpc, userID, cacheKey, folderName, rootID)
-	if err != nil {
-		return "", fmt.Errorf("ensure category folder: %w", err)
-	}
-	return id, nil
-}
-
 func (s *Service) getMeta(ctx context.Context, httpc *http.Client, fileID string) (fileMeta, error) {
 	var meta fileMeta
-	u := s.baseURL + "/drive/v3/files/" + url.PathEscape(fileID) + "?fields=name,parents,trashed"
+	u := s.baseURL + "/drive/v3/files/" + url.PathEscape(fileID) + "?fields=name,parents,trashed,ownedByMe"
 	if err := s.do(ctx, "files.get", httpc, http.MethodGet, u, "", nil, &meta); err != nil {
 		return fileMeta{}, fileErr("drive get file", err)
 	}
 	if meta.Trashed {
 		// Trashed in the Drive UI: the file is gone as far as we are concerned.
 		return fileMeta{}, ErrFileNotFound
+	}
+	if !meta.OwnedByMe {
+		return fileMeta{}, ErrNotOwner
 	}
 	return meta, nil
 }

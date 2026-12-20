@@ -31,6 +31,13 @@ var (
 	// ErrNotRetryable means a retry was asked for a document that is not in the
 	// failed state (already retried, in flight, done) or is not the user's.
 	ErrNotRetryable = errors.New("backup not retryable")
+	// ErrBindingChanged means the cloud connection got a new consent while work
+	// under the old one was in flight: its outcome is not recorded, and the work
+	// runs again under the new connection.
+	ErrBindingChanged = errors.New("cloud connection changed")
+	// ErrAccountUnknown means the account of the cloud connection is not known
+	// yet, so a copy's owner cannot be compared with it; a retry may know it.
+	ErrAccountUnknown = errors.New("cloud account unknown")
 	// ErrRemoteMissing means the file is gone from the user's cloud storage.
 	ErrRemoteMissing = errors.New("remote file missing")
 	// ErrDuplicateFile means another document of the user already has this

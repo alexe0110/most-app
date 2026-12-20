@@ -156,7 +156,7 @@ func TestNotifyConnected_outcomeText(t *testing.T) {
 			notice: func(n *oauth.Notice) { n.GuardProvider, n.Busy = "google", true }},
 		{name: "another account is connected", provider: "google", current: true,
 			notice: func(n *oauth.Notice) { n.Busy, n.OtherAccount = true, true },
-			want: "Не подключил Google Диск: ты выбрал другой аккаунт, а копии сохраняются в уже подключённый. " +
+			want: "Не подключил Google Диск: не удалось подтвердить, что это тот же аккаунт. " +
 				"Чтобы сменить аккаунт, сначала отключи Google Диск — файлы в прежнем аккаунте останутся.",
 			wantMarkup: `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`},
 		{name: "another account was connected", provider: "google", current: false,

@@ -53,6 +53,16 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 			nil,
 		},
 		{
+			"another account of the active cloud is counted apart",
+			docsbot.SettingsView{
+				Storage: docsbot.ProviderGoogle, Total: 6, InDrive: 1, OtherAccount: 3, OnlyTelegram: 1,
+				OtherClouds: []docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 1}},
+			},
+			screenInfo{},
+			[]string{"☁️ В облаке: 1\n⛅ Ещё на Google Диске, в другом аккаунте: 3\n⛅ Ещё на Яндекс Диске: 1\n📥 Только в Telegram: 1"},
+			nil,
+		},
+		{
 			"no other cloud, no other-cloud line", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 2, InDrive: 2},
 			screenInfo{},
 			[]string{"☁️ В облаке: 2"},

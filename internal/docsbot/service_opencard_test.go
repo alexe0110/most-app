@@ -196,16 +196,6 @@ func (failingTransitionRepo) TransitionSyncStatus(context.Context, docsbot.UserI
 }
 
 func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
-	t.Run("drive status", func(t *testing.T) {
-		repo := docsbottest.NewFakeRepo()
-		doc := backedUpDoc(repo, nil)
-		svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{})
-
-		card, err := svc.OpenCard(t.Context(), user, doc.ID)
-
-		require.Error(t, err)
-		require.Equal(t, doc.ID, card.Doc.ID, "the card read so far is returned")
-	})
 	t.Run("transition", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
 		doc := backedUpDoc(repo, nil)
@@ -225,21 +215,4 @@ func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
 		_, err := svc.OpenCard(t.Context(), user, doc.ID)
 		require.NoError(t, err)
 	})
-}
-
-func TestService_OpenCard_throttleIsCheckedBeforeDriveStatus(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	doc := backedUpDoc(repo, nil)
-	var calls int
-	svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true, ExistsCalls: &calls}, docsbottest.FakeFiles{})
-	_, err := svc.OpenCard(t.Context(), user, doc.ID)
-	require.NoError(t, err)
-
-	// Within the window the status lookup is not even attempted, so its failure is not seen.
-	svc2 := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true, Err: errors.New("db down")}, docsbottest.FakeFiles{},
-		&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-	_, err = svc2.OpenCard(t.Context(), user, doc.ID)
-	require.Error(t, err, "first open on svc2 does consult the status")
-	_, err = svc2.OpenCard(t.Context(), user, doc.ID)
-	require.NoError(t, err, "the second one is throttled before Connected")
 }

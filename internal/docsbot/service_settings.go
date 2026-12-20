@@ -11,22 +11,24 @@ import (
 // ActiveStorage returns the user's active cloud: the chosen one while it is
 // connected, "" otherwise.
 func (s *Service) ActiveStorage(ctx context.Context, user UserID) (Provider, error) {
-	return s.activeCloud(ctx, user)
+	b, _, err := s.binding(ctx, user)
+	return b.Cloud(), err
 }
 
 // ChosenStorage returns the user's chosen cloud without checking that it is
 // connected ("" for none): the one a reconnect or a disconnect is about.
 func (s *Service) ChosenStorage(ctx context.Context, user UserID) (Provider, error) {
-	p, _, err := s.chosen(ctx, user)
-	return p, err
+	b, _, err := s.binding(ctx, user)
+	return b.Provider, err
 }
 
 // Settings reports the storage connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
-	chosen, active, err := s.clouds(ctx, user)
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return SettingsView{}, err
 	}
+	active := b.Cloud()
 	counts, err := s.repo.BackupStatusCounts(ctx, user)
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("backup status counts: %w", err)
@@ -35,7 +37,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{Storage: active, Chosen: chosen, InlineEnabled: inline}
+	view := SettingsView{Storage: active, Chosen: b.Provider, InlineEnabled: inline, AccountUnknown: b.Active && b.Account == ""}
 	var backedUp int
 	others := map[Provider]int{}
 	for _, c := range counts {
@@ -45,10 +47,14 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 			backedUp += c.Count
 			switch {
 			case active == "": // no cloud counts without an active cloud
-			case c.Provider == active:
-				view.InDrive += c.Count
-			default:
+			case c.Provider != active:
 				others[c.Provider] += c.Count
+			case b.Classify(c.Provider, c.Account) == CopyOtherAccount:
+				view.OtherAccount += c.Count
+			case b.Classify(c.Provider, c.Account) == CopyUnverified:
+				view.Unverified += c.Count
+			default:
+				view.InDrive += c.Count
 			}
 		case BackupFailed:
 			view.Failed += c.Count
@@ -76,7 +82,7 @@ func otherClouds(byProvider map[Provider]int) []CloudCount {
 // Disconnect turns the chosen cloud off. The storage adapter atomically
 // applies the status, cancels queued uploads and resets pending documents.
 func (s *Service) Disconnect(ctx context.Context, user UserID) error {
-	_, storage, err := s.chosen(ctx, user)
+	_, storage, err := s.binding(ctx, user)
 	if err != nil {
 		return err
 	}

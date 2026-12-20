@@ -163,18 +163,6 @@ func (s *Service) AuthURL(ctx context.Context, userID, bot string) (string, erro
 	return s.config().AuthCodeURL(state, opts...), nil
 }
 
-// Connected reports whether the user has an active (non-revoked) integration.
-func (s *Service) Connected(ctx context.Context, userID, bot string) (bool, error) {
-	ig, err := s.store.Integration(ctx, userID, bot, s.provider.Name)
-	if errors.Is(err, ErrNoIntegration) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return ig.Status == StatusActive, nil
-}
-
 // randomToken returns n cryptographically random bytes, URL-safe base64 encoded.
 func randomToken(n int) (string, error) {
 	b := make([]byte, n)

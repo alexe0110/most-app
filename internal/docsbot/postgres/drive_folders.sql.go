@@ -17,16 +17,23 @@ from drive_folders
 where user_id = $1
   and provider = $2
   and category = $3
+  and account_key = $4::text
 `
 
 type DeleteDriveFolderParams struct {
-	UserID   pgtype.UUID
-	Provider string
-	Category string
+	UserID     pgtype.UUID
+	Provider   string
+	Category   string
+	AccountKey string
 }
 
 func (q *Queries) DeleteDriveFolder(ctx context.Context, arg DeleteDriveFolderParams) error {
-	_, err := q.db.Exec(ctx, deleteDriveFolder, arg.UserID, arg.Provider, arg.Category)
+	_, err := q.db.Exec(ctx, deleteDriveFolder,
+		arg.UserID,
+		arg.Provider,
+		arg.Category,
+		arg.AccountKey,
+	)
 	return err
 }
 
@@ -41,39 +48,31 @@ func (q *Queries) DeleteUserDriveFolders(ctx context.Context, userID pgtype.UUID
 	return err
 }
 
-const deleteUserProviderFolders = `-- name: DeleteUserProviderFolders :exec
-delete
-from drive_folders
-where user_id = $1
-  and provider = $2
-`
-
-type DeleteUserProviderFoldersParams struct {
-	UserID   pgtype.UUID
-	Provider string
-}
-
-func (q *Queries) DeleteUserProviderFolders(ctx context.Context, arg DeleteUserProviderFoldersParams) error {
-	_, err := q.db.Exec(ctx, deleteUserProviderFolders, arg.UserID, arg.Provider)
-	return err
-}
-
 const getDriveFolder = `-- name: GetDriveFolder :one
 select user_id, category, drive_folder_id, created_at, provider, account_key
 from drive_folders
 where user_id = $1
   and provider = $2
   and category = $3
+  and account_key = $4::text
 `
 
 type GetDriveFolderParams struct {
-	UserID   pgtype.UUID
-	Provider string
-	Category string
+	UserID     pgtype.UUID
+	Provider   string
+	Category   string
+	AccountKey string
 }
 
+// Only the account's own folder; a row of another account, or of an unknown
+// one (null), is not found.
 func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) (DriveFolder, error) {
-	row := q.db.QueryRow(ctx, getDriveFolder, arg.UserID, arg.Provider, arg.Category)
+	row := q.db.QueryRow(ctx, getDriveFolder,
+		arg.UserID,
+		arg.Provider,
+		arg.Category,
+		arg.AccountKey,
+	)
 	var i DriveFolder
 	err := row.Scan(
 		&i.UserID,
@@ -87,10 +86,11 @@ func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) 
 }
 
 const upsertDriveFolder = `-- name: UpsertDriveFolder :one
-insert into drive_folders (user_id, provider, category, drive_folder_id)
-values ($1, $2, $3, $4)
+insert into drive_folders (user_id, provider, category, drive_folder_id, account_key)
+values ($1, $2, $3, $4, $5::text)
 on conflict (user_id, provider, category) do update
-    set drive_folder_id = excluded.drive_folder_id
+    set drive_folder_id = excluded.drive_folder_id,
+        account_key     = excluded.account_key
 returning user_id, category, drive_folder_id, created_at, provider, account_key
 `
 
@@ -99,14 +99,18 @@ type UpsertDriveFolderParams struct {
 	Provider      string
 	Category      string
 	DriveFolderID string
+	AccountKey    string
 }
 
+// One cached folder per category and cloud: the account that found it last
+// holds the row.
 func (q *Queries) UpsertDriveFolder(ctx context.Context, arg UpsertDriveFolderParams) (DriveFolder, error) {
 	row := q.db.QueryRow(ctx, upsertDriveFolder,
 		arg.UserID,
 		arg.Provider,
 		arg.Category,
 		arg.DriveFolderID,
+		arg.AccountKey,
 	)
 	var i DriveFolder
 	err := row.Scan(
