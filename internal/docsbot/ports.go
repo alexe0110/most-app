@@ -38,6 +38,10 @@ type Repo interface {
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
 	// the stuck-clock keeps running from enqueue time (sweeper 24h backstop).
 	MarkUploading(ctx context.Context, user UserID, id DocumentID) error
+	// ReserveIndependent marks an attempt ambiguous before sending any bytes.
+	ReserveIndependent(ctx context.Context, user UserID, id DocumentID, attempt IndependentReservation) (bool, error)
+	// FinishIndependent records the definitive result only for that reservation.
+	FinishIndependent(ctx context.Context, user UserID, id DocumentID, result IndependentResult) error
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
 	// CountNotBackedUp counts saved documents not yet in the cloud.
@@ -121,6 +125,7 @@ type CategoryCount struct {
 // in a cloud, Account "" for copies not verified.
 type BackupStatusCount struct {
 	Status   BackupStatus
+	Reason   BackupReason
 	Provider Provider
 	Account  AccountKey
 	Count    int
@@ -219,6 +224,32 @@ type StorageUpload struct {
 type RemoteFile struct {
 	ID             string
 	NeedsPlacement bool
+}
+
+// PreparedUpload contains a verified legacy file or a signed link ready for PUT.
+type PreparedUpload struct {
+	File RemoteFile
+	Href string
+}
+
+// IndependentStorage prepares a non-overwriting copy for a durable reservation.
+type IndependentStorage interface {
+	PrepareUpload(context.Context, UserID, StorageUpload) (PreparedUpload, error)
+	PutIndependent(context.Context, PreparedUpload, StorageUpload) error
+}
+
+// IndependentReservation identifies the document snapshot used for preparation.
+type IndependentReservation struct {
+	Locator string
+	Version int
+}
+
+// IndependentResult is the outcome of the exact reserved upload.
+type IndependentResult struct {
+	Locator string
+	Version int
+	Reason  BackupReason
+	Pages   int
 }
 
 // PageCounter counts the pages of a PDF; declared by the domain, implemented in
@@ -363,7 +394,7 @@ type StatusMessages interface {
 	ByID(ctx context.Context, user UserID, id StatusMessageID) (StatusMessage, error)
 	// PurgeClosed deletes every user's status messages closed before olderThan
 	// and returns how many were removed; the documents they listed stay. A message
-	// with a failed upload is kept: its retry button still needs it.
+	// with a retryable failed upload is kept: its retry button still needs it.
 	PurgeClosed(ctx context.Context, olderThan time.Time) (int, error)
 }
 

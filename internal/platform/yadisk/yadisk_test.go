@@ -219,7 +219,7 @@ func TestDo_contextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := d.svc().Upload(ctx, "u1", sampleUpload())
+	_, err := d.svc().PrepareUpload(ctx, "u1", sampleUpload())
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotContains(t, err.Error(), "Паспорт")

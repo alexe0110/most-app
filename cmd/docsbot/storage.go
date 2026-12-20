@@ -112,18 +112,28 @@ type yadiskStorage struct {
 	yd *yadisk.Service
 }
 
-func (d yadiskStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
-	f, err := d.yd.Upload(ctx, string(user), yadisk.Upload{
-		FolderName: in.Category.FolderName(),
-		Name:       in.Name,
-		MIME:       in.MIME,
-		Data:       in.Data,
-		DocID:      in.DocID,
-	})
+func (d yadiskStorage) Upload(context.Context, docsbot.UserID, docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+	// Independent writes must pass through the domain's reservation.
+	return docsbot.RemoteFile{}, docsbot.ErrStorageManual
+}
+
+func yandexUpload(in docsbot.StorageUpload) yadisk.Upload {
+	return yadisk.Upload{FolderName: in.Category.FolderName(), Name: in.Name, MIME: in.MIME, Data: in.Data, DocID: in.DocID}
+}
+
+func (d yadiskStorage) PrepareUpload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.PreparedUpload, error) {
+	prepared, err := d.yd.PrepareUpload(ctx, string(user), yandexUpload(in))
 	if err != nil {
-		return docsbot.RemoteFile{}, storageErr(err)
+		return docsbot.PreparedUpload{}, storageErr(err)
 	}
-	return docsbot.RemoteFile{ID: f.ID, NeedsPlacement: f.NeedsPlacement}, nil
+	return docsbot.PreparedUpload{
+		File: docsbot.RemoteFile{ID: prepared.File.ID, NeedsPlacement: prepared.File.NeedsPlacement},
+		Href: prepared.Href,
+	}, nil
+}
+
+func (d yadiskStorage) PutIndependent(ctx context.Context, prepared docsbot.PreparedUpload, in docsbot.StorageUpload) error {
+	return storageErr(d.yd.PutIndependent(ctx, yadisk.PreparedUpload{Href: prepared.Href}, yandexUpload(in)))
 }
 
 func (d yadiskStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {

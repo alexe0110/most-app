@@ -39,6 +39,10 @@ func (d *docs) onSetCategory(ctx context.Context, b *bot.Bot, p press) {
 	}
 	d.log.InfoContext(ctx, "document recategorized", "user_id", user, "doc_id", card.Doc.ID, "category", cat)
 	orig := d.origin(chatID, msgID)
+	if card.Doc.BackupReason.Manual() {
+		d.editCardText(ctx, b, chatID, msgID, cardText(card)+"\n"+textIndependentEdit, d.cardKB(ctx, card, orig), orig)
+		return
+	}
 	if card.FileInOldFolder {
 		stayed := fmt.Sprintf(textDriveFileStayed, cloudOf(docCloud(card.Doc, card.Chosen)).Loc)
 		d.editCardText(ctx, b, chatID, msgID, cardText(card)+"\n"+stayed, d.cardKB(ctx, card, orig), orig)
@@ -211,6 +215,10 @@ func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 	default:
 		d.log.InfoContext(ctx, "document renamed", "user_id", user, "doc_id", e.id)
 		orig := d.origin(e.chat, e.msg)
+		if card.Doc.BackupReason.Manual() {
+			d.editCardText(ctx, b, e.chat, e.msg, cardText(card)+"\n"+textIndependentEdit, d.cardKB(ctx, card, orig), orig)
+			return
+		}
 		d.showCard(ctx, b, user, e.chat, e.msg, card, orig)
 	}
 }

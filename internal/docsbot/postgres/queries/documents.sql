@@ -54,7 +54,8 @@ set backup_status = @backup_status,
     backup_reason = null,
     updated_at    = now()
 where id = @id
-  and user_id = @user_id;
+  and user_id = @user_id
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
 
 -- name: FailDocumentBackup :exec
 -- Unconditional on purpose: correct only while the upload queue runs one worker
@@ -65,7 +66,8 @@ set backup_status = 'failed',
     backup_reason = @backup_reason,
     updated_at    = now()
 where id = @id
-  and user_id = @user_id;
+  and user_id = @user_id
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
 
 -- name: MarkDocumentUploading :exec
 -- Unconditional on purpose: correct only while the upload queue runs one worker
@@ -75,7 +77,41 @@ update documents
 set backup_status = 'uploading',
     backup_reason = null
 where id = @id
-  and user_id = @user_id;
+  and user_id = @user_id
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
+
+-- name: ReserveIndependentUpload :execrows
+-- A crash at any point after this commits must leave an ambiguous attempt.
+update documents
+set backup_status = 'failed',
+    backup_reason = 'manual',
+    remote_id = @locator::text,
+    backup_provider = 'yandex',
+    backup_account = @account::text,
+    updated_at = now()
+where id = @id
+  and user_id = @user_id
+  and status = 'saved'
+  and meta_version = @version::integer
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and remote_id is null;
+
+-- name: FinishIndependentUpload :execrows
+-- Only this attempt's definite outcome may remove its reservation.
+update documents
+set backup_reason = @reason::text,
+    remote_id = case when @reason::text = 'quota' then null else remote_id end,
+    backup_provider = case when @reason::text = 'quota' then null else backup_provider end,
+    backup_account = case when @reason::text = 'quota' then null else backup_account end,
+    page_count = case when meta_version = @version::integer then coalesce(nullif(@pages::integer, 0), page_count) else page_count end,
+    updated_at = now()
+where id = @id
+  and user_id = @user_id
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = @locator::text;
 
 -- name: ClaimFailedForRetry :execrows
 -- Atomically takes a failed upload for retry; 0 rows means it is not failed
@@ -98,9 +134,7 @@ set backup_status   = 'pending',
 where id = @id
   and documents.user_id = @user_id::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
-  ));
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
@@ -157,9 +191,7 @@ from documents
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status not in ('backed_up', 'too_large')
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
-  ));
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
 
 -- name: DocumentCategoryCounts :many
 select category, count(*) as n
@@ -383,22 +415,21 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
 -- backup_account ('' unverified) counts only with a remote copy (remote_id,
 -- which comes with backup_provider): an old binary may leave it behind without one.
 select backup_status,
+       coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
        count(*)                                                                     as n
 from documents
 where user_id = @user_id
   and status = 'saved'
-group by 1, 2, 3;
+group by 1, 2, 3, 4;
 
 -- name: ClaimFailedDocuments :many
 -- Atomically takes every failed upload of the user for retry.
@@ -409,9 +440,7 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = @user_id::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many
@@ -442,7 +471,8 @@ where user_id = @user_id;
 
 -- name: ResetPendingUploads :exec
 update documents
-set backup_status = 'none',
+set backup_status = case when @provider::text = 'yandex' and backup_status = 'uploading' then 'failed' else 'none' end,
+    backup_reason = case when @provider::text = 'yandex' and backup_status = 'uploading' then 'manual' else null end,
     updated_at    = now()
 where user_id = @user_id
   and status = 'saved'

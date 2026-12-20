@@ -131,20 +131,23 @@ const (
 	textStatusMore  = "и ещё %d %s"           // hidden documents, plural("документ")
 
 	// Storage lines of a card: %s is a cloudName phrase, the case is in the comment.
-	textStoragePending      = "⏳ Загружаю %s…"                          // Acc
-	textStorageInDrive      = "☁️ %s · копия в Telegram"                // Title
-	textStorageInOtherAcc   = "⛅ %s, другой аккаунт · копия в Telegram" // Title
-	textStorageFailed       = "⚠️ Не удалось загрузить %s"              // Acc
-	textStorageTooLarge     = "📥 Только в Telegram: больше %d\u00A0МБ"  // docsbot.MaxDriveBytes in MB
-	textStorageSyncing      = "⏳ Обновляю %s…"                          // Loc
-	textStorageSyncFailed   = "⚠️ Не удалось обновить %s"               // Loc
-	textStorageSyncRevoked  = "⚠️ Не удалось обновить %s: нет доступа"  // Loc
-	textStorageSyncManual   = "Документ в Telegram. Файл на Яндекс Диске не менял. Открой папку и проверь копию."
-	textIndependentCopy     = "Документ в Telegram. Яндекс Диск подтвердил создание отдельной копии «%s» в папке «%s». Проверь её там."
-	textUnconfirmedCopy     = "Документ в Telegram. Связанную копию на Яндекс Диске подтвердить не удалось. Проверь папку приложения, в том числе «%s» и файл «%s»."
-	textStorageMissing      = "📥 Файла нет %s, копия осталась в Telegram"                           // Loc
-	textDriveFileStayed     = "Файл остался %s в прежней папке — перенеси его вручную, если нужно." // Loc
-	textStorageTelegramOnly = "📥 Только в Telegram"
+	textStoragePending          = "⏳ Загружаю %s…"                          // Acc
+	textStorageInDrive          = "☁️ %s · копия в Telegram"                // Title
+	textStorageInOtherAcc       = "⛅ %s, другой аккаунт · копия в Telegram" // Title
+	textStorageFailed           = "⚠️ Не удалось загрузить %s"              // Acc
+	textStorageTooLarge         = "📥 Только в Telegram: больше %d\u00A0МБ"  // docsbot.MaxDriveBytes in MB
+	textStorageSyncing          = "⏳ Обновляю %s…"                          // Loc
+	textStorageSyncFailed       = "⚠️ Не удалось обновить %s"               // Loc
+	textStorageSyncRevoked      = "⚠️ Не удалось обновить %s: нет доступа"  // Loc
+	textStorageSyncManual       = "Документ в Telegram. Файл на Яндекс Диске не менял. Открой папку и проверь копию."
+	textIndependentCopy         = "Документ в Telegram. Яндекс Диск подтвердил создание отдельной копии «%s» в папке «%s»."
+	textUnconfirmedPath         = "Документ в Telegram. Результат загрузки на Яндекс Диск неизвестен. Проверь файл «%s» в папке «%s»."
+	textIndependentOtherAccount = "Загрузка относится к другому аккаунту."
+	textIndependentEdit         = "Изменение сохранено в Telegram. Если копия есть на Яндекс Диске, измени её вручную."
+	textUnconfirmedCopy         = "Документ в Telegram. Связанную копию на Яндекс Диске подтвердить не удалось. Проверь папку приложения, в том числе «%s» и файл «%s»."
+	textStorageMissing          = "📥 Файла нет %s, копия осталась в Telegram"                           // Loc
+	textDriveFileStayed         = "Файл остался %s в прежней папке — перенеси его вручную, если нужно." // Loc
+	textStorageTelegramOnly     = "📥 Только в Telegram"
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: документы не должны попадать в общий чат. Напиши мне в личку."
@@ -202,7 +205,7 @@ const (
 	// textDisconnected: cloudName.Nom; the verb comes first, so «облако» fits too.
 	textDisconnected = "Отключил %s. Файлы, которые уже там, остались на месте. " +
 		"Новые документы будут храниться в Telegram. Подключить снова можно в /settings."
-	textNoFailed = "Документов с ошибкой загрузки нет."
+	textNoFailed = "Сейчас нет документов, доступных для повторной загрузки."
 
 	textExportEmpty        = "Пока нечего присылать — сохранённых документов нет."
 	textExportRunning      = "Присылаю документы — подожди, пока закончу."
@@ -326,8 +329,11 @@ const (
 const (
 	textStatusProgress         = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
 	textStatusDone             = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
-	textStatusPartial          = "⚠️ Загрузил %d из %d"     // backed up, total
-	textStatusLineDone         = "• ✅ %s"                   // title
+	textStatusCopies           = "✅ Создано копий: %d из %d"
+	textStatusCopiesPartial    = "⚠️ Создано копий: %d из %d"
+	textStatusLineIndependent  = "• ✅ %s — создана отдельная копия"
+	textStatusPartial          = "⚠️ Загрузил %d из %d" // backed up, total
+	textStatusLineDone         = "• ✅ %s"               // title
 	textStatusLineUnverified   = "• ⚠️ %s — аккаунт копии не проверен"
 	textStatusLineOtherAccount = "• ⛅ %s — копия в другом аккаунте"
 	textStatusLineOtherCloud   = "• ⛅ %s — копия в другом облаке"
@@ -353,12 +359,14 @@ const (
 	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
 		"Подключи его заново — документы в Telegram на месте."
 	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
-	textSettingsSwitch   = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	textSettingsInline   = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
-	textSettingsTotal    = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive  = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
-	textSettingsTelegram = "📥 Только в Telegram: %d"                             // %d = documents
-	textSettingsFailed   = "⚠️ Не загрузились: %d"                               // %d = documents
+	textSettingsSwitch         = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
+	textSettingsInline         = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
+	textSettingsTotal          = "Документов: %d"                                      // %d = all documents
+	textSettingsInDrive        = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
+	textSettingsTelegram       = "📥 Только в Telegram: %d"                             // %d = documents
+	textSettingsRecordedCopies = "☁️ В облаке: %d (по записям)"
+	textSettingsUnknownCopies  = "⚠️ Результат загрузки неизвестен: %d"
+	textSettingsFailed         = "⚠️ Не загрузились: %d" // %d = documents
 	// textSettingsInOtherCloud counts documents left in a cloud other than the
 	// active one: cloudName.Loc, count.
 	textSettingsInOtherCloud = "⛅ Ещё %s: %d"

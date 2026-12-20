@@ -61,9 +61,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at
 `
 
@@ -107,9 +105,7 @@ set backup_status   = 'pending',
 where id = $1
   and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = $2::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 type ClaimFailedForRetryParams struct {
@@ -166,9 +162,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at
 `
 
@@ -205,9 +199,7 @@ from documents
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status not in ('backed_up', 'too_large')
-  and not (coalesce(backup_reason, '') in ('manual', 'independent') and exists (
-    select 1 from docs_settings s where s.user_id = $1::uuid and s.storage_provider = 'yandex'
-  ))
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 func (q *Queries) CountDocumentsNotBackedUp(ctx context.Context, userID pgtype.UUID) (int64, error) {
@@ -346,17 +338,19 @@ func (q *Queries) DeleteUserDocuments(ctx context.Context, userID pgtype.UUID) e
 
 const documentBackupStatusCounts = `-- name: DocumentBackupStatusCounts :many
 select backup_status,
+       coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
        count(*)                                                                     as n
 from documents
 where user_id = $1
   and status = 'saved'
-group by 1, 2, 3
+group by 1, 2, 3, 4
 `
 
 type DocumentBackupStatusCountsRow struct {
 	BackupStatus   string
+	BackupReason   string
 	BackupProvider pgtype.Text
 	BackupAccount  string
 	N              int64
@@ -375,6 +369,7 @@ func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.
 		var i DocumentBackupStatusCountsRow
 		if err := rows.Scan(
 			&i.BackupStatus,
+			&i.BackupReason,
 			&i.BackupProvider,
 			&i.BackupAccount,
 			&i.N,
@@ -430,6 +425,7 @@ set backup_status = 'failed',
     updated_at    = now()
 where id = $2
   and user_id = $3
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 type FailDocumentBackupParams struct {
@@ -444,6 +440,47 @@ type FailDocumentBackupParams struct {
 func (q *Queries) FailDocumentBackup(ctx context.Context, arg FailDocumentBackupParams) error {
 	_, err := q.db.Exec(ctx, failDocumentBackup, arg.BackupReason, arg.ID, arg.UserID)
 	return err
+}
+
+const finishIndependentUpload = `-- name: FinishIndependentUpload :execrows
+update documents
+set backup_reason = $1::text,
+    remote_id = case when $1::text = 'quota' then null else remote_id end,
+    backup_provider = case when $1::text = 'quota' then null else backup_provider end,
+    backup_account = case when $1::text = 'quota' then null else backup_account end,
+    page_count = case when meta_version = $2::integer then coalesce(nullif($3::integer, 0), page_count) else page_count end,
+    updated_at = now()
+where id = $4
+  and user_id = $5
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = $6::text
+`
+
+type FinishIndependentUploadParams struct {
+	Reason  string
+	Version int32
+	Pages   int32
+	ID      pgtype.UUID
+	UserID  pgtype.UUID
+	Locator string
+}
+
+// Only this attempt's definite outcome may remove its reservation.
+func (q *Queries) FinishIndependentUpload(ctx context.Context, arg FinishIndependentUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishIndependentUpload,
+		arg.Reason,
+		arg.Version,
+		arg.Pages,
+		arg.ID,
+		arg.UserID,
+		arg.Locator,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getDocumentByID = `-- name: GetDocumentByID :one
@@ -968,6 +1005,7 @@ set backup_status = 'uploading',
     backup_reason = null
 where id = $1
   and user_id = $2
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 type MarkDocumentUploadingParams struct {
@@ -1198,17 +1236,63 @@ func (q *Queries) ReplaceDocumentContent(ctx context.Context, arg ReplaceDocumen
 	return queued, err
 }
 
+const reserveIndependentUpload = `-- name: ReserveIndependentUpload :execrows
+update documents
+set backup_status = 'failed',
+    backup_reason = 'manual',
+    remote_id = $1::text,
+    backup_provider = 'yandex',
+    backup_account = $2::text,
+    updated_at = now()
+where id = $3
+  and user_id = $4
+  and status = 'saved'
+  and meta_version = $5::integer
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and remote_id is null
+`
+
+type ReserveIndependentUploadParams struct {
+	Locator string
+	Account string
+	ID      pgtype.UUID
+	UserID  pgtype.UUID
+	Version int32
+}
+
+// A crash at any point after this commits must leave an ambiguous attempt.
+func (q *Queries) ReserveIndependentUpload(ctx context.Context, arg ReserveIndependentUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveIndependentUpload,
+		arg.Locator,
+		arg.Account,
+		arg.ID,
+		arg.UserID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resetPendingUploads = `-- name: ResetPendingUploads :exec
 update documents
-set backup_status = 'none',
+set backup_status = case when $1::text = 'yandex' and backup_status = 'uploading' then 'failed' else 'none' end,
+    backup_reason = case when $1::text = 'yandex' and backup_status = 'uploading' then 'manual' else null end,
     updated_at    = now()
-where user_id = $1
+where user_id = $2
   and status = 'saved'
   and backup_status in ('pending', 'uploading')
 `
 
-func (q *Queries) ResetPendingUploads(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, resetPendingUploads, userID)
+type ResetPendingUploadsParams struct {
+	Provider string
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) ResetPendingUploads(ctx context.Context, arg ResetPendingUploadsParams) error {
+	_, err := q.db.Exec(ctx, resetPendingUploads, arg.Provider, arg.UserID)
 	return err
 }
 
@@ -1584,6 +1668,7 @@ set backup_status = $1,
     updated_at    = now()
 where id = $2
   and user_id = $3
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 type UpdateDocumentBackupStatusParams struct {

@@ -67,7 +67,7 @@ func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []do
 	defer r.mu.Unlock()
 	var docs []docsbot.Document
 	for _, d := range r.SavedFor(user) {
-		if slices.Contains(from, d.BackupStatus) && (r.Chosen != docsbot.ProviderYandex || !d.BackupReason.Manual()) {
+		if slices.Contains(from, d.BackupStatus) && !d.BackupReason.Manual() {
 			docs = append(docs, d)
 		}
 	}
@@ -86,16 +86,17 @@ func (r *FakeRepo) BackupStatusCounts(_ context.Context, user docsbot.UserID) ([
 	defer r.mu.Unlock()
 	type group struct {
 		status   docsbot.BackupStatus
+		reason   docsbot.BackupReason
 		provider docsbot.Provider
 		account  docsbot.AccountKey
 	}
 	groups := map[group]int{}
 	for _, d := range r.SavedFor(user) {
-		groups[group{d.BackupStatus, d.BackupProvider, d.BackupAccount}]++
+		groups[group{d.BackupStatus, d.BackupReason, d.BackupProvider, d.BackupAccount}]++
 	}
 	out := make([]docsbot.BackupStatusCount, 0, len(groups))
 	for g, n := range groups {
-		out = append(out, docsbot.BackupStatusCount{Status: g.status, Provider: g.provider, Account: g.account, Count: n})
+		out = append(out, docsbot.BackupStatusCount{Status: g.status, Reason: g.reason, Provider: g.provider, Account: g.account, Count: n})
 	}
 	return out, nil
 }

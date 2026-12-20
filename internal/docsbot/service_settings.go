@@ -38,30 +38,39 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
 	view := SettingsView{Storage: active, Chosen: b.Provider, InlineEnabled: inline, AccountUnknown: b.Active && b.Account == ""}
-	var backedUp int
 	others := map[Provider]int{}
 	for _, c := range counts {
 		view.Total += c.Count
-		switch c.Status {
-		case BackupBackedUp:
-			backedUp += c.Count
+		switch {
+		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
+			// Legacy independent acknowledgements have no recorded account.
+			independent := c.Reason == BackupReasonIndependent
+			if independent {
+				c.Provider = ProviderYandex
+			}
 			switch {
-			case active == "": // no cloud counts without an active cloud
+			case active == "":
 			case c.Provider != active:
 				others[c.Provider] += c.Count
 			case b.Classify(c.Provider, c.Account) == CopyOtherAccount:
 				view.OtherAccount += c.Count
-			case b.Classify(c.Provider, c.Account) == CopyUnverified:
+			case !independent && b.Classify(c.Provider, c.Account) == CopyUnverified:
 				view.Unverified += c.Count
 			default:
 				view.InDrive += c.Count
 			}
-		case BackupFailed:
-			view.Failed += c.Count
+		case c.Reason == BackupReasonManual || c.Status == BackupUploading && active == ProviderYandex:
+			view.Unknown += c.Count
+		default:
+			view.OnlyTelegram += c.Count
+			if c.Status == BackupFailed {
+				view.Failed += c.Count
+				if active != "" && b.Account != "" {
+					view.Retryable += c.Count
+				}
+			}
 		}
 	}
-	// A document in another cloud is not Telegram-only, active cloud or not.
-	view.OnlyTelegram = view.Total - backedUp - view.Failed
 	view.OtherClouds = otherClouds(others)
 	return view, nil
 }

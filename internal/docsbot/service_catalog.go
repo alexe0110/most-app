@@ -27,7 +27,7 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 		return Card{}, Binding{}, nil, err
 	}
 	card := Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
-	if doc.InDrive() {
+	if doc.InDrive() || doc.BackupReason.Manual() {
 		// The file may still sit in an older category folder until the sync worker
 		// moves it, so link only to the file itself.
 		return card, b, storage, nil

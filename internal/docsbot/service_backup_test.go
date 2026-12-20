@@ -379,3 +379,114 @@ func TestService_SweepStuckUploads(t *testing.T) {
 		})
 	}
 }
+
+type independentDisk struct {
+	docsbottest.FakeStorage
+	putErr       error
+	puts         int
+	afterPrepare func()
+	duringPut    func()
+}
+
+func (d *independentDisk) PrepareUpload(_ context.Context, _ docsbot.UserID, in docsbot.StorageUpload) (docsbot.PreparedUpload, error) {
+	if d.afterPrepare != nil {
+		d.afterPrepare()
+	}
+	return docsbot.PreparedUpload{File: docsbot.RemoteFile{ID: "app:/Работа/" + in.Name}, Href: "link"}, nil
+}
+
+func (d *independentDisk) PutIndependent(_ context.Context, _ docsbot.PreparedUpload, _ docsbot.StorageUpload) error {
+	d.puts++
+	if d.duringPut != nil {
+		d.duringPut()
+	}
+	return d.putErr
+}
+
+type lostIndependentResult struct {
+	*docsbottest.FakeRepo
+	fail bool
+}
+
+func (r *lostIndependentResult) FinishIndependent(ctx context.Context, u docsbot.UserID, id docsbot.DocumentID, result docsbot.IndependentResult) error {
+	if r.fail {
+		r.fail = false
+		return errors.New("result persistence failed")
+	}
+	return r.FakeRepo.FinishIndependent(ctx, u, id, result)
+}
+
+func TestService_Backup_independentOutcomeIsDurable(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		lost bool
+		want docsbot.BackupReason
+	}{
+		{"confirmed", docsbot.ErrIndependentCopy, false, docsbot.BackupReasonIndependent},
+		{"timeout", docsbot.ErrStorageManual, false, docsbot.BackupReasonManual},
+		{"acknowledgement lost before persistence", docsbot.ErrIndependentCopy, true, docsbot.BackupReasonManual},
+		{"quota", docsbot.ErrStorageFull, false, docsbot.BackupReasonQuota},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &lostIndependentResult{FakeRepo: docsbottest.NewFakeRepo(), fail: tt.lost}
+			repo.Chosen = docsbot.ProviderYandex
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending, Category: docsbot.CatWork, Title: "scan", TgFileID: "tg", MIME: "application/pdf"})
+			disk := &independentDisk{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, putErr: tt.err}
+			svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderYandex: disk}, docsbottest.Ports{
+				Files: docsbottest.FakeFiles{Data: []byte("x")}, Uploads: &docsbottest.FakeUploads{Repo: repo.FakeRepo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo.FakeRepo), Syncs: &docsbottest.FakeSyncs{Repo: repo.FakeRepo},
+			})
+			_, err := svc.Backup(t.Context(), user, doc.ID)
+			if tt.lost {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			got := repo.Docs[doc.ID]
+			require.Equal(t, tt.want, got.BackupReason)
+			require.Equal(t, docsbot.BackupFailed, got.BackupStatus)
+			if tt.want.Manual() {
+				require.Equal(t, "app:/Работа/scan.pdf", got.RemoteID)
+				require.Equal(t, docsbottest.AccountA, got.BackupAccount)
+				_, err = svc.Backup(t.Context(), user, doc.ID)
+				require.NoError(t, err)
+				require.Equal(t, 1, disk.puts)
+			} else {
+				require.Empty(t, got.RemoteID)
+			}
+		})
+	}
+}
+
+func TestService_Backup_independentPreparationAndResultUseVersion(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	repo.Chosen = docsbot.ProviderYandex
+	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending, Category: docsbot.CatWork, Title: "scan", Kind: docsbot.KindDocument, TgFileID: "tg", MIME: "application/pdf", PageCount: 7})
+	syncs := &docsbottest.FakeSyncs{Repo: repo}
+	disk := &independentDisk{FakeStorage: docsbottest.FakeStorage{IsConnected: true}, putErr: docsbot.ErrIndependentCopy}
+	disk.afterPrepare = func() {
+		require.NoError(t, repo.SetTitle(t.Context(), user, doc.ID, "renamed"))
+		disk.afterPrepare = nil
+	}
+	disk.duringPut = func() {
+		ok, err := syncs.ReplaceContent(t.Context(), user, doc.ID, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "new", FileUniqueID: "new", MIME: "application/pdf", PageCount: 2}, docsbot.Binding{})
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderYandex: disk}, docsbottest.Ports{
+		Files: docsbottest.FakeFiles{Data: []byte("x")}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: syncs,
+	})
+	_, err := svc.Backup(t.Context(), user, doc.ID)
+	require.ErrorIs(t, err, docsbot.ErrUploadChanged)
+	require.Zero(t, disk.puts)
+	require.Empty(t, repo.Docs[doc.ID].RemoteID)
+	_, err = svc.Backup(t.Context(), user, doc.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, disk.puts)
+	got := repo.Docs[doc.ID]
+	require.Equal(t, "app:/Работа/renamed.pdf", got.RemoteID)
+	require.Equal(t, docsbot.BackupReasonIndependent, got.BackupReason)
+	require.Equal(t, 2, got.PageCount)
+	require.Equal(t, "new", got.TgFileID)
+	require.Empty(t, syncs.Jobs)
+}

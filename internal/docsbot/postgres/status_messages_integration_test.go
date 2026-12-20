@@ -195,11 +195,17 @@ func TestStatusMessages_purgeClosedKeepsOpenAndRecent(t *testing.T) {
 	failed := newDoc(t, repo, u, "p3")
 	require.NoError(t, repo.Attach(ctx, user, failed, withFailed.ID))
 	require.NoError(t, repo.SetBackupStatus(ctx, user, failed, docsbot.BackupFailed))
+	for i, reason := range []docsbot.BackupReason{docsbot.BackupReasonManual, docsbot.BackupReasonIndependent} {
+		sm := newClosed(user, 6+i, "30 hours")
+		id := newDoc(t, repo, u, string(reason))
+		require.NoError(t, repo.Attach(ctx, user, id, sm.ID))
+		require.NoError(t, repo.FailBackup(ctx, user, id, reason))
+	}
 
 	n, err := repo.PurgeClosed(ctx, time.Now().Add(-24*time.Hour))
 
 	require.NoError(t, err)
-	require.Equal(t, 2, n, "closed messages of every user past the cutoff, except the one with a failed upload")
+	require.Equal(t, 4, n, "only the retryable failed upload keeps its old message")
 	_, err = repo.ByID(ctx, user, old.ID)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	_, err = repo.ByID(ctx, otherID, oldOther.ID)

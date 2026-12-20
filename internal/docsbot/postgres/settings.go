@@ -30,6 +30,7 @@ func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID)
 	for _, row := range rows {
 		out = append(out, docsbot.BackupStatusCount{
 			Status:   docsbot.BackupStatus(row.BackupStatus),
+			Reason:   docsbot.BackupReason(row.BackupReason),
 			Provider: docsbot.Provider(row.BackupProvider.String),
 			Account:  docsbot.AccountKey(row.BackupAccount),
 			Count:    int(row.N),

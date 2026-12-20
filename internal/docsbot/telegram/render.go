@@ -77,7 +77,11 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	}
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
-		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
+		if v.Storage == docsbot.ProviderYandex {
+			fmt.Fprintf(b, "\n"+textSettingsRecordedCopies, v.InDrive)
+		} else {
+			fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
+		}
 		if v.Unverified > 0 {
 			fmt.Fprintf(b, "\n"+textSettingsUnverified, v.Unverified)
 		}
@@ -88,6 +92,9 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 			fmt.Fprintf(b, "\n"+textSettingsInOtherCloud, cloudOf(c.Provider).Loc, c.Count)
 		}
 		fmt.Fprintf(b, "\n"+textSettingsTelegram, v.OnlyTelegram)
+	}
+	if v.Unknown > 0 {
+		fmt.Fprintf(b, "\n"+textSettingsUnknownCopies, v.Unknown)
 	}
 	if v.Failed > 0 {
 		fmt.Fprintf(b, "\n"+textSettingsFailed, v.Failed)
@@ -117,9 +124,9 @@ func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, i
 	}
 	// Retry only makes sense while cloud storage is connected; a disconnected retry would
 	// re-fail every document and spam reconnect prompts.
-	if v.Storage != "" && v.Failed > 0 && !v.AccountUnknown {
+	if v.Storage != "" && v.Retryable > 0 && !v.AccountUnknown {
 		rows = append(rows, []models.InlineKeyboardButton{{
-			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Failed), CallbackData: docCB(actRetryAll, ""),
+			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Retryable), CallbackData: docCB(actRetryAll, ""),
 		}})
 	}
 	rows = append(rows, inlineToggleRow(v.InlineEnabled))
@@ -258,6 +265,13 @@ func activeCloud(p docsbot.Provider, account docsbot.AccountKey) docsbot.Binding
 func storageIcon(doc docsbot.Document, active docsbot.Binding) string {
 	inCloud := doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing
 	switch {
+	case doc.BackupReason == docsbot.BackupReasonManual:
+		return "⚠️"
+	case doc.BackupReason == docsbot.BackupReasonIndependent:
+		if active.Provider != "" && (active.Provider != docsbot.ProviderYandex || active.Classify(docsbot.ProviderYandex, doc.BackupAccount) == docsbot.CopyOtherAccount) {
+			return "⛅"
+		}
+		return "☁️"
 	case inCloud && (active.Provider == "" || active.Acts(doc)):
 		return "☁️"
 	case inCloud: // another cloud, or another account of the active one

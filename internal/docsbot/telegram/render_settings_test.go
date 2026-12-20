@@ -49,7 +49,7 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 				OtherClouds: []docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 79}},
 			},
 			screenInfo{},
-			[]string{"☁️ В облаке: 1\n⛅ Ещё на Google Диске: 79\n📥 Только в Telegram: 1"},
+			[]string{"☁️ В облаке: 1 (по записям)\n⛅ Ещё на Google Диске: 79\n📥 Только в Telegram: 1"},
 			nil,
 		},
 		{
@@ -81,7 +81,7 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 			nil,
 		},
 		{
-			"failed uploads are counted", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 4},
+			"failed uploads are counted", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 4, Retryable: 4},
 			screenInfo{},
 			[]string{"⚠️ Не загрузились: 4"},
 			nil,
@@ -105,4 +105,30 @@ func TestHelpText_fitsAMessageWithTheLongestOptionalLines(t *testing.T) {
 	d := &docs{botUsername: strings.Repeat("a", 32), privacyURL: "https://" + strings.Repeat("a", 2000) + ".example/privacy"}
 
 	require.LessOrEqual(t, utf8.RuneCountInString(d.helpText()), 4096)
+}
+
+func TestRenderSettings_retryOnlyEligible(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		view docsbot.SettingsView
+		want string
+	}{
+		{"acknowledged independent copies", docsbot.SettingsView{Storage: docsbot.ProviderYandex, Total: 6, InDrive: 6}, ""},
+		{"manual and eligible mixed", docsbot.SettingsView{Storage: docsbot.ProviderYandex, Total: 6, OnlyTelegram: 3, Unknown: 3, Failed: 3, Retryable: 3}, btnRetryAll + " (3)"},
+		{"unknown account", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, AccountUnknown: true, Failed: 1, Retryable: 1}, ""},
+		{"no eligible failures", docsbot.SettingsView{Storage: docsbot.ProviderYandex, Total: 6, Unknown: 6}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, kb := renderSettings(tt.view, "", false, screenInfo{})
+			var got string
+			for _, row := range kb.InlineKeyboard {
+				for _, btn := range row {
+					if btn.CallbackData == docCB(actRetryAll, "") {
+						got = btn.Text
+					}
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }

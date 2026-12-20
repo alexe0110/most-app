@@ -73,7 +73,7 @@ func (s *Service) placement(ctx context.Context, userID, locator string, to Plac
 	err = s.checkWithToken(ctx, token, locator, to.DocID, want)
 	switch {
 	case errors.Is(err, ErrFileNotFound):
-		locator, err = s.findPrevious(ctx, token, to, want)
+		locator, err = s.findPrevious(ctx, token, to, want, false)
 	case err != nil:
 		return "", err
 	}
