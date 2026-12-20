@@ -81,7 +81,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		ctx = docsbot.WithBinding(ctx, *res.Binding)
 	}
 	switch {
-	case errors.Is(err, docsbot.ErrBindingChanged):
+	case errors.Is(err, docsbot.ErrBindingChanged), errors.Is(err, docsbot.ErrUploadChanged):
 		return river.JobSnooze(5 * time.Second)
 	case admission.Rejected(err):
 		return river.JobSnooze(5 * time.Second)

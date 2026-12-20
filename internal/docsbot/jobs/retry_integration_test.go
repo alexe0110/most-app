@@ -60,7 +60,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 	require.Equal(t, "backed_up", status)
 }
 
-func TestYandexTerminalCopyOutcomesFollowChosenProvider(t *testing.T) {
+func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(*testing.T, *docsbot.Service, docsbot.UserID, docsbot.DocumentID) bool
@@ -107,11 +107,10 @@ func TestYandexTerminalCopyOutcomesFollowChosenProvider(t *testing.T) {
 				require.NoError(t, err)
 				count, err = svc.NotBackedUpCount(ctx, e.user)
 				require.NoError(t, err)
-				require.Equal(t, 1, count)
-				require.True(t, tt.run(t, svc, e.user, id))
-				got, _ := e.state(t, id)
-				require.Equal(t, "pending", got.Backup)
-				require.Equal(t, 1, e.jobCount(t, jobs.UploadDocumentArgs{}.Kind()))
+				require.Zero(t, count)
+				require.False(t, tt.run(t, svc, e.user, id))
+				require.Equal(t, before, e.snapshot(t, id))
+				require.Zero(t, e.jobCount(t, jobs.UploadDocumentArgs{}.Kind()))
 			})
 		}
 	}

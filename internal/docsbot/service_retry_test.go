@@ -236,7 +236,7 @@ func TestService_RetryFailed(t *testing.T) {
 	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	view, ok, err := svc.RetryFailed(t.Context(), user, 5, 50)
 	require.NoError(t, err)

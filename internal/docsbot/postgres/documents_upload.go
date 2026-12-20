@@ -58,6 +58,9 @@ func (r *Documents) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpl
 		if err := lockOwner(ctx, q, uid); err != nil {
 			return err
 		}
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
 		claimed, err := claimGrouped(ctx, q, uid, g.Claim)
 		if err != nil || len(claimed) == 0 {
 			return err

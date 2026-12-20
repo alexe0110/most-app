@@ -35,6 +35,8 @@ var (
 	// under the old one was in flight: its outcome is not recorded, and the work
 	// runs again under the new connection.
 	ErrBindingChanged = errors.New("cloud connection changed")
+	// ErrUploadChanged means the document changed after preparing a cloud upload.
+	ErrUploadChanged = errors.New("document changed before upload")
 	// ErrAccountUnknown means the account of the cloud connection is not known
 	// yet, so a copy's owner cannot be compared with it; a retry may know it.
 	ErrAccountUnknown = errors.New("cloud account unknown")

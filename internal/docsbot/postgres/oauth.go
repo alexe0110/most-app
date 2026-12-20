@@ -141,7 +141,7 @@ func (r *OAuthStore) Finalize(ctx context.Context, st oauth.State, grant oauth.G
 			return err
 		}
 		if previous.Provider != "" {
-			if err := q.ResetPendingUploads(ctx, uid); err != nil {
+			if err := q.ResetPendingUploads(ctx, ResetPendingUploadsParams{UserID: uid, Provider: previous.Provider}); err != nil {
 				return fmt.Errorf("reset prior uploads: %w", err)
 			}
 			if err := r.jobs.CancelUploadsTx(ctx, tx, docsbot.UserID(uid.String())); err != nil {
@@ -347,7 +347,7 @@ func (r *OAuthStore) disconnectEffects(ctx context.Context, q *Queries, tx pgx.T
 		return fmt.Errorf("clear storage provider: %w", err)
 	}
 	// Document writes precede queue writes, as in SaveChosen and grouped upload.
-	if err := q.ResetPendingUploads(ctx, uid); err != nil {
+	if err := q.ResetPendingUploads(ctx, ResetPendingUploadsParams{UserID: uid, Provider: provider}); err != nil {
 		return fmt.Errorf("reset pending uploads: %w", err)
 	}
 	if err := r.jobs.CancelUploadsTx(ctx, tx, docsbot.UserID(uid.String())); err != nil {

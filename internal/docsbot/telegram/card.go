@@ -27,7 +27,7 @@ func cardText(card docsbot.Card) string {
 	fmt.Fprintf(b, "%s <b>%s</b>\n", typeIcon(doc), html.EscapeString(doc.Title))
 	fmt.Fprintf(b, textFactCategory+"\n", html.EscapeString(strings.Join(cardFacts(doc), " · ")))
 	fmt.Fprintf(b, textFactSaved+"\n", formatDate(doc.CreatedAt))
-	if card.Unverified {
+	if card.Unverified && doc.InDrive() {
 		b.WriteString(html.EscapeString(textStorageUnverified))
 	} else {
 		b.WriteString(html.EscapeString(storageLine(doc, card.Chosen, card.OtherAccount)))
@@ -76,6 +76,9 @@ func storageLine(doc docsbot.Document, chosen docsbot.Provider, otherAccount boo
 	case doc.InDrive():
 		return fmt.Sprintf(textStorageInDrive, cloud.Title)
 	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual():
+		if otherAccount {
+			return yandexManualCopyText(doc) + " " + textIndependentOtherAccount
+		}
 		return yandexManualCopyText(doc)
 	case doc.BackupStatus == docsbot.BackupFailed:
 		return fmt.Sprintf(textStorageFailed, cloud.Acc)
@@ -143,7 +146,9 @@ func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKe
 func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
 	if doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual() {
 		url := yandexURL(yandexFolder)
-		if doc.BackupReason == docsbot.BackupReasonIndependent {
+		if doc.RemoteID != "" {
+			url = yandexFolderURL(yandexFolder, doc.RemoteID)
+		} else if doc.BackupReason == docsbot.BackupReasonIndependent {
 			url = yandexURL(yandexFolder, yadisk.CopiesFolder)
 		}
 		return models.InlineKeyboardButton{Text: btnCardOpenFolder, URL: url}, url != ""

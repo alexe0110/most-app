@@ -204,6 +204,34 @@ func (r *FakeRepo) FailBackup(_ context.Context, user docsbot.UserID, id docsbot
 	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason })
 }
 
+func (r *FakeRepo) ReserveIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, attempt docsbot.IndependentReservation) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Docs[id]
+	if !ok || d.UserID != user || d.BackupReason.Manual() || d.RemoteID != "" || d.InDrive() || d.MetaVersion != attempt.Version {
+		return false, nil
+	}
+	b, _ := docsbot.ExpectedBinding(ctx)
+	d.BackupStatus, d.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonManual
+	d.RemoteID, d.BackupProvider, d.BackupAccount = attempt.Locator, docsbot.ProviderYandex, b.Account
+	r.Docs[id] = d
+	return true, nil
+}
+
+func (r *FakeRepo) FinishIndependent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, result docsbot.IndependentResult) error {
+	return r.update(user, id, func(d *docsbot.Document) {
+		if d.RemoteID == result.Locator && d.BackupReason == docsbot.BackupReasonManual {
+			d.BackupReason = result.Reason
+			if result.Pages > 0 && d.MetaVersion == result.Version {
+				d.PageCount = result.Pages
+			}
+			if !result.Reason.Manual() {
+				d.RemoteID, d.BackupProvider, d.BackupAccount = "", "", ""
+			}
+		}
+	})
+}
+
 // update applies fn to the user's document under the lock. Like the real
 // user-scoped UPDATE, a missing or foreign document is a silent no-op.
 func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*docsbot.Document)) error {
@@ -223,7 +251,7 @@ func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool 
 	d, ok := r.Docs[id]
 	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing
 	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) ||
-		(r.Chosen == docsbot.ProviderYandex && d.BackupReason.Manual()) {
+		d.BackupReason.Manual() {
 		return false
 	}
 	if missing {
@@ -331,7 +359,7 @@ func (r *FakeRepo) CountNotBackedUp(_ context.Context, user docsbot.UserID) (int
 	n := 0
 	for _, d := range r.SavedFor(user) {
 		if !d.InDrive() && d.BackupStatus != docsbot.BackupTooLarge &&
-			(r.Chosen != docsbot.ProviderYandex || !d.BackupReason.Manual()) {
+			!d.BackupReason.Manual() {
 			n++
 		}
 	}

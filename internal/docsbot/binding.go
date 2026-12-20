@@ -75,7 +75,7 @@ func (b Binding) Classify(provider Provider, account AccountKey) CopyClass {
 // connection, and the copy is its own or not proven to be another's.
 func (b Binding) Acts(d Document) bool {
 	c := b.Copy(d)
-	return b.Active && (c == CopyOwn || (c == CopyUnverified && b.Provider == ProviderGoogle))
+	return !d.BackupReason.Manual() && b.Active && (c == CopyOwn || (c == CopyUnverified && b.Provider == ProviderGoogle))
 }
 
 // CopyBinding records which account holds a copy, proven under the binding of

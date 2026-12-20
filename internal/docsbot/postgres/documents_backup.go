@@ -57,6 +57,37 @@ func (r *Documents) MarkUploading(ctx context.Context, user docsbot.UserID, id d
 	return nil
 }
 
+// ReserveIndependent records the exact locator under the active account fence.
+func (r *Documents) ReserveIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, attempt docsbot.IndependentReservation) (bool, error) {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return false, err
+	}
+	b, ok := docsbot.ExpectedBinding(ctx)
+	if !ok || b.Provider != docsbot.ProviderYandex || b.Account == "" {
+		return false, docsbot.ErrBindingChanged
+	}
+	var n int64
+	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+		var err error
+		n, err = q.ReserveIndependentUpload(ctx, ReserveIndependentUploadParams{ID: docID, UserID: uid, Locator: attempt.Locator, Account: string(b.Account), Version: int32(attempt.Version)})
+		return err
+	})
+	return n > 0 && err == nil, err
+}
+
+// FinishIndependent changes only the reserved attempt, still under its fence.
+func (r *Documents) FinishIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, result docsbot.IndependentResult) error {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return err
+	}
+	return r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		_, err := q.FinishIndependentUpload(ctx, FinishIndependentUploadParams{ID: docID, UserID: uid, Locator: result.Locator, Reason: string(result.Reason), Pages: int32(result.Pages), Version: int32(result.Version)})
+		return err
+	})
+}
+
 // StuckUploads lists pending/uploading saved documents last touched before
 // olderThan, for users with an active storage integration.
 func (r *Documents) StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]docsbot.StuckUpload, error) {

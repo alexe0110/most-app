@@ -159,9 +159,11 @@ type SettingsView struct {
 	Unverified int
 	// AccountUnknown means the chosen grant works but identity is unknown.
 	AccountUnknown bool
-	// OnlyTelegram is saved documents neither backed up (to any cloud) nor failed.
+	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud copy.
 	OnlyTelegram int
 	Failed       int
+	Retryable    int
+	Unknown      int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
 }
@@ -215,7 +217,7 @@ func (v StatusView) Card(doc Document) Card {
 	b := Binding{Provider: v.Chosen, Account: v.Account}
 	class := b.Copy(doc)
 	card := Card{Doc: doc, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
-	if class == CopyOwn || class == CopyNone {
+	if !doc.BackupReason.Manual() && (class == CopyOwn || class == CopyNone) {
 		card.CategoryFolderID = v.FolderByCat[doc.Category]
 	}
 	return card

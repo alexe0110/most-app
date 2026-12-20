@@ -86,6 +86,13 @@ func yandexURL(appFolder string, folders ...string) string {
 }
 
 func yandexManualCopyText(doc docsbot.Document) string {
+	if folder, ok := yadisk.FolderOf(doc.RemoteID); ok {
+		name := strings.TrimPrefix(doc.RemoteID, "app:/"+folder+"/")
+		if doc.BackupReason == docsbot.BackupReasonIndependent {
+			return fmt.Sprintf(textIndependentCopy, name, folder)
+		}
+		return fmt.Sprintf(textUnconfirmedPath, name, folder)
+	}
 	if doc.BackupReason == docsbot.BackupReasonIndependent {
 		return fmt.Sprintf(textIndependentCopy, doc.ID, yadisk.CopiesFolder)
 	}
@@ -119,6 +126,9 @@ func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard
 // docCloud is the cloud a document is about: the one its file was uploaded to,
 // else chosen, where its upload goes.
 func docCloud(doc docsbot.Document, chosen docsbot.Provider) docsbot.Provider {
+	if doc.BackupReason.Manual() {
+		return docsbot.ProviderYandex
+	}
 	if doc.BackupProvider != "" {
 		return doc.BackupProvider
 	}

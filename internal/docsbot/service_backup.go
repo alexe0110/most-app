@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
@@ -49,14 +50,22 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	defer func() { result.Binding = &b }()
 	ctx = WithBinding(ctx, b)
 	provider := b.Provider
+	if doc.BackupReason.Manual() {
+		// Repeat delivery after a lost result/notice must refresh the status
+		// message but cannot issue another write.
+		matches := provider == ProviderYandex && (doc.BackupAccount == "" || doc.BackupAccount == b.Account)
+		return BackupResult{Doc: doc, Noop: !matches}, nil
+	}
 	if provider == "" {
 		return s.backupDropped(ctx, user, id)
 	}
 	if provider == ProviderYandex && b.Active && b.Account == "" {
 		return BackupResult{}, ErrAccountUnknown
 	}
-	if provider == ProviderYandex && doc.BackupStatus == BackupFailed && doc.BackupReason.Manual() {
-		return BackupResult{Doc: doc, Noop: true}, nil
+	if provider == ProviderYandex && doc.BackupStatus == BackupUploading {
+		// An uploading legacy row may be the result of a crash before the
+		// previous worker recorded its PUT; do not issue another write.
+		return BackupResult{}, ErrStorageManual
 	}
 	ctx, release, err := s.media.Acquire(ctx, string(user), admission.Single)
 	if err != nil {
@@ -66,8 +75,10 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	startVersion := doc.MetaVersion
 	// Do not bump updated_at here: a poisoned document that crashes every
 	// attempt must still age out to failed via the sweeper's 24h backstop.
-	if err := s.repo.MarkUploading(ctx, user, id); err != nil {
-		return BackupResult{}, fmt.Errorf("mark uploading: %w", err)
+	if _, independent := storage.(IndependentStorage); !independent {
+		if err := s.repo.MarkUploading(ctx, user, id); err != nil {
+			return BackupResult{}, fmt.Errorf("mark uploading: %w", err)
+		}
 	}
 
 	data, mime, err := s.files.Download(ctx, doc.TgFileID)
@@ -84,7 +95,20 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	file, err := storage.Upload(ctx, user, StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account})
+	upload := StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account}
+	var file RemoteFile
+	if independent, ok := storage.(IndependentStorage); ok {
+		prepared, prepareErr := independent.PrepareUpload(ctx, user, upload)
+		if prepareErr == nil && prepared.Href != "" {
+			if pages > 0 {
+				doc.PageCount = pages
+			}
+			return s.backupIndependent(ctx, independent, doc, upload, prepared)
+		}
+		file, err = prepared.File, prepareErr
+	} else {
+		file, err = storage.Upload(ctx, user, upload)
+	}
 	if errors.Is(err, ErrStorageDisconnected) {
 		// User disconnected cloud storage mid-upload.
 		return s.backupDropped(ctx, user, id)
@@ -122,6 +146,48 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	}
 	if queued {
 		doc.SyncStatus = SyncPending
+	}
+	return BackupResult{Doc: doc}, nil
+}
+
+// backupIndependent records a conservative result before handing bytes to Disk.
+func (s *Service) backupIndependent(ctx context.Context, storage IndependentStorage, doc Document, upload StorageUpload, prepared PreparedUpload) (BackupResult, error) {
+	id, user := doc.ID, doc.UserID
+	reserved, err := s.repo.ReserveIndependent(ctx, user, id, IndependentReservation{Locator: prepared.File.ID, Version: doc.MetaVersion})
+	if err != nil {
+		return BackupResult{}, fmt.Errorf("reserve independent upload: %w", err)
+	}
+	if !reserved {
+		current, err := s.repo.DocumentByID(ctx, user, id)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return BackupResult{Noop: true}, nil
+		case err != nil:
+			return BackupResult{}, fmt.Errorf("reload independent upload: %w", err)
+		case current.BackupReason.Manual():
+			return BackupResult{Doc: current}, nil
+		case current.InDrive() || current.MetaVersion == doc.MetaVersion:
+			return BackupResult{Noop: true}, nil
+		default:
+			return BackupResult{}, ErrUploadChanged
+		}
+	}
+	err = storage.PutIndependent(ctx, prepared, upload)
+	reason := BackupReasonManual
+	switch {
+	case errors.Is(err, ErrIndependentCopy):
+		reason = BackupReasonIndependent
+	case errors.Is(err, ErrStorageFull):
+		reason = BackupReasonQuota
+	}
+	resultCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.repo.FinishIndependent(resultCtx, user, id, IndependentResult{Locator: prepared.File.ID, Reason: reason, Pages: doc.PageCount, Version: doc.MetaVersion}); err != nil {
+		return BackupResult{}, fmt.Errorf("record independent upload: %w", err)
+	}
+	doc.BackupStatus, doc.BackupReason = BackupFailed, reason
+	if reason.Manual() {
+		doc.RemoteID, doc.BackupProvider, doc.BackupAccount = prepared.File.ID, ProviderYandex, upload.Account
 	}
 	return BackupResult{Doc: doc}, nil
 }
@@ -185,7 +251,20 @@ func (s *Service) SweepStuckUploads(ctx context.Context) (SweepResult, error) {
 			workCtx = WithBinding(ctx, *r.Binding)
 		}
 		if now.Sub(r.UpdatedAt) >= sweepFailAfter {
-			if err := s.repo.FailBackup(workCtx, r.User, r.ID, BackupReasonUnavailable); err != nil {
+			reason := BackupReasonUnavailable
+			if r.Binding != nil && r.Binding.Provider == ProviderYandex {
+				doc, err := s.repo.DocumentByID(workCtx, r.User, r.ID)
+				if errors.Is(err, ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return res, fmt.Errorf("load stuck upload: %w", err)
+				}
+				if doc.BackupStatus == BackupUploading {
+					reason = BackupReasonManual
+				}
+			}
+			if err := s.repo.FailBackup(workCtx, r.User, r.ID, reason); err != nil {
 				if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
 					continue
 				}
@@ -264,7 +343,18 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentI
 // RetryFailed re-queues every failed cloud upload under one transfer status
 // message that takes over the given Telegram message. ok is false when nothing failed.
 func (s *Service) RetryFailed(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
-	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})
+	b, _, err := s.binding(ctx, user)
+	if err != nil {
+		return StatusView{}, false, err
+	}
+	if !b.Active || b.Account == "" {
+		return StatusView{}, false, nil
+	}
+	view, ok, err := s.startGroupedUpload(WithBinding(ctx, b), GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})
+	if errors.Is(err, ErrBindingChanged) {
+		return StatusView{}, false, nil
+	}
+	return view, ok, err
 }
 
 // startGroupedUpload claims, tracks and queues g's documents in one port call

@@ -128,7 +128,11 @@ func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user 
 		return
 	}
 	d.log.InfoContext(ctx, "original replaced", "user_id", user, "doc_id", id)
-	d.sendCard(ctx, b, chatID, card, textReplacedDone)
+	caption := textReplacedDone
+	if card.Doc.BackupReason.Manual() {
+		caption += "\n" + textIndependentEdit
+	}
+	d.sendCard(ctx, b, chatID, card, caption)
 }
 
 // SendNotice answers a reply the converter does not own: the category picker of a

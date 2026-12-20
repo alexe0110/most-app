@@ -134,7 +134,7 @@ type Document struct {
 	TgFileID       string
 	TgFileUniqueID string
 	// RemoteID is the file's id in BackupProvider; both are set together, and
-	// only once the document has been uploaded.
+	// for a managed copy, or the reserved path of an independent attempt.
 	RemoteID       string
 	BackupProvider Provider
 	// BackupAccount is the account that holds the copy, "" while unverified;

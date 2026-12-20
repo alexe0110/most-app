@@ -84,10 +84,14 @@ func TestService_Settings(t *testing.T) {
 			})
 
 			view, err := svc.Settings(t.Context(), user)
+			retryable := 0
+			if tt.connected {
+				retryable = 1
+			}
 			require.NoError(t, err)
 			require.Equal(t, docsbot.SettingsView{
 				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 4, InDrive: tt.wantInDrive,
-				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 3, Failed: 1, InlineEnabled: true,
+				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable, InlineEnabled: true,
 			}, view)
 
 			chosen, err := svc.ChosenStorage(t.Context(), user)
@@ -244,6 +248,55 @@ func TestService_ExportAll(t *testing.T) {
 			}
 			require.Equal(t, docs[tt.wantFirst].ID, exp.Docs[0].ID)
 			require.Equal(t, cursorAt(exp.Docs[len(exp.Docs)-1]), exp.Next, "the next page starts after the last sent")
+		})
+	}
+}
+
+func TestService_Settings_yandexOutcomes(t *testing.T) {
+	for _, tt := range []struct {
+		name                         string
+		independent, failed, unknown int
+	}{
+		{"six confirmed legacy copies", 6, 0, 0},
+		{"six definite failures", 0, 6, 0},
+		{"mixed", 2, 3, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen = docsbot.ProviderYandex
+			for reason, n := range map[docsbot.BackupReason]int{docsbot.BackupReasonIndependent: tt.independent, docsbot.BackupReasonQuota: tt.failed, docsbot.BackupReasonManual: tt.unknown} {
+				for range n {
+					repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, BackupReason: reason})
+				}
+			}
+			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{IsConnected: true}), docsbottest.Ports{Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo}})
+			view, err := svc.Settings(t.Context(), user)
+			require.NoError(t, err)
+			require.Equal(t, tt.independent, view.InDrive)
+			require.Equal(t, tt.failed, view.OnlyTelegram)
+			require.Equal(t, tt.failed, view.Retryable)
+			require.Equal(t, tt.unknown, view.Unknown)
+		})
+	}
+}
+
+func TestService_Settings_retryUnavailableWithUnknownAccount(t *testing.T) {
+	for _, provider := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
+		t.Run(string(provider), func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen, repo.Account = provider, ""
+			repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota})
+			uploads := &docsbottest.FakeUploads{Repo: repo}
+			svc := docsbottest.NewCloudsService(repo, docsbot.Storages{provider: docsbottest.FakeStorage{IsConnected: true}}, docsbottest.Ports{Files: docsbottest.FakeFiles{}, Uploads: uploads, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo}})
+			view, err := svc.Settings(t.Context(), user)
+			require.NoError(t, err)
+			require.True(t, view.AccountUnknown)
+			require.Equal(t, 1, view.Failed)
+			require.Zero(t, view.Retryable)
+			_, ok, err := svc.RetryFailed(t.Context(), user, 1, 2)
+			require.NoError(t, err)
+			require.False(t, ok)
+			require.Empty(t, uploads.Requeued)
 		})
 	}
 }

@@ -54,7 +54,8 @@ type statusTally struct {
 	// quota is set when some upload failed for lack of space in the cloud.
 	quota bool
 	// manual indicates that some Yandex copies need inspection.
-	manual bool
+	manual      bool
+	independent bool
 	// lines holds the rendered line of every document per category (unknown
 	// categories fold into «Другое»), in upload order.
 	lines map[docsbot.Category][]string
@@ -75,6 +76,15 @@ func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
 				st.notDone++
 			}
 		case docsbot.BackupFailed:
+			if d.BackupReason == docsbot.BackupReasonIndependent {
+				st.independent = true
+				if chosen == docsbot.ProviderYandex && (d.BackupAccount == "" || b.Account == "" || d.BackupAccount == b.Account) {
+					st.backedUp++
+				} else {
+					st.notDone++
+				}
+				break
+			}
 			if d.BackupReason.Manual() {
 				st.manual = true
 			} else {
@@ -113,6 +123,15 @@ func statusLine(d docsbot.Document, b docsbot.Binding) string {
 	case docsbot.BackupNone:
 		return fmt.Sprintf(textStatusLineTelegram, title)
 	case docsbot.BackupFailed, docsbot.BackupTooLarge:
+		if d.BackupReason == docsbot.BackupReasonIndependent {
+			if b.Provider != docsbot.ProviderYandex {
+				return fmt.Sprintf(textStatusLineOtherCloud, title)
+			}
+			if d.BackupAccount != "" && b.Account != "" && d.BackupAccount != b.Account {
+				return fmt.Sprintf(textStatusLineOtherAccount, title)
+			}
+			return fmt.Sprintf(textStatusLineIndependent, title)
+		}
 		return fmt.Sprintf(textStatusLineFailed, title, failureText(d, cloudOf(docCloud(d, b.Provider))))
 	default:
 		return fmt.Sprintf(textStatusLinePending, title)
@@ -170,6 +189,10 @@ func statusHeader(st statusTally) string {
 	switch {
 	case st.done < st.total || st.total == 0:
 		return fmt.Sprintf(textStatusProgress, st.cloud.Acc, st.done, st.total) + "\n" + progressBar(st.done, st.total)
+	case st.independent && st.notDone > 0:
+		return fmt.Sprintf(textStatusCopiesPartial, st.backedUp, st.total)
+	case st.independent:
+		return fmt.Sprintf(textStatusCopies, st.backedUp, st.total)
 	case st.notDone > 0:
 		return fmt.Sprintf(textStatusPartial, st.backedUp, st.total)
 	default:

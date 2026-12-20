@@ -15,6 +15,15 @@ func sampleUpload() Upload {
 	return Upload{FolderName: "Паспорт и ID", Name: "scan.pdf", MIME: "application/pdf", Data: []byte("bytes"), DocID: "d1"}
 }
 
+func uploadForTest(ctx context.Context, s *Service, up Upload) (File, error) {
+	prepared, err := s.PrepareUpload(ctx, "u", up)
+	if err != nil || prepared.Href == "" {
+		return prepared.File, err
+	}
+	err = s.PutIndependent(ctx, prepared, up)
+	return prepared.File, err
+}
+
 func TestUpload(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -26,9 +35,9 @@ func TestUpload(t *testing.T) {
 		{"unique matching marked file is recovered", func(d *fakeDisk, up Upload) {
 			d.addFile(filePath(up.FolderName, up.Name), up.Data, up.DocID)
 		}, nil, 0},
-		{"same bytes without a mark are unverified", func(d *fakeDisk, up Upload) {
+		{"same bytes without a mark get a different filename", func(d *fakeDisk, up Upload) {
 			d.addFile(filePath(up.FolderName, up.Name), up.Data, "")
-		}, errUnverified, 0},
+		}, ErrIndependentCopy, 1},
 		{"another mark never authorizes adoption", func(d *fakeDisk, up Upload) {
 			d.addFile(filePath(up.FolderName, up.Name), up.Data, "d2")
 		}, ErrIndependentCopy, 1},
@@ -49,19 +58,23 @@ func TestUpload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d, up := newFakeDisk(t), sampleUpload()
 			tt.setup(d, up)
-			file, err := d.svc().Upload(t.Context(), "u", up)
+			file, err := uploadForTest(t.Context(), d.svc(), up)
 
 			require.ErrorIs(t, err, tt.want)
-			if err == nil {
+			switch {
+			case err == nil:
 				require.Equal(t, filePath(up.FolderName, up.Name), file.ID)
-			} else {
+			case errors.Is(err, ErrIndependentCopy):
+				require.Contains(t, []string{filePath(up.FolderName, up.Name), filePath(up.FolderName, nameVariant(up.Name, 1))}, file.ID)
+				require.Equal(t, up.Data, d.file(file.ID).data)
+			default:
 				require.Empty(t, file.ID)
 			}
 			require.Equal(t, tt.puts, d.count("PUT /href"))
 			requireNoMutations(t, d)
 			for _, c := range d.callsTo("GET /v1/disk/resources/upload") {
 				require.Equal(t, []string{"false"}, c.query["overwrite"])
-				require.Equal(t, IndependentPath(up.DocID), c.diskPath)
+				require.Contains(t, []string{filePath(up.FolderName, up.Name), filePath(up.FolderName, nameVariant(up.Name, 1))}, c.diskPath)
 				require.Equal(t, "OAuth "+testToken, c.auth)
 			}
 			for _, c := range d.callsTo("PUT /href") {
@@ -69,6 +82,25 @@ func TestUpload(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpload_preservesExistingFileOnNameConflict(t *testing.T) {
+	d, up := newFakeDisk(t), sampleUpload()
+	original := []byte("user-created")
+	originalPath := filePath(up.FolderName, up.Name)
+	d.addFile(originalPath, original, "")
+
+	got, err := uploadForTest(t.Context(), d.svc(), up)
+
+	require.ErrorIs(t, err, ErrIndependentCopy)
+	require.Equal(t, filePath(up.FolderName, "scan (1).pdf"), got.ID)
+	require.Equal(t, original, d.file(originalPath).data)
+	require.Equal(t, up.Data, d.file(got.ID).data)
+	require.Equal(t, 1, d.count("PUT /href"))
+	for _, call := range d.callsTo("GET /v1/disk/resources/upload") {
+		require.Equal(t, []string{"false"}, call.query["overwrite"])
+	}
+	requireNoMutations(t, d)
 }
 
 func TestUpload_isNotLinkedOnPartialOutcome(t *testing.T) {
@@ -85,20 +117,15 @@ func TestUpload_isNotLinkedOnPartialOutcome(t *testing.T) {
 			d, up := newFakeDisk(t), sampleUpload()
 			d.put202, d.fail["PUT /href"] = tt.put202, tt.putCode
 
-			got, err := d.svc().Upload(t.Context(), "u", up)
+			got, err := uploadForTest(t.Context(), d.svc(), up)
 			require.ErrorIs(t, err, ErrManual)
-			require.Empty(t, got.ID)
+			require.Equal(t, filePath(up.FolderName, up.Name), got.ID)
 			require.Equal(t, 1, d.count("PUT /href"))
 			requireNoMutations(t, d)
 
 			if tt.put202 {
 				d.land()
-				up.Name, up.FolderName = "renamed.jpg", "Другие документы"
-				got, err = d.svc().Upload(t.Context(), "u", up)
-				require.ErrorIs(t, err, errUnverified)
-				require.Empty(t, got.ID)
-				require.Equal(t, 1, d.count("PUT /href"))
-				require.Equal(t, up.Data, d.file(IndependentPath(up.DocID)).data)
+				require.Equal(t, up.Data, d.file(got.ID).data)
 			}
 		})
 	}
@@ -126,12 +153,12 @@ func TestUpload_cancelAfterBytesReachDisk(t *testing.T) {
 	client := &http.Client{Transport: interruptedUpload{RoundTripper: http.DefaultTransport, cancel: cancel}, Timeout: defaultTimeout}
 	s := New(fakeTokens{}, WithBaseURL(d.url), WithHTTPClient(client))
 
-	file, err := s.Upload(ctx, "u", up)
+	file, err := uploadForTest(ctx, s, up)
 
 	require.ErrorIs(t, err, ErrManual)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Empty(t, file.ID)
-	require.Equal(t, up.Data, d.file(IndependentPath(up.DocID)).data)
+	require.Equal(t, filePath(up.FolderName, up.Name), file.ID)
+	require.Equal(t, up.Data, d.file(file.ID).data)
 	require.Equal(t, 1, d.count("PUT /href"))
 	requireNoMutations(t, d)
 }
@@ -144,7 +171,7 @@ func TestUpload_verifiesUniquenessAcrossPages(t *testing.T) {
 	}
 	d.addFile(filePath(up.FolderName, "z.pdf"), up.Data, up.DocID)
 
-	got, err := d.svc().Upload(t.Context(), "u", up)
+	got, err := uploadForTest(t.Context(), d.svc(), up)
 
 	require.ErrorIs(t, err, errAmbiguous)
 	require.Empty(t, got.ID)
@@ -157,7 +184,7 @@ func TestUpload_readFailuresAndCancellation(t *testing.T) {
 	t.Run("transient status before any write", func(t *testing.T) {
 		d := newFakeDisk(t)
 		d.fail["GET /v1/disk/resources"] = http.StatusServiceUnavailable
-		_, err := d.svc().Upload(t.Context(), "u", sampleUpload())
+		_, err := uploadForTest(t.Context(), d.svc(), sampleUpload())
 		require.ErrorContains(t, err, "503")
 		require.NotErrorIs(t, err, ErrManual)
 		require.Zero(t, d.count("PUT /href"))
@@ -166,7 +193,7 @@ func TestUpload_readFailuresAndCancellation(t *testing.T) {
 		d := newFakeDisk(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := d.svc().Upload(ctx, "u", sampleUpload())
+		_, err := uploadForTest(ctx, d.svc(), sampleUpload())
 		require.ErrorIs(t, err, context.Canceled)
 		require.Zero(t, d.count("PUT /href"))
 	})
@@ -176,7 +203,7 @@ func TestUpload_readFailuresAndCancellation(t *testing.T) {
 			_, _ = w.Write([]byte(`{"type":"dir"}`))
 		}))
 		defer server.Close()
-		_, err := New(fakeTokens{}, WithBaseURL(server.URL)).Upload(t.Context(), "u", sampleUpload())
+		_, err := uploadForTest(t.Context(), New(fakeTokens{}, WithBaseURL(server.URL)), sampleUpload())
 		require.ErrorIs(t, err, ErrManual)
 	})
 }
@@ -203,7 +230,7 @@ func TestUpload_linkLockedDistinguishesTrafficLimitFromMaintenance(t *testing.T)
 			}))
 			defer server.Close()
 
-			file, err := New(fakeTokens{}, WithBaseURL(server.URL)).Upload(t.Context(), "u", sampleUpload())
+			file, err := uploadForTest(t.Context(), New(fakeTokens{}, WithBaseURL(server.URL)), sampleUpload())
 
 			require.Error(t, err)
 			require.Equal(t, tt.terminal, errors.Is(err, ErrManual))
@@ -211,4 +238,38 @@ func TestUpload_linkLockedDistinguishesTrafficLimitFromMaintenance(t *testing.T)
 			require.Zero(t, d.count("PUT /href"))
 		})
 	}
+}
+
+func TestPrepareUpload_exhaustsConfirmedConflictsWithoutWriting(t *testing.T) {
+	d, up := newFakeDisk(t), sampleUpload()
+	for n := range maxNameTries {
+		d.addFile(filePath(up.FolderName, nameVariant(up.Name, n)), []byte("user file"), "")
+	}
+	_, err := d.svc().PrepareUpload(t.Context(), "u", up)
+	require.ErrorIs(t, err, errConflict)
+	require.NotErrorIs(t, err, ErrManual)
+	calls := d.callsTo("GET /v1/disk/resources/upload")
+	require.Len(t, calls, maxNameTries)
+	for n, c := range calls {
+		require.Equal(t, filePath(up.FolderName, nameVariant(up.Name, n)), c.diskPath)
+		require.Equal(t, []string{"false"}, c.query["overwrite"])
+	}
+	require.Zero(t, d.count("PUT /href"))
+	requireNoMutations(t, d)
+}
+
+func TestPrepareUpload_invalidLinkIsDefiniteFailure(t *testing.T) {
+	d := newFakeDisk(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/disk/resources/upload" {
+			_, _ = w.Write([]byte(`{"href":"/invalid"}`))
+			return
+		}
+		d.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	_, err := New(fakeTokens{}, WithBaseURL(server.URL)).PrepareUpload(t.Context(), "u", sampleUpload())
+	require.ErrorContains(t, err, "invalid upload link")
+	require.NotErrorIs(t, err, ErrManual)
+	require.Zero(t, d.count("PUT /href"))
 }

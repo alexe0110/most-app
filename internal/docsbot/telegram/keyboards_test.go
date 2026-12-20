@@ -74,7 +74,7 @@ func builtButtons() []string {
 		Storage: docsbot.ProviderGoogle, NotInDrive: 1,
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
-	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
+	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
 	addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
 	addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
 	addRender(renderCategoryPage(docsbot.CategoryPage{
