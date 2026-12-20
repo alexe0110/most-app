@@ -1,6 +1,6 @@
 # Project defaults; the user can override model and reasoning in their session.
 # Keep provider credentials and approval policies out of project configuration.
-model = "gpt-6.3-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [agents]
