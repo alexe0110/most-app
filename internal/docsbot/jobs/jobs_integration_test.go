@@ -149,6 +149,7 @@ func setupUploadWithMedia(t *testing.T, storage docsbot.Storage, log *slog.Logge
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
 	chooseGoogle(t, pool, uid)
+	connectGoogle(t, pool, uid, "active")
 	var did string
 	require.NoError(t, pool.QueryRow(ctx,
 		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id)

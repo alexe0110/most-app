@@ -107,9 +107,11 @@ func TestSyncs_deleteInAnotherCloud(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", "backed_up", "ok")
 			e.moveTo(t, id, "yandex")
+			e.bindTo(t, id, "account-a")
 			m := &marker{pool: e.pool}
+			cloud := docsbot.Binding{Provider: tt.cloud, Active: true, Account: "account-a"}
 
-			got, err := e.with(m).DeleteDocument(t.Context(), e.user, id, active(tt.cloud))
+			got, err := e.with(m).DeleteDocument(t.Context(), e.user, id, cloud)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got, "a kept file names the row's cloud")

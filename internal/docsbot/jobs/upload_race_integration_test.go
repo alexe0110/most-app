@@ -125,7 +125,12 @@ func (d *statefulDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
 		id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
-		writeFake(w, map[string]any{"id": id, "trashed": false})
+		folder, ok := d.folders[id]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeFake(w, map[string]any{"id": id, "trashed": false, "ownedByMe": true, "parents": []string{folder.parent}})
 	case r.Method == http.MethodGet && r.URL.Path == "/drive/v3/files":
 		q := r.URL.Query().Get("q")
 		var name, parent string
@@ -229,6 +234,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	var uid string
 	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&uid))
 	chooseGoogle(t, pool, uid)
+	connectGoogle(t, pool, uid, "active")
 	user := docsbot.UserID(uid)
 
 	// 6 distinct categories, then 4 more in already used ones.
