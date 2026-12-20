@@ -1,13 +1,63 @@
 package docsbot
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // MaxTitleRunes is the longest title we keep.
 const MaxTitleRunes = 100
+
+const (
+	// maxTitleSuffix is the last number an automatic title tries: "base (100)".
+	maxTitleSuffix = 100
+	// idTailLen is how many trailing characters of the document id end an
+	// automatic title once every number is taken.
+	idTailLen = 6
+)
+
+// AutoTitleCandidates lists the automatic titles tried for base, in order:
+// base, "base (2)", ..., "base (100)". The base is cut so each fits MaxTitleRunes.
+func AutoTitleCandidates(base string) []string {
+	out := make([]string, 0, maxTitleSuffix)
+	out = append(out, withTitleSuffix(base, ""))
+	for n := 2; n <= maxTitleSuffix; n++ {
+		out = append(out, withTitleSuffix(base, fmt.Sprintf(" (%d)", n)))
+	}
+	return out
+}
+
+// PickAutoTitle returns the first of AutoTitleCandidates(base) that is not
+// taken. Once all are taken it ends base with the tail of the document id: no
+// further lookup, and the same title on every retry of the save.
+func PickAutoTitle(base string, id DocumentID, taken []string) string {
+	used := make(map[string]bool, len(taken))
+	for _, t := range taken {
+		used[t] = true
+	}
+	for _, c := range AutoTitleCandidates(base) {
+		if !used[c] {
+			return c
+		}
+	}
+	tail := strings.ReplaceAll(string(id), "-", "")
+	if len(tail) > idTailLen {
+		tail = tail[len(tail)-idTailLen:] // ids are ASCII (UUIDs): bytes are runes
+	}
+	return withTitleSuffix(base, " ("+tail+")")
+}
+
+// withTitleSuffix appends suffix to base, cutting base so the result fits MaxTitleRunes.
+func withTitleSuffix(base, suffix string) string {
+	room := MaxTitleRunes - utf8.RuneCountInString(suffix)
+	if r := []rune(base); len(r) > room {
+		base = strings.TrimSpace(string(r[:max(room, 0)]))
+	}
+	return base + suffix
+}
 
 // NormalizeTitle makes a user-supplied title safe to store and show: control and
 // invisible format characters (newlines, tabs, zero-width, bidi marks) become

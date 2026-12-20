@@ -20,7 +20,7 @@
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. |
-| `TELEGRAM_BOT_USERNAME` | нет | — | bot @username, for the post-OAuth redirect |
+| `TELEGRAM_BOT_USERNAME` | нет | — | bot username, optional: checked against getMe at startup, empty takes getMe's |
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |
 | `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | X-Telegram-Bot-Api-Secret-Token, required in webhook mode |
@@ -43,7 +43,7 @@
 | `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |
 | `STICKER_MOSAIC_MESSAGE` | нет | — | MosaicMessage sends a finished mosaic as a message of custom emoji. It works only when the bot's owner has Telegram Premium. |
 | `STICKER_SUPPORT` | да | — | Support is who users write to about payments (/paysupport, required by Telegram for bots that take payments), e.g. "@most_support". |
-| `TELEGRAM_BOT_USERNAME` | да | — | TelegramBotUsername ends every sticker set name ("..._by_<bot>"), required. |
+| `TELEGRAM_BOT_USERNAME` | нет | — | TelegramBotUsername is the bot username, optional: startup checks it against getMe and takes getMe's when empty. It ends every sticker set name ("..._by_<bot>"). |
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |
 | `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | required in webhook mode |

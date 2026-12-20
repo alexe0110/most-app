@@ -16,7 +16,7 @@ import (
 
 func albumDoc(t *testing.T, repo *adapters, user docsbot.UserID, group, unique string) docsbot.Document {
 	t.Helper()
-	doc, err := repo.CreateDocument(t.Context(), docsbot.IncomingFile{
+	doc, err := createDoc(t.Context(), repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindPhoto, FileID: "f-" + unique, FileUniqueID: unique, MediaGroupID: group,
 	})
 	require.NoError(t, err)
@@ -32,7 +32,7 @@ func TestDocuments_mediaGroupListsOnlyOwnPendingOfAlbum(t *testing.T) {
 	mustSave(t, repo, a, saved.ID, docsbot.CatOther)
 	albumDoc(t, repo, a, "g2", "q1")
 	albumDoc(t, repo, b, "g1", "foreign")
-	single, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: a, Kind: docsbot.KindPhoto, FileID: "s", FileUniqueID: "s"})
+	single, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: a, Kind: docsbot.KindPhoto, FileID: "s", FileUniqueID: "s"})
 	require.NoError(t, err)
 	require.Empty(t, single.MediaGroupID)
 	require.Equal(t, "g1", backupOf(t, repo, a, p1.ID).MediaGroupID)
@@ -84,33 +84,6 @@ func TestDocuments_numberPendingAlbum(t *testing.T) {
 	require.Empty(t, titleOf(b, foreign.ID), "another user's album is untouched")
 }
 
-func TestDocuments_intakeStats(t *testing.T) {
-	pool := dbtest.New(t)
-	repo := newAdapters(pool, noJobs{})
-	a := docsbot.UserID(makeUser(t, repo, 910).ID.String())
-	b := docsbot.UserID(makeUser(t, repo, 911).ID.String())
-	ctx := t.Context()
-
-	p1 := albumDoc(t, repo, a, "", "p1")
-	albumDoc(t, repo, a, "", "p2")
-	s1 := albumDoc(t, repo, a, "", "s1")
-	s2 := albumDoc(t, repo, a, "", "s2")
-	mustSave(t, repo, a, s1.ID, docsbot.CatOther)
-	mustSave(t, repo, a, s2.ID, docsbot.CatOther)
-	albumDoc(t, repo, b, "", "foreign")
-	_, err := pool.Exec(ctx, `update documents set created_at = now() - interval '5 minutes' where id in ($1::uuid, $2::uuid)`,
-		string(p1.ID), string(s2.ID))
-	require.NoError(t, err)
-
-	st, err := repo.IntakeStats(ctx, a, time.Now().Add(-time.Minute))
-	require.NoError(t, err)
-	require.Equal(t, docsbot.IntakeStats{Pending: 2, Recent: 2, Total: 4}, st)
-
-	empty, err := repo.IntakeStats(ctx, docsbot.UserID("00000000-0000-0000-0000-000000000000"), time.Now().Add(-time.Minute))
-	require.NoError(t, err)
-	require.Equal(t, docsbot.IntakeStats{}, empty)
-}
-
 func TestDocuments_purgeStalePending(t *testing.T) {
 	pool := dbtest.New(t)
 	repo := newAdapters(pool, noJobs{})
@@ -157,14 +130,15 @@ func TestDocuments_duplicateAfterDeleteCreatesNewDocument(t *testing.T) {
 	ctx := t.Context()
 	in := docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, FileID: "f", FileUniqueID: "same"}
 
-	first, err := repo.CreateDocument(ctx, in)
+	first, err := createDoc(ctx, repo, in)
 	require.NoError(t, err)
-	_, err = repo.CreateDocument(ctx, in)
-	require.ErrorIs(t, err, docsbot.ErrDuplicateFile, "unique(user_id, tg_file_unique_id) rejects a live duplicate")
+	dup, err := repo.Admit(ctx, in, openLimits())
+	require.NoError(t, err)
+	require.Equal(t, docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: first}, dup, "a live duplicate answers by its document")
 
 	_, err = repo.DeleteDocument(ctx, user, first.ID, "")
 	require.NoError(t, err)
-	again, err := repo.CreateDocument(ctx, in)
+	again, err := createDoc(ctx, repo, in)
 	require.NoError(t, err, "deletion is hard, so the same file can be stored again")
 	require.NotEqual(t, first.ID, again.ID)
 }

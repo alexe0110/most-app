@@ -189,7 +189,7 @@ func TestRepo_SavedForExport(t *testing.T) {
 		require.NoError(t, err)
 	}
 	foreign := titled(t, repo, otherUser, "foreign", "d")
-	_, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
+	_, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	removed := titled(t, repo, user, "removed", "d")
 	_, err = repo.DeleteDocument(ctx, user, removed.ID, "")

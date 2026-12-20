@@ -12,20 +12,6 @@ import (
 
 // This file holds the read side of Documents: counts, listings and search.
 
-// TitleExistsInCategory reports whether the user has a saved document with this
-// title in the category.
-func (r *Documents) TitleExistsInCategory(ctx context.Context, user docsbot.UserID, cat docsbot.Category, title string) (bool, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return false, err
-	}
-	ok, err := r.q.TitleExistsInCategory(ctx, TitleExistsInCategoryParams{UserID: uid, Category: string(cat), Title: title})
-	if err != nil {
-		return false, fmt.Errorf("title exists in category: %w", err)
-	}
-	return ok, nil
-}
-
 // CountSaved counts the user's saved documents.
 func (r *Documents) CountSaved(ctx context.Context, user docsbot.UserID) (int, error) {
 	uid, err := parseUUID(string(user))

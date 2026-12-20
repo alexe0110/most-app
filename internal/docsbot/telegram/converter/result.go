@@ -172,12 +172,22 @@ func (c *Converter) fileFacts(ctx context.Context, data []byte, filename, mime s
 }
 
 // done records a finished conversion. Call it once Telegram accepted the result,
-// so a failed send, which the user retries, is not counted twice. The operation is
-// one of the fixed docsbot.ConvertOp values, never anything the user typed.
-func (c *Converter) done(ctx context.Context, op docsbot.ConvertOp) {
+// so a failed send, which the user retries, is not counted twice. The operation and
+// the entry are fixed docsbot values, never anything the user typed.
+func (c *Converter) done(ctx context.Context, op docsbot.ConvertOp, entry docsbot.ConvertEntry) {
 	if user, ok := userID(ctx); ok {
-		c.svc.Track(ctx, user, docsbot.EventConvertDone, docsbot.EventProps{Operation: op})
+		c.svc.Track(ctx, user, docsbot.EventConvertDone, docsbot.EventProps{Operation: op, Entry: entry})
 	}
+}
+
+// entryOf tells where a conversion of source started: a stored document or, without
+// one, a file sent to /convert. It is decided by where the session started, so a
+// source deleted meanwhile does not change it.
+func entryOf(source docsbot.DocumentID) docsbot.ConvertEntry {
+	if source == "" {
+		return docsbot.ConvertStandalone
+	}
+	return docsbot.ConvertFromDocument
 }
 
 // quickConvertOp maps a quick operation of a stored image to its event name.

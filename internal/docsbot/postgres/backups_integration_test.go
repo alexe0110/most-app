@@ -17,7 +17,7 @@ import (
 // savedDoc creates a saved document for user.
 func savedDoc(t *testing.T, repo *adapters, user docsbot.UserID, unique string) docsbot.Document {
 	t.Helper()
-	doc, err := repo.CreateDocument(t.Context(), docsbot.IncomingFile{
+	doc, err := createDoc(t.Context(), repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-" + unique, FileUniqueID: unique,
 	})
 	require.NoError(t, err)
@@ -127,10 +127,10 @@ func TestBackups_saveChosenTx(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, user := domainRepoWith(t, tt.jobs)
 			ctx := t.Context()
-			doc, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f", FileUniqueID: "u"})
+			doc, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f", FileUniqueID: "u"})
 			require.NoError(t, err)
 
-			_, err = repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupPending})
+			_, _, err = repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: doc.ID, Category: docsbot.CatOther, Backup: docsbot.BackupPending})
 
 			require.ErrorIs(t, err, tt.wantErr)
 			got, err := repo.DocumentByID(ctx, user, doc.ID)

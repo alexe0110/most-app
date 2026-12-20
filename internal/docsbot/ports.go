@@ -9,9 +9,12 @@ import (
 // never reach another's documents. Declared here, at the consumer; implemented
 // by docsbot/postgres.
 type Repo interface {
-	// CreateDocument stores a received file as pending (no category yet).
-	// ErrDuplicateFile if the user already has a document with this file.
-	CreateDocument(ctx context.Context, in IncomingFile) (Document, error)
+	// Admit stores a received file as pending (no category yet) if it fits
+	// limits, in one transaction under the owner's row lock, so parallel sends
+	// of one user are decided one at a time. A file the user already has is
+	// AdmissionDuplicate with that document, whatever the limits; otherwise
+	// limits.Verdict decides. ErrNotFound if the user has no active row.
+	Admit(ctx context.Context, in IncomingFile, limits IntakeLimits) (Admission, error)
 	// DocumentByFileUniqueID returns the user's document for this Telegram
 	// file, or ErrNotFound.
 	DocumentByFileUniqueID(ctx context.Context, user UserID, uniqueID string) (Document, error)
@@ -25,8 +28,6 @@ type Repo interface {
 	// NumberPendingAlbum retitles the user's still-pending documents of one album to
 	// "base (1)", "base (2)", ... in arrival order, in one statement.
 	NumberPendingAlbum(ctx context.Context, user UserID, group, base string) error
-	// IntakeStats reports the user's pending count, files created after since, and total, in one query.
-	IntakeStats(ctx context.Context, user UserID, since time.Time) (IntakeStats, error)
 	// PurgeStalePending deletes every user's pending documents created before
 	// olderThan and returns how many were removed.
 	PurgeStalePending(ctx context.Context, olderThan time.Time) (int, error)
@@ -37,9 +38,6 @@ type Repo interface {
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
 	// the stuck-clock keeps running from enqueue time (sweeper 24h backstop).
 	MarkUploading(ctx context.Context, user UserID, id DocumentID) error
-	// TitleExistsInCategory reports whether the user already has a saved document
-	// with this exact title in the category (used to de-duplicate default names).
-	TitleExistsInCategory(ctx context.Context, user UserID, cat Category, title string) (bool, error)
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
 	// CountNotBackedUp counts saved documents not yet in the cloud.
@@ -219,10 +217,14 @@ type Folders interface {
 // Uploads writes a document's upload state together with its cloud upload job.
 type Uploads interface {
 	// SaveChosen sets the category of a pending document, marks it saved and, in
-	// the same transaction, applies the title and the backup outcome of the choice
-	// (queuing the upload job for BackupPending). saved is false, changing nothing,
-	// when the document was not pending (already saved, or gone).
-	SaveChosen(ctx context.Context, c SaveChoice) (saved bool, err error)
+	// the same transaction, applies the backup outcome of the choice (queuing the
+	// upload job for BackupPending). It takes the owner's row lock first, like
+	// Repo.Admit. With c.TitleBase, a document whose stored title is still blank
+	// gets the first automatic title its saved documents in the category do not
+	// use (PickAutoTitle); a title written meanwhile (album numbering, a rename)
+	// is kept. title is the document's title after the save. saved is false,
+	// changing nothing, when the document was not pending (already saved, or gone).
+	SaveChosen(ctx context.Context, c SaveChoice) (title string, saved bool, err error)
 	// RequeueUpload inserts the upload job only, unique, without touching
 	// backup_status or updated_at; a live job dedups to a no-op.
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
@@ -262,8 +264,10 @@ type SaveChoice struct {
 	User     UserID
 	ID       DocumentID
 	Category Category
-	// Title replaces the stored title; empty keeps it.
-	Title string
+	// TitleBase, when set, gives the document an automatic title made from it at
+	// save time ("<category label> — dd.mm.yyyy", then " (2)"...); empty keeps
+	// the stored title.
+	TitleBase string
 	// Backup is BackupNone (storage not connected), BackupPending (queue the upload)
 	// or BackupTooLarge (connected, but the file exceeds MaxDriveBytes).
 	Backup BackupStatus

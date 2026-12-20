@@ -38,6 +38,19 @@ const (
 	ConvertPDFMerge  ConvertOp = "pdf_merge"  // several PDFs merged
 )
 
+// ConvertEntry tells where the conversion of a convert_done event started. Only
+// these values reach the event props.
+type ConvertEntry string
+
+// Conversion entry points.
+const (
+	// ConvertFromDocument: the buttons of documents the bot keeps — a card, the
+	// category picker of a new file, the album choice.
+	ConvertFromDocument ConvertEntry = "document"
+	// ConvertStandalone: the /convert dialogue; its input is not kept as a document.
+	ConvertStandalone ConvertEntry = "standalone"
+)
+
 // FileFormat names the type of a file in a file_info or file_cleaned event. It
 // is the type found from the content, never the name or the declared MIME type.
 // It mirrors convert.FileType: the domain does not import platform/convert, so
@@ -62,9 +75,11 @@ const (
 type EventProps struct {
 	Source    string
 	New       *bool // start: whether this is the user's first /start
+	Empty     *bool // search: whether nothing was found
 	Category  Category
 	Kind      Kind
 	Operation ConvertOp
+	Entry     ConvertEntry // convert_done: where the conversion started
 	Format    FileFormat
 	Provider  Provider // drive_connected, drive_disconnected: which cloud
 }

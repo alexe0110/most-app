@@ -31,6 +31,13 @@ import (
 	"github.com/alexe0110/most-app/migrations"
 )
 
+// revision is the commit the binary was built from: the Dockerfile sets it with
+// -ldflags "-X main.revision=..." from the REVISION file written by CI. It is a
+// package-level variable because -X can set nothing else; only the linker
+// writes it. Each command keeps its own copy, since -X names a variable of
+// package main. Builds without it (go run, local images) report "unknown".
+var revision = "unknown"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -47,6 +54,7 @@ func run() error {
 		return err
 	}
 	log := logging.New(cfg.LogLevel)
+	log.Info("starting", "revision", revision)
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -59,7 +67,7 @@ func run() error {
 	}
 	log.Info("migrations applied")
 
-	app, err := wire(cfg, pool, log)
+	app, err := wire(ctx, cfg, pool, log)
 	if err != nil {
 		return err
 	}
@@ -85,7 +93,7 @@ type application struct {
 	mux   *http.ServeMux
 }
 
-func wire(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (application, error) {
+func wire(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (application, error) {
 	// The inserter only enqueues, so the repositories can hold it before the
 	// workers exist; the working client is built last, once the service is ready.
 	inserter, err := jobs.NewInserter(pool, log)
@@ -106,6 +114,12 @@ func wire(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (application,
 
 		FeedbackChatID: cfg.FeedbackChatID,
 	}, users, log)
+	if err != nil {
+		return application{}, err
+	}
+	// Everything below (OAuth redirect, connect and inline texts) reads the
+	// username from cfg, so it gets the one Telegram confirmed.
+	cfg.TelegramBotUsername, err = tgbot.VerifyUsername(ctx, cfg.TelegramBotUsername)
 	if err != nil {
 		return application{}, err
 	}

@@ -37,7 +37,17 @@ func TestLoadStickers(t *testing.T) {
 				PublicURL: "http://localhost:8080", Support: "@help", AdminTgID: 42, MosaicMessage: true,
 			},
 		},
-		{name: "no username", extra: map[string]string{"TELEGRAM_BOT_USERNAME": ""}, wantErr: "TELEGRAM_BOT_USERNAME"},
+		{
+			name:  "no username: getMe supplies it at startup",
+			extra: map[string]string{"TELEGRAM_BOT_USERNAME": ""},
+			want: Stickers{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling",
+				PublicURL: "http://localhost:8080", Support: "@help",
+			},
+		},
 		{name: "no support", extra: map[string]string{"STICKER_SUPPORT": ""}, wantErr: "STICKER_SUPPORT"},
 		{name: "bad admin", extra: map[string]string{"STICKER_ADMIN_TG_ID": "me"}, wantErr: "STICKER_ADMIN_TG_ID"},
 		{name: "bad flag", extra: map[string]string{"STICKER_MOSAIC_MESSAGE": "yes please"}, wantErr: "STICKER_MOSAIC_MESSAGE"},

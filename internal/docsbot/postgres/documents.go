@@ -35,47 +35,20 @@ func NewDocuments(pool *pgxpool.Pool, jobs JobInserter) *Documents {
 	return &Documents{pool: pool, q: New(pool), jobs: jobs}
 }
 
-// CreateDocument stores a received file as pending (category chosen later).
-func (r *Documents) CreateDocument(ctx context.Context, in docsbot.IncomingFile) (docsbot.Document, error) {
-	uid, err := parseUUID(string(in.UserID))
-	if err != nil {
-		return docsbot.Document{}, err
-	}
-	row, err := r.q.InsertDocument(ctx, InsertDocumentParams{
-		UserID:         uid,
-		Status:         string(docsbot.StatusPending),
-		Kind:           string(in.Kind),
-		Category:       "",
-		Title:          in.Title,
-		TgFileID:       in.FileID,
-		TgFileUniqueID: in.FileUniqueID,
-		FileSize:       pgtype.Int8{Int64: in.FileSize, Valid: in.FileSize > 0},
-		MimeType:       pgtype.Text{String: in.MIME, Valid: in.MIME != ""},
-		MediaGroupID:   pgtype.Text{String: in.MediaGroupID, Valid: in.MediaGroupID != ""},
-		PageCount:      int32(in.PageCount),
-		ImageWidth:     int32(in.Width),
-		ImageHeight:    int32(in.Height),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return docsbot.Document{}, docsbot.ErrDuplicateFile // on conflict do nothing returned no row
-	}
-	if err != nil {
-		return docsbot.Document{}, fmt.Errorf("insert document: %w", err)
-	}
-	return toDocument(row), nil
-}
-
 // DocumentByFileUniqueID returns the user's document for a Telegram file.
 func (r *Documents) DocumentByFileUniqueID(ctx context.Context, user docsbot.UserID, uniqueID string) (docsbot.Document, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return docsbot.Document{}, err
 	}
-	row, err := r.q.GetDocumentByUniqueID(ctx, GetDocumentByUniqueIDParams{UserID: uid, TgFileUniqueID: uniqueID})
+	doc, found, err := documentByUniqueID(ctx, r.q, uid, uniqueID)
 	if err != nil {
-		return docsbot.Document{}, notFoundOr(err, "get document by unique id")
+		return docsbot.Document{}, err
 	}
-	return toDocument(row), nil
+	if !found {
+		return docsbot.Document{}, docsbot.ErrNotFound
+	}
+	return doc, nil
 }
 
 // DocumentByID returns the user's document by id.
@@ -149,23 +122,6 @@ func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID,
 		return fmt.Errorf("number pending album: %w", err)
 	}
 	return nil
-}
-
-// IntakeStats returns the user's pending count, files created since `since`
-// and total documents in one query.
-func (r *Documents) IntakeStats(ctx context.Context, user docsbot.UserID, since time.Time) (docsbot.IntakeStats, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return docsbot.IntakeStats{}, err
-	}
-	row, err := r.q.UserIntakeStats(ctx, UserIntakeStatsParams{
-		UserID: uid,
-		Since:  pgtype.Timestamptz{Time: since, Valid: true},
-	})
-	if err != nil {
-		return docsbot.IntakeStats{}, fmt.Errorf("user intake stats: %w", err)
-	}
-	return docsbot.IntakeStats{Pending: int(row.Pending), Recent: int(row.Recent), Total: int(row.Total)}, nil
 }
 
 // PurgeStalePending deletes pending documents created before olderThan, for all

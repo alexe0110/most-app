@@ -204,7 +204,7 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			return d.RequeueSync(ctx, u, id)
 		}},
 		{"save chosen with upload", "pending", "none", "ok", upKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			_, err := d.SaveChosen(ctx, docsbot.SaveChoice{User: u, ID: id, Category: docsbot.CatPassport, Title: "Имя", Backup: docsbot.BackupPending})
+			_, _, err := d.SaveChosen(ctx, docsbot.SaveChoice{User: u, ID: id, Category: docsbot.CatPassport, TitleBase: "Имя", Backup: docsbot.BackupPending})
 			return err
 		}},
 	}

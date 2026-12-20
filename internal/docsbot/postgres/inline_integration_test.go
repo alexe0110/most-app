@@ -26,7 +26,7 @@ func inlineEnv(t *testing.T) (*adapters, *pgxpool.Pool) {
 func savedAt(t *testing.T, repo *adapters, pool *pgxpool.Pool, user docsbot.UserID, title string, cat docsbot.Category, age time.Duration) {
 	t.Helper()
 	ctx := t.Context()
-	d, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	d, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: title, FileID: "f-" + title + string(user), FileUniqueID: "u-" + title + string(user),
 	})
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestInline_searchByTitleCategoryAndIsolation(t *testing.T) {
 	savedAt(t, repo, pool, u, "scan", docsbot.CatPassport, 2*time.Minute)
 	savedAt(t, repo, pool, u, "100%_done", docsbot.CatWork, time.Minute)
 	savedAt(t, repo, pool, other, "ОСАГО чужой", docsbot.CatAuto, time.Minute)
-	pending, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: u, Kind: docsbot.KindDocument, Title: "ОСАГО pending", FileID: "p", FileUniqueID: "p"})
+	pending, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: u, Kind: docsbot.KindDocument, Title: "ОСАГО pending", FileID: "p", FileUniqueID: "p"})
 	require.NoError(t, err)
 	require.NotEmpty(t, pending.ID)
 

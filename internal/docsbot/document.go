@@ -200,10 +200,30 @@ type IncomingFile struct {
 	MediaGroupID string
 }
 
-// IntakeStats is what the intake guards need to know about a user, fetched in
-// one query: the pending backlog, files created in the flood window, and the total.
+// IntakeStats is what the intake limits look at, counted under the owner lock:
+// the pending backlog, documents created after IntakeLimits.RecentSince, and the total.
 type IntakeStats struct {
 	Pending int
 	Recent  int
 	Total   int
+}
+
+// AdmissionOutcome is what intake decided about a received file.
+type AdmissionOutcome string
+
+// Admission outcomes.
+const (
+	AdmissionCreated        AdmissionOutcome = "created"          // stored as pending
+	AdmissionDuplicate      AdmissionOutcome = "duplicate"        // the user already has this file
+	AdmissionQuota          AdmissionOutcome = "quota"            // IntakeLimits.MaxTotal reached
+	AdmissionRateLimited    AdmissionOutcome = "rate_limited"     // IntakeLimits.MaxRecent reached
+	AdmissionTooManyPending AdmissionOutcome = "too_many_pending" // IntakeLimits.MaxPending reached
+)
+
+// Admission is the result of Repo.Admit. Doc is the new document for
+// AdmissionCreated, the user's existing one for AdmissionDuplicate, and zero
+// for a refusal.
+type Admission struct {
+	Outcome AdmissionOutcome
+	Doc     Document
 }

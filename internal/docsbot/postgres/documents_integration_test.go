@@ -34,7 +34,7 @@ func TestDocuments_lifecycle(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 
-	doc, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	doc, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "Паспорт",
 		FileID: "file-1", FileUniqueID: "uniq-1",
 	})
@@ -44,7 +44,7 @@ func TestDocuments_lifecycle(t *testing.T) {
 	require.NotEmpty(t, doc.ID)
 
 	// Same (user, file_unique_id) is rejected.
-	_, err = repo.CreateDocument(ctx, docsbot.IncomingFile{
+	_, err = createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "дубль",
 		FileID: "file-2", FileUniqueID: "uniq-1",
 	})
@@ -99,7 +99,7 @@ func TestDocuments_sizeAndMIME(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 
-	withMeta, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	withMeta, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "a.pdf", FileID: "f1", FileUniqueID: "u1",
 		FileSize: 12345, MIME: "application/pdf",
 	})
@@ -109,7 +109,7 @@ func TestDocuments_sizeAndMIME(t *testing.T) {
 	require.Equal(t, int64(12345), got.FileSize)
 	require.Equal(t, "application/pdf", got.MIME)
 
-	bare, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	bare, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindPhoto, Title: "", FileID: "f2", FileUniqueID: "u2",
 	})
 	require.NoError(t, err)
@@ -119,47 +119,12 @@ func TestDocuments_sizeAndMIME(t *testing.T) {
 	require.Empty(t, got.MIME)
 }
 
-func TestDocuments_titleExistsInCategory(t *testing.T) {
-	repo, user := domainRepo(t)
-	ctx := t.Context()
-
-	d, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
-		UserID: user, Kind: docsbot.KindDocument, Title: "Медицина — 08.11.2026", FileID: "f", FileUniqueID: "u",
-	})
-	require.NoError(t, err)
-
-	// Pending documents do not count.
-	ok, err := repo.TitleExistsInCategory(ctx, user, docsbot.CatMedical, "Медицина — 08.11.2026")
-	require.NoError(t, err)
-	require.False(t, ok)
-
-	mustSave(t, repo, user, d.ID, docsbot.CatMedical)
-
-	tests := []struct {
-		name  string
-		cat   docsbot.Category
-		title string
-		want  bool
-	}{
-		{name: "same category and title", cat: docsbot.CatMedical, title: "Медицина — 08.11.2026", want: true},
-		{name: "other title", cat: docsbot.CatMedical, title: "Медицина — 09.11.2026"},
-		{name: "other category", cat: docsbot.CatOther, title: "Медицина — 08.11.2026"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := repo.TitleExistsInCategory(ctx, user, tt.cat, tt.title)
-			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func TestDocuments_listPagination(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 
 	for i := 0; i < 25; i++ {
-		d, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+		d, err := createDoc(ctx, repo, docsbot.IncomingFile{
 			UserID: user, Kind: docsbot.KindDocument, Title: "Чек",
 			FileID: "f", FileUniqueID: "u-" + strconv.Itoa(i),
 		})
@@ -180,7 +145,7 @@ func TestDocuments_searchTypoTolerant(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
 
-	d, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	d, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "Паспорт",
 		FileID: "f", FileUniqueID: "u",
 	})
@@ -200,7 +165,7 @@ func TestDocuments_resetPendingUploads(t *testing.T) {
 	ctx := t.Context()
 
 	mk := func(n int, s docsbot.BackupStatus) docsbot.DocumentID {
-		doc, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+		doc, err := createDoc(ctx, repo, docsbot.IncomingFile{
 			UserID: user, Kind: docsbot.KindDocument, Title: "d",
 			FileID: "f" + strconv.Itoa(n), FileUniqueID: "u" + strconv.Itoa(n),
 		})
@@ -238,7 +203,7 @@ func TestDocuments_markUploadingKeepsUpdatedAt(t *testing.T) {
 	user := docsbot.UserID(makeUser(t, repo, 700).ID.String())
 	ctx := t.Context()
 
-	doc, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	doc, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "d", FileID: "f", FileUniqueID: "u",
 	})
 	require.NoError(t, err)
@@ -276,7 +241,7 @@ func TestDocuments_pageCount(t *testing.T) {
 		return d.PageCount
 	}
 
-	known, err := repo.CreateDocument(ctx, docsbot.IncomingFile{
+	known, err := createDoc(ctx, repo, docsbot.IncomingFile{
 		UserID: user, Kind: docsbot.KindDocument, Title: "a", FileID: "f1", FileUniqueID: "u1", MIME: "application/pdf", PageCount: 3,
 		Width: 1280, Height: 960,
 	})
@@ -285,7 +250,7 @@ func TestDocuments_pageCount(t *testing.T) {
 	require.Equal(t, [2]int{1280, 960}, [2]int{known.Width, known.Height})
 	require.Equal(t, 3, load(known.ID))
 
-	unknown, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "b", FileID: "f2", FileUniqueID: "u2"})
+	unknown, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "b", FileID: "f2", FileUniqueID: "u2"})
 	require.NoError(t, err)
 	require.Zero(t, load(unknown.ID), "0 is stored as null and reads back as unknown")
 	got, err := repo.DocumentByID(ctx, user, unknown.ID)
@@ -301,9 +266,9 @@ func TestDocuments_retiredSlugBelongsToOther(t *testing.T) {
 	ctx := t.Context()
 	mk := func(unique, title string, cat docsbot.Category) docsbot.DocumentID {
 		t.Helper()
-		d, err := repo.CreateDocument(ctx, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: title, FileID: "f" + unique, FileUniqueID: unique})
+		d, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: title, FileID: "f" + unique, FileUniqueID: unique})
 		require.NoError(t, err)
-		saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: d.ID, Category: cat, Backup: docsbot.BackupNone})
+		_, saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: user, ID: d.ID, Category: cat, Backup: docsbot.BackupNone})
 		require.NoError(t, err)
 		require.True(t, saved)
 		return d.ID

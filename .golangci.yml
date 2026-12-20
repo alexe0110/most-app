@@ -47,14 +47,22 @@ linters:
               desc: "domain must not depend on OAuth"
             - pkg: github.com/alexe0110/most-app/internal/platform/convert
               desc: "domain must not depend on the file converter"
-        jobs:
+            - pkg: github.com/jackc/pgx
+              desc: "domain must not depend on the database driver"
+            - pkg: github.com/riverqueue/river
+              desc: "domain must not depend on the job queue"
+            - pkg: github.com/go-telegram/bot
+              desc: "domain must not depend on the Telegram SDK"
+        inbound:
           list-mode: lax
           files:
+            - "**/internal/docsbot/telegram/**"
+            - "**/internal/docsbot/web/**"
             - "**/internal/docsbot/jobs/**"
             - "!$test"
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot/postgres
-              desc: "jobs must not import postgres adapter; use a consumer port"
+              desc: "inbound adapters must not import the postgres adapter; use a consumer port"
         postgres:
           list-mode: lax
           files:
@@ -62,7 +70,11 @@ linters:
             - "!$test"
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot/jobs
-              desc: "postgres must not import jobs adapter"
+              desc: "postgres must not import inbound adapters"
+            - pkg: github.com/alexe0110/most-app/internal/docsbot/telegram
+              desc: "postgres must not import inbound adapters"
+            - pkg: github.com/alexe0110/most-app/internal/docsbot/web
+              desc: "postgres must not import inbound adapters"
         docsbottest:
           list-mode: lax
           files:
@@ -85,6 +97,26 @@ linters:
               desc: "domain must not depend on Telegram, the database or the converter"
             - pkg: github.com/go-telegram/bot
               desc: "domain must not depend on the Telegram SDK"
+            - pkg: github.com/jackc/pgx
+              desc: "domain must not depend on the database driver"
+            - pkg: github.com/riverqueue/river
+              desc: "domain must not depend on the job queue"
+        stickerinbound:
+          list-mode: lax
+          files:
+            - "**/internal/stickerbot/telegram/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot/postgres
+              desc: "inbound adapters must not import the postgres adapter; use a consumer port"
+        stickerpostgres:
+          list-mode: lax
+          files:
+            - "**/internal/stickerbot/postgres/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot/telegram
+              desc: "postgres must not import inbound adapters"
         stickerbottest:
           list-mode: lax
           files:
@@ -97,6 +129,7 @@ linters:
           list-mode: lax
           files:
             - "**/internal/docsbot/**"
+            - "**/cmd/docsbot/**"
           deny:
             - pkg: github.com/alexe0110/most-app/internal/stickerbot
               desc: "bots never import each other"
@@ -104,6 +137,7 @@ linters:
           list-mode: lax
           files:
             - "**/internal/stickerbot/**"
+            - "**/cmd/stickerbot/**"
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot
               desc: "bots never import each other"

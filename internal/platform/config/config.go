@@ -21,7 +21,7 @@ type Config struct {
 	TelegramToken         string // bot API token, required
 	TelegramMode          string // polling | webhook
 	TelegramWebhookSecret string // X-Telegram-Bot-Api-Secret-Token, required in webhook mode
-	TelegramBotUsername   string // bot @username, for the post-OAuth redirect
+	TelegramBotUsername   string // bot username, optional: checked against getMe at startup, empty takes getMe's
 
 	// PublicURL is the base for the webhook and the OAuth callback.
 	PublicURL string

@@ -116,7 +116,7 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, chatID, tgUser
 			fail(msgID, textSendFailed)
 			return
 		}
-		c.done(ctx, pdfConvertOp(op))
+		c.done(ctx, pdfConvertOp(op), entryOf(src.docID))
 		c.finish(ctx, b, chatID, msgID)
 		return
 	}
@@ -275,7 +275,7 @@ func (c *Converter) onRange(ctx context.Context, b *bot.Bot, update *models.Upda
 		again(textSendFailed)
 		return
 	}
-	c.done(ctx, pdfConvertOp(sess.pdfOp))
+	c.done(ctx, pdfConvertOp(sess.pdfOp), entryOf(sess.sourceDoc))
 	c.finish(ctx, b, chatID, msgID)
 }
 
@@ -446,7 +446,7 @@ func (c *Converter) finishMerge(ctx context.Context, b *bot.Bot, p press) {
 		c.retry(ctx, b, chatID, tgUser, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioPDF))
 		return
 	}
-	c.done(ctx, docsbot.ConvertPDFMerge)
+	c.done(ctx, docsbot.ConvertPDFMerge, entryOf(sess.sourceDoc))
 	c.finish(ctx, b, chatID, msgID)
 }
 

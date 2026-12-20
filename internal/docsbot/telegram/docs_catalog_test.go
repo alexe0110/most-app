@@ -25,24 +25,39 @@ func TestSearch_blankQueryShowsHint(t *testing.T) {
 	require.False(t, has(sent.texts, "ничего нет"))
 }
 
-func TestSearch_findsSavedDocument(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+// A search is recorded with whether it found anything, never with its text.
+func TestSearch_recordsWhetherSomethingWasFound(t *testing.T) {
+	tests := []struct {
+		name   string
+		query  string
+		answer string
+		empty  bool
+	}{
+		{"finds a saved document", "паспорт", "Нашёл", false},
+		{"finds nothing", "диплом", "ничего нет", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+				Category: docsbot.CatPassport, Title: "Паспорт РК", TgFileID: "f", TgFileUniqueID: "u",
+			})
+			update := &models.Update{Message: &models.Message{
+				From: &models.User{ID: 100},
+				Chat: models.Chat{ID: 100, Type: models.ChatTypePrivate},
+				Text: tt.query,
+			}}
+			b.ProcessUpdate(ctx, update)
 
-	repo.Seed(docsbot.Document{
-		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
-		Category: docsbot.CatPassport, Title: "Паспорт РК", TgFileID: "f", TgFileUniqueID: "u",
-	})
-	update := &models.Update{Message: &models.Message{
-		From: &models.User{ID: 100},
-		Chat: models.Chat{ID: 100, Type: models.ChatTypePrivate},
-		Text: "паспорт",
-	}}
-	b.ProcessUpdate(ctx, update)
-
-	require.True(t, has(sent.texts, "Нашёл"), "sent %q", sent.texts)
-	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventSearch}}, repo.Events,
-		"the event carries no query text")
+			require.True(t, has(sent.texts, tt.answer), "sent %q", sent.texts)
+			empty := tt.empty
+			require.Equal(t, []docsbot.Event{{
+				User: docsbottest.TestUserID, Name: docsbot.EventSearch, Props: docsbot.EventProps{Empty: &empty},
+			}}, repo.Events)
+		})
+	}
 }
 
 func TestSearch_eventFailureStillAnswers(t *testing.T) {

@@ -59,9 +59,12 @@ type Bot struct {
 
 // New builds the bot, installs the common middleware (panic recovery, private-only
 // filter, update logging, user upsert). The adapter adds its handlers afterwards
-// through Client.
+// through Client. New does not call Telegram.
 func New(cfg Config, users Users, log *slog.Logger, opts ...bot.Option) (*Bot, error) {
 	opts = append(opts,
+		// The SDK's own startup getMe would be a second, untraced call: every
+		// bot checks its token with VerifyUsername, under getMeWait.
+		bot.WithSkipGetMe(),
 		bot.WithNotAsyncHandlers(),
 		bot.WithErrorsHandler(func(err error) { logErrorKind(log, "telegram sdk error", err) }),
 		bot.WithMiddlewares(recoverPanic(log), withTimeout(handlerTimeout, cfg.Unbounded, log), privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log), ensureUser(users, log)),

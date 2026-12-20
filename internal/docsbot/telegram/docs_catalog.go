@@ -36,7 +36,8 @@ func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user doc
 		return
 	}
 	if !found.BlankQuery {
-		d.svc.Track(ctx, user, docsbot.EventSearch, docsbot.EventProps{})
+		empty := len(found.Docs) == 0
+		d.svc.Track(ctx, user, docsbot.EventSearch, docsbot.EventProps{Empty: &empty})
 	}
 	text, kb := renderFound(found)
 	d.out(b).Send(ctx, chatID, text, tg.WithKeyboard(kb))

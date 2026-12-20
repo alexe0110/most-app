@@ -125,7 +125,7 @@ func (c *Converter) onQuick(ctx context.Context, b *bot.Bot, p press) {
 		c.show(ctx, b, chatID, msgID, textSendFailed, c.reportable(textSendFailed, menu, scenarioDoc))
 		return
 	}
-	c.done(ctx, quickConvertOp(op))
+	c.done(ctx, quickConvertOp(op), docsbot.ConvertFromDocument)
 	c.finish(ctx, b, chatID, msgID)
 }
 

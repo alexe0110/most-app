@@ -14,10 +14,10 @@ on:
         description: docsbot or stickerbot
         type: string
         required: true
-      ref:
-        description: Git ref to deploy (empty = the triggering ref)
+      sha:
+        description: Full commit SHA to deploy, resolved once by the caller for the whole run
         type: string
-        default: ""
+        required: true
 
 permissions:
   contents: read
@@ -45,9 +45,36 @@ jobs:
             echo "::error::RAILWAY_SERVICE and RAILWAY_STICKER_SERVICE name the same service"
             exit 1
           fi
+      # Checked before checkout uses it: a branch name or a short SHA would
+      # resolve to whatever it points at now, not the tested commit.
+      - name: Check the sha input
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The sha input must be a full commit SHA"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.sha }}
+      # railway up uploads the working tree, so it must be exactly the tested
+      # commit. REVISION carries its SHA into the binary (see Dockerfile).
+      - name: Check the commit and write REVISION
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$SHA" ]; then
+            echo "::error::Checked out $head instead of $SHA"
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            echo "::error::The working tree differs from $SHA"
+            exit 1
+          fi
+          echo "$SHA" > REVISION
       - name: Install Railway CLI
         run: npm install --global "@railway/cli@${RAILWAY_CLI_VERSION}"
       - name: Deploy to Railway

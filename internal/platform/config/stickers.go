@@ -19,7 +19,9 @@ type Stickers struct {
 	TelegramToken         string // bot API token, required
 	TelegramMode          string // polling | webhook
 	TelegramWebhookSecret string // required in webhook mode
-	// TelegramBotUsername ends every sticker set name ("..._by_<bot>"), required.
+	// TelegramBotUsername is the bot username, optional: startup checks it
+	// against getMe and takes getMe's when empty. It ends every sticker set
+	// name ("..._by_<bot>").
 	TelegramBotUsername string
 
 	// PublicURL is the base for the webhook.
@@ -84,9 +86,6 @@ func (c Stickers) validate() error {
 		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret, publicURL: c.PublicURL,
 	}).validate(); err != nil {
 		return err
-	}
-	if c.TelegramBotUsername == "" {
-		return fmt.Errorf("TELEGRAM_BOT_USERNAME: must not be empty")
 	}
 	if c.Support == "" {
 		return fmt.Errorf("STICKER_SUPPORT: must not be empty")

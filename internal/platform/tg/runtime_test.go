@@ -31,7 +31,7 @@ func runtimeBot(t *testing.T, apiHandler http.HandlerFunc, log *slog.Logger) *Bo
 	b, err := New(Config{
 		Token: testToken, Mode: ModeWebhook, WebhookSecret: testWebhookSecret,
 		PublicURL: "https://example.com",
-	}, &fakeUsers{}, log, bot.WithServerURL(api.URL), bot.WithSkipGetMe())
+	}, &fakeUsers{}, log, bot.WithServerURL(api.URL))
 	require.NoError(t, err)
 	return b
 }

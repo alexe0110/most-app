@@ -14,9 +14,10 @@ flowchart TD
     TD --> RD
     TS --> RS["railway up stickerbot в dev"]
     TT --> RS
-    W["Ручной запуск Deploy prod: ref и бот"] --> DP["Tests: core и бота"]
+    W["Ручной запуск Deploy prod: ref и бот"] --> RV["resolve: ref → один SHA"]
+    RV --> DP["Tests: core и бота на этом SHA"]
     DP --> AP["Подтверждение в environment"]
-    AP --> RP["railway up бота в prod"]
+    AP --> RP["railway up бота в prod с того же SHA"]
 ```
 
 ## Как работает
@@ -27,9 +28,13 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 
 - **Tests** (`tests.yml`) — на каждый pull request и как часть деплоя. Пакеты разбиты на части (`SCOPE_*` в `makefile`): `core` (platform, миграции, docsgen), `docsbot`, `stickerbot`. У каждой части два job: `unit_tests` (сборка, `make test SCOPE=…`, у ботов ещё Docker-образ) и `integration_tests` (`make test-int SCOPE=…`). Проверки всего репо идут в `unit_tests (core)`: `go.mod` в порядке, у каждого пакета есть часть (`make test-scopes`), `sqlc generate` и `make docs` не дают diff. Такие проверки оформлены шагами, а не отдельными job: пропущенный job всё равно виден на графе запуска. На pull request тестируются все части, в деплое — та, что передана во входе `scope`.
 - **Linters** (`linters.yml`) — `golangci-lint` на pull request и на push в `main` (для бейджа). Деплой линтеры не ждёт.
-- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: тесты `core`, `docsbot` и `stickerbot` параллельно; каждый бот выкатывается, когда прошли `core` и его тесты, — падение одного бота не держит другой. Новый запуск отменяет предыдущий.
-- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`): тесты `core` и выбранного бота на этом `ref`, затем `railway up` из него же. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
-- **_Reusable / Railway deploy** (`railway.yml`) — не отдельный пайплайн, а общий шаг деплоя одного бота, его вызывают Deploy dev и Deploy prod. В списке workflows GitHub показывает его как обычный. Выбирает сервис по боту; если переменная сервиса не задана или у обоих ботов один сервис, падает с понятной ошибкой.
+- **Deploy dev** (`deploy-dev.yml`) — на push в `main`: тесты `core`, `docsbot` и `stickerbot` параллельно; каждый бот выкатывается, когда прошли `core` и его тесты, — падение тестов одного бота не держит другой (общий `core` держит оба, см. ниже). Новый запуск отменяет предыдущий.
+- **Deploy prod** (`deploy-prod.yml`) — только вручную (`workflow_dispatch`) с входами `ref` (ветка, тег или SHA, по умолчанию `main`) и `bot` (`docsbot`, `stickerbot` или `all`). Первый job `resolve` один раз превращает `ref` в коммит: ветку — в её текущий коммит, тег (и аннотированный) — в коммит, на который он указывает; SHA попадает в summary запуска. Неизвестный `ref` или имя, которое одновременно тег и ветка, — ошибка, тогда передайте SHA. Тесты `core` и выбранного бота и `railway up` идут только на этом SHA, поэтому ветка, сдвинувшаяся во время запуска, не подменит выкатываемый код. Job деплоя идёт в защищённом environment, запуск подтверждает ревьюер. Запуски prod не отменяют друг друга.
+- **_Reusable / Railway deploy** (`railway.yml`) — не отдельный пайплайн, а общий шаг деплоя одного бота, его вызывают Deploy dev и Deploy prod. В списке workflows GitHub показывает его как обычный. Выбирает сервис по боту; если переменная сервиса не задана или у обоих ботов один сервис, падает с понятной ошибкой. Принимает полный SHA (Deploy dev передаёт `github.sha`, Deploy prod — SHA из `resolve`), делает checkout ровно его и падает, если `HEAD` другой или рабочее дерево не чистое. Перед `railway up` пишет SHA в файл `REVISION` в корне репо, из него `Dockerfile` вшивает ревизию в бинарь. `REVISION` создаётся только в CI; его нельзя добавлять в `.gitignore`, `.railwayignore` и `.dockerignore`: `railway up` выгружает файлы с учётом `.gitignore`.
+
+Тесты бота держат только его деплой, а `core` — оба, и от ботов он не изолирован: `cmd/docsgen` импортирует `telegram`-пакеты обоих ботов (меню команд для [generated/commands.md](generated/commands.md)), а шаблон тестовой БД (`platform/db/dbtest`) применяет миграции обоих ботов (`migrations.All()`). Поэтому если не собирается `internal/stickerbot/telegram` (или то, что он импортирует) или сломана миграция Most Stickers, падает `tests_core` (миграция — ещё и интеграционные тесты Most Files), и деплой Most Files блокируется; и наоборот. Развязку ведут [#200](https://github.com/alexe0110/most-app/issues/200) (docsgen) и [#32](https://github.com/alexe0110/most-app/issues/32) (миграции).
+
+Какая ревизия работает: при старте каждый бот пишет в лог `starting` с полем `revision` — SHA, из которого собран образ (`unknown`, если `REVISION` не было, например при локальной сборке). Он должен совпасть с SHA из summary запуска Deploy.
 
 Каждый бот — свой сервис в одном проекте Railway. Образ один (`Dockerfile`), команду выбирает переменная сервиса `BOT` (Railway передаёт её в `ARG BOT`). `BOT` обязателен у каждого сервиса: без него сборка падает, а не собирает чужого бота.
 
@@ -43,7 +48,7 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 
 В Railway у сервиса Most Files — переменная `BOT=docsbot`, у сервиса Most Stickers — `BOT=stickerbot` и переменные из раздела «Most Stickers» в [generated/env.md](generated/env.md).
 
-Образ собирается из `Dockerfile`: статический бинарь `cmd/$BOT` в distroless-образе.
+Образ собирается из `Dockerfile`: статический бинарь `cmd/$BOT` в distroless-образе `static-debian12:nonroot`, процесс работает не от root (uid 65532). В образе есть корневые сертификаты (HTTPS к Telegram и облакам) и `/tmp` с записью для всех; сами боты временных файлов не пишут. Оба базовых образа (`golang`, distroless) закреплены по digest; новые digest раз в неделю предлагает Dependabot (`.github/dependabot.yml`) pull request'ом, на котором Tests собирают образы обоих ботов. Контекст сборки урезан `.dockerignore`.
 
 ### Старт и миграции
 
@@ -51,9 +56,11 @@ Workflows — в `.github/workflows/`. Автодеплой платформы �
 sequenceDiagram
     participant A as docsbot
     participant DB as Postgres
-    A->>A: config.Load, проверка env
+    participant TG as Telegram
+    A->>A: config.Load, проверка env, лог revision
     A->>DB: goose: миграции migrations/docsbot/
     A->>DB: River: миграции очереди
+    A->>TG: getMe: сверка имени бота
     A->>A: сборка сервиса и воркеров
     A->>A: HTTP: /healthz, /readyz, OAuth, страницы, webhook
 ```
@@ -61,6 +68,8 @@ sequenceDiagram
 - Миграции применяются при каждом старте: сначала goose (`platform/db.Migrate`), затем у Most Files — River (`platform/jobs.Migrate`). Ошибка миграции — сервис не стартует.
 - Каждый бот применяет только свой набор (`migrations.Docsbot()`, `migrations.Stickerbot()`) и пишет версии в свою таблицу goose: `goose_db_version` у Most Files, `goose_db_version_stickerbot` у Most Stickers. Выкат одного бота не меняет схему другого, порядок выката ботов не важен.
 - Миграции только вперёд. Откат — новый деплой старого `ref` через Deploy prod; старая версия должна работать с текущей схемой, поэтому миграция не ломает предыдущую версию кода.
+- Workflow-файлы Deploy prod берутся из ветки или тега, выбранного в «Use workflow from», а код — из `ref`. Коммит до появления Most Stickers (в его `makefile` нет `make test-scopes` и `make build SCOPE=…`) текущий workflow не проверит: тесты упадут на отсутствующих целях. Для такого отката поставьте на старый коммит тег, если его нет, и запустите Deploy prod «из» этого тега с `ref` = тот же тег: тогда работают его собственные workflow-файлы. Они выкатывают только Most Files в `RAILWAY_SERVICE`, без `resolve` и `REVISION`. Версия, собранная до лога `revision`, ревизию не покажет и имя бота через `getMe` не сверяет — сверяйте её по summary запуска.
+- Имя бота: при старте бот спрашивает у Telegram (`getMe`), чей у него токен, и сверяет имя с `TELEGRAM_BOT_USERNAME` (без учёта регистра и `@`). Не совпало — сервис не стартует, до `setMyCommands` и регистрации webhook: опечатка или чужой токен иначе дали бы бота, который выглядит живым, но ведёт после OAuth и называет стикерпаки (`…_by_<бот>`) не тем именем. Переменная необязательна ([env.md](generated/env.md)): пустая — имя берётся из `getMe`, заданная только проверяется, поэтому старые конфиги работают без изменений.
 - `GET /healthz` отвечает 200 (`ok`), пока HTTP-сервер доступен, включая остановку. БД и внешние API при этом не вызываются. `GET /readyz` отвечает 200 при готовности принимать апдейты, доступной БД (до 1 с на ping) и работающем клиенте River у Most Files. При остановке приёма, ошибке БД или остановленном River — 503. К запуску HTTP уже зарегистрирован webhook (в этом режиме), а Most Stickers завершил [сверку платежей](products/most-stickers.md#решения). Ошибки запуска, listener и остановки завершают процесс с ненулевым кодом.
 - Для обоих сервисов Railway задайте `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`, чтобы после SIGTERM у процесса было время [обработать принятые апдейты](architecture.md#система). По умолчанию Railway посылает SIGKILL без задержки. [Документация Railway](https://docs.railway.com/deployments/reference).
 - Telegram: режим приёма апдейтов — `TELEGRAM_MODE` ([env.md](generated/env.md)). Оба HTTP probe доступны в webhook и polling.
@@ -77,15 +86,7 @@ JSON в stdout (`platform/logging`, `slog`), уровень — `LOG_LEVEL` ([en
 
 ### Метрики
 
-Продуктовые события пишутся в таблицу `events` (смысл — [model.md](model.md)). Готовые запросы — [metrics.sql](metrics.sql):
-
-```bash
-psql "$DATABASE_URL" -f docs/metrics.sql
-```
-
-Для Most Files отдельно следите за количеством готовых к выполнению задач River и возрастом самой старой из них (по каждой очереди). В БД River — это строки `river_job` в состояниях `available`, `scheduled` или `retryable` с `scheduled_at <= now()`; задержка — `now() - min(scheduled_at)`. Следите также за временем исполнения задач в состоянии `running` по `attempted_at` и за задачами `discarded`. Рост этих показателей при зелёном `/readyz` требует проверки воркеров, логов и облачных API. Ожидающие будущего запуска задачи не считаются просроченными.
-
-Источник привлечения — payload ссылки `https://t.me/<бот>?start=<источник>` (`a-z`, `0-9`, `_`, до 32 символов), пишется при первом `/start`.
+Продуктовые и операционные метрики обоих ботов (события, источники привлечения, очередь River, поддержка, платежи Stars), запуск запросов и еженедельный разбор — [metrics.md](metrics.md).
 
 ### Ресурсы обработки файлов
 
@@ -171,15 +172,16 @@ Telegram присылает выбор inline-результата, только
 
 ## Инварианты
 
-- В prod попадает только `ref`, на котором прошли Tests в том же запуске.
+- В prod попадает только тот коммит (SHA), на котором прошли Tests в том же запуске.
 - Схема меняется только миграциями при старте; миграции не ломают предыдущую версию кода.
 - Значения секретов и переменных живут в GitHub и Railway, не в репозитории.
 
 ## Где в коде
 
-- `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`.
-- `cmd/docsbot/main.go` — порядок старта и миграции.
+- `.github/workflows/` — `tests.yml`, `linters.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `railway.yml`; части пакетов — `SCOPE_*` в `makefile`; `.github/dependabot.yml` — обновление базовых образов.
+- `cmd/docsbot/main.go`, `cmd/stickerbot/main.go` — порядок старта, миграции, `revision`.
+- `internal/platform/tg` — `VerifyUsername` (сверка имени через `getMe`).
 - `migrations/` — наборы миграций ботов (`docsbot/`, `stickerbot/`, `embed.go`); `internal/platform/db` — `Migrate` (goose); `internal/platform/jobs` — `Migrate` (River).
 - `internal/platform/config` — чтение и проверка env.
 - `internal/platform/logging` — логгер.
-- `Dockerfile`, `docs/metrics.sql`.
+- `Dockerfile`, `.dockerignore`, `docs/metrics.sql`, `docs/metrics_stickers.sql`.

@@ -31,9 +31,11 @@ func NewEvents(pool *pgxpool.Pool) *Events {
 type eventProps struct {
 	Source    string `json:"source,omitempty"`
 	New       *bool  `json:"new,omitempty"`
+	Empty     *bool  `json:"empty,omitempty"`
 	Category  string `json:"category,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	Operation string `json:"operation,omitempty"`
+	Entry     string `json:"entry,omitempty"`
 	Format    string `json:"format,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 }
@@ -91,8 +93,8 @@ func storeEvent(ctx context.Context, q *Queries, e docsbot.Event) error {
 		}
 	}
 	props, err := json.Marshal(eventProps{
-		Source: e.Props.Source, New: e.Props.New, Category: string(e.Props.Category),
-		Kind: string(e.Props.Kind), Operation: string(e.Props.Operation),
+		Source: e.Props.Source, New: e.Props.New, Empty: e.Props.Empty, Category: string(e.Props.Category),
+		Kind: string(e.Props.Kind), Operation: string(e.Props.Operation), Entry: string(e.Props.Entry),
 		Format: string(e.Props.Format), Provider: string(e.Props.Provider),
 	})
 	if err != nil {

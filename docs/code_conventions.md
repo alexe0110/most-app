@@ -19,7 +19,7 @@ type Storage interface {
 
 // Uploads writes a document's upload state together with its cloud upload job.
 type Uploads interface {
-	SaveChosen(ctx context.Context, c SaveChoice) (saved bool, err error)
+	SaveChosen(ctx context.Context, c SaveChoice) (title string, saved bool, err error)
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
 	RetryUpload(ctx context.Context, user UserID, id DocumentID) (queued bool, err error)
 	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
@@ -62,8 +62,7 @@ sequenceDiagram
     participant S as docsbot.Service
     participant R as postgres.Documents
     H->>S: Receive(ctx, IncomingFile)
-    S->>R: DocumentByFileUniqueID: ErrNotFound
-    S->>R: IntakeStats, затем CreateDocument
+    S->>R: Admit: одна транзакция, блокировка владельца, лимиты, вставка
     S-->>H: NeedCategory{Doc}
     H->>H: сообщение с кнопками категорий
     H->>S: ChooseCategory(ctx, user, id, cat)
