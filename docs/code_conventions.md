@@ -153,7 +153,7 @@ func run() error { // main вызывает run и печатает ошибку
 
 - **unit** (`go test -race -shuffle=on -count=1 ./...`): домен с фейками `docsbottest`, `platform/*`, адаптеры без сети. Порядок случаен — тест не зависит от соседей, общее состояние пакета только для чтения.
 - **integration** (`go test -tags=integration -count=1 ./...`): адаптеры + настоящий Postgres. Файлы `//go:build integration`. Пакет добавляет `main_integration_test.go` с `func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }`: на пакет один контейнер Postgres (testcontainers), шаблонная база мигрируется один раз (goose + River). `dbtest.New(t)` создаёт отдельную базу на тест (`CREATE DATABASE … TEMPLATE`) и удаляет её в `t.Cleanup`. Фоновую работу ждём `require.Eventually` по состоянию в БД, не `time.Sleep`. Образец — `internal/platform/db/dbtest/dbtest_integration_test.go`.
-- **покрытие**: `make test-cover` пишет сводку по пакетам и `coverage.out`. **e2e** (`-tags=e2e ./tests/e2e/...`) — заготовка, тесты пропускаются.
+- **покрытие**: `make test-cover` пишет сводку по пакетам и `coverage.out`. **e2e** — два локальных сценария Most Files Dev с реальными Telegram и облаком; запуск и ручная проверка — [tests/e2e/README.md](../tests/e2e/README.md).
 - Если в директории все `.go`-файлы под build-тегом, нужен нетеггированный `doc.go`, иначе `go test ./...` падает.
 - Ассерты — только `testify/require`; фикстуры — хелперы с `t.Helper()` и `t.Cleanup()`.
 
