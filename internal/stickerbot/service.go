@@ -12,7 +12,9 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
-// BotName identifies this bot in the intake lock, apart from Most Files.
+// BotName identifies this bot in its order references and in the intake
+// lock. Changing it makes the bot refuse its earlier invoices and lets the old
+// and new versions take updates together during the deploy.
 const BotName = "stickers"
 
 // Ports are the service's collaborators.

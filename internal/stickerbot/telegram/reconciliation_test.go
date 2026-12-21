@@ -20,8 +20,8 @@ func TestReconcilePass(t *testing.T) {
 	invalid["amount"] = 1
 	subscription := row(starstest.LedgerSubscription("subscription", proRef(700), 700, stickerbot.ProPrice))
 	late := starstest.LateRefund("late", proRef(100), 100, stickerbot.ProPrice, 100)
-	_, foreign := starstest.TwoBots(stickerbot.OrderBot, "tools", stickerbot.ProProduct, 100, now)
-	retired := starstest.Ref(stickerbot.OrderBot, starstest.RetiredProduct, 200, now)
+	_, foreign := starstest.TwoBots(stickerbot.BotName, "tools", stickerbot.ProProduct, 100, now)
+	retired := starstest.Ref(stickerbot.BotName, starstest.RetiredProduct, 200, now)
 	tests := []struct {
 		name       string
 		paid       []stickerbot.Payment // recorded before the pass
