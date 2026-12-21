@@ -104,6 +104,27 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "advisory intake guard",
+			env:  with(map[string]string{"INTAKE_GUARD": "advisory"}),
+			want: Config{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				IntakeGuard:   true,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling",
+				PublicURL:          "http://localhost:8080",
+				GoogleClientID:     "gid",
+				GoogleClientSecret: "gsecret",
+				TokenEncKey:        "key",
+				DriveRootFolder:    "Most Docs",
+			},
+		},
+		{
+			name:    "unknown intake guard",
+			env:     with(map[string]string{"INTAKE_GUARD": "on"}),
+			wantErr: "INTAKE_GUARD",
+		},
+		{
 			name:    "yandex client id without secret",
 			env:     with(map[string]string{"YANDEX_CLIENT_ID": "yid"}),
 			wantErr: "YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET",
@@ -170,7 +191,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, k := range []string{
-				"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
+				"MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
 				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
 				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",

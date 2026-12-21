@@ -51,6 +51,19 @@ func TestLoadStickers(t *testing.T) {
 				PublicURL: "http://localhost:8080", Support: "support@example.com",
 			},
 		},
+		{
+			name:  "advisory intake guard",
+			extra: map[string]string{"INTAKE_GUARD": "advisory"},
+			want: Stickers{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				IntakeGuard:   true,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				PublicURL: "http://localhost:8080", Support: "support@example.com",
+			},
+		},
+		{name: "unknown intake guard", extra: map[string]string{"INTAKE_GUARD": "on"}, wantErr: "INTAKE_GUARD"},
 		{name: "no support", extra: map[string]string{"STICKER_SUPPORT": ""}, wantErr: "STICKER_SUPPORT"},
 		{name: "bad admin", extra: map[string]string{"STICKER_ADMIN_TG_ID": "me"}, wantErr: "STICKER_ADMIN_TG_ID"},
 		{name: "bad flag", extra: map[string]string{"STICKER_MOSAIC_MESSAGE": "yes please"}, wantErr: "STICKER_MOSAIC_MESSAGE"},
@@ -60,7 +73,7 @@ func TestLoadStickers(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE", "FEEDBACK_CHAT_ID"} {
+			for _, k := range []string{"MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE", "FEEDBACK_CHAT_ID"} {
 				t.Setenv(k, "")
 			}
 			for k, v := range valid {

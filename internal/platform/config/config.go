@@ -16,6 +16,7 @@ type Config struct {
 	HTTPAddr    string // listen address, ":" + PORT
 	DatabaseURL string // Postgres DSN
 	MediaSlots  int    // heavy media operations per process
+	IntakeGuard bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
 
 	// Telegram
 	TelegramToken         string // bot API token, required
@@ -59,8 +60,13 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	guard, err := intakeGuard(getenv("INTAKE_GUARD", intakeGuardOff))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		MediaSlots:  slots,
+		IntakeGuard: guard,
 		Env:         env,
 		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
 		HTTPAddr:    ":" + getenv("PORT", defaultPort),
@@ -188,6 +194,25 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// INTAKE_GUARD values: off keeps every replica taking updates, the behavior
+// before the guard existed, so the guard is switched on per environment.
+const (
+	intakeGuardOff      = "off"
+	intakeGuardAdvisory = "advisory"
+)
+
+// intakeGuard reports whether INTAKE_GUARD asks for the advisory intake lock.
+func intakeGuard(raw string) (bool, error) {
+	switch raw {
+	case intakeGuardOff:
+		return false, nil
+	case intakeGuardAdvisory:
+		return true, nil
+	default:
+		return false, fmt.Errorf("INTAKE_GUARD: unknown value %q", raw)
+	}
 }
 
 // mediaSlots permits only the conservative capacity and the measured candidate.
