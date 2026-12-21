@@ -14,6 +14,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/postgres"
 	"github.com/alexe0110/most-app/internal/platform/db/dbtest"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 // saveDoc inserts a saved document for u with the given backup_status.
@@ -322,4 +323,66 @@ func TestRepo_SavedForExport(t *testing.T) {
 
 	_, err = repo.SavedForExport(ctx, user, docsbot.ExportCursor{CreatedAt: time.Now(), ID: "not-a-uuid"}, 10)
 	require.Error(t, err, "a malformed cursor id is refused, not matched")
+}
+
+// Connecting or disconnecting a cloud never changes inline mode. A cloud-first
+// user's settings row is created by the connect and starts with inline mode off,
+// though the column default says otherwise; an existing choice, on or off, stays.
+func TestOAuthStore_cloudKeepsInlineMode(t *testing.T) {
+	scenarios := []struct {
+		name  string
+		steps []string
+	}{
+		{"connect", []string{"connect"}},
+		{"connect, disconnect", []string{"connect", "disconnect"}},
+		{"connect, revoke, reconnect", []string{"connect", "revoke", "connect"}},
+		{"connect, revoke, yandex", []string{"connect", "revoke", "yandex-connect"}},
+	}
+	tests := []struct {
+		name    string
+		initial *bool // nil: no settings row before the connect
+		want    bool
+	}{
+		{"new user starts off", nil, false},
+		{"turned off stays off", new(false), false},
+		{"turned on stays on", new(true), true},
+	}
+	i := 0
+	for _, tt := range tests {
+		for _, sc := range scenarios {
+			i++
+			t.Run(tt.name+"/"+sc.name, func(t *testing.T) {
+				pool := dbtest.New(t)
+				repo := newAdapters(pool, noJobs{})
+				ctx := t.Context()
+				u := makeUser(t, repo, int64(760+i))
+				uid := u.ID.String()
+				if tt.initial != nil {
+					require.NoError(t, repo.SetInlineEnabled(ctx, docsbot.UserID(uid), *tt.initial))
+				}
+
+				for _, step := range sc.steps {
+					var err error
+					switch step {
+					case "connect":
+						err = connectGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: "google"}, []byte{0x01})
+					case "revoke":
+						err = revokeGrant(ctx, repo, uid, docsbot.BotName, "google")
+					case "disconnect":
+						err = disconnectGrant(ctx, repo, uid, docsbot.BotName, "google")
+					case "yandex-connect":
+						err = connectGrant(t, repo, oauth.State{UserID: uid, Bot: docsbot.BotName, Provider: "yandex"}, []byte{0x02})
+					}
+					require.NoError(t, err, step)
+				}
+
+				var raw bool
+				require.NoError(t, pool.QueryRow(ctx, `select inline_enabled from docs_settings where user_id = $1`, u.ID).Scan(&raw))
+				require.Equal(t, tt.want, raw, "the stored value, not the column default")
+				on, err := repo.InlineEnabled(ctx, docsbot.UserID(uid))
+				require.NoError(t, err)
+				require.Equal(t, tt.want, on)
+			})
+		}
+	}
 }

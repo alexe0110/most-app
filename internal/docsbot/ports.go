@@ -49,13 +49,13 @@ type Repo interface {
 	CountNotBackedUp(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
 	ListByCategory(ctx context.Context, user UserID, cat Category, limit, offset int) ([]Document, error)
-	Search(ctx context.Context, user UserID, query string, limit int) ([]Document, error)
-	// InlineSearch lists the user's saved documents whose title matches query or
-	// whose category is in cats, best match first (inline mode).
-	InlineSearch(ctx context.Context, user UserID, query string, cats []Category, limit, offset int) ([]Document, error)
-	// RecentSaved lists the user's saved documents, newest first (inline mode).
-	RecentSaved(ctx context.Context, user UserID, limit, offset int) ([]Document, error)
-	// InlineEnabled reports whether the user allows inline mode; true until they turn it off.
+	// Search lists one page of the user's saved documents matching q, best
+	// match first; SearchQuery defines matching and order.
+	Search(ctx context.Context, user UserID, q SearchQuery) ([]Document, error)
+	// RecentSaved lists up to limit of the user's newest saved documents (inline mode).
+	RecentSaved(ctx context.Context, user UserID, limit int) ([]Document, error)
+	// InlineEnabled reports whether the user allows inline mode; false until
+	// they turn it on.
 	InlineEnabled(ctx context.Context, user UserID) (bool, error)
 	// SetInlineEnabled stores the user's inline-mode switch.
 	SetInlineEnabled(ctx context.Context, user UserID, on bool) error

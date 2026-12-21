@@ -134,7 +134,7 @@ func (r *Documents) DeleteUserData(ctx context.Context, user docsbot.UserID) err
 }
 
 // InlineEnabled reports whether the user allows sending documents from any chat;
-// a user without a settings row has it on.
+// a user without a settings row has it off.
 func (r *Documents) InlineEnabled(ctx context.Context, user docsbot.UserID) (bool, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {

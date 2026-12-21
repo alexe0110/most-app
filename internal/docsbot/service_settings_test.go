@@ -91,7 +91,7 @@ func TestService_Settings(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, docsbot.SettingsView{
 				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 4, InDrive: tt.wantInDrive,
-				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable, InlineEnabled: true,
+				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable,
 			}, view)
 
 			chosen, err := svc.ChosenStorage(t.Context(), user)

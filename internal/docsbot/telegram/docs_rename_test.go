@@ -72,7 +72,7 @@ func TestRename_statusRedrawEndsThePrompt(t *testing.T) {
 	for _, c := range e.api.callsOf("sendMessage") {
 		texts = append(texts, c.text)
 	}
-	require.True(t, has(texts, "ничего нет"), "answered as a search: %q", texts)
+	require.True(t, has(texts, "Ничего не нашёл"), "answered as a search: %q", texts)
 }
 
 func TestRename_editsCardInPlace(t *testing.T) {
@@ -160,7 +160,7 @@ func TestRename_cancelRestoresCardAndIsRepeatable(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdateID(60, "Новое"))
 	require.Equal(t, "Старое", repo.Docs[doc.ID].Title)
 	require.Empty(t, sent.deleteIDs)
-	require.True(t, has(sent.texts, "ничего нет") || has(sent.texts, "Нашёл"), "texts %q", sent.texts)
+	require.True(t, has(sent.texts, "Ничего не нашёл") || has(sent.texts, "Нашёл"), "texts %q", sent.texts)
 }
 
 func TestRename_staleCancelHasNoSideEffects(t *testing.T) {

@@ -78,11 +78,12 @@ func (q *Queries) GetCloudBinding(ctx context.Context, userID pgtype.UUID) (GetC
 const getInlineEnabled = `-- name: GetInlineEnabled :one
 select coalesce(
     (select inline_enabled from docs_settings where user_id = $1),
-    true
+    false
 )::boolean as inline_enabled
 `
 
-// A missing row means the default: enabled.
+// Inline mode is off until the user turns it on: a missing row means off. The
+// column default (true) predates that, so every insert sets inline_enabled.
 func (q *Queries) GetInlineEnabled(ctx context.Context, userID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, getInlineEnabled, userID)
 	var inline_enabled bool
@@ -124,8 +125,8 @@ func (q *Queries) SetInlineEnabled(ctx context.Context, arg SetInlineEnabledPara
 }
 
 const setStorageProvider = `-- name: SetStorageProvider :exec
-insert into docs_settings as s (user_id, storage_provider)
-values ($1, $2)
+insert into docs_settings as s (user_id, storage_provider, inline_enabled)
+values ($1, $2, false)
 on conflict (user_id) do update
     set storage_provider = excluded.storage_provider,
         updated_at       = now()
@@ -147,7 +148,7 @@ type SetStorageProviderParams struct {
 // Records the cloud the user connected; other settings of an existing row stay.
 // Another chosen cloud is kept while its integration is active: one cloud at a
 // time; OAuth finalization refuses the newcomer. A revoked or disconnected one
-// gives way.
+// gives way. A new row starts with inline mode off; an existing one keeps it.
 func (q *Queries) SetStorageProvider(ctx context.Context, arg SetStorageProviderParams) error {
 	_, err := q.db.Exec(ctx, setStorageProvider, arg.UserID, arg.StorageProvider)
 	return err

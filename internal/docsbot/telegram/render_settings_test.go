@@ -77,7 +77,7 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 		{
 			"username and url", docsbot.SettingsView{},
 			screenInfo{botUsername: "most_files_bot", privacyURL: "https://x.example/privacy"},
-			[]string{"набери @most_files_bot в любом чате", "Как я обращаюсь с данными: https://x.example/privacy"},
+			[]string{"набери @most_files_bot и слово из названия", "Как я обращаюсь с данными: https://x.example/privacy"},
 			nil,
 		},
 		{

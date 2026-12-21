@@ -126,7 +126,7 @@ func TestStart_recordsSource(t *testing.T) {
 		{"campaign", "ad_1", docsbot.ProviderGoogle, docsbot.EventProps{Source: "ad_1", New: &yes}, greeting},
 		{"no payload", "", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
 		{"malformed payload", "Ad-1", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
-		{"inline button is navigation", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
+		{"inline button is navigation: a new user gets the switch", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, "Документов: 0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -332,7 +332,12 @@ func TestSettings_optionalLinesAndEscaping(t *testing.T) {
 		{
 			"username and url",
 			[]telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithPrivacyURL("https://most.example/privacy")},
-			[]string{"🔗 Отправка из любого чата: набери @most_files_bot в любом чате.", "Как я обращаюсь с данными: https://most.example/privacy"},
+			[]string{
+				"🔗 Отправка из любого чата: набери @most_files_bot и слово из названия — список документов видишь только ты.",
+				"Выбранный документ уйдёт в этот чат, и его увидят все участники.",
+				"Поиск здесь, в чате с ботом, работает и без этого.",
+				"Как я обращаюсь с данными: https://most.example/privacy",
+			},
 			nil,
 		},
 		{
@@ -379,7 +384,8 @@ func TestStart_inlineHintNeedsTheBotUsername(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			inlineOn(repo)
 
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
 

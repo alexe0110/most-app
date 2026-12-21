@@ -22,7 +22,7 @@ func TestSearch_blankQueryShowsHint(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("   "))
 
 	require.True(t, has(sent.texts, "Напиши, что искать"), "sent %q", sent.texts)
-	require.False(t, has(sent.texts, "ничего нет"))
+	require.False(t, has(sent.texts, "Ничего не нашёл"))
 }
 
 // A search is recorded with whether it found anything, never with its text.
@@ -34,7 +34,8 @@ func TestSearch_recordsWhetherSomethingWasFound(t *testing.T) {
 		empty  bool
 	}{
 		{"finds a saved document", "паспорт", "Нашёл", false},
-		{"finds nothing", "диплом", "ничего нет", true},
+		{"finds by the category label", "ID", "Нашёл", false},
+		{"finds nothing and says how it searches", "диплом", "Ничего не нашёл по «диплом». Ищу по названию и категории", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

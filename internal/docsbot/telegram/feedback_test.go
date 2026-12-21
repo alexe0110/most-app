@@ -246,7 +246,7 @@ func TestFeedback_winsOverOtherPendingDialogues(t *testing.T) {
 
 		require.Equal(t, "Старое", e.repo.Docs[doc.ID].Title, "neither the feedback nor the next text is a new title")
 		require.Equal(t, []string{"-1001<-100:55"}, e.sent.copies)
-		require.True(t, has(e.texts(), "По запросу"), "the next text is a search: %q", e.texts())
+		require.True(t, has(e.texts(), "Нашёл 1 документ"), "the next text is a search, by the category: %q", e.texts())
 	})
 	t.Run("an armed delete confirmation", func(t *testing.T) {
 		e := newFeedbackEnv(t, feedbackChat)

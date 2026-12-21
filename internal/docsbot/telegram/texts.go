@@ -37,7 +37,7 @@ const (
 		"• Нахожу — напиши слово из названия, например «полис».\n" +
 		"• /list — все документы по категориям.\n" +
 		"• /convert — фото в PDF, сжатие, страницы и склейка PDF.\n"
-	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда.\n" // %s = bot username
+	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда. Включается в /settings.\n" // %s = bot username
 	textHelpFeedback = "• /feedback — написать разработчикам.\n"
 	textHelpTail     = "• /settings — облако, отправка из чатов, удаление данных.\n\n" +
 		"Документы хранятся в Telegram, а после подключения облака — ещё и там."
@@ -113,7 +113,7 @@ const (
 	toastNotRetryable = "Уже в работе или готово"
 
 	textCatalogEmpty = "Пока пусто — пришли документ, и он появится здесь."
-	textNothingFound = "По запросу «%s» ничего нет. Я ищу по названиям документов — попробуй другое слово или открой /list." // %s = query
+	textNothingFound = "Ничего не нашёл по «%s». Ищу по названию и категории: попробуй часть названия, например «паспорт», или открой /list." // %s = query
 	textSearchHint   = "Напиши, что искать: часть названия документа."
 
 	// textOfferDrive comes with a button per cloud the user can connect.
@@ -363,11 +363,13 @@ const (
 	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
 		"Подключи его заново — документы в Telegram на месте."
 	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
-	textSettingsSwitch        = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	textSettingsInline        = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
-	textSettingsTotal         = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive       = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
-	textSettingsTelegram      = "📥 Только в Telegram: %d"                             // %d = documents
+	textSettingsSwitch = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
+	// textSettingsInline sits above the switch: who sees the list, who gets the document. %s = bot username.
+	textSettingsInline = "🔗 Отправка из любого чата: набери @%s и слово из названия — список документов видишь только ты. " +
+		"Выбранный документ уйдёт в этот чат, и его увидят все участники. Поиск здесь, в чате с ботом, работает и без этого."
+	textSettingsTotal         = "Документов: %d"          // %d = all documents
+	textSettingsInDrive       = "☁️ В облаке: %d"         // %d = backed up to the active cloud
+	textSettingsTelegram      = "📥 Только в Telegram: %d" // %d = documents
 	textSettingsUnknownCopies = "⚠️ Результат загрузки неизвестен: %d"
 	textSettingsFailed        = "⚠️ Не загрузились: %d" // %d = documents
 	// textSettingsInOtherCloud counts documents left in a cloud other than the

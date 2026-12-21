@@ -23,17 +23,17 @@ func TestService_Search_hugeAndOddQueries(t *testing.T) {
 	}
 }
 
-// searchSpy records the query that reaches the repository.
+// searchSpy records the search that reaches the repository.
 type searchSpy struct {
 	*docsbottest.FakeRepo
 	calls int
-	query string
+	query docsbot.SearchQuery
 }
 
-func (s *searchSpy) Search(ctx context.Context, user docsbot.UserID, q string, limit int) ([]docsbot.Document, error) {
+func (s *searchSpy) Search(ctx context.Context, user docsbot.UserID, q docsbot.SearchQuery) ([]docsbot.Document, error) {
 	s.calls++
 	s.query = q
-	return s.FakeRepo.Search(ctx, user, q, limit)
+	return s.FakeRepo.Search(ctx, user, q)
 }
 
 func TestService_Search_normalizesQuery(t *testing.T) {
@@ -42,14 +42,25 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 		query     string
 		wantBlank bool
 		wantQuery string
+		wantFuzzy bool
+		wantCats  []docsbot.Category
 	}{
-		{"trimmed", "  паспорт \n", false, "паспорт"},
-		{"empty", "", true, ""},
-		{"only spaces", "  \t\n ", true, ""},
-		{"cut to 100 runes", strings.Repeat("я", 10_000), false, strings.Repeat("я", 100)},
-		{"emoji counted as runes", strings.Repeat("😀", 150), false, strings.Repeat("😀", 100)},
-		{"exactly 100 is kept", strings.Repeat("a", 100), false, strings.Repeat("a", 100)},
-		{"metacharacters pass through unchanged", `100%_\`, false, `100%_\`},
+		{"trimmed", "  паспорт \n", false, "паспорт", true, []docsbot.Category{docsbot.CatPassport}},
+		{"empty", "", true, "", false, nil},
+		{"only spaces", "  \t\n ", true, "", false, nil},
+		{"cut to 100 runes", strings.Repeat("я", 10_000), false, strings.Repeat("я", 100), true, nil},
+		{"emoji counted as runes", strings.Repeat("😀", 150), false, strings.Repeat("😀", 100), true, nil},
+		{"exactly 100 is kept", strings.Repeat("a", 100), false, strings.Repeat("a", 100), true, nil},
+		{"metacharacters pass through unchanged", `100%_\`, false, `100%_\`, true, nil},
+		{"two runes are not fuzzy", "ИП", false, "ИП", false, nil},
+		{"two emoji are not fuzzy", "😀😀", false, "😀😀", false, nil},
+		{"three runes are fuzzy", "ОАО", false, "ОАО", true, nil},
+		{"category label part, any case", "ВХОДЯЩ", false, "ВХОДЯЩ", true, []docsbot.Category{docsbot.CatInbox}},
+		{"inside a word is no category", "ки", false, "ки", false, nil},
+		{"one rune is no category", "и", false, "и", false, nil},
+		{"word of a label", "гаран", false, "гаран", true, []docsbot.Category{docsbot.CatReceipts}},
+		{"start of a multi-word label", "чеки и", false, "чеки и", true, []docsbot.Category{docsbot.CatReceipts}},
+		{"two-rune word prefix", "Ме", false, "Ме", false, []docsbot.Category{docsbot.CatMedical}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,7 +75,7 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 				require.Zero(t, spy.calls, "a blank query must not hit the repository")
 				return
 			}
-			require.Equal(t, tt.wantQuery, spy.query)
+			require.Equal(t, docsbot.SearchQuery{Text: tt.wantQuery, Cats: tt.wantCats, Fuzzy: tt.wantFuzzy, Limit: 10}, spy.query)
 			require.Equal(t, tt.wantQuery, found.Query)
 		})
 	}

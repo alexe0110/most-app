@@ -150,6 +150,7 @@ stateDiagram-v2
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
 - `backup_account` что-то значит, только пока задан `remote_id`; CHECK нет, чтобы старая версия могла стереть `remote_id` одна. Каждый новый запрос, который стирает `remote_id`, стирает и `backup_account`; читатели без `remote_id` его не учитывают.
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
+- Нет строки `docs_settings` — inline-режим выключен (`GetInlineEnabled`). Значение колонки `inline_enabled` по умолчанию — `true`, оно осталось от прежнего правила, поэтому каждая вставка в `docs_settings` пишет `inline_enabled` явно: `SetInlineEnabled` — выбор пользователя, `SetStorageProvider` — `false` у новой строки, существующую не трогает. Живым пользователям без строки миграция 0020 записала `true` — их прежнее состояние.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
 - Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).
 - Refresh token хранится только зашифрованным — [security.md](security.md#токены-облаков).

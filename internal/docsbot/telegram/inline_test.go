@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -21,6 +22,11 @@ func inlineUpdate(query string) *models.Update {
 	return &models.Update{InlineQuery: &models.InlineQuery{
 		ID: "iq1", From: &models.User{ID: 100}, Query: query,
 	}}
+}
+
+// inlineOn turns inline mode on for the test user: it is off until they do.
+func inlineOn(repo *docsbottest.FakeRepo) {
+	repo.InlineOn = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
 }
 
 type inlineResultJSON struct {
@@ -52,6 +58,7 @@ func TestInline_ownDocuments(t *testing.T) {
 		Title: "Справка", TgFileID: "doc-file", MIME: "application/pdf",
 	})
 	repo.Seed(docsbot.Document{UserID: "other", Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "Чужой", TgFileID: "foreign"})
+	inlineOn(repo)
 
 	b.ProcessUpdate(ctx, inlineUpdate(""))
 
@@ -87,11 +94,54 @@ func TestInline_nextOffset(t *testing.T) {
 	for range 21 {
 		repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
 	}
+	inlineOn(repo)
 
 	b.ProcessUpdate(ctx, inlineUpdate("d"))
 
 	require.Len(t, decodeResults(t, sent.inlines[0].Get("results")), 20)
-	require.Equal(t, "20", sent.inlines[0].Get("next_offset"))
+	next := sent.inlines[0].Get("next_offset")
+	require.True(t, strings.HasPrefix(next, "20."), next)
+
+	second := inlineUpdate("d")
+	second.InlineQuery.Offset = next
+	b.ProcessUpdate(ctx, second)
+
+	require.Len(t, decodeResults(t, sent.inlines[1].Get("results")), 1)
+	require.Empty(t, sent.inlines[1].Get("next_offset"))
+}
+
+// An offset Telegram sends back for another query, or one we never issued,
+// answers with the first page instead of skipping documents or failing.
+func TestInline_staleOffsetStartsFromTheTop(t *testing.T) {
+	tests := []struct {
+		name   string
+		offset func(next string) string
+	}{
+		{"offset of another query", func(next string) string { return next }},
+		{"bare number", func(string) string { return "20" }},
+		{"garbage", func(string) string { return "zz.zz" }},
+		{"negative", func(next string) string { return "-" + next }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for range 21 {
+				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "doc", TgFileID: "f"})
+			}
+			inlineOn(repo)
+			b.ProcessUpdate(ctx, inlineUpdate("do")) // issues an offset for «do»
+
+			u := inlineUpdate("doc")
+			u.InlineQuery.Offset = tt.offset(sent.inlines[0].Get("next_offset"))
+			b.ProcessUpdate(ctx, u)
+
+			require.Len(t, sent.inlines, 2)
+			require.Len(t, decodeResults(t, sent.inlines[1].Get("results")), 20, "the first page again")
+			require.NotEmpty(t, sent.inlines[1].Get("next_offset"))
+			require.Empty(t, sent.inlines[1].Get("button"))
+		})
+	}
 }
 
 func TestInline_buttons(t *testing.T) {
@@ -104,7 +154,7 @@ func TestInline_buttons(t *testing.T) {
 	}{
 		{"unknown user", false, false, false, "Открыть Most Files"},
 		{"no documents", true, false, false, "Добавить документ"},
-		{"disabled", true, true, true, "Включить в настройках"},
+		{"disabled: the button leads to the switch", true, true, true, "Включить в настройках"},
 		{"has documents", true, true, false, ""},
 	}
 	for _, tt := range tests {
@@ -117,8 +167,8 @@ func TestInline_buttons(t *testing.T) {
 			if tt.seed {
 				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
 			}
-			if tt.disabled {
-				repo.InlineOff = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+			if !tt.disabled {
+				inlineOn(repo)
 			}
 
 			b.ProcessUpdate(ctx, inlineUpdate(""))
@@ -148,6 +198,7 @@ func TestInline_logsNoContent(t *testing.T) {
 	b, _, repo := newBotWithLog(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "СекретныйТитул", TgFileID: "secret-file-id"})
+	inlineOn(repo)
 
 	b.ProcessUpdate(ctx, inlineUpdate("СекретныйЗапрос"))
 
@@ -194,18 +245,18 @@ func TestSettings_inlineToggle(t *testing.T) {
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, commandUpdate("settings"))
-	require.True(t, has(sent.markups, telegram.BtnInlineOn), "markups %q", sent.markups)
-	require.True(t, has(sent.markups, "d:inl:0"), "markups %q", sent.markups)
-
-	b.ProcessUpdate(ctx, dataCallback("d:inl:0"))
-	require.True(t, repo.InlineOff[docsbottest.TestUserID])
-	require.True(t, has(sent.editMarkups, telegram.BtnInlineOff), "edits %q", sent.editMarkups)
-	require.True(t, has(sent.editMarkups, "d:inl:1"), "edits %q", sent.editMarkups)
-	require.Equal(t, []int{7}, sent.editIDs, "settings message is edited in place")
+	require.True(t, has(sent.markups, telegram.BtnInlineOff), "off for a new user: markups %q", sent.markups)
+	require.True(t, has(sent.markups, "d:inl:1"), "markups %q", sent.markups)
 
 	b.ProcessUpdate(ctx, dataCallback("d:inl:1"))
-	require.False(t, repo.InlineOff[docsbottest.TestUserID])
-	require.True(t, has(sent.editMarkups, telegram.BtnInlineOn))
+	require.True(t, repo.InlineOn[docsbottest.TestUserID])
+	require.True(t, has(sent.editMarkups, telegram.BtnInlineOn), "edits %q", sent.editMarkups)
+	require.True(t, has(sent.editMarkups, "d:inl:0"), "edits %q", sent.editMarkups)
+	require.Equal(t, []int{7}, sent.editIDs, "settings message is edited in place")
+
+	b.ProcessUpdate(ctx, dataCallback("d:inl:0"))
+	require.False(t, repo.InlineOn[docsbottest.TestUserID])
+	require.True(t, has(sent.editMarkups, telegram.BtnInlineOff))
 }
 
 func TestStart_inlinePayload(t *testing.T) {
@@ -216,23 +267,22 @@ func TestStart_inlinePayload(t *testing.T) {
 	}
 
 	t.Run("enabled: normal start", func(t *testing.T) {
-		b, sent, _ := newBot(t)
+		b, sent, repo := newBot(t)
+		inlineOn(repo)
 		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
 		require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
 		require.False(t, has(sent.texts, "Облако:"), "sent %q", sent.texts)
 	})
 
-	t.Run("disabled: settings screen", func(t *testing.T) {
-		b, sent, repo := newBot(t)
-		repo.InlineOff = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+	t.Run("disabled by default: settings screen", func(t *testing.T) {
+		b, sent, _ := newBot(t)
 		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
 		require.True(t, has(sent.texts, "Google Диск: нет доступа"), "sent %q", sent.texts)
 		require.True(t, has(sent.markups, telegram.BtnInlineOff), "markups %q", sent.markups)
 	})
 
 	t.Run("plain start unaffected when disabled", func(t *testing.T) {
-		b, sent, repo := newBot(t)
-		repo.InlineOff = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+		b, sent, _ := newBot(t)
 		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start"))
 		require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
 	})
@@ -242,7 +292,7 @@ func TestInline_disabledUserWithDocumentsGetsNothing(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
-	repo.InlineOff = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+	repo.InlineOn = map[docsbot.UserID]bool{docsbottest.TestUserID: false}
 
 	b.ProcessUpdate(ctx, inlineUpdate("d"))
 
@@ -255,21 +305,21 @@ func TestSettings_inlineToggleStale(t *testing.T) {
 	t.Run("repeated tap is idempotent", func(t *testing.T) {
 		b, _, repo := newBot(t)
 		ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-		b.ProcessUpdate(ctx, dataCallback("d:inl:0"))
-		b.ProcessUpdate(ctx, dataCallback("d:inl:0"))
-		require.True(t, repo.InlineOff[docsbottest.TestUserID])
+		b.ProcessUpdate(ctx, dataCallback("d:inl:1"))
+		b.ProcessUpdate(ctx, dataCallback("d:inl:1"))
+		require.True(t, repo.InlineOn[docsbottest.TestUserID])
 	})
 
 	t.Run("inaccessible message changes nothing", func(t *testing.T) {
 		b, _, repo := newBot(t)
 		ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-		u := dataCallback("d:inl:0")
+		u := dataCallback("d:inl:1")
 		u.CallbackQuery.Message = models.MaybeInaccessibleMessage{
 			Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
 			InaccessibleMessage: &models.InaccessibleMessage{Chat: models.Chat{ID: 100, Type: models.ChatTypePrivate}},
 		}
 		b.ProcessUpdate(ctx, u)
-		require.False(t, repo.InlineOff[docsbottest.TestUserID])
+		require.False(t, repo.InlineOn[docsbottest.TestUserID])
 	})
 
 	t.Run("malformed payload does not panic", func(t *testing.T) {
@@ -278,7 +328,7 @@ func TestSettings_inlineToggleStale(t *testing.T) {
 		for _, data := range []string{"d:inl", "d:inl:x", "d:inl:"} {
 			require.NotPanics(t, func() { b.ProcessUpdate(ctx, dataCallback(data)) })
 		}
-		require.False(t, repo.InlineOff[docsbottest.TestUserID], "state unchanged")
+		require.False(t, repo.InlineOn[docsbottest.TestUserID], "state unchanged")
 		require.Empty(t, sent.edits, "nothing redrawn")
 		require.Len(t, sent.answers, 3, "every tap is answered")
 	})

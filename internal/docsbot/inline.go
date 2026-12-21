@@ -2,13 +2,19 @@ package docsbot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
 )
 
-// inlinePageSize is how many documents one inline answer carries.
-const inlinePageSize = 20
+const (
+	// inlinePageSize is how many documents one inline answer carries.
+	inlinePageSize = 20
+	// inlineRecentLimit is how many recent documents a blank inline query shows.
+	inlineRecentLimit = 5
+)
 
 // InlineState tells the channel adapter how to present an inline answer.
 type InlineState int
@@ -33,8 +39,8 @@ type InlineResult struct {
 	NextOffset string
 }
 
-// Inline answers an inline query: the user's own saved documents, the recent
-// ones for a blank query, otherwise those matching by title or category label.
+// Inline answers an inline query: the user's own saved documents, the few most
+// recent ones for a blank query, otherwise the SearchQuery matches page by page.
 // An empty user is a sender who never started the bot; nothing is read for them.
 func (s *Service) Inline(ctx context.Context, user UserID, query, offset string) (InlineResult, error) {
 	if user == "" {
@@ -48,24 +54,11 @@ func (s *Service) Inline(ctx context.Context, user UserID, query, offset string)
 		return InlineResult{State: InlineDisabled}, nil
 	}
 
-	off := parseInlineOffset(offset)
-	query = normalizeQuery(query)
-	var docs []Document
-	if query == "" {
-		docs, err = s.repo.RecentSaved(ctx, user, inlinePageSize+1, off)
-	} else {
-		docs, err = s.repo.InlineSearch(ctx, user, query, categoriesMatching(query), inlinePageSize+1, off)
-	}
+	res, first, err := s.inlineDocs(ctx, user, normalizeQuery(query), offset)
 	if err != nil {
 		return InlineResult{}, fmt.Errorf("inline documents: %w", err)
 	}
-
-	res := InlineResult{State: InlineOK, Docs: docs}
-	if len(docs) > inlinePageSize {
-		res.Docs = docs[:inlinePageSize]
-		res.NextOffset = strconv.Itoa(off + inlinePageSize)
-	}
-	if len(res.Docs) == 0 && off == 0 {
+	if len(res.Docs) == 0 && first {
 		total, err := s.repo.CountSaved(ctx, user)
 		if err != nil {
 			return InlineResult{}, fmt.Errorf("count saved: %w", err)
@@ -77,6 +70,30 @@ func (s *Service) Inline(ctx context.Context, user UserID, query, offset string)
 	return res, nil
 }
 
+// inlineDocs reads the documents of one answer; first reports the first page.
+// A blank query gets a handful of the newest documents and no next page, so
+// just typing @bot in a chat shows little. Otherwise it is one page of the
+// SearchQuery matches; an offset issued for another query, or not by us, starts
+// from the top.
+func (s *Service) inlineDocs(ctx context.Context, user UserID, query, offset string) (res InlineResult, first bool, err error) {
+	res.State = InlineOK
+	if query == "" {
+		res.Docs, err = s.repo.RecentSaved(ctx, user, inlineRecentLimit)
+		return res, true, err
+	}
+	off := parseInlineOffset(offset, query)
+	docs, err := s.repo.Search(ctx, user, newSearchQuery(query, inlinePageSize+1, off))
+	if err != nil {
+		return InlineResult{}, false, err
+	}
+	res.Docs = docs
+	if len(docs) > inlinePageSize {
+		res.Docs = docs[:inlinePageSize]
+		res.NextOffset = inlineOffset(off+inlinePageSize, query)
+	}
+	return res, off == 0, nil
+}
+
 // SetInlineEnabled turns inline mode on or off for the user.
 func (s *Service) SetInlineEnabled(ctx context.Context, user UserID, on bool) error {
 	if err := s.repo.SetInlineEnabled(ctx, user, on); err != nil {
@@ -85,25 +102,30 @@ func (s *Service) SetInlineEnabled(ctx context.Context, user UserID, on bool) er
 	return nil
 }
 
-// parseInlineOffset reads Telegram's opaque offset: a non-negative number we
-// issued, capped at MaxDocumentsPerUser; anything else starts from the top.
-func parseInlineOffset(offset string) int {
-	n, err := strconv.Atoi(offset)
+// inlineOffset is the opaque offset of the page starting at n: the position and
+// a short fingerprint of the query it belongs to. Telegram sends it back as is.
+func inlineOffset(n int, query string) string {
+	return strconv.Itoa(n) + "." + queryFingerprint(query)
+}
+
+// parseInlineOffset reads an offset issued by inlineOffset for query: a
+// non-negative position capped at MaxDocumentsPerUser. An offset of another
+// query or anything else starts from the top.
+func parseInlineOffset(offset, query string) int {
+	pos, fp, ok := strings.Cut(offset, ".")
+	if !ok || fp != queryFingerprint(query) {
+		return 0
+	}
+	n, err := strconv.Atoi(pos)
 	if err != nil || n < 0 {
 		return 0
 	}
 	return min(n, MaxDocumentsPerUser)
 }
 
-// categoriesMatching lists the categories, Inbox included, whose label contains
-// query, ignoring case.
-func categoriesMatching(query string) []Category {
-	q := strings.ToLower(query)
-	var out []Category
-	for _, c := range KnownCategories() {
-		if strings.Contains(strings.ToLower(c.Label()), q) {
-			out = append(out, c)
-		}
-	}
-	return out
+// queryFingerprint tells queries apart in an offset: 8 hex digits of the
+// SHA-256 of the lower-cased query, as matching ignores case.
+func queryFingerprint(query string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(query)))
+	return hex.EncodeToString(sum[:4])
 }

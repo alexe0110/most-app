@@ -1,8 +1,9 @@
 -- name: GetInlineEnabled :one
--- A missing row means the default: enabled.
+-- Inline mode is off until the user turns it on: a missing row means off. The
+-- column default (true) predates that, so every insert sets inline_enabled.
 select coalesce(
     (select inline_enabled from docs_settings where user_id = @user_id),
-    true
+    false
 )::boolean as inline_enabled;
 
 -- name: SetInlineEnabled :exec
@@ -37,9 +38,9 @@ where s.user_id = @user_id
 -- Records the cloud the user connected; other settings of an existing row stay.
 -- Another chosen cloud is kept while its integration is active: one cloud at a
 -- time; OAuth finalization refuses the newcomer. A revoked or disconnected one
--- gives way.
-insert into docs_settings as s (user_id, storage_provider)
-values (@user_id, @storage_provider)
+-- gives way. A new row starts with inline mode off; an existing one keeps it.
+insert into docs_settings as s (user_id, storage_provider, inline_enabled)
+values (@user_id, @storage_provider, false)
 on conflict (user_id) do update
     set storage_provider = excluded.storage_provider,
         updated_at       = now()

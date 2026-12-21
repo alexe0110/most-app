@@ -331,14 +331,15 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	}, nil
 }
 
-// Search finds up to searchLimit saved documents matching query. The query is
-// trimmed and cut to maxQueryRunes; a blank one is not searched (BlankQuery).
+// Search finds up to searchLimit saved documents matching query, best match
+// first (SearchQuery). The query is trimmed and cut to maxQueryRunes; a blank
+// one is not searched (BlankQuery).
 func (s *Service) Search(ctx context.Context, user UserID, query string) (Found, error) {
 	query = normalizeQuery(query)
 	if query == "" {
 		return Found{BlankQuery: true}, nil
 	}
-	docs, err := s.repo.Search(ctx, user, query, searchLimit)
+	docs, err := s.repo.Search(ctx, user, newSearchQuery(query, searchLimit, 0))
 	if err != nil {
 		return Found{}, fmt.Errorf("search documents: %w", err)
 	}

@@ -51,12 +51,7 @@ func TestInline_enabledDefaultAndToggle(t *testing.T) {
 
 	on, err := repo.InlineEnabled(ctx, u)
 	require.NoError(t, err)
-	require.True(t, on, "no row means enabled")
-
-	require.NoError(t, repo.SetInlineEnabled(ctx, u, false))
-	on, err = repo.InlineEnabled(ctx, u)
-	require.NoError(t, err)
-	require.False(t, on)
+	require.False(t, on, "no row means off until the user turns it on")
 
 	require.NoError(t, repo.SetInlineEnabled(ctx, u, true))
 	on, err = repo.InlineEnabled(ctx, u)
@@ -64,9 +59,14 @@ func TestInline_enabledDefaultAndToggle(t *testing.T) {
 	require.True(t, on)
 
 	require.NoError(t, repo.SetInlineEnabled(ctx, u, false))
+	on, err = repo.InlineEnabled(ctx, u)
+	require.NoError(t, err)
+	require.False(t, on)
+
+	require.NoError(t, repo.SetInlineEnabled(ctx, u, true))
 	on, err = repo.InlineEnabled(ctx, other)
 	require.NoError(t, err)
-	require.True(t, on, "another user is unaffected")
+	require.False(t, on, "another user is unaffected")
 }
 
 func TestInline_searchByTitleCategoryAndIsolation(t *testing.T) {
@@ -82,28 +82,28 @@ func TestInline_searchByTitleCategoryAndIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, pending.ID)
 
-	got, err := repo.InlineSearch(ctx, u, "осаго", nil, 20, 0)
+	got, err := repo.Search(ctx, u, docsbot.SearchQuery{Text: "осаго", Fuzzy: true, Limit: 20})
 	require.NoError(t, err)
 	require.Equal(t, []string{"ОСАГО полис"}, titles(got), "title match, own and saved only")
 
-	got, err = repo.InlineSearch(ctx, u, "паспорт", []docsbot.Category{docsbot.CatPassport}, 20, 0)
+	got, err = repo.Search(ctx, u, docsbot.SearchQuery{Text: "паспорт", Cats: []docsbot.Category{docsbot.CatPassport}, Fuzzy: true, Limit: 20})
 	require.NoError(t, err)
 	require.Equal(t, []string{"scan"}, titles(got), "category match")
 
-	got, err = repo.InlineSearch(ctx, u, "осаго", []docsbot.Category{docsbot.CatPassport}, 20, 0)
+	got, err = repo.Search(ctx, u, docsbot.SearchQuery{Text: "осаго", Cats: []docsbot.Category{docsbot.CatPassport}, Fuzzy: true, Limit: 20})
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"ОСАГО полис", "scan"}, titles(got), "title OR category")
+	require.Equal(t, []string{"ОСАГО полис", "scan"}, titles(got), "title, then category")
 
-	got, err = repo.InlineSearch(ctx, u, "%", nil, 20, 0)
+	got, err = repo.Search(ctx, u, docsbot.SearchQuery{Text: "%", Limit: 20})
 	require.NoError(t, err)
 	require.Equal(t, []string{"100%_done"}, titles(got), "LIKE metacharacters match literally")
 
-	got, err = repo.InlineSearch(ctx, other, "scan", []docsbot.Category{docsbot.CatPassport}, 20, 0)
+	got, err = repo.Search(ctx, other, docsbot.SearchQuery{Text: "scan", Cats: []docsbot.Category{docsbot.CatPassport}, Fuzzy: true, Limit: 20})
 	require.NoError(t, err)
 	require.Empty(t, got, "never another user's documents")
 }
 
-func TestInline_recentSavedOrderAndOffset(t *testing.T) {
+func TestInline_recentSavedOrderAndLimit(t *testing.T) {
 	repo, pool := inlineEnv(t)
 	ctx := t.Context()
 	u := docsbot.UserID(makeUser(t, repo, 920).ID.String())
@@ -113,17 +113,13 @@ func TestInline_recentSavedOrderAndOffset(t *testing.T) {
 	savedAt(t, repo, pool, u, "newest", docsbot.CatOther, time.Hour)
 	savedAt(t, repo, pool, other, "foreign", docsbot.CatOther, time.Minute)
 
-	got, err := repo.RecentSaved(ctx, u, 20, 0)
+	got, err := repo.RecentSaved(ctx, u, 20)
 	require.NoError(t, err)
 	require.Equal(t, []string{"newest", "middle", "oldest"}, titles(got))
 
-	got, err = repo.RecentSaved(ctx, u, 2, 1)
+	got, err = repo.RecentSaved(ctx, u, 2)
 	require.NoError(t, err)
-	require.Equal(t, []string{"middle", "oldest"}, titles(got))
-
-	got, err = repo.RecentSaved(ctx, u, 20, 3)
-	require.NoError(t, err)
-	require.Empty(t, got)
+	require.Equal(t, []string{"newest", "middle"}, titles(got))
 }
 
 func TestInline_lookup(t *testing.T) {
@@ -184,7 +180,7 @@ func TestInline_searchLikeMetacharacters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := repo.InlineSearch(ctx, u, tt.query, nil, 20, 0)
+			got, err := repo.Search(ctx, u, docsbot.SearchQuery{Text: tt.query, Limit: 20})
 			require.NoError(t, err)
 			if tt.want == nil {
 				require.Empty(t, got)
@@ -201,7 +197,7 @@ func TestInline_searchNoDuplicateWhenTitleAndCategoryMatch(t *testing.T) {
 	u := docsbot.UserID(makeUser(t, repo, 951).ID.String())
 	savedAt(t, repo, pool, u, "Паспорт папы", docsbot.CatPassport, time.Minute)
 
-	got, err := repo.InlineSearch(ctx, u, "паспорт", []docsbot.Category{docsbot.CatPassport}, 20, 0)
+	got, err := repo.Search(ctx, u, docsbot.SearchQuery{Text: "паспорт", Cats: []docsbot.Category{docsbot.CatPassport}, Fuzzy: true, Limit: 20})
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"Паспорт папы"}, titles(got))
@@ -216,22 +212,12 @@ func TestInline_paginationStableWithEqualCreatedAt(t *testing.T) {
 		savedAt(t, repo, pool, u, fmt.Sprintf("same %d", i), docsbot.CatOther, time.Hour)
 	}
 
-	collect := func(fetch func(limit, off int) ([]docsbot.Document, error)) []string {
-		var all []string
-		for off := 0; off < 20; off += 3 {
-			page, err := fetch(3, off)
-			require.NoError(t, err)
-			all = append(all, titles(page)...)
-		}
-		return all
+	var found []string
+	for off := 0; off < 20; off += 3 {
+		page, err := repo.Search(ctx, u, docsbot.SearchQuery{Text: "same", Fuzzy: true, Limit: 3, Offset: off})
+		require.NoError(t, err)
+		found = append(found, titles(page)...)
 	}
-	recent := collect(func(l, o int) ([]docsbot.Document, error) { return repo.RecentSaved(ctx, u, l, o) })
-	require.Len(t, recent, 7)
-	require.Len(t, uniq(recent), 7, "no duplicates across pages: %v", recent)
-
-	found := collect(func(l, o int) ([]docsbot.Document, error) {
-		return repo.InlineSearch(ctx, u, "same", nil, l, o)
-	})
 	require.Len(t, found, 7)
 	require.Len(t, uniq(found), 7, "no duplicates across pages: %v", found)
 }
@@ -252,7 +238,7 @@ func TestInline_softDeletedDocumentsHidden(t *testing.T) {
 
 	require.NoError(t, repo.DeleteUserData(ctx, u))
 
-	got, err := repo.RecentSaved(ctx, u, 20, 0)
+	got, err := repo.RecentSaved(ctx, u, 20)
 	require.NoError(t, err)
 	require.Empty(t, got, "deleted user's documents are not offered")
 }

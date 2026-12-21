@@ -210,28 +210,30 @@ order by created_at desc
 limit @lim offset @off;
 
 -- name: SearchDocuments :many
--- @pattern is the query with LIKE metacharacters escaped (backslash escape); @query is raw, for trigram similarity.
-select *
-from documents
-where user_id = @user_id
-  and status = 'saved'
-  and (title ilike '%' || @pattern || '%' escape '\' or similarity(title, @query) > 0.3)
-order by similarity(title, @query) desc, created_at desc
-limit @lim;
-
--- name: InlineSearchDocuments :many
--- Inline-mode search: the title matches like SearchDocuments, or the category is
--- one of @cats (categories whose label matched the query). @pattern is the escaped query.
+-- One search for the chat and inline mode; docsbot.SearchQuery is the rule.
+-- @pattern is the query with LIKE metacharacters escaped (backslash escape);
+-- @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
+-- categories whose label matches the query (docsbot.categoriesMatching). 0.3 is docsbot.FuzzyThreshold.
+-- Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 select *
 from documents
 where user_id = @user_id
   and status = 'saved'
   and (
       title ilike '%' || @pattern || '%' escape '\'
-      or similarity(title, @query) > 0.3
       or category = any(@cats::text[])
+      or (@fuzzy::boolean and similarity(title, @query) > 0.3)
   )
-order by similarity(title, @query) desc, created_at desc, id desc
+order by case
+             when title ilike @pattern escape '\' then 0
+             when title ilike @pattern || '%' escape '\' then 1
+             when title ilike '%' || @pattern || '%' escape '\' then 2
+             when category = any(@cats::text[]) then 3
+             else 4
+             end,
+         case when @fuzzy::boolean then similarity(title, @query) else 0 end desc,
+         created_at desc,
+         id desc
 limit @lim offset @off;
 
 -- name: RecentSavedDocuments :many
@@ -240,7 +242,7 @@ from documents
 where user_id = @user_id
   and status = 'saved'
 order by created_at desc, id desc
-limit @lim offset @off;
+limit @lim;
 
 -- name: MarkDocumentBackedUpSync :one
 -- Marks the document backed up and, in the same statement, queues a sync when the

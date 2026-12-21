@@ -153,7 +153,7 @@ func TestDocuments_searchTypoTolerant(t *testing.T) {
 	mustSave(t, repo, user, d.ID, docsbot.CatPassport)
 
 	for _, q := range []string{"паспорт", "Паспорт", "паспрт"} {
-		got, err := repo.Search(ctx, user, q, 10)
+		got, err := repo.Search(ctx, user, docsbot.SearchQuery{Text: q, Fuzzy: true, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, got, 1, "query %q should find the document", q)
 		require.Equal(t, d.ID, got[0].ID)
@@ -325,7 +325,7 @@ func TestSearch_treatsMetacharactersLiterally(t *testing.T) {
 
 	ids := func(q string) []docsbot.DocumentID {
 		t.Helper()
-		docs, err := repo.Search(ctx, user, q, 10)
+		docs, err := repo.Search(ctx, user, docsbot.SearchQuery{Text: q, Fuzzy: true, Limit: 10})
 		require.NoError(t, err, "query %q must not fail", q)
 		out := make([]docsbot.DocumentID, 0, len(docs))
 		for _, d := range docs {
@@ -350,7 +350,7 @@ func TestSearch_otherUsersDocumentsAreInvisible(t *testing.T) {
 	repo, a, b := twoUsers(t)
 	titled(t, repo, a, "a1", "Секрет")
 
-	docs, err := repo.Search(t.Context(), b, "%", 10)
+	docs, err := repo.Search(t.Context(), b, docsbot.SearchQuery{Text: "%", Limit: 10})
 	require.NoError(t, err)
 	require.Empty(t, docs)
 }

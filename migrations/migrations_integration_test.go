@@ -399,3 +399,52 @@ func queryRows(t *testing.T, pool *pgxpool.Pool, sql string) [][]string {
 	require.NoError(t, rows.Err())
 	return out
 }
+
+// inlineExplicit is 0020: a row with inline mode on for every live user that had
+// none, as a missing row now reads as off.
+const inlineExplicit int64 = 20
+
+// Users keep the inline mode they had: one without a row had it on and gets a
+// row saying so; an existing row, an opt-out above all, is untouched; a
+// soft-deleted user gets nothing. Rolling back leaves the rows and applying
+// again changes nothing.
+func TestInlineExplicitMigration_keepsEffectiveSetting(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	_, err := provider.DownTo(ctx, inlineExplicit-1)
+	require.NoError(t, err)
+	user := func(tgID int64) string {
+		t.Helper()
+		var id string
+		require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values ($1) returning id::text`, tgID).Scan(&id))
+		return id
+	}
+	user(1) // no row
+	optedOut, optedIn, cloudOnly, deleted := user(2), user(3), user(4), user(5)
+	exec(t, pool, `insert into docs_settings (user_id, inline_enabled) values ($1::uuid, false)`, optedOut)
+	exec(t, pool, `insert into docs_settings (user_id, inline_enabled) values ($1::uuid, true)`, optedIn)
+	exec(t, pool, `insert into docs_settings (user_id, inline_enabled, storage_provider) values ($1::uuid, false, 'yandex')`, cloudOnly)
+	exec(t, pool, `update users set deleted_at = now() where id = $1::uuid`, deleted)
+
+	settings := `select u.tg_user_id::text, coalesce(s.inline_enabled::text, 'no row'), coalesce(s.storage_provider, '')
+		from users u left join docs_settings s on s.user_id = u.id order by u.tg_user_id`
+	want := [][]string{
+		{"1", "true", ""},
+		{"2", "false", ""},
+		{"3", "true", ""},
+		{"4", "false", "yandex"},
+		{"5", "no row", ""},
+	}
+	steps := []struct {
+		name string
+		run  func() error
+	}{
+		{"up", func() error { _, err := provider.UpTo(ctx, inlineExplicit); return err }},
+		{"down keeps the rows", func() error { _, err := provider.DownTo(ctx, inlineExplicit-1); return err }},
+		{"up again", func() error { _, err := provider.UpTo(ctx, inlineExplicit); return err }},
+	}
+	for _, step := range steps {
+		require.NoError(t, step.run(), step.name)
+		require.Equal(t, want, queryRows(t, pool, settings), step.name)
+	}
+}

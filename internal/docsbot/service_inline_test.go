@@ -45,6 +45,13 @@ func TestService_Inline(t *testing.T) {
 			wantTitles: []string{"second", "first"},
 		},
 		{
+			name:       "ranked like the chat search",
+			seed:       []docsbot.Document{saved(user, "Полис ОСАГО", docsbot.CatAuto), saved(user, "ОСАГО", docsbot.CatAuto), saved(user, "ОСАГО 2025", docsbot.CatAuto)},
+			user:       user,
+			query:      "осаго",
+			wantTitles: []string{"ОСАГО", "ОСАГО 2025", "Полис ОСАГО"},
+		},
+		{
 			name:       "title match is scoped to the user",
 			seed:       []docsbot.Document{saved(user, "ОСАГО полис", docsbot.CatAuto), saved(stranger, "ОСАГО чужой", docsbot.CatAuto)},
 			user:       user,
@@ -97,34 +104,6 @@ func TestService_Inline(t *testing.T) {
 			user:      "",
 			wantState: docsbot.InlineUnknown,
 		},
-		{
-			name:       "invalid offset starts from the top",
-			seed:       []docsbot.Document{saved(user, "a", docsbot.CatOther)},
-			user:       user,
-			offset:     "abc",
-			wantTitles: []string{"a"},
-		},
-		{
-			name:       "negative offset starts from the top",
-			seed:       []docsbot.Document{saved(user, "a", docsbot.CatOther)},
-			user:       user,
-			offset:     "-5",
-			wantTitles: []string{"a"},
-		},
-		{
-			name:      "offset past the end is OK, not empty",
-			seed:      []docsbot.Document{saved(user, "a", docsbot.CatOther)},
-			user:      user,
-			offset:    "20",
-			wantState: docsbot.InlineOK,
-		},
-		{
-			name:      "offset is capped",
-			seed:      []docsbot.Document{saved(user, "a", docsbot.CatOther)},
-			user:      user,
-			offset:    "999999999999",
-			wantState: docsbot.InlineOK,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,9 +111,7 @@ func TestService_Inline(t *testing.T) {
 			for _, d := range tt.seed {
 				repo.Seed(d)
 			}
-			if tt.off {
-				require.NoError(t, repo.SetInlineEnabled(t.Context(), user, false))
-			}
+			require.NoError(t, repo.SetInlineEnabled(t.Context(), user, !tt.off))
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
 			res, err := svc.Inline(t.Context(), tt.user, tt.query, tt.offset)
@@ -151,32 +128,51 @@ func TestService_Inline(t *testing.T) {
 	}
 }
 
-func TestService_Inline_pagination(t *testing.T) {
+// inlineRepo is a fake repository whose user turned inline mode on.
+func inlineRepo(t *testing.T) *docsbottest.FakeRepo {
+	t.Helper()
 	repo := docsbottest.NewFakeRepo()
+	require.NoError(t, repo.SetInlineEnabled(t.Context(), user, true))
+	return repo
+}
+
+func TestService_Inline_pagination(t *testing.T) {
+	repo := inlineRepo(t)
 	for i := range 45 {
 		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: fmt.Sprintf("doc %02d", i), Category: docsbot.CatOther})
 	}
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	p1, err := svc.Inline(t.Context(), user, "", "")
+	p1, err := svc.Inline(t.Context(), user, "doc", "")
 	require.NoError(t, err)
 	require.Len(t, p1.Docs, 20)
-	require.Equal(t, "20", p1.NextOffset)
+	require.NotEmpty(t, p1.NextOffset)
+	require.LessOrEqual(t, len(p1.NextOffset), 64, "Telegram caps next_offset at 64 bytes")
 	require.Equal(t, "doc 44", p1.Docs[0].Title)
 
-	p2, err := svc.Inline(t.Context(), user, "", p1.NextOffset)
+	p2, err := svc.Inline(t.Context(), user, "doc", p1.NextOffset)
 	require.NoError(t, err)
 	require.Len(t, p2.Docs, 20)
-	require.Equal(t, "40", p2.NextOffset)
+	require.NotEmpty(t, p2.NextOffset)
 	require.Equal(t, "doc 24", p2.Docs[0].Title)
 
-	p3, err := svc.Inline(t.Context(), user, "", p2.NextOffset)
+	p3, err := svc.Inline(t.Context(), user, "doc", p2.NextOffset)
 	require.NoError(t, err)
 	require.Len(t, p3.Docs, 5)
 	require.Empty(t, p3.NextOffset, "last page has no next offset")
 
+	recent, err := svc.Inline(t.Context(), user, "", "")
+	require.NoError(t, err)
+	require.Equal(t, []string{"doc 44", "doc 43", "doc 42", "doc 41", "doc 40"}, ids(recent.Docs), "a blank query shows only the newest few")
+	require.Empty(t, recent.NextOffset, "and no next page")
+
+	recent, err = svc.Inline(t.Context(), user, "", p1.NextOffset)
+	require.NoError(t, err)
+	require.Equal(t, "doc 44", recent.Docs[0].Title, "a blank query ignores the offset")
+	require.Empty(t, recent.NextOffset)
+
 	// Exactly one full page: no next page.
-	repo2 := docsbottest.NewFakeRepo()
+	repo2 := inlineRepo(t)
 	for range 20 {
 		repo2.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "x", Category: docsbot.CatOther})
 	}
@@ -185,6 +181,55 @@ func TestService_Inline_pagination(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, full.Docs, 20)
 	require.Empty(t, full.NextOffset)
+}
+
+// Telegram sends back the offset we issued, but a client may resend one with
+// another query or tamper with it: only an offset issued for this very query
+// moves past the first page.
+func TestService_Inline_offset(t *testing.T) {
+	repo := inlineRepo(t)
+	for i := range 45 {
+		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: fmt.Sprintf("doc %02d", i), Category: docsbot.CatOther})
+	}
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
+	first, err := svc.Inline(t.Context(), user, "doc", "")
+	require.NoError(t, err)
+	next := first.NextOffset // "20.<fingerprint of doc>"
+	_, fingerprint, ok := strings.Cut(next, ".")
+	require.True(t, ok, next)
+
+	tests := []struct {
+		name      string
+		query     string
+		offset    string
+		wantFirst string // title of the first result, "" for none
+		wantNext  bool
+	}{
+		{"issued offset continues", "doc", next, "doc 24", true},
+		{"same query in another case continues", "DOC", next, "doc 24", true},
+		{"another query starts from the top", "do", next, "doc 44", true},
+		{"bare number of the old format starts from the top", "doc", "20", "doc 44", true},
+		{"malformed starts from the top", "doc", "abc", "doc 44", true},
+		{"empty starts from the top", "doc", "", "doc 44", true},
+		{"non-numeric position starts from the top", "doc", "x." + fingerprint, "doc 44", true},
+		{"negative position starts from the top", "doc", "-20." + fingerprint, "doc 44", true},
+		{"huge position is capped past the end", "doc", "999999999999." + fingerprint, "", false},
+		{"position past the end is an empty last page", "doc", "60." + fingerprint, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := svc.Inline(t.Context(), user, tt.query, tt.offset)
+
+			require.NoError(t, err)
+			require.Equal(t, docsbot.InlineOK, res.State, "a later page is never «no documents»")
+			if tt.wantFirst == "" {
+				require.Empty(t, res.Docs)
+			} else {
+				require.Equal(t, tt.wantFirst, res.Docs[0].Title)
+			}
+			require.Equal(t, tt.wantNext, res.NextOffset != "")
+		})
+	}
 }
 
 func TestService_Inline_unknownUserReadsNothing(t *testing.T) {
@@ -203,7 +248,12 @@ func TestService_SettingsInlineSwitch(t *testing.T) {
 
 	view, err := svc.Settings(t.Context(), user)
 	require.NoError(t, err)
-	require.True(t, view.InlineEnabled, "on by default")
+	require.False(t, view.InlineEnabled, "off until the user turns it on")
+
+	require.NoError(t, svc.SetInlineEnabled(t.Context(), user, true))
+	view, err = svc.Settings(t.Context(), user)
+	require.NoError(t, err)
+	require.True(t, view.InlineEnabled)
 
 	require.NoError(t, svc.SetInlineEnabled(t.Context(), user, false))
 	view, err = svc.Settings(t.Context(), user)
@@ -229,7 +279,7 @@ func TestService_Inline_queryNormalization(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			repo := docsbottest.NewFakeRepo()
+			repo := inlineRepo(t)
 			for _, d := range tt.seed {
 				repo.Seed(d)
 			}
@@ -247,18 +297,18 @@ func TestService_Inline_queryNormalization(t *testing.T) {
 func TestService_Inline_boundaries(t *testing.T) {
 	for _, n := range []int{19, 20, 21} {
 		t.Run(fmt.Sprintf("%d docs", n), func(t *testing.T) {
-			repo := docsbottest.NewFakeRepo()
+			repo := inlineRepo(t)
 			for range n {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "x", Category: docsbot.CatOther})
 			}
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			res, err := svc.Inline(t.Context(), user, "", "")
+			res, err := svc.Inline(t.Context(), user, "x", "")
 
 			require.NoError(t, err)
 			require.Len(t, res.Docs, min(n, 20))
 			if n > 20 {
-				require.Equal(t, "20", res.NextOffset)
+				require.True(t, strings.HasPrefix(res.NextOffset, "20."), res.NextOffset)
 			} else {
 				require.Empty(t, res.NextOffset)
 			}
@@ -280,18 +330,18 @@ func (r errInlineRepo) InlineEnabled(ctx context.Context, u docsbot.UserID) (boo
 	return r.FakeRepo.InlineEnabled(ctx, u)
 }
 
-func (r errInlineRepo) InlineSearch(ctx context.Context, u docsbot.UserID, q string, c []docsbot.Category, l, o int) ([]docsbot.Document, error) {
+func (r errInlineRepo) Search(ctx context.Context, u docsbot.UserID, q docsbot.SearchQuery) ([]docsbot.Document, error) {
 	if r.failSearch {
 		return nil, r.err
 	}
-	return r.FakeRepo.InlineSearch(ctx, u, q, c, l, o)
+	return r.FakeRepo.Search(ctx, u, q)
 }
 
-func (r errInlineRepo) RecentSaved(ctx context.Context, u docsbot.UserID, l, o int) ([]docsbot.Document, error) {
+func (r errInlineRepo) RecentSaved(ctx context.Context, u docsbot.UserID, l int) ([]docsbot.Document, error) {
 	if r.failRecent {
 		return nil, r.err
 	}
-	return r.FakeRepo.RecentSaved(ctx, u, l, o)
+	return r.FakeRepo.RecentSaved(ctx, u, l)
 }
 
 func (r errInlineRepo) CountSaved(ctx context.Context, u docsbot.UserID) (int, error) {
@@ -315,7 +365,7 @@ func TestService_Inline_repoErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.repo.FakeRepo, tt.repo.err = docsbottest.NewFakeRepo(), boom // no documents: CountSaved is reached
+			tt.repo.FakeRepo, tt.repo.err = inlineRepo(t), boom // no documents: CountSaved is reached
 			svc := docsbottest.NewService(tt.repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: tt.repo.FakeRepo}, tt.repo, docsbottest.NewFakeStatus(tt.repo.FakeRepo), &docsbottest.FakeSyncs{Repo: tt.repo.FakeRepo})
 
 			_, err := svc.Inline(t.Context(), user, tt.query, "")
