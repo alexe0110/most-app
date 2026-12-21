@@ -33,24 +33,39 @@ func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (Mosai
 	if left == 0 {
 		return MosaicOffer{}, ErrMosaicLimit
 	}
-	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
+	w, h, err := s.imageSize(ctx, u, fileID)
 	if err != nil {
 		return MosaicOffer{}, err
-	}
-	defer release()
-	data, err := s.files.Download(ctx, fileID)
-	if err != nil {
-		return MosaicOffer{}, err
-	}
-	w, h, err := s.conv.Size(ctx, data)
-	if err != nil {
-		return MosaicOffer{}, fmt.Errorf("image size: %w", err)
 	}
 	grids := Grids(w, h)
 	if len(grids) == 0 {
 		return MosaicOffer{}, ErrBadGrid
 	}
 	return MosaicOffer{Grids: grids, FreeLeft: left}, nil
+}
+
+// CheckImage checks a document with an unrecognized MIME label before asking
+// for an emoji. The slot is released before the user is asked to decide.
+func (s *Service) CheckImage(ctx context.Context, u User, fileID string) error {
+	_, _, err := s.imageSize(ctx, u, fileID)
+	return err
+}
+
+func (s *Service) imageSize(ctx context.Context, u User, fileID string) (int, int, error) {
+	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer release()
+	data, err := s.files.Download(ctx, fileID)
+	if err != nil {
+		return 0, 0, err
+	}
+	w, h, err := s.conv.Size(ctx, data)
+	if err != nil {
+		return 0, 0, fmt.Errorf("image size: %w", err)
+	}
+	return w, h, nil
 }
 
 // MakeMosaic cuts the image into a grid of custom emoji and creates a set of them.

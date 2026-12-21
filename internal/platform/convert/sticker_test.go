@@ -5,12 +5,14 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	xdraw "golang.org/x/image/draw"
 )
 
 const (
@@ -90,17 +92,112 @@ func TestStickerPNGRejects(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidTarget)
 }
 
+func TestStickerScaler(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		sw, sh, dw, dh int
+		want           xdraw.Scaler
+	}{
+		{"25 Mpx sticker", 5000, 5000, 512, 512, xdraw.CatmullRom},
+		{"50 tiles", 5000, 2500, 1000, 500, xdraw.CatmullRom},
+		{"wide", maxPixels, 1, 512, 1, xdraw.ApproxBiLinear},
+		{"tall", 1, maxPixels, 1, 512, xdraw.ApproxBiLinear},
+		{"large intermediate", 5, maxPixels / 5, 1000, 500, xdraw.ApproxBiLinear},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.True(t, stickerScaler(tt.sw, tt.sh, tt.dw, tt.dh) == tt.want)
+		})
+	}
+}
+
+// longImage supplies extreme dimensions without allocating a huge frame.
+type longImage struct{ bounds image.Rectangle }
+
+func (i longImage) Bounds() image.Rectangle { return i.bounds }
+func (i longImage) ColorModel() color.Model { return color.NRGBAModel }
+func (i longImage) RGBA64At(x, y int) color.RGBA64 {
+	return color.RGBA64Model.Convert(i.At(x, y)).(color.RGBA64)
+}
+func (i longImage) At(x, y int) color.Color {
+	if max(x, y) < maxPixels/2 {
+		return color.NRGBA{R: 255, A: 128}
+	}
+	return color.NRGBA{}
+}
+
+func TestResizeExtremeAspectKeepsAlpha(t *testing.T) {
+	for _, tt := range []struct {
+		src, dst image.Rectangle
+	}{
+		{image.Rect(0, 0, maxPixels, 1), image.Rect(0, 0, 512, 1)},
+		{image.Rect(0, 0, 1, maxPixels), image.Rect(0, 0, 1, 512)},
+	} {
+		img := resize(longImage{tt.src}, tt.src, tt.dst.Dx(), tt.dst.Dy())
+		require.Equal(t, tt.dst, img.Bounds())
+		require.Equal(t, color.NRGBA{R: 255, A: 128}, img.NRGBAAt(0, 0))
+		require.Equal(t, color.NRGBA{}, img.NRGBAAt(tt.dst.Max.X-1, tt.dst.Max.Y-1))
+	}
+}
+
+func TestStickerRenderCanceled(t *testing.T) {
+	data := encodeTest(t, image.NewRGBA(image.Rect(0, 0, 10, 10)), false)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := StickerPNG(ctx, data, stickerSide, stickerLimit)
+	require.ErrorIs(t, err, ErrTimeout)
+	_, err = TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
+	require.ErrorIs(t, err, ErrTimeout)
+}
+
 func TestTilesPNG(t *testing.T) {
 	t.Parallel()
-	data := encodeTest(t, noise(900, 400, true), false)
-	tiles, err := TilesPNG(context.Background(), data, 5, 2, 100, stickerLimit)
+	colors := []color.NRGBA{
+		{R: 255, A: 255}, {G: 255, A: 255}, {B: 255, A: 255},
+		{R: 255, G: 255, A: 128}, {}, {R: 255, B: 255, A: 255},
+	}
+	// A 400x200 source has 50 pixels of excess width on either side.
+	img := image.NewNRGBA(image.Rect(0, 0, 400, 200))
+	for i, c := range colors {
+		x, y := 50+(i%3)*100, (i/3)*100
+		draw.Draw(img, image.Rect(x, y, x+100, y+100), image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	data := encodeTest(t, img, false)
+	tiles, err := TilesPNG(t.Context(), data, 3, 2, 100, stickerLimit)
 	require.NoError(t, err)
-	require.Len(t, tiles, 10)
-	for _, tile := range tiles {
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(tile))
+	require.Len(t, tiles, len(colors))
+	for i, tile := range tiles {
+		dec, err := png.Decode(bytes.NewReader(tile))
 		require.NoError(t, err)
-		require.Equal(t, 100, cfg.Width)
-		require.Equal(t, 100, cfg.Height)
+		require.Equal(t, image.Rect(0, 0, 100, 100), dec.Bounds())
+		for _, p := range []image.Point{{X: 10, Y: 10}, {X: 50, Y: 50}, {X: 90, Y: 90}} {
+			require.Equal(t, colors[i], color.NRGBAModel.Convert(dec.At(p.X, p.Y)), "tile %d, pixel %v", i, p)
+		}
+	}
+}
+
+func TestTilesPNGExifOrientation(t *testing.T) {
+	t.Parallel()
+	img := image.NewRGBA(image.Rect(0, 0, 300, 200))
+	colors := []color.RGBA{
+		{R: 255, A: 255}, {G: 255, A: 255}, {B: 255, A: 255},
+		{R: 255, G: 255, A: 255}, {R: 255, B: 255, A: 255}, {G: 255, B: 255, A: 255},
+	}
+	for i, c := range colors {
+		x, y := (i%3)*100, (i/3)*100
+		draw.Draw(img, image.Rect(x, y, x+100, y+100), image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	tiles, err := TilesPNG(t.Context(), jpegWithOrientation(t, img, 6), 2, 3, 100, stickerLimit)
+	require.NoError(t, err)
+	require.Len(t, tiles, 6)
+	for i, source := range []int{3, 0, 4, 1, 5, 2} {
+		dec, err := png.Decode(bytes.NewReader(tiles[i]))
+		require.NoError(t, err)
+		got := color.RGBAModel.Convert(dec.At(50, 50)).(color.RGBA)
+		want := colors[source]
+		require.InDelta(t, want.R, got.R, 4, "tile %d red", i)
+		require.InDelta(t, want.G, got.G, 4, "tile %d green", i)
+		require.InDelta(t, want.B, got.B, 4, "tile %d blue", i)
+		require.Equal(t, want.A, got.A)
 	}
 }
 

@@ -7,11 +7,16 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/image/tiff"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/imaging"
 )
@@ -52,10 +57,40 @@ func TestConverter(t *testing.T) {
 func TestConverterErrors(t *testing.T) {
 	t.Parallel()
 	c := imaging.Converter{}
-	_, err := c.Sticker(context.Background(), []byte("%PDF-1.7"))
-	require.ErrorIs(t, err, stickerbot.ErrUnsupportedImage)
-	_, _, err = c.Size(context.Background(), []byte("nope"))
-	require.ErrorIs(t, err, stickerbot.ErrUnsupportedImage)
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 3))
+	var g, tif, jpg bytes.Buffer
+	require.NoError(t, gif.Encode(&g, img, nil))
+	require.NoError(t, tiff.Encode(&tif, img, nil))
+	require.NoError(t, jpeg.Encode(&jpg, img, nil))
+	webp, err := os.ReadFile("../../platform/convert/testdata/tiny.webp")
+	require.NoError(t, err)
+	tests := []struct {
+		name string
+		data []byte
+		want error
+	}{
+		{"jpeg", jpg.Bytes(), nil},
+		{"png", pngOf(t, 4, 3), nil},
+		{"webp", webp, nil},
+		{"registered gif", g.Bytes(), stickerbot.ErrUnsupportedImage},
+		{"registered tiff", tif.Bytes(), stickerbot.ErrUnsupportedImage},
+		{"pdf", []byte("%PDF-1.7"), stickerbot.ErrUnsupportedImage},
+		{"unknown", []byte("nope"), stickerbot.ErrUnsupportedImage},
+		{"truncated jpeg", jpg.Bytes()[:5], stickerbot.ErrUnsupportedImage},
+		{"truncated png", pngOf(t, 1, 1)[:10], stickerbot.ErrUnsupportedImage},
+		{"truncated webp", webp[:12], stickerbot.ErrUnsupportedImage},
+		{"too many bytes", make([]byte, convert.MaxInputBytes+1), stickerbot.ErrFileTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := c.Size(t.Context(), tt.data)
+			require.ErrorIs(t, err, tt.want)
+			_, err = c.Sticker(t.Context(), tt.data)
+			require.ErrorIs(t, err, tt.want)
+			_, err = c.Tiles(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
 }
 
 func TestConverterSizeOversizedImage(t *testing.T) {
@@ -65,4 +100,21 @@ func TestConverterSizeOversizedImage(t *testing.T) {
 	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
 	_, _, err := (imaging.Converter{}).Size(t.Context(), data)
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
+	_, err = (imaging.Converter{}).Sticker(t.Context(), data)
+	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
+	_, err = (imaging.Converter{}).Tiles(t.Context(), data, stickerbot.Grid{Cols: 2, Rows: 1})
+	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
+}
+
+func TestConverterCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c := imaging.Converter{}
+	data := pngOf(t, 4, 3)
+	_, _, err := c.Size(ctx, data)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = c.Sticker(ctx, data)
+	require.ErrorIs(t, err, convert.ErrTimeout)
+	_, err = c.Tiles(ctx, data, stickerbot.Grid{Cols: 2, Rows: 1})
+	require.ErrorIs(t, err, convert.ErrTimeout)
 }
