@@ -32,7 +32,8 @@ func TestLoad(t *testing.T) {
 			name: "defaults",
 			env:  valid,
 			want: Config{
-				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MigrateOnStart: true,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
@@ -46,7 +47,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "custom values",
 			env: map[string]string{
-				"APP_ENV": "prod", "LOG_LEVEL": "debug", "PORT": "3000",
+				"APP_ENV": "prod", "LOG_LEVEL": "debug", "PORT": "3000", "MIGRATE_ON_START": "false",
 				"DATABASE_URL":   "postgres://u:p@db:5432/x",
 				"TELEGRAM_TOKEN": "tok", "TELEGRAM_MODE": "webhook",
 				"TELEGRAM_WEBHOOK_SECRET": "sec", "TELEGRAM_BOT_USERNAME": "most_files_bot",
@@ -56,7 +57,8 @@ func TestLoad(t *testing.T) {
 				"FEEDBACK_CHAT_ID":  "-1001234567890",
 			},
 			want: Config{
-				Env: "prod", LogLevel: "debug", HTTPAddr: ":3000", MediaSlots: 1,
+				MigrateOnStart: false,
+				Env:            "prod", LogLevel: "debug", HTTPAddr: ":3000", MediaSlots: 1,
 				DatabaseURL:   "postgres://u:p@db:5432/x",
 				TelegramToken: "tok", TelegramMode: "webhook",
 				TelegramWebhookSecret: "sec", TelegramBotUsername: "most_files_bot",
@@ -75,7 +77,8 @@ func TestLoad(t *testing.T) {
 				"TOKEN_ENC_KEY": "key", "DRIVE_ROOT_FOLDER": "",
 			},
 			want: Config{
-				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MigrateOnStart: true,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
@@ -86,11 +89,13 @@ func TestLoad(t *testing.T) {
 				DriveRootFolder:    "Most Docs",
 			},
 		},
+		{name: "invalid migration flag", env: with(map[string]string{"MIGRATE_ON_START": "maybe"}), wantErr: "MIGRATE_ON_START"},
 		{
 			name: "yandex enabled",
 			env:  with(map[string]string{"YANDEX_CLIENT_ID": "yid", "YANDEX_CLIENT_SECRET": "ysecret"}),
 			want: Config{
-				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MigrateOnStart: true,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
@@ -107,7 +112,8 @@ func TestLoad(t *testing.T) {
 			name: "advisory intake guard",
 			env:  with(map[string]string{"INTAKE_GUARD": "advisory"}),
 			want: Config{
-				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MigrateOnStart: true,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
 				MediaSlots:    1,
 				IntakeGuard:   true,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
@@ -191,7 +197,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, k := range []string{
-				"MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
+				"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
 				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
 				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",

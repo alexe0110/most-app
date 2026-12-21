@@ -43,7 +43,7 @@ make db-up                    # Postgres в Docker
 make run                      # Most Files; Most Stickers: make run-stickers
 ```
 
-Миграции применяются при старте. Список команд выводит `make help`. Перед push выполните шаги из раздела «Before done» в [CLAUDE.md](CLAUDE.md#commands).
+Локально миграции применяются при старте; отдельно можно выполнить `make migrate`. Порядок выката в Railway (сначала миграции, затем запуск) и отката описан в [операциях](docs/operations.md#старт-и-миграции). Список команд выводит `make help`. Перед push выполните шаги из раздела «Before done» в [CLAUDE.md](CLAUDE.md#commands).
 
 ## Документация
 

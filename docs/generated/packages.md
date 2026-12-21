@@ -109,6 +109,9 @@ flowchart LR
     p_stickerbot_telegram --> p_platform_stars
     p_stickerbot_telegram --> p_platform_tg
     p_stickerbot_telegram --> p_stickerbot
+    p_migrations --> p_platform_config
+    p_migrations --> p_platform_db
+    p_migrations --> p_platform_logging
 ```
 
 | Пакет | Назначение |
@@ -124,7 +127,7 @@ flowchart LR
 | `internal/platform/admission` | Package admission bounds expensive media work before inputs are downloaded. |
 | `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
 | `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
-| `internal/platform/db` | Package db provides the Postgres connection pool, the goose migration runner and the intake lock shared by every bot in the series. |
+| `internal/platform/db` | Package db provides the Postgres connection pool, schema migrations, read-only startup checks and the intake lock shared by services in the series. |
 | `internal/platform/feedback` | Package feedback is the support desk the bots share: a user writes to the team from their private chat, and the team answers by replying in the support chat. |
 | `internal/platform/gdrive` | Package gdrive is a minimal Google Drive client (scope drive.file) built on the REST API — no SDK. |
 | `internal/platform/jobs` | Package jobs wraps the Postgres-backed River job queue shared by every bot. |
@@ -139,4 +142,4 @@ flowchart LR
 | `internal/stickerbot/postgres` | Package postgres is the outbound adapter that persists stickerbot users, packs, settings and payments in the bot's own schema, stickers. |
 | `internal/stickerbot/stickerbottest` | Package stickerbottest holds in-memory fakes of the stickerbot ports, shared by the tests of the domain and of its adapters. |
 | `internal/stickerbot/telegram` | Package telegram is the Telegram adapter of Most Stickers: the inbound handlers that turn updates into stickerbot.Service calls, and the outbound adapters (Files, Sets, Payments) over the Bot API. |
-| `migrations` | Package migrations embeds each bot's goose SQL migrations (docsbot/, stickerbot/) so they can be applied at startup and from integration tests without depending on the working directory. |
+| `migrations` | Package migrations embeds each bot's SQL migrations and defines the schema ownership for startup and the standalone migration command. |

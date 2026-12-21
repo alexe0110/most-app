@@ -11,12 +11,13 @@ import (
 
 // Config holds all application settings.
 type Config struct {
-	Env         string // dev | prod
-	LogLevel    string // debug | info | warn | error
-	HTTPAddr    string // listen address, ":" + PORT
-	DatabaseURL string // Postgres DSN
-	MediaSlots  int    // heavy media operations per process
-	IntakeGuard bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
+	Env            string // dev | prod
+	LogLevel       string // debug | info | warn | error
+	HTTPAddr       string // listen address, ":" + PORT
+	DatabaseURL    string // Postgres DSN
+	MediaSlots     int    // heavy media operations per process
+	MigrateOnStart bool   // apply schema migrations at runtime startup
+	IntakeGuard    bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
 
 	// Telegram
 	TelegramToken         string // bot API token, required
@@ -64,13 +65,18 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	migrateOnStart, err := optionalBool("MIGRATE_ON_START", getenv("MIGRATE_ON_START", "true"))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
-		MediaSlots:  slots,
-		IntakeGuard: guard,
-		Env:         env,
-		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
-		HTTPAddr:    ":" + getenv("PORT", defaultPort),
-		DatabaseURL: getenv("DATABASE_URL", defaultDatabaseURL),
+		MediaSlots:     slots,
+		MigrateOnStart: migrateOnStart,
+		IntakeGuard:    guard,
+		Env:            env,
+		LogLevel:       getenv("LOG_LEVEL", defaultLogLevel),
+		HTTPAddr:       ":" + getenv("PORT", defaultPort),
+		DatabaseURL:    getenv("DATABASE_URL", defaultDatabaseURL),
 
 		DriveRootFolder: getenv("DRIVE_ROOT_FOLDER", gdrive.DefaultRootFolder),
 
@@ -127,20 +133,8 @@ type common struct {
 }
 
 func (c common) validate() error {
-	switch c.env {
-	case "dev", "prod":
-	default:
-		return fmt.Errorf("APP_ENV: unknown value %q", c.env)
-	}
-
-	switch c.logLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("LOG_LEVEL: unknown value %q", c.logLevel)
-	}
-
-	if c.databaseURL == "" {
-		return fmt.Errorf("DATABASE_URL: must not be empty")
+	if err := (Migration{DatabaseURL: c.databaseURL, LogLevel: c.logLevel}).validate(c.env); err != nil {
+		return err
 	}
 
 	if c.token == "" {
