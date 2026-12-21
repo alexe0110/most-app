@@ -1,6 +1,7 @@
 // Package tg is the shared Telegram entry point for every bot: it builds the
 // client, wires the common middleware, and runs polling or webhook mode. Sender
-// is the one way bots send messages, TTLMap bounds in-memory state, Download
+// is the one way bots send messages, Stars the one way to the Stars account
+// (refunds, the ledger, subscriptions), TTLMap bounds in-memory state, Download
 // fetches files within the Bot API limit, and VerifyUsername checks at startup
 // that the token belongs to the configured bot.
 package tg

@@ -67,7 +67,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
 | Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter` для конвертера файлов), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Реализация портов поверх `sqlc` (`Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`) |
-| Платформа | `internal/platform/*` | Общее для всех ботов |
+| Платформа | `internal/platform/*` | Общее для всех ботов; `platform/stars` — протокол платежей Stars без I/O, фикстуры к нему — `platform/stars/starstest` |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
@@ -80,9 +80,13 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | входящие адаптеры (`docsbot/telegram`, `docsbot/web`, `docsbot/jobs`) и `docsbot/postgres` | — | друг друга: связь через порты домена, у `jobs` и `postgres` — через `postgres.JobInserter` |
 | `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
+| `internal/platform/stars` | stdlib | SDK, другие `platform/*`: его импортирует домен бота |
+| `internal/platform/stars/starstest` | `stars`, SDK | — ; импортируется только из `_test.go` |
 | `cmd/<bot>` | свой бот, `platform/*`, SDK | другой бот |
 
 Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
+
+Платежи Stars: домен бота проверяет заказ и читает факты платежа через `platform/stars` (правила `stickerdomain` и `stars`), транспорт — `tg.Stars` и `tg.PaymentCharge` в `platform/tg`, фикстуры — `starstest` (правило `starstest`). Протокол — [flows.md](flows.md#платежи-stars-общий-протокол).
 
 Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
