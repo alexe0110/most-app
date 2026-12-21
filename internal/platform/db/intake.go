@@ -14,8 +14,11 @@ import (
 const (
 	intakeLockTimeout  = 5 * time.Second
 	intakeCloseTimeout = 5 * time.Second
-	intakePingEvery    = 5 * time.Second
-	intakePingTimeout  = 2 * time.Second
+	// intakeCloseMinTimeout lets the goodbye reach the server when the
+	// caller's budget is spent; pgx closes the socket either way.
+	intakeCloseMinTimeout = 100 * time.Millisecond
+	intakePingEvery       = 5 * time.Second
+	intakePingTimeout     = 2 * time.Second
 )
 
 // IntakeLock is a PostgreSQL session advisory lock that lets one process take
@@ -82,9 +85,15 @@ func (l *IntakeLock) Release(ctx context.Context) error {
 	}
 	l.held = nil
 	// The connection serves one caller at a time: stop the supervisor first.
-	// A ping in flight is cancelled with it, so the wait is short.
+	// A ping in flight is cancelled with it, so the wait is short unless the
+	// supervisor is closing a lost session itself.
 	s.stop()
-	<-s.stopped
+	select {
+	case <-s.stopped:
+	case <-ctx.Done():
+		go s.closeWhenStopped(ctx)
+		return fmt.Errorf("intake lock: wait for supervisor: %w", ctx.Err())
+	}
 	if s.closed {
 		return nil
 	}
@@ -110,6 +119,16 @@ type intakeSession struct {
 	stop    context.CancelFunc
 	stopped chan struct{}
 	closed  bool // set by the supervisor before stopped closes
+}
+
+// closeWhenStopped ends the session for a Release that ran out of time
+// waiting for the supervisor, so the lock never outlives Release for long.
+func (s *intakeSession) closeWhenStopped(ctx context.Context) {
+	<-s.stopped
+	if s.closed {
+		return
+	}
+	_ = closeSession(ctx, s.conn) // pgx closes the socket even when Close fails, and Release has already returned
 }
 
 func superviseSession(ctx context.Context, conn *pgxpool.Conn) *intakeSession {
@@ -145,7 +164,9 @@ func (s *intakeSession) supervise(ctx context.Context) {
 		s.closed = true
 		// Nobody else can run on this connection now; closing it ends the
 		// session on the server, if it still exists, and the lock with it.
-		_ = closeSession(ctx, s.conn) // pgx closes the socket even when Close fails, so the session ends regardless
+		// A Release stopping the supervisor meanwhile must not cut the close
+		// short, so it gets the full budget.
+		_ = closeSession(context.WithoutCancel(ctx), s.conn) // pgx closes the socket even when Close fails, so the session ends regardless
 		return
 	}
 }
@@ -154,10 +175,23 @@ func (s *intakeSession) supervise(ctx context.Context) {
 // session and every session lock with it.
 func closeSession(ctx context.Context, conn *pgxpool.Conn) error {
 	// The close must happen even when the caller has given up waiting.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), intakeCloseTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeBudget(ctx))
 	defer cancel()
 	if err := conn.Hijack().Close(ctx); err != nil {
 		return fmt.Errorf("intake lock: close session: %w", err)
 	}
 	return nil
+}
+
+// closeBudget is what remains of ctx for closing a session, kept within
+// [intakeCloseMinTimeout, intakeCloseTimeout].
+func closeBudget(ctx context.Context) time.Duration {
+	if ctx.Err() != nil {
+		return intakeCloseMinTimeout
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return intakeCloseTimeout
+	}
+	return min(max(time.Until(deadline), intakeCloseMinTimeout), intakeCloseTimeout)
 }
