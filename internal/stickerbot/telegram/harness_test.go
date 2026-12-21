@@ -51,12 +51,12 @@ type env struct {
 // newEnv runs the adapter over the fake API and the domain over fakes, with
 // the support chat set. Handlers run synchronously, so a test asserts right
 // after an update.
-func newEnv(t *testing.T, conv stickerbottest.FakeConverter) *env {
+func newEnv(t *testing.T, conv stickerbot.Converter) *env {
 	return newEnvChat(t, conv, supportChat)
 }
 
 // newEnvChat is newEnv with the given support chat; zero: none configured.
-func newEnvChat(t *testing.T, conv stickerbottest.FakeConverter, chat int64) *env {
+func newEnvChat(t *testing.T, conv stickerbot.Converter, chat int64) *env {
 	t.Helper()
 	e := &env{t: t, api: &api{}, timer: &albumTimer{}, now: starstest.Now()}
 	ts := httptest.NewServer(e.api)

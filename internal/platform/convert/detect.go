@@ -15,6 +15,23 @@ const maxFtypBytes = 256
 // DetectType finds the file type by magic bytes. The name and the declared MIME
 // type are never trusted: ok is false for anything but the supported types.
 func DetectType(data []byte) (FileType, bool) {
+	if t, ok := detectRasterType(data); ok {
+		return t, true
+	}
+	switch {
+	case isHEIF(data):
+		return FileHEIC, true
+	case bytes.HasPrefix(data, []byte("%PDF-")):
+		return FilePDF, true
+	case bytes.HasPrefix(data, []byte("PK\x03\x04")):
+		return detectOffice(data)
+	}
+	return "", false
+}
+
+// detectRasterType shares DetectType's signatures with the image decoder,
+// without parsing unrelated containers such as ZIP archives.
+func detectRasterType(data []byte) (FileType, bool) {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
 		return FileJPEG, true
@@ -22,12 +39,6 @@ func DetectType(data []byte) (FileType, bool) {
 		return FilePNG, true
 	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		return FileWebP, true
-	case isHEIF(data):
-		return FileHEIC, true
-	case bytes.HasPrefix(data, []byte("%PDF-")):
-		return FilePDF, true
-	case bytes.HasPrefix(data, []byte("PK\x03\x04")):
-		return detectOffice(data)
 	}
 	return "", false
 }

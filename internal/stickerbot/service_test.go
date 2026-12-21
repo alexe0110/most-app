@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
@@ -173,4 +174,51 @@ func TestImageSlotWaitRespectsContext(t *testing.T) {
 
 	close(files.open)
 	wg.Wait()
+}
+
+func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, method string
+		mosaic       bool
+	}{
+		{"sticker", "Upload", false},
+		{"mosaic", "Create", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := admission.New(1, nil, nil)
+			sets := stickerbottest.NewFakeSets()
+			svc := stickerbot.NewService(stickerbot.Ports{
+				Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
+				Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Media: budget, Sets: sets,
+			}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+			require.NoError(t, svc.CheckImage(t.Context(), alice, "photo"))
+			// The same user immediately picks an action, without another slot held.
+			_, err := svc.OfferMosaic(t.Context(), alice, "photo")
+			require.NoError(t, err)
+			gate := sets.Block(tc.method)
+			t.Cleanup(gate.Release)
+			done := make(chan error, 1)
+			go func() {
+				if tc.mosaic {
+					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1})
+					done <- err
+				} else {
+					_, err := svc.AddSticker(t.Context(), alice, "photo", smile)
+					done <- err
+				}
+			}()
+			gate.RequireEntered(t)
+			require.ErrorIs(t, svc.CheckImage(t.Context(), alice, "photo"), admission.ErrUserBusy)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			_, release, err := budget.Acquire(ctx, "another-user", admission.Single)
+			if release != nil {
+				release()
+			}
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			gate.Release()
+			require.NoError(t, stickerbottest.RequireReturn(t, done))
+			require.NoError(t, svc.CheckImage(t.Context(), alice, "photo"))
+		})
+	}
 }

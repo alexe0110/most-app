@@ -11,11 +11,7 @@ import (
 
 	"golang.org/x/image/draw"
 
-	// JPEG, PNG and WEBP decoders; other formats (HEIC, GIF, …) fail to decode.
-	_ "image/jpeg"
-	_ "image/png"
-
-	// WEBP decoder, registered for image.Decode.
+	// Image decoding is restricted by signature, independently of the registry.
 	_ "golang.org/x/image/webp"
 )
 
@@ -30,7 +26,7 @@ const (
 // ImageSize reads the pixel size of a JPEG, PNG or WEBP from its header, without
 // decoding the picture. ok is false for any other or unreadable data.
 func ImageSize(data []byte) (width, height int, ok bool) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	cfg, _, err := rasterConfig(data)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return 0, 0, false
 	}
@@ -41,40 +37,55 @@ func ImageSize(data []byte) (width, height int, ok bool) {
 // orientation turns it on its side (5 to 8) has width and height swapped, as
 // the decoders of this package return it.
 func UprightSize(data []byte) (width, height int, err error) {
-	w, h, ok := ImageSize(data)
-	if !ok {
-		return 0, 0, ErrUnsupportedFormat
+	cfg, typ, err := boundedRasterConfig(data)
+	if err != nil {
+		return 0, 0, err
 	}
-	if w > maxPixels/h {
-		return 0, 0, ErrImageTooLarge
+	if typ == FileJPEG && exifOrientation(data) >= 5 {
+		return cfg.Height, cfg.Width, nil
 	}
-	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format == "jpeg" && exifOrientation(data) >= 5 {
-		return h, w, nil
-	}
-	return w, h, nil
+	return cfg.Width, cfg.Height, nil
 }
 
-// decodeUpright decodes bytes, checks the pixel limit, and applies EXIF
-// rotation. A decode failure (e.g. HEIC) maps to ErrUnsupportedFormat.
-func decodeUpright(data []byte) (image.Image, error) {
-	if len(data) > MaxInputBytes {
-		return nil, ErrFileTooLarge
+func rasterConfig(data []byte) (image.Config, FileType, error) {
+	typ, ok := detectRasterType(data)
+	if !ok {
+		return image.Config{}, "", ErrUnsupportedFormat
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format != string(typ) {
+		return image.Config{}, "", ErrUnsupportedFormat
+	}
+	return cfg, typ, nil
+}
+
+func boundedRasterConfig(data []byte) (image.Config, FileType, error) {
+	if len(data) > MaxInputBytes {
+		return image.Config{}, "", ErrFileTooLarge
+	}
+	cfg, typ, err := rasterConfig(data)
 	if err != nil {
-		return nil, ErrUnsupportedFormat
+		return image.Config{}, "", err
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPixels/cfg.Height {
-		return nil, ErrImageTooLarge
+		return image.Config{}, "", ErrImageTooLarge
 	}
+	return cfg, typ, nil
+}
 
-	img, _, err := image.Decode(bytes.NewReader(data))
+// decodeUpright verifies the format and size before decoding and applying EXIF.
+func decodeUpright(data []byte) (image.Image, error) {
+	_, typ, err := boundedRasterConfig(data)
 	if err != nil {
+		return nil, err
+	}
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != string(typ) {
 		return nil, ErrUnsupportedFormat
 	}
 
 	orientation := 1
-	if format == "jpeg" {
+	if typ == FileJPEG {
 		orientation = exifOrientation(data)
 	}
 	return applyOrientation(img, orientation), nil

@@ -2,8 +2,10 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -13,9 +15,19 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// imageTypes are the document types the converter reads. A GIF arrives as an
-// animation and gets textAnimated.
-var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
+// imageMIMEHint lets us defer downloading a likely image until the user chose
+// an action. The decoder verifies bytes even when the MIME label is familiar.
+func imageMIMEHint(label string) bool {
+	typ, _, err := mime.ParseMediaType(label)
+	if err != nil {
+		return false
+	}
+	switch typ {
+	case "image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/x-png", "image/webp", "image/x-webp":
+		return true
+	}
+	return false
+}
 
 // imageOf returns the message's image as a file id; problem text otherwise.
 func imageOf(m *models.Message) (string, string) {
@@ -23,10 +35,7 @@ func imageOf(m *models.Message) (string, string) {
 		return m.Photo[n-1].FileID, "" // the largest size comes last
 	}
 	d := m.Document
-	switch {
-	case !imageTypes[strings.ToLower(d.MimeType)]:
-		return "", textNotImage
-	case d.FileSize > tg.MaxFileBytes:
+	if d.FileSize > tg.MaxFileBytes {
 		return "", textFileTooLarge
 	}
 	return d.FileID, ""
@@ -47,6 +56,21 @@ func (h *handlers) onImage(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.msg = out.Send(ctx, m.Chat.ID, textWorking)
 		h.addSticker(ctx, b, "", d, emoji)
 		return
+	}
+	if len(m.Photo) == 0 && !imageMIMEHint(m.Document.MimeType) {
+		u, ok := userOf(ctx, m.From)
+		if !ok {
+			return
+		}
+		if err := h.Svc.CheckImage(ctx, u, fileID); err != nil {
+			h.logFailure(ctx, "check image", err)
+			text := explain(err).text
+			if errors.Is(err, stickerbot.ErrUnsupportedImage) {
+				text = textNotImage
+			}
+			out.Send(ctx, m.Chat.ID, text)
+			return
+		}
 	}
 	tok := h.st.put(d)
 	msg, err := out.TrySend(ctx, m.Chat.ID, textAskEmoji, tg.WithKeyboard(emojiKeyboard(tok)))

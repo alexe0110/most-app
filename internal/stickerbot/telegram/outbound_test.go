@@ -93,6 +93,10 @@ func TestSetsUploadAndAdd(t *testing.T) {
 	require.Error(t, sets.Add(t.Context(), 7, "s_by_bot", stickerbot.InputSticker{PNG: []byte("x")}), "add takes uploaded files only")
 }
 
+// Simulated Bot API error responses follow the documented ok/error_code/
+// description/parameters shape; the descriptions exercise our error mapping,
+// and are not live captures. See https://core.telegram.org/bots/api#making-requests
+// and https://core.telegram.org/bots/api#responseparameters.
 func TestSetsErrorsBecomeDomainErrors(t *testing.T) {
 	for _, tc := range []struct {
 		desc string

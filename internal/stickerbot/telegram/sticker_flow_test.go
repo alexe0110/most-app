@@ -1,9 +1,12 @@
 package telegram_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"testing"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/imaging"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
@@ -78,17 +82,43 @@ func TestTypedEmojiAppliesToNewestPhoto(t *testing.T) {
 }
 
 func TestDocuments(t *testing.T) {
-	e := defaultEnv(t)
-	doc := func(mime string, size int64) {
-		e.send(&models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
-			Document: &models.Document{FileID: "d1", MimeType: mime, FileSize: size}}})
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 10, 10))))
+	valid := buf.String() // FakeFiles returns the file ID as the downloaded bytes.
+	tests := []struct {
+		name, mime, data, prompt string
+		size                     int64
+		wantSticker              bool
+	}{
+		{"declared pdf", "application/pdf", "%PDF-1.7", "Пришли картинку", 10, false},
+		{"too big", "image/png", valid, "больше 20 МБ", 21 << 20, false},
+		{"mime alias", "IMAGE/JPG; charset=binary", valid, "Какой эмодзи", 1000, true},
+		{"mislabeled raster", "image/webp", valid, "Какой эмодзи", 1000, true},
+		{"mislabeled document", "application/pdf", valid, "Какой эмодзи", 1000, true},
+		{"missing mime", "", valid, "Какой эмодзи", 1000, true},
+		{"generic mime", "application/octet-stream", valid, "Какой эмодзи", 1000, true},
+		{"false image label", "image/png", "%PDF-1.7", "Какой эмодзи", 10, false},
 	}
-	doc("application/pdf", 10)
-	require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку")
-	doc("image/png", 21<<20)
-	require.Contains(t, e.api.lastText(t).form["text"], "больше 20 МБ")
-	doc("image/webp", 1000)
-	require.Contains(t, e.api.lastText(t).form["text"], "Какой эмодзи")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, imaging.Converter{})
+			e.send(&models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
+				Document: &models.Document{FileID: tt.data, MimeType: tt.mime, FileSize: tt.size}}})
+			ask := e.api.lastText(t)
+			require.Contains(t, ask.form["text"], tt.prompt)
+			if tt.prompt == "Какой эмодзи" {
+				e.press(ask.button(t, "st:e:"))
+				if !tt.wantSticker {
+					require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Не смог прочитать картинку")
+				}
+			}
+			if tt.wantSticker {
+				require.Len(t, e.repo.Live(userID), 1)
+			} else {
+				require.Empty(t, e.repo.Live(userID))
+			}
+		})
+	}
 }
 
 func TestOtherMedia(t *testing.T) {
