@@ -3,6 +3,7 @@ package stickerbottest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -10,10 +11,11 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// FakeRepo is an in-memory stickerbot.Repo with the same rules as the
-// Postgres one: one current sticker pack per user, soft-deleted packs still
-// count toward the mosaic quota, payments are idempotent by charge id. Its
-// Script scripts every Repo method by its name.
+// FakeRepo is an in-memory stickerbot.Repo and stickerbot.Feedback with the
+// same rules as the Postgres ones: one current sticker pack per user,
+// soft-deleted packs still count toward the mosaic quota, payments are
+// idempotent by charge id, deleting a user drops their support links. Its
+// Script scripts every method by its name.
 type FakeRepo struct {
 	Script
 	mu               sync.Mutex // guards every field below; fakes are used by parallel tests
@@ -21,7 +23,15 @@ type FakeRepo struct {
 	packs            []packRow
 	SettingsByUser   map[stickerbot.UserID]stickerbot.Settings
 	PaymentsByCharge map[string]stickerbot.Payment
-	// Now stamps created packs; tests move it with the service clock.
+	// paidAt and paidOrder are when and in what order charges were recorded.
+	paidAt    map[string]time.Time
+	paidOrder []string
+	// Feedbacks are the recorded support requests; FeedbackTgUsers maps the
+	// users behind them to their Telegram ids.
+	Feedbacks       []FeedbackEntry
+	FeedbackTgUsers map[stickerbot.UserID]int64
+	// Now stamps created packs and support requests; tests move it with the
+	// service clock.
 	Now func() time.Time
 }
 
@@ -37,6 +47,8 @@ func NewFakeRepo(now func() time.Time) *FakeRepo {
 	return &FakeRepo{
 		SettingsByUser:   map[stickerbot.UserID]stickerbot.Settings{},
 		PaymentsByCharge: map[string]stickerbot.Payment{},
+		paidAt:           map[string]time.Time{},
+		FeedbackTgUsers:  map[stickerbot.UserID]int64{},
 		Now:              now,
 	}
 }
@@ -280,6 +292,8 @@ func (r *FakeRepo) DeleteUserData(ctx context.Context, user stickerbot.UserID) e
 			r.PaymentsByCharge[id] = p
 		}
 	}
+	// The support links go with the user (on delete cascade).
+	r.Feedbacks = slices.DeleteFunc(r.Feedbacks, func(f FeedbackEntry) bool { return f.Record.User == user })
 	return r.after("DeleteUserData")
 }
 

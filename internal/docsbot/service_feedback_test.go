@@ -11,19 +11,19 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 )
 
-func TestService_CheckFeedback(t *testing.T) {
+func TestService_CountFeedbackSince(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
 	tests := []struct {
-		name    string
-		recent  int
-		old     int
-		wantErr error
+		name   string
+		recent int
+		old    int
+		want   int
 	}{
-		{"none yet", 0, 0, nil},
-		{"one below the limit", docsbot.MaxFeedbackPerHour - 1, 0, nil},
-		{"at the limit", docsbot.MaxFeedbackPerHour, 0, docsbot.ErrFeedbackLimit},
-		{"above the limit", docsbot.MaxFeedbackPerHour + 1, 0, docsbot.ErrFeedbackLimit},
-		{"older than an hour do not count", 0, 10, nil},
+		{"none yet", 0, 0, 0},
+		{"the requests since then count", 3, 0, 3},
+		{"older ones do not count", 0, 10, 0},
+		{"both", 2, 4, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -35,26 +35,24 @@ func TestService_CheckFeedback(t *testing.T) {
 				repo.SeedFeedback(user, now.Add(-61*time.Minute))
 			}
 			repo.SeedFeedback(stranger, now.Add(-time.Minute)) // another user's requests do not count
-			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{},
-				&docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo},
-				docsbot.WithClock(func() time.Time { return now }))
+			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			err := svc.CheckFeedback(t.Context(), user)
+			n, err := svc.CountFeedbackSince(t.Context(), user, since)
 
-			require.ErrorIs(t, err, tt.wantErr)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, n)
 		})
 	}
 }
 
-func TestService_CheckFeedback_storageError(t *testing.T) {
+func TestService_CountFeedbackSince_storageError(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.FeedbackErr = errors.New("db down")
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	err := svc.CheckFeedback(t.Context(), user)
+	_, err := svc.CountFeedbackSince(t.Context(), user, time.Now().Add(-time.Hour))
 
 	require.ErrorIs(t, err, repo.FeedbackErr)
-	require.NotErrorIs(t, err, docsbot.ErrFeedbackLimit)
 }
 
 func TestService_RecordFeedback(t *testing.T) {

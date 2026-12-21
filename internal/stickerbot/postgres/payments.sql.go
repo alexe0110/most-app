@@ -117,6 +117,39 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 	return items, nil
 }
 
+const getUserPayment = `-- name: GetUserPayment :one
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+from stickers.payments
+where user_id = $1
+  and charge_id = $2
+`
+
+type GetUserPaymentParams struct {
+	UserID   pgtype.UUID
+	ChargeID string
+}
+
+// One of the user's own charges, by user_id for the same reason.
+func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) (StickersPayment, error) {
+	row := q.db.QueryRow(ctx, getUserPayment, arg.UserID, arg.ChargeID)
+	var i StickersPayment
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TgUserID,
+		&i.ChargeID,
+		&i.Payload,
+		&i.Amount,
+		&i.CreatedAt,
+		&i.RefundedAt,
+		&i.Product,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Issue,
+	)
+	return i, err
+}
+
 const insertPayment = `-- name: InsertPayment :one
 insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
 values ($1, $2, $3, $4, $5, $6, $7)
@@ -184,6 +217,55 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 		&i.Issue,
 	)
 	return i, err
+}
+
+const listUserPayments = `-- name: ListUserPayments :many
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+from stickers.payments
+where user_id = $1
+order by created_at desc, charge_id
+limit $2
+`
+
+type ListUserPaymentsParams struct {
+	UserID  pgtype.UUID
+	MaxRows int32
+}
+
+// The user's own charges for payment support, newest first. By user_id, never
+// by tg_user_id: the payments of a deleted profile stay unlinked and must not
+// show to the profile the same Telegram account makes later.
+func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]StickersPayment, error) {
+	rows, err := q.db.Query(ctx, listUserPayments, arg.UserID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StickersPayment{}
+	for rows.Next() {
+		var i StickersPayment
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TgUserID,
+			&i.ChargeID,
+			&i.Payload,
+			&i.Amount,
+			&i.CreatedAt,
+			&i.RefundedAt,
+			&i.Product,
+			&i.PeriodStart,
+			&i.PeriodEnd,
+			&i.Issue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markPaymentRefunded = `-- name: MarkPaymentRefunded :one

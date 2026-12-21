@@ -30,6 +30,24 @@ func TestRestart_oldButtons(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "не начинаю")
 }
 
+// Payment picks and the support mode live in memory. After a restart a pick's
+// button tells the user to send /paysupport again and arms nothing, a lost
+// prompt's cancel only says so, and the next message is ordinary.
+func TestRestart_supportState(t *testing.T) {
+	e := defaultEnv(t)
+	for _, data := range []string{"st:ps:0123456789abcdef:0", "st:ps:0123456789abcdef:n"} {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "/paysupport ещё раз", data)
+	}
+	e.press("st:fbx")
+	require.Equal(t, "Хорошо, ничего не отправил.", e.api.last(t, "editMessageText").form["text"])
+
+	e.text("привет")
+
+	require.Empty(t, e.copies())
+	require.Empty(t, e.sentTo(supportChat))
+}
+
 // The ledger cursor lives in memory. After a restart the first pass reads the
 // whole ledger from 0 again and finds every charge and refund recorded.
 func TestRestart_reconcileFromStart(t *testing.T) {

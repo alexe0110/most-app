@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+
+	"github.com/alexe0110/most-app/internal/platform/stars"
 )
 
 // TrySendSticker sends a sticker by file id, with the keyboard of WithKeyboard,
@@ -29,7 +31,7 @@ func (s Sender) TrySendSticker(ctx context.Context, chatID int64, fileID string,
 	return msg.ID, nil
 }
 
-// StarsInvoice is a one-time purchase in Telegram Stars (currency XTR, no
+// StarsInvoice is a one-time purchase in Telegram Stars (stars.Currency, no
 // provider token, one price).
 type StarsInvoice struct {
 	Title, Description, Payload, Label string
@@ -45,7 +47,7 @@ func (s Sender) TrySendStarsInvoice(ctx context.Context, chatID int64, inv Stars
 	start := time.Now()
 	_, err := s.api.SendInvoice(ctx, &bot.SendInvoiceParams{
 		ChatID: chatID, Title: inv.Title, Description: inv.Description, Payload: inv.Payload,
-		Currency: "XTR", Prices: []models.LabeledPrice{{Label: inv.Label, Amount: inv.Amount}},
+		Currency: stars.Currency, Prices: []models.LabeledPrice{{Label: inv.Label, Amount: inv.Amount}},
 		StartParameter: inv.StartParameter,
 	})
 	TraceAPI(ctx, s.log, "sendInvoice", start)

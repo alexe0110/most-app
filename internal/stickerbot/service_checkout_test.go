@@ -14,10 +14,12 @@ func TestCheckout(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("db down")
 	valid := stickerbot.Checkout{
-		Payload: stickerbot.InvoicePayload(alice.TgID), Currency: "XTR", Amount: stickerbot.ProPrice, Payer: alice.TgID,
+		Payload: stickerbot.InvoicePayload(alice.TgID, clockStart), Currency: "XTR", Amount: stickerbot.ProPrice, Payer: alice.TgID,
 	}
 	stale := valid
 	stale.Payload = stickerbot.ProProduct
+	expired := valid
+	expired.Payload = stickerbot.InvoicePayload(alice.TgID, clockStart.Add(-stickerbot.OfferTTL))
 	tests := []struct {
 		name  string
 		c     stickerbot.Checkout
@@ -26,6 +28,7 @@ func TestCheckout(t *testing.T) {
 		asked int   // Ready calls
 	}{
 		{"stale invoice: storage not asked", stale, nil, stickerbot.ErrBadOrder, 0},
+		{"expired by the service clock", expired, nil, stickerbot.ErrBadOrder, 0},
 		{"storage down", valid, boom, boom, 1},
 		{"ready", valid, nil, nil, 1},
 	}

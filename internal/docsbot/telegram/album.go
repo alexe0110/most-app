@@ -11,12 +11,9 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
-
-// albumDebounce is how long the adapter waits after the last photo of an album
-// before it asks for one category for the whole album.
-const albumDebounce = 1500 * time.Millisecond
 
 // albumTitleTimeout bounds the one database write that numbers an album.
 const albumTitleTimeout = 5 * time.Second
@@ -54,7 +51,9 @@ func newAlbumBuffer() *albumBuffer {
 }
 
 // add applies update to the album's state and (re)arms the flush timer; flush
-// runs once, albumDebounce after the last add, with a snapshot of the state.
+// runs once, feedback.DefaultAlbumDebounce after the last add, with a snapshot
+// of the state: the wait for the parts of any Telegram album, the support
+// desk's albums included.
 func (a *albumBuffer) add(key string, update func(*albumState), flush func(albumState)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -67,7 +66,7 @@ func (a *albumBuffer) add(key string, update func(*albumState), flush func(album
 	if st.stop != nil {
 		st.stop()
 	}
-	st.stop = a.after(albumDebounce, func() {
+	st.stop = a.after(feedback.DefaultAlbumDebounce, func() {
 		a.mu.Lock()
 		if a.m[key] != st {
 			a.mu.Unlock()

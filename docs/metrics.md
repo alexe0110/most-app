@@ -61,7 +61,7 @@ Most Stickers источник не записывает: `/start pro` — пе�
 | `file_cleaned` | использование | отправлена очищенная копия: `converter/clean.go` | `format` |
 | `export` | использование | выгрузка документов, один раз на выгрузку: `Service` `exportPage` | — |
 | `data_deleted` | удаления | данные пользователя удалены; анонимно, `user_id` пуст: `Service.DeleteAllData` | — |
-| `feedback_sent` | поддержка | обращение дошло до чата: `telegram/feedback_send.go` | `source`: откуда открыта обратная связь (`command`, `settings`, `error`), не привлечение |
+| `feedback_sent` | поддержка | обращение дошло до чата: `platform/feedback` `Tracker`, `telegram/feedback.go` | `source`: откуда открыта обратная связь (`command`, `settings`, `error`), не привлечение |
 
 Значения свойств:
 

@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
@@ -19,8 +20,15 @@ import (
 type Deps struct {
 	Log *slog.Logger
 	Svc *stickerbot.Service
-	// Support is who users write to about payments (/paysupport), e.g. "@name".
+	// Support is the non-personal fallback contact (an email or a support
+	// channel): it is shown where a request could not reach the support chat.
 	Support string
+	// FeedbackChatID is the support chat of /feedback and /paysupport; zero
+	// turns sending requests off, and the fallback contact is shown instead.
+	FeedbackChatID int64
+	// AlbumTimer times the end of a support album; nil: time.AfterFunc. Tests
+	// pass a manual one.
+	AlbumTimer feedback.AfterFunc
 	// AdminTgID may use /refund; zero turns the command off.
 	AdminTgID int64
 	// MosaicMessage sends a finished mosaic as a message of custom emoji. Bots
@@ -28,27 +36,36 @@ type Deps struct {
 	MosaicMessage bool
 }
 
-// handlers holds the adapter's state: drafts waiting for the user's choice and
-// users who are typing a pack title. All of it is memory only (see stores.go).
+// handlers holds the adapter's state: drafts waiting for the user's choice,
+// users who are typing a pack title and payment picks, and the support desk.
+// All of it is memory only (see stores.go).
 type handlers struct {
 	Deps
-	st *stores
+	st       *stores
+	feedback *feedback.Desk
 }
 
 // Register wires the handlers onto b. Order matters, the first match wins:
-// commands, payment updates, buttons, then messages by what they carry, and
-// plain text last.
+// commands, payment updates, then a user in the support mode, whose next
+// message is a request and nothing else, and the team's replies in the support
+// chat; then buttons, messages by what they carry, and plain text last. route
+// repeats the order of the last handlers: keep the two in sync.
 func Register(b *bot.Bot, deps Deps) {
-	h := &handlers{Deps: deps, st: newStores()}
+	h := &handlers{Deps: deps, st: newStores(), feedback: newFeedbackDesk(deps)}
 	for cmd, fn := range map[string]bot.HandlerFunc{
 		"start": h.start, "help": h.help, "packs": h.packs, "newpack": h.newPack,
-		"pro": h.pro, "paysupport": h.support, "terms": h.terms, "refund": h.refund,
+		"pro": h.pro, "terms": h.terms, "refund": h.refund,
 	} {
-		b.RegisterHandler(bot.HandlerTypeMessageText, cmd, bot.MatchTypeCommandStartOnly, fn)
+		b.RegisterHandler(bot.HandlerTypeMessageText, cmd, bot.MatchTypeCommandStartOnly, h.leavingFeedback(fn))
 	}
+	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommandStartOnly, h.feedbackCmd)
+	b.RegisterHandler(bot.HandlerTypeMessageText, "paysupport", bot.MatchTypeCommandStartOnly, h.paySupport)
+	// Payment updates come before the support mode: a charge is never a request.
 	b.RegisterHandlerMatchFunc(ownsPayment, h.onPayment)
 	b.RegisterHandlerMatchFunc(ownsRefund, h.onRefunded)
 	b.RegisterHandlerMatchFunc(ownsPreCheckout, h.onPreCheckout)
+	b.RegisterHandlerMatchFunc(h.feedback.Owns, h.feedback.OnMessage)
+	b.RegisterHandlerMatchFunc(h.feedback.OwnsReply, h.onFeedbackReply)
 	b.RegisterHandlerMatchFunc(ownsCallback, h.callback)
 	b.RegisterHandlerMatchFunc(ownsSticker, h.onSticker)
 	b.RegisterHandlerMatchFunc(ownsOtherMedia, h.onOtherMedia) // before images: an animation also carries a document
@@ -68,6 +85,7 @@ func Commands() []models.BotCommand {
 		{Command: "newpack", Description: cmdDescNewPack},
 		{Command: "pro", Description: cmdDescPro},
 		{Command: "help", Description: cmdDescHelp},
+		{Command: "feedback", Description: cmdDescFeedback},
 		{Command: "paysupport", Description: cmdDescSupport},
 		{Command: "terms", Description: cmdDescTerms},
 	}
@@ -155,6 +173,10 @@ func (h *handlers) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},
 		{cbWipeAsk, h.onWipeAsk}, {cbWipeYes, h.onWipeYes}, {cbWipeNo, h.onWipeNo},
+		{cbFeedbackCancel, h.onFeedbackCancel}, {cbReceipt, h.onReceipt},
+	}
+	if !strings.HasPrefix(data, cbFeedbackCancel) && !strings.HasPrefix(data, cbReceipt) {
+		h.feedback.Drop(q.From.ID) // any other button abandons the support prompt
 	}
 	for _, r := range routes {
 		if rest, ok := strings.CutPrefix(data, r.prefix); ok {

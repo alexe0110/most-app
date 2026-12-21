@@ -48,9 +48,31 @@ type Repo interface {
 	// OpenPaymentCases counts the charges that wait for support: recorded
 	// with an issue and not refunded.
 	OpenPaymentCases(ctx context.Context) (int, error)
+	// Receipts lists the user's own payments, newest first, at most limit.
+	// Own means linked to the user, never matched by Telegram id: the
+	// payments of a deleted profile never show to a later one.
+	Receipts(ctx context.Context, user UserID, limit int) ([]Receipt, error)
+	// Receipt finds one of the user's own payments by its charge id;
+	// ErrNotFound if the charge is not linked to them.
+	Receipt(ctx context.Context, user UserID, chargeID string) (Receipt, error)
 	// DeleteUserData deletes the user with their packs and settings and unlinks
 	// their payments, atomically. A later update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error
+}
+
+// Feedback keeps the links between the messages of the support chat and the
+// users who wrote them; the text and files stay in Telegram.
+type Feedback interface {
+	// RecordFeedback stores the messages of one request and deletes the links,
+	// anyone's, created before expired, in one transaction: the bot has no
+	// purge job, so new requests carry the retention.
+	RecordFeedback(ctx context.Context, r FeedbackRecord, expired time.Time) error
+	// CountFeedbackSince counts the user's requests (not messages) made since the given time.
+	CountFeedbackSince(ctx context.Context, user UserID, since time.Time) (int, error)
+	// FeedbackAuthor returns the Telegram id of the user behind a message of the
+	// support chat; ErrFeedbackNotFound if it is unknown or the user deleted
+	// their data. It only reads.
+	FeedbackAuthor(ctx context.Context, chatID int64, msgID int) (tgUserID int64, err error)
 }
 
 // Files downloads a Telegram file by id; ErrFileTooLarge above the Bot API limit.

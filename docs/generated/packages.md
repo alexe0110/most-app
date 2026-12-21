@@ -23,10 +23,13 @@ flowchart LR
         p_platform_config["platform/config"]
         p_platform_convert["platform/convert"]
         p_platform_db["platform/db"]
+        p_platform_feedback["platform/feedback"]
         p_platform_gdrive["platform/gdrive"]
         p_platform_jobs["platform/jobs"]
         p_platform_logging["platform/logging"]
         p_platform_oauth["platform/oauth"]
+        p_platform_stars["platform/stars"]
+        p_platform_stars_starstest["platform/stars/starstest"]
         p_platform_tg["platform/tg"]
         p_platform_yadisk["platform/yadisk"]
     end
@@ -75,6 +78,7 @@ flowchart LR
     p_docsbot_telegram --> p_docsbot
     p_docsbot_telegram --> p_docsbot_telegram_converter
     p_docsbot_telegram --> p_platform_admission
+    p_docsbot_telegram --> p_platform_feedback
     p_docsbot_telegram --> p_platform_gdrive
     p_docsbot_telegram --> p_platform_oauth
     p_docsbot_telegram --> p_platform_tg
@@ -86,15 +90,23 @@ flowchart LR
     p_platform_config --> p_platform_admission
     p_platform_config --> p_platform_gdrive
     p_platform_convert --> p_platform_admission
+    p_platform_feedback --> p_platform_tg
     p_platform_gdrive --> p_platform_oauth
+    p_platform_stars_starstest --> p_platform_stars
+    p_platform_tg --> p_platform_stars
     p_platform_yadisk --> p_platform_oauth
     p_stickerbot --> p_platform_admission
+    p_stickerbot --> p_platform_stars
     p_stickerbot_imaging --> p_platform_convert
     p_stickerbot_imaging --> p_stickerbot
+    p_stickerbot_postgres --> p_platform_stars
     p_stickerbot_postgres --> p_platform_tg
     p_stickerbot_postgres --> p_stickerbot
+    p_stickerbot_stickerbottest --> p_platform_stars
     p_stickerbot_stickerbottest --> p_stickerbot
     p_stickerbot_telegram --> p_platform_admission
+    p_stickerbot_telegram --> p_platform_feedback
+    p_stickerbot_telegram --> p_platform_stars
     p_stickerbot_telegram --> p_platform_tg
     p_stickerbot_telegram --> p_stickerbot
 ```
@@ -113,10 +125,13 @@ flowchart LR
 | `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
 | `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
 | `internal/platform/db` | Package db provides the Postgres connection pool and the goose migration runner shared by every bot in the series. |
+| `internal/platform/feedback` | Package feedback is the support desk the bots share: a user writes to the team from their private chat, and the team answers by replying in the support chat. |
 | `internal/platform/gdrive` | Package gdrive is a minimal Google Drive client (scope drive.file) built on the REST API — no SDK. |
 | `internal/platform/jobs` | Package jobs wraps the Postgres-backed River job queue shared by every bot. |
 | `internal/platform/logging` | Package logging builds the application logger: JSON slog to stdout at the configured level. |
 | `internal/platform/oauth` | Package oauth runs an OAuth flow for one provider per Service (Google or Yandex, see Provider): build the consent URL (one-time state + PKCE), handle the callback, store an encrypted refresh token, hand out authenticated HTTP clients and revoke access. |
+| `internal/platform/stars` | Package stars is the Telegram Stars payment protocol the bots share, with no I/O: the one currency, versioned order references (OrderRef) that bind an invoice to a bot, a product, a payer and an expiry, the checks before a charge (Catalog.Check), and the facts of a charge with what they mean (Charge, Classify, Subscription). |
+| `internal/platform/stars/starstest` | Package starstest holds fixtures of the Stars payment protocol over the SDK models, for the tests of the transport (platform/tg) and of every bot that takes Stars: duplicate update, stale offer, two bots with independent ids, late refund, recurring renewal, cancellation with remaining access, old product, partial page and uncertain response. |
 | `internal/platform/tg` | Package tg is the shared Telegram entry point for every bot: it builds the client, wires the common middleware, and runs polling or webhook mode. |
 | `internal/platform/yadisk` | Package yadisk is a minimal Yandex Disk client (scope cloud_api:disk.app_folder) built on the REST API — no SDK. |
 | `internal/stickerbot` | Package stickerbot is the domain of Most Stickers: it turns a user's images into stickers in their own sticker packs and into custom-emoji mosaics, and sells Pro for Telegram Stars. |

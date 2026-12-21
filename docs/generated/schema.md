@@ -217,8 +217,17 @@ erDiagram
 ```mermaid
 erDiagram
     stickers_users |o--o{ stickers_payments : "user_id"
+    stickers_users ||--o{ stickers_feedback_messages : "user_id"
     stickers_users ||--o{ stickers_packs : "user_id"
     stickers_users ||--o| stickers_settings : "user_id"
+    stickers_feedback_messages {
+        uuid id PK
+        uuid feedback_id
+        uuid user_id FK
+        bigint chat_id UK
+        bigint chat_message_id UK
+        timestamptz created_at
+    }
     stickers_packs {
         uuid id PK
         uuid user_id FK
@@ -264,6 +273,12 @@ erDiagram
 
 | Таблица | Колонка | Тип | Null | Ключ |
 |---|---|---|---|---|
+| stickers.feedback_messages | id | uuid | нет | PK |
+| stickers.feedback_messages | feedback_id | uuid | нет | — |
+| stickers.feedback_messages | user_id | uuid | нет | FK → stickers.users |
+| stickers.feedback_messages | chat_id | bigint | нет | UK |
+| stickers.feedback_messages | chat_message_id | bigint | нет | UK |
+| stickers.feedback_messages | created_at | timestamptz | нет | — |
 | stickers.packs | id | uuid | нет | PK |
 | stickers.packs | user_id | uuid | нет | FK → stickers.users |
 | stickers.packs | kind | text | нет | — |
@@ -295,3 +310,7 @@ erDiagram
 | stickers.users | tg_user_id | bigint | нет | UK |
 | stickers.users | lang | text | нет | — |
 | stickers.users | created_at | timestamptz | нет | — |
+
+### Составные ключи
+
+- `stickers.feedback_messages`: UNIQUE (chat_id, chat_message_id)

@@ -1,14 +1,13 @@
 package telegram_test
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/stars/starstest"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
@@ -19,8 +18,10 @@ func TestReconcilePass(t *testing.T) {
 	term := now.Add(stickerbot.ProPeriod)
 	invalid := invoicePayment("wrong-price", 400)
 	invalid["amount"] = 1
-	subscription := invoicePayment("subscription", 700)
-	subscription["source"].(map[string]any)["subscription_period"] = 2592000
+	subscription := row(starstest.LedgerSubscription("subscription", proRef(700), 700, stickerbot.ProPrice))
+	late := starstest.LateRefund("late", proRef(100), 100, stickerbot.ProPrice, 100)
+	_, foreign := starstest.TwoBots(stickerbot.OrderBot, "tools", stickerbot.ProProduct, 100, now)
+	retired := starstest.Ref(stickerbot.OrderBot, starstest.RetiredProduct, 200, now)
 	tests := []struct {
 		name       string
 		paid       []stickerbot.Payment // recorded before the pass
@@ -81,6 +82,54 @@ func TestReconcilePass(t *testing.T) {
 			},
 			notices: map[int64]string{100: "Нашёл твою оплату"},
 			lookups: 2,
+		},
+		{
+			name:    "duplicate: a charge listed twice is recorded and told once",
+			users:   payers(100),
+			ledger:  map[int][]ledgerRow{0: {invoicePayment("dup", 100), invoicePayment("dup", 100)}},
+			pass:    telegram.Pass{Restored: 1},
+			want:    ledgerDB{refunded: map[string]bool{"dup": false}, pro: map[stickerbot.UserID]time.Time{"100": term}},
+			notices: map[int64]string{100: "Нашёл твою оплату"},
+			lookups: 1,
+		},
+		{
+			name:   "late refund: granted, then retracted in the same pass",
+			users:  payers(100),
+			ledger: map[int][]ledgerRow{0: pageOf(late[0]), 100: pageOf(late[1])},
+			pass:   telegram.Pass{Restored: 1, Refunded: 1},
+			want: ledgerDB{
+				refunded: map[string]bool{"late": true}, pro: map[stickerbot.UserID]time.Time{"100": now},
+			},
+			notices: map[int64]string{100: "Нашёл твою оплату"},
+			lookups: 2,
+		},
+		{
+			name:  "old products: legacy pro30 settles on its terms, a retired one waits for support",
+			users: payers(100, 200),
+			ledger: map[int][]ledgerRow{0: {
+				row(starstest.LedgerPayment("legacy", stickerbot.ProProduct, 100, stickerbot.ProPrice)),
+				row(starstest.LedgerPayment("retired", retired, 200, stickerbot.ProPrice)),
+			}},
+			pass: telegram.Pass{Restored: 1, Cases: 1, OpenCases: 1},
+			want: ledgerDB{
+				refunded: map[string]bool{"legacy": false, "retired": false},
+				issues:   map[string]stickerbot.PaymentIssue{"retired": stickerbot.IssueUnknownOffer},
+				pro:      map[stickerbot.UserID]time.Time{"100": term},
+			},
+			notices: map[int64]string{100: "Нашёл твою оплату", 200: "/paysupport"},
+			lookups: 1,
+		},
+		{
+			name:   "two bots: another bot's order for the same payer and product waits for support",
+			users:  payers(100),
+			ledger: map[int][]ledgerRow{0: {row(starstest.LedgerPayment("theirs", foreign, 100, stickerbot.ProPrice))}},
+			pass:   telegram.Pass{Cases: 1, OpenCases: 1},
+			want: ledgerDB{
+				refunded: map[string]bool{"theirs": false},
+				issues:   map[string]stickerbot.PaymentIssue{"theirs": stickerbot.IssueUnknownOffer},
+			},
+			notices: map[int64]string{100: "/paysupport"},
+			lookups: 1,
 		},
 		{
 			name:   "a payer without a profile: recorded unlinked for support",
@@ -338,7 +387,7 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			pass, err := ledger.Reconcile(ctx, deps, from)
 
 			require.ErrorContains(t, err, tt.wantErr)
-			require.NotContains(t, err.Error(), ledgerFailureBody)
+			require.NotContains(t, err.Error(), starstest.UncertainBody)
 			require.Equal(t, from, pass.Next, "the next pass repeats this one")
 			require.Equal(t, tt.notRecorded, pass.Failed)
 			require.Equal(t, tt.failed, dbOf(repo.FakeRepo), "nothing is granted wrongly")
@@ -357,38 +406,4 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ledgerRepo is the database as reconciliation sees it, with events keyed to
-// the lookups of ledger charges, one per page.
-type ledgerRepo struct {
-	*stickerbottest.FakeRepo
-	concurrent stickerbot.Payment // recorded by another request right after the first lookup answers, if set
-	failSecond error              // fails the second lookup, if set
-	failCharge string             // the charge whose write fails with failErr, if that is set
-	failErr    error
-	lookups    int
-}
-
-func (r *ledgerRepo) Payments(ctx context.Context, chargeIDs []string) ([]stickerbot.Payment, error) {
-	r.lookups++
-	if r.lookups == 2 && r.failSecond != nil {
-		return nil, r.failSecond
-	}
-	rows, err := r.FakeRepo.Payments(ctx, chargeIDs)
-	if err == nil && r.lookups == 1 && r.concurrent.ChargeID != "" {
-		if _, err := r.AddPayment(ctx, r.concurrent, stickerbot.ProPeriod, r.Now()); err != nil {
-			return nil, fmt.Errorf("record concurrent payment: %w", err)
-		}
-	}
-	return rows, err
-}
-
-func (r *ledgerRepo) AddPayment(
-	ctx context.Context, p stickerbot.Payment, period time.Duration, at time.Time,
-) (stickerbot.Settlement, error) {
-	if r.failErr != nil && p.ChargeID == r.failCharge {
-		return stickerbot.Settlement{}, r.failErr
-	}
-	return r.FakeRepo.AddPayment(ctx, p, period, at)
 }

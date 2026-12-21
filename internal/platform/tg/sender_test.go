@@ -27,11 +27,13 @@ type apiRequest struct {
 }
 
 // sendServer is a Bot API stand-in: it records requests and, when fail is set,
-// answers every call with that Telegram error.
+// answers every call with that Telegram error. bodies answers a method with
+// its raw body instead of the default.
 type sendServer struct {
-	mu   sync.Mutex
-	reqs []apiRequest
-	fail *apiFailure
+	mu     sync.Mutex
+	reqs   []apiRequest
+	fail   *apiFailure
+	bodies map[string]string
 }
 
 type apiFailure struct {
@@ -48,6 +50,7 @@ func (s *sendServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.reqs = append(s.reqs, req)
 	fail := s.fail
+	body, scripted := s.bodies[req.method]
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -59,6 +62,8 @@ func (s *sendServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case fail != nil:
 		w.WriteHeader(fail.code)
 		_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":%q}`, fail.code, fail.desc)
+	case scripted:
+		_, _ = io.WriteString(w, body)
 	case req.method == "copyMessages":
 		_, _ = io.WriteString(w, `{"ok":true,"result":[{"message_id":21},{"message_id":22}]}`)
 	case req.method == "deleteMessage" || req.method == "answerCallbackQuery":

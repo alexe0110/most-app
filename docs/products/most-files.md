@@ -647,5 +647,5 @@ flowchart LR
 | Облако: статусы и повтор | `status_render.go`, `notifier.go`, `docs_status.go`; `jobs/upload.go`, `jobs/sync.go`, `jobs/trash.go` |
 | /settings, отключение | `render.go: settingsText, settingsKeyboard`; `docs_settings.go: onDisconnect`; `docsbot.Service.Settings, Disconnect` |
 | Экспорт, удаление данных | `docs_export.go`; `docs_settings.go: onDeleteData, onDeleteConfirm`; `docsbot.Service.ExportAll, DeleteAllData` |
-| Обратная связь | `feedback.go`, `feedback_send.go`, `feedback_reply.go`; `docsbot.Service.CheckFeedback` |
+| Обратная связь | `feedback.go`; `platform/feedback` (`Desk`); `docsbot.Service.CountFeedbackSince, RecordFeedback, FeedbackAuthor` |
 | Тексты | `telegram/texts.go`, `converter/texts.go`, правила — `docs/texts.md` |

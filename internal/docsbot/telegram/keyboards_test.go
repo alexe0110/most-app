@@ -63,7 +63,8 @@ func builtButtons() []string {
 	add(transferOfferKeyboard())
 	add(retryKeyboard(uuidDoc))
 	add(deleteDataKeyboard())
-	add(feedbackCancelKeyboard())
+	// The feedback desk draws the prompt's cancel button from this data.
+	add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnCancel, CallbackData: feedbackCancelData}}}})
 	add((&docs{}).problemKeyboard("choose_album_category")) // the longest scenario a docs error names
 	add(myDocsKeyboard())
 	add(retryBatchKeyboard(statusID))

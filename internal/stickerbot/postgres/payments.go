@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
@@ -124,10 +125,48 @@ func (r *Repo) OpenPaymentCases(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
+// Receipts lists the user's own payments, newest first.
+func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Receipt, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.q.ListUserPayments(ctx, ListUserPaymentsParams{UserID: uid, MaxRows: int32(limit)}) //nolint:gosec // limit is a small constant
+	if err != nil {
+		return nil, fmt.Errorf("list user payments: %w", err)
+	}
+	out := make([]stickerbot.Receipt, len(rows))
+	for i, row := range rows {
+		out[i] = receiptFromRow(row)
+	}
+	return out, nil
+}
+
+// Receipt returns one of the user's own payments.
+func (r *Repo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID string) (stickerbot.Receipt, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return stickerbot.Receipt{}, err
+	}
+	row, err := r.q.GetUserPayment(ctx, GetUserPaymentParams{UserID: uid, ChargeID: chargeID})
+	if err != nil {
+		return stickerbot.Receipt{}, notFound("get user payment", err)
+	}
+	return receiptFromRow(row), nil
+}
+
+func receiptFromRow(row StickersPayment) stickerbot.Receipt {
+	p := paymentFromRow(row)
+	return stickerbot.Receipt{
+		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: row.CreatedAt.Time,
+		Grant: p.Grant, Issue: p.Issue, RefundedAt: p.RefundedAt,
+	}
+}
+
 func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	out := stickerbot.Payment{
 		TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
-		Currency: stickerbot.StarsCurrency, Amount: int(p.Amount),
+		Currency: stars.Currency, Amount: int(p.Amount),
 		Product: p.Product.String, Issue: stickerbot.PaymentIssue(p.Issue.String),
 		RefundedAt: p.RefundedAt.Time,
 	}

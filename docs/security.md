@@ -66,7 +66,9 @@ flowchart LR
 
 ### Обратная связь
 
-Сообщение пользователя копируется в чат команды. В БД (`feedback_messages`) — только ссылка: чат, id сообщения, автор, время; текст не хранится. Срок хранения ссылок — [model.md](model.md#хранение-и-очистка).
+Сообщение пользователя копируется в чат команды. В БД (`feedback_messages`, у Most Stickers — `stickers.feedback_messages`) — только ссылка: чат, id сообщения, автор, время; текст и файлы не хранятся. Срок хранения ссылок — [model.md](model.md#хранение-и-очистка).
+
+В Most Stickers в шапку обращения по оплате (`/paysupport`) попадает только то, что бот записал о выбранном платеже этого пользователя; ответ команды пользователю копируется, текст и файлы в БД не хранятся. Подробнее — [most-stickers.md](products/most-stickers.md#поддержка), настройка — [operations.md](operations.md#поддержка-most-stickers).
 
 ### Удаление данных
 
@@ -93,5 +95,6 @@ flowchart LR
 - `internal/platform/yadisk` — `redactURL`.
 - `internal/platform/logging` — JSON-логгер.
 - `internal/platform/jobs` — `purge.go` (`purge_users`), `purge_oauth.go`.
+- `internal/platform/feedback` — `send.go` (`header`: в шапке нет текста пользователя), `reply.go` (ответ команды копируется, не пересылается; удалённый пользователь не восстанавливается).
 - `internal/docsbot` — `event.go` (`EventProps`), `feedback.go`, `service_settings.go` (`DeleteAllData`).
 - `internal/docsbot/postgres` — `settings.go` (`DeleteUserData`).

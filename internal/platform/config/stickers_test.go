@@ -8,7 +8,7 @@ import (
 
 func TestLoadStickers(t *testing.T) {
 	valid := map[string]string{
-		"TELEGRAM_TOKEN": "t", "TELEGRAM_BOT_USERNAME": "most_stickers_bot", "STICKER_SUPPORT": "@help",
+		"TELEGRAM_TOKEN": "t", "TELEGRAM_BOT_USERNAME": "most_stickers_bot", "STICKER_SUPPORT": "support@example.com",
 	}
 	tests := []struct {
 		name    string
@@ -23,18 +23,21 @@ func TestLoadStickers(t *testing.T) {
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
-				PublicURL: "http://localhost:8080", Support: "@help",
+				PublicURL: "http://localhost:8080", Support: "support@example.com",
 			},
 		},
 		{
-			name:  "optional values",
-			extra: map[string]string{"STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "true"},
+			name: "optional values",
+			extra: map[string]string{
+				"STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "true", "FEEDBACK_CHAT_ID": "-1001234567890",
+			},
 			want: Stickers{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
-				PublicURL: "http://localhost:8080", Support: "@help", AdminTgID: 42, MosaicMessage: true,
+				PublicURL: "http://localhost:8080", Support: "support@example.com", AdminTgID: 42, MosaicMessage: true,
+				FeedbackChatID: -1001234567890,
 			},
 		},
 		{
@@ -45,18 +48,19 @@ func TestLoadStickers(t *testing.T) {
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
-				PublicURL: "http://localhost:8080", Support: "@help",
+				PublicURL: "http://localhost:8080", Support: "support@example.com",
 			},
 		},
 		{name: "no support", extra: map[string]string{"STICKER_SUPPORT": ""}, wantErr: "STICKER_SUPPORT"},
 		{name: "bad admin", extra: map[string]string{"STICKER_ADMIN_TG_ID": "me"}, wantErr: "STICKER_ADMIN_TG_ID"},
 		{name: "bad flag", extra: map[string]string{"STICKER_MOSAIC_MESSAGE": "yes please"}, wantErr: "STICKER_MOSAIC_MESSAGE"},
+		{name: "bad support chat", extra: map[string]string{"FEEDBACK_CHAT_ID": "me"}, wantErr: "FEEDBACK_CHAT_ID"},
 		{name: "webhook needs secret", extra: map[string]string{"TELEGRAM_MODE": "webhook"}, wantErr: "TELEGRAM_WEBHOOK_SECRET"},
 		{name: "prod needs public url", extra: map[string]string{"APP_ENV": "prod"}, wantErr: "PUBLIC_URL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE"} {
+			for _, k := range []string{"MEDIA_SLOTS", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE", "FEEDBACK_CHAT_ID"} {
 				t.Setenv(k, "")
 			}
 			for k, v := range valid {

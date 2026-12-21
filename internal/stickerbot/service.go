@@ -23,15 +23,17 @@ type Ports struct {
 	Converter Converter
 	Sets      Sets
 	Payments  Payments
+	Feedback  Feedback
 }
 
 // Service holds the use cases of Most Stickers.
 type Service struct {
-	repo  Repo
-	files Files
-	conv  Converter
-	sets  Sets
-	pay   Payments
+	repo     Repo
+	files    Files
+	conv     Converter
+	sets     Sets
+	pay      Payments
+	feedback Feedback
 
 	bot    string // the bot's username: set names must end in _by_<bot>
 	titles Titles
@@ -60,7 +62,7 @@ type Titles struct {
 // NewService builds the service. botUsername is the bot's @username.
 func NewService(p Ports, botUsername string, titles Titles, opts ...Option) *Service {
 	s := &Service{
-		repo: p.Repo, files: p.Files, conv: p.Converter, sets: p.Sets, pay: p.Payments,
+		repo: p.Repo, files: p.Files, conv: p.Converter, sets: p.Sets, pay: p.Payments, feedback: p.Feedback,
 		bot:    strings.TrimPrefix(botUsername, "@"),
 		titles: titles,
 		now:    time.Now,

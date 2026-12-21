@@ -67,7 +67,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
 | Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter` для конвертера файлов), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Реализация портов поверх `sqlc` (`Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`) |
-| Платформа | `internal/platform/*` | Общее для всех ботов |
+| Платформа | `internal/platform/*` | Общее для всех ботов; `platform/stars` — протокол платежей Stars без I/O, фикстуры к нему — `platform/stars/starstest`; `platform/feedback` — поток обратной связи поверх `platform/tg` (маршрутизация, хранение ссылок, тексты и источники остаются у бота) |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
@@ -80,11 +80,15 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | входящие адаптеры (`docsbot/telegram`, `docsbot/web`, `docsbot/jobs`) и `docsbot/postgres` | — | друг друга: связь через порты домена, у `jobs` и `postgres` — через `postgres.JobInserter` |
 | `internal/docsbot/docsbottest` | домен | — ; импортируется только из `_test.go` |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот |
+| `internal/platform/stars` | stdlib | SDK, другие `platform/*`: его импортирует домен бота |
+| `internal/platform/stars/starstest` | `stars`, SDK | — ; импортируется только из `_test.go` |
 | `cmd/<bot>` | свой бот, `platform/*`, SDK | другой бот |
 
-Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Маршрутизация Most Stickers: команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды в чате поддержки → кнопки `st:` → стикеры, прочие медиа, картинки, текст. Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
 
-Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
+Платежи Stars: домен бота проверяет заказ и читает факты платежа через `platform/stars` (правила `stickerdomain` и `stars`), транспорт — `tg.Stars` и `tg.PaymentCharge` в `platform/tg`, фикстуры — `starstest` (правило `starstest`). Протокол — [flows.md](flows.md#платежи-stars-общий-протокол).
+
+Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `feedback.Store`, `feedback.Tracker` — в `platform/feedback`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
 ### Путь апдейта
 
@@ -121,7 +125,7 @@ flowchart TD
 
 ### Состояние в памяти
 
-Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go` и тесты конвертера.
+Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go`, `platform/feedback/restart_test.go` и тесты конвертера.
 
 | Что | Где | TTL | Что теряется при рестарте |
 |---|---|---|---|
@@ -130,7 +134,8 @@ flowchart TD
 | Последний поиск | `searches` | 10 мин | «Назад» из карточки не вернёт к результатам |
 | Откуда открыта карточка | `origins` | 30 мин | «Назад» теряет путь |
 | Сообщение /settings | `settingsMsgs` | 24 ч | после OAuth экран не перерисуется, придёт только сообщение |
-| Режим обратной связи | `feedbackPending`, `feedbackGroups` | 10 мин, 1 мин | следующее сообщение обработается как обычно |
+| Режим обратной связи и альбом обращения | `platform/feedback` `Desk`: `pending`, `groups`, `albums` | 10 мин, 1 мин, 1,5 с после последней части | следующее сообщение обработается как обычно; несобранный альбом не уйдёт |
+| Платежи, предложенные в `/paysupport` (Most Stickers) | `stickerbot/telegram` `receipts` | 10 мин | кнопка платежа ответит «Список платежей устарел…», `/paysupport` нужно отправить снова |
 | Сборка альбома | `albumBuffer` | 1,5 с после последней части | вопрос о категории не придёт; документы уже в БД |
 | Сессии конвертера, токены кнопок | `converter` `sessionStore`, `tokenMap` | 15 мин | `/convert` нужно начать заново |
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |

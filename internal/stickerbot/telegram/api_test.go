@@ -187,12 +187,21 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for k, v := range r.Form {
 		form[k] = v[0]
 	}
+	var copied []int
+	if method == "copyMessages" {
+		_ = json.Unmarshal([]byte(form["message_ids"]), &copied) // a bad list copies nothing, as in Telegram
+	}
 	a.mu.Lock()
 	i := len(a.calls)
 	gate := a.gates[method]
 	a.calls = append(a.calls, call{method: method, form: form, held: gate != nil})
 	a.msgID++
 	id := a.msgID
+	ids := make([]map[string]int, len(copied))
+	for k := range copied {
+		ids[k] = map[string]int{"message_id": a.msgID}
+		a.msgID++
+	}
 	a.mu.Unlock()
 	// Wait may report a release that came with the bot's cancel; a call the
 	// bot gave up on never reaches Telegram either way.
@@ -207,8 +216,14 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := `{"ok":true,"result":true}`
-	if method == "sendMessage" || method == "sendSticker" {
+	switch method {
+	case "sendMessage", "sendSticker":
 		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
+	case "copyMessage":
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id)
+	case "copyMessages":
+		result, _ := json.Marshal(ids) // a slice of maps always marshals
+		body = fmt.Sprintf(`{"ok":true,"result":%s}`, result)
 	}
 	// A failed write means the bot hung up; there is no one left to answer.
 	_, _ = io.WriteString(w, body)

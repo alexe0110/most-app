@@ -143,24 +143,25 @@ func (s Sets) DeleteSet(ctx context.Context, name string) error {
 
 // Payments is the stickerbot.Payments port over the Bot API Stars methods.
 type Payments struct {
-	api *bot.Bot
-	log *slog.Logger
+	api   *bot.Bot
+	log   *slog.Logger
+	stars tg.Stars
 }
 
 var _ stickerbot.Payments = Payments{}
 
 // NewPayments wraps the client.
-func NewPayments(api *bot.Bot, log *slog.Logger) Payments { return Payments{api: api, log: log} }
+func NewPayments(api *bot.Bot, log *slog.Logger) Payments {
+	return Payments{api: api, log: log, stars: tg.NewStars(api, log)}
+}
 
 // Refund returns a Stars payment.
 func (p Payments) Refund(ctx context.Context, user int64, chargeID string) error {
-	start := time.Now()
-	_, err := p.api.RefundStarPayment(ctx, &bot.RefundStarPaymentParams{UserID: user, TelegramPaymentChargeID: chargeID})
-	tg.TraceAPI(ctx, p.log, "refundStarPayment", start)
+	err := p.stars.Refund(ctx, user, chargeID)
 	if err != nil && mentions(err, "CHARGE_ALREADY_REFUNDED") {
 		return fmt.Errorf("refundStarPayment: %w", stickerbot.ErrAlreadyRefunded)
 	}
-	return tg.APIError("refundStarPayment", err)
+	return err
 }
 
 // stickerErr translates the Bot API's answers on sticker methods into domain

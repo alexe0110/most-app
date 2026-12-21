@@ -1,9 +1,12 @@
 package stickerbot
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/alexe0110/most-app/internal/platform/stars"
 )
 
 // The Pro offer: one purchase for a fixed period, not a subscription, so there
@@ -14,8 +17,13 @@ const (
 	ProProduct = "pro30"
 	ProPrice   = 99 // Telegram Stars
 	ProPeriod  = 30 * 24 * time.Hour
-	// StarsCurrency is the only currency Telegram allows for digital goods.
-	StarsCurrency = "XTR"
+)
+
+// Invoices: the bot's code in its order references, and how long an invoice
+// can be paid. After OfferTTL checkout calls it stale and /pro issues a new one.
+const (
+	OrderBot = "stickers"
+	OfferTTL = 24 * time.Hour
 )
 
 // Free plan: mosaics made within FreeWindow, deleted ones included.
@@ -44,16 +52,38 @@ func offerOf(product string) (Offer, bool) {
 	}
 }
 
-// InvoicePayload binds an invoice for the current offer to its payer, so the
-// charge says what it bought and for whom.
-func InvoicePayload(payer int64) string {
-	return ProProduct + ":" + strconv.FormatInt(payer, 10)
+// InvoicePayload is the order reference of an invoice for the current offer
+// issued to payer at now: the charge says what it bought and for whom, and
+// checkout refuses it once OfferTTL is over.
+func InvoicePayload(payer int64, now time.Time) string {
+	return stars.OrderRef{Bot: OrderBot, Product: ProProduct, Payer: payer, Expires: now.Add(OfferTTL)}.String()
+}
+
+// catalog is what checkout accepts: the current offer only.
+func catalog() stars.Catalog {
+	return stars.Catalog{Bot: OrderBot, Prices: map[string]int{ProProduct: ProPrice}}
 }
 
 // parsePayload reads an invoice payload: the offer and the payer it is bound
-// to. Payer 0 is a legacy invoice, issued before invoices were bound. ok is
-// false for anything else: an unknown product, a bad payer, extra parts.
+// to. An order reference (stars.OrderRef) must be this bot's, of an offer ever
+// sold; its expiry is not checked, since the Stars are already taken. The
+// legacy forms settle as before: "pro30:<payer>", and "pro30" with payer 0,
+// issued before invoices were bound. ok is false for anything else: another
+// bot's reference, an unknown product, a bad payer, extra parts.
 func parsePayload(payload string) (offer Offer, payer int64, ok bool) {
+	if ref, isRef := stars.ParseOrderRef(payload); isRef {
+		offer, ok = offerOf(ref.Product)
+		if ref.Bot != OrderBot || !ok {
+			return Offer{}, 0, false
+		}
+		return offer, ref.Payer, true
+	}
+	return parseLegacyPayload(payload)
+}
+
+// parseLegacyPayload reads the payloads of invoices issued before order
+// references: "pro30" and "pro30:<payer>".
+func parseLegacyPayload(payload string) (offer Offer, payer int64, ok bool) {
 	product, id, bound := strings.Cut(payload, ":")
 	offer, ok = offerOf(product)
 	if !ok || !bound {
@@ -154,22 +184,26 @@ type Checkout struct {
 }
 
 // checkCheckout validates an invoice before Telegram charges the user: only
-// the current offer, bound to this payer, at its exact price. A legacy unbound
-// invoice is stale: /pro issues a new one.
-func checkCheckout(c Checkout) error {
-	offer := ProOffer()
-	if c.Payer <= 0 || c.Payload != InvoicePayload(c.Payer) || c.Currency != StarsCurrency || c.Amount != offer.Price {
-		return ErrBadOrder
+// an order reference of this bot for the current offer, issued to this payer,
+// not expired at now, at its exact price. A legacy invoice is stale: /pro
+// issues a new one.
+func checkCheckout(c Checkout, now time.Time) error {
+	_, err := catalog().Check(stars.PreCheckout{
+		Payload: c.Payload, Currency: c.Currency, Amount: c.Amount, Payer: c.Payer,
+	}, now)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadOrder, err)
 	}
 	return nil
 }
 
 // settle decides what a charge Telegram has already taken buys: its own
 // offer, ever sold, on that offer's terms, or the issue it waits on support
-// for. A legacy unbound invoice settles for whoever paid it.
+// for. An expired offer still settles; a legacy unbound invoice settles for
+// whoever paid it.
 func settle(p Payment) (Offer, PaymentIssue) {
 	offer, payer, ok := parsePayload(p.Payload)
-	if !ok || p.Currency != StarsCurrency || p.Amount != offer.Price {
+	if !ok || p.Currency != stars.Currency || p.Amount != offer.Price {
 		return Offer{}, IssueUnknownOffer
 	}
 	if payer != 0 && payer != p.TgUserID {

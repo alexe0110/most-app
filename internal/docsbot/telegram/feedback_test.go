@@ -15,6 +15,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -137,8 +138,8 @@ func TestFeedback_limit(t *testing.T) {
 		wantSent  bool
 		wantReply string
 	}{
-		{"fifth request goes", docsbot.MaxFeedbackPerHour - 1, true, telegram.TextFeedbackSent},
-		{"sixth request is refused", docsbot.MaxFeedbackPerHour, false, telegram.TextFeedbackLimit},
+		{"fifth request goes", feedback.MaxPerHour - 1, true, telegram.TextFeedbackSent},
+		{"sixth request is refused", feedback.MaxPerHour, false, telegram.TextFeedbackLimit},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,7 +162,7 @@ func TestFeedback_limitReachedWhileWriting(t *testing.T) {
 	e := newFeedbackEnv(t, feedbackChat)
 
 	e.send(commandUpdate("feedback"))
-	for range docsbot.MaxFeedbackPerHour {
+	for range feedback.MaxPerHour {
 		e.repo.SeedFeedback(docsbottest.TestUserID, time.Now())
 	}
 	e.send(userMessage(55, "ещё одно"))

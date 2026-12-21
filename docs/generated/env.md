@@ -36,13 +36,14 @@
 |---|---|---|---|
 | `APP_ENV` | нет | есть | dev \| prod |
 | `DATABASE_URL` | да | есть | Postgres DSN |
+| `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the support chat of /feedback and /paysupport, where staff replies are written: a private chat or a group. Zero turns sending requests off. |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook. |
 | `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |
 | `STICKER_MOSAIC_MESSAGE` | нет | — | MosaicMessage sends a finished mosaic as a message of custom emoji. It works only when the bot's owner has Telegram Premium. |
-| `STICKER_SUPPORT` | да | — | Support is who users write to about payments (/paysupport, required by Telegram for bots that take payments), e.g. "@most_support". |
+| `STICKER_SUPPORT` | да | — | Support is the non-personal fallback support contact, an email or a support channel, never a staff member's account: shown when the support chat is not set or a request could not reach it. The code cannot check it. |
 | `TELEGRAM_BOT_USERNAME` | нет | — | TelegramBotUsername is the bot username, optional: startup checks it against getMe and takes getMe's when empty. It ends every sticker set name ("..._by_<bot>"). |
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |

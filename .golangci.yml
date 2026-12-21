@@ -90,6 +90,7 @@ linters:
           allow:
             - github.com/alexe0110/most-app/internal/stickerbot/stickerbottest # test fakes, guarded by the stickerbottest rule
             - github.com/alexe0110/most-app/internal/platform/admission$ # pure in-memory concurrency primitive
+            - github.com/alexe0110/most-app/internal/platform/stars$ # pure Stars payment protocol, guarded by the stars rule
           deny:
             - pkg: github.com/alexe0110/most-app/internal/stickerbot/
               desc: "domain must not import its adapters"
@@ -125,6 +126,25 @@ linters:
           deny:
             - pkg: github.com/alexe0110/most-app/internal/stickerbot/stickerbottest
               desc: "stickerbottest holds test fakes; import it from _test.go files only"
+        stars:
+          list-mode: lax
+          files:
+            - "**/internal/platform/stars/*.go"
+          allow:
+            - github.com/alexe0110/most-app/internal/platform/stars$ # its own external tests
+          deny:
+            - pkg: github.com/go-telegram/bot
+              desc: "stars is pure: bot domains import it; the transport is platform/tg"
+            - pkg: github.com/alexe0110/most-app/internal/platform/
+              desc: "stars is pure: bot domains import it; the transport is platform/tg"
+        starstest:
+          list-mode: lax
+          files:
+            - "**/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/platform/stars/starstest
+              desc: "starstest holds test fixtures; import it from _test.go files only"
         docsbotalone:
           list-mode: lax
           files:

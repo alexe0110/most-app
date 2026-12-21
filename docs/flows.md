@@ -1,6 +1,6 @@
 # Фоновые потоки
 
-Как документ попадает в облако и как бот держит облако в согласии со своей базой: выгрузка, синхронизация, корзина, подметальщик, OAuth, отключение, обратная связь.
+Как документ попадает в облако и как бот держит облако в согласии со своей базой: выгрузка, синхронизация, корзина, подметальщик, OAuth, отключение, обратная связь; общий протокол платежей Stars.
 Читать перед изменением воркеров `docsbot/jobs`, портов `Uploads`/`Syncs`, запросов статусов или OAuth. Статусы — в [model.md](model.md), устройство процесса — в [architecture.md](architecture.md).
 
 ```mermaid
@@ -266,22 +266,51 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     participant U as Пользователь
-    participant T as telegram
+    participant T as telegram + feedback.Desk
     participant FC as Чат обратной связи
     participant DB as Postgres
     U->>T: /feedback или кнопка, затем сообщение
-    T->>DB: CheckFeedback: лимит обращений
+    T->>DB: Store.CountSince: лимит обращений
     T->>FC: шапка + копия сообщения
-    T->>DB: RecordFeedback: id сообщений → пользователь
+    T->>DB: Store.Record: id сообщений → пользователь
     FC->>T: реплай команды
-    T->>DB: FeedbackAuthor
+    T->>DB: Store.Author
     T->>U: «Ответ от команды Most:» + копия
     T->>FC: «Доставлено» или причина
 ```
 
 Текст и файлы не проходят через базу: бот копирует сообщения (`copyMessage`, альбом — `copyMessages`). Альбом — одно обращение.
 
-**Если процесс упал после копирования, до `RecordFeedback`:** команда видит сообщение, но ответ на него не найдёт пользователя (`textFeedbackNotFound`).
+**Если процесс упал после копирования, до `Store.Record`:** команда видит сообщение, но ответ на него не найдёт пользователя (`textFeedbackNotFound`).
+
+У Most Stickers свои связи (`stickers.feedback_messages`) и своя очистка: `Store.Record` одной транзакцией пишет связи обращения и удаляет связи старше срока хранения ([model.md](model.md#хранение-и-очистка)); упавшая запись не удаляет ничего. `/paysupport` идёт тем же потоком, источник — `payment` ([продукт](products/most-stickers.md#поддержка)).
+
+## Платежи Stars: общий протокол
+
+Общее для ботов, принимающих Stars, — `platform/stars` (без I/O) и транспорт в `platform/tg` (`Stars`, `PaymentCharge`, `TrySendStarsInvoice`). Что даёт покупка, квоты, таблица платежей и политика удаления у каждого бота свои; общего пользователя, кошелька и таблицы платежей нет.
+
+```mermaid
+sequenceDiagram
+    participant TG as Telegram
+    participant B as бот
+    participant DB as схема бота
+    B->>TG: счёт, payload — ссылка на заказ v1
+    TG->>B: pre_checkout_query
+    B->>B: Catalog.Check
+    B->>TG: ok или «предложение устарело»
+    TG->>B: successful_payment
+    B->>DB: одна транзакция: платёж по charge id + выдача
+    B->>TG: ответ плательщику в личку
+```
+
+- **Ссылка на заказ v1** (`stars.OrderRef`): `m1:<бот>:<товар>:<плательщик>:<срок unix>`, не длиннее 128 байт; разбирает её только `platform/stars`. Перед списанием `Catalog.Check` требует ссылку этого бота, выданную этому плательщику, не истёкшую, на товар в продаже, в `XTR` и по точной цене. Любой отказ бот показывает как «предложение устарело». Уже списанный платёж срок не проверяет: звёзды взяты.
+- **Платёж → выдача.** `successful_payment` — факт списания (`stars.Charge`); что он даёт, решает бот. Stickers выдаёт период Pro ([most-stickers.md](products/most-stickers.md#решения)). Бот с операциями будет выдавать кредит: резерв под операцию, затем списание (commit) или возврат резерва (release). Запись платежа и выдача — одна транзакция с ключом `telegram_payment_charge_id`. Платёж, которому нечего выдать, записывается обращением в поддержку.
+- **Восстановление.** Каждая запись идемпотентна по charge id: повтор апдейта или прохода ничего не удваивает. Пропущенное догоняет сверка с историей Stars (`getStarTransactions` страницами).
+
+**Если процесс упал после списания, до записи:** звёзды списаны, записи нет; её сделает повтор апдейта, если Telegram его пришлёт, иначе ближайший проход сверки. **После записи, до ответа:** выдача сделана, плательщик ответа не получил; повтор апдейта отвечает по уже записанному платежу. **После резерва кредита, до commit или release:** кредит заблокирован — не потрачен и недоступен. Резерв, commit и release идемпотентны по id операции, а выдача кредита — по charge id, поэтому повтор ничего не удваивает. Зависший резерв закрывает бот-владелец по таймауту: commit, если результат операции записан, иначе release.
+
+- **Подписки** — ссылка `createInvoiceLink` с периодом 30 дней (другого Telegram не даёт) и `editUserStarSubscription`. `stars.Classify` различает первый платёж, продление, возврат и «неизвестно». Конец доступа после продления — `subscription_expiration_date` из апдейта (`Charge.PaidUntil`), а не «старый конец + период», поэтому перекрытия не складываются. Без этой даты фактов недостаточно, решает поддержка. Отмену и истечение Telegram не присылает, их выводит `stars.Subscription`: отменённая подписка даёт доступ до конца оплаченного периода, после него наступает истечение. В истории Stars нет `is_recurring`, поэтому подписочный платёж, найденный только сверкой, — обращение в поддержку. Новые предложения выключены, пока выдача не проверена.
+- **Требования Telegram:** бот, принимающий оплату, обязан отвечать на `/paysupport` (поддержка по платежам) и `/terms` (условия).
 
 ## Очередь
 
@@ -300,4 +329,5 @@ sequenceDiagram
 - Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `documents_upload.go`, `jobs/queue.go`.
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `account.go` (ключ аккаунта, `Admit`), `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`Disconnect`, `DeleteAllData`); `telegram/connect.go`.
-- Обратная связь: `telegram/feedback.go`, `feedback_send.go`, `feedback_reply.go`; `docsbot/service_feedback.go`.
+- Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`); Most Stickers — `stickerbot/telegram/feedback.go`, `paysupport.go` (выбор платежа), `Store` поверх `stickerbot/service_support.go`.
+- Платежи Stars: `platform/stars` (`OrderRef`, `Catalog.Check`, `Classify`, `Subscription`), `platform/tg/stars.go`, `stars_charge.go`; фикстуры — `platform/stars/starstest`; Stickers — `stickerbot/payment.go`, `stickerbot/telegram/pro.go`, `reconciliation.go`.

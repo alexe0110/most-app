@@ -25,13 +25,14 @@
 
 ### Most Stickers (`stickers`)
 
-«Удалить мои данные» удаляет строку `stickers.users` насовсем: `packs` и `settings` уходят с ней (`on delete cascade`), `payments` остаются без пользователя (`on delete set null`) — для возврата звёзд нужны charge id и `tg_user_id`. Вернувшийся пользователь получает новый id, без паков и Pro.
+«Удалить мои данные» удаляет строку `stickers.users` насовсем: `packs`, `settings` и `feedback_messages` уходят с ней (`on delete cascade`), `payments` остаются без пользователя (`on delete set null`) — для возврата звёзд нужны charge id и `tg_user_id`. Вернувшийся пользователь получает новый id, без паков, Pro и прежних платежей в `/paysupport`.
 
 | Таблица | Смысл |
 |---|---|
 | `stickers.users` | Пользователь Most Stickers: `tg_user_id`, `lang`; без мягкого удаления |
 | `stickers.packs` | Пак пользователя: `kind` (`stickers` или `mosaic`), имя и название в Telegram, число стикеров, сетка мозаики, текущий ли; `deleted_at` — удалён (строка остаётся для лимита мозаик) |
 | `stickers.settings` | `pro_until`, `next_title` (название для следующего пака); нет строки — нет Pro и названия |
+| `stickers.feedback_messages` | Связь «сообщение в чате поддержки → пользователь», как `feedback_messages` у Most Files: `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится. Ответ команды на обращение удалённого пользователя его не находит |
 | `stickers.payments` | Платежи Stars: charge id, `tg_user_id`, сумма как списана, `refunded_at`; предложение `product`, по которому платёж рассчитан; период Pro, который он выдал (`period_start`–`period_end`); `issue` — почему платёж ничего не выдал и ждёт поддержки: `unknown_offer` (не совпал ни с одним предложением), `payer_mismatch` (счёт выставлен другому пользователю), `no_profile` (у плательщика нет профиля). У строк до появления этих колонок они пустые |
 
 Если Telegram подтвердил возврат и оплаченный счёт ещё не записан, в `stickers.payments` остаётся отметка о возврате с ключом платежа и идентификатором плательщика. У неё нет ссылки на пользователя, сумма равна нулю, а payload пустой. Поздний апдейт об оплате по этому ключу не начислит Pro.
@@ -137,13 +138,14 @@ stateDiagram-v2
 | Документы без категории | 24 ч с создания | `purge_pending` |
 | Закрытые статус-сообщения | 24 ч после закрытия; с доступными для повтора `failed`-документами остаются: их «Повторить» ищет строку | `purge_pending` |
 | `events`, `feedback_messages` | 180 дней | `purge_users` |
+| `stickers.feedback_messages` | 180 дней (`stickerbot.FeedbackRetention`) | каждое новое обращение в Most Stickers, в той же транзакции (`Feedback.RecordFeedback`): своей периодической задачи у бота нет, поэтому без новых обращений старые связи ждут следующего |
 | Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
 | `oauth_states` | 10 мин (`expires_at`); verifier заменяется при захвате, запись удаляется при завершении/отказе, отмене согласия, отключении провайдера или удалении пользователя | callback (`ClaimState`, `Finalize`, `DiscardClaim`), `purge_oauth_states` |
 | Данные пользователя | по его запросу | `DeleteUserData` — одна транзакция |
 
 ## Инварианты
 
-- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`) и поиск автора обратной связи по сообщению в чате.
+- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`, `DeleteExpiredFeedback` у Most Stickers) и поиск автора обратной связи по сообщению в чате. Платежи для `/paysupport` ищутся по `user_id`, не по `tg_user_id`.
 - `(user_id, tg_file_unique_id)` уникален в `documents`; `(user_id, bot, provider)` — в `integrations`.
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
 - `backup_account` что-то значит, только пока задан `remote_id`; CHECK нет, чтобы старая версия могла стереть `remote_id` одна. Каждый новый запрос, который стирает `remote_id`, стирает и `backup_account`; читатели без `remote_id` его не учитывают.

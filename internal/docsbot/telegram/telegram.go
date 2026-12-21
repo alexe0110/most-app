@@ -48,9 +48,9 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) {
 	b.RegisterHandler(bot.HandlerTypeMessageText, "settings", bot.MatchTypeCommand, d.leavingFeedback(d.settings))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "list", bot.MatchTypeCommand, d.leavingFeedback(d.list))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.leavingFeedback(d.exportCmd)) // not in Commands(): reached from the delete-data prompt
-	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.feedback)
-	b.RegisterHandlerMatchFunc(d.ownsFeedback, d.onFeedbackMessage) // before the converter: the feedback prompt wins over a live /convert session
-	b.RegisterHandlerMatchFunc(d.ownsFeedbackReply, d.onFeedbackReply)
+	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.feedbackCmd)
+	b.RegisterHandlerMatchFunc(d.feedback.Owns, d.feedback.OnMessage) // before the converter: the feedback prompt wins over a live /convert session
+	b.RegisterHandlerMatchFunc(d.feedback.OwnsReply, d.onFeedbackReply)
 	conv.Register(b) // /convert, /cancel, its buttons and in-session messages
 	b.RegisterHandlerMatchFunc(ownsInline, d.inline)
 	b.RegisterHandlerMatchFunc(ownsChosenInline, d.chosenInline)
