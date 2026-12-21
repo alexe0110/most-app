@@ -2,9 +2,6 @@ package stickerbot
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -81,38 +78,6 @@ func NewService(p Ports, botUsername string, titles Titles, opts ...Option) *Ser
 
 // BotUsername is the bot's username without the @.
 func (s *Service) BotUsername() string { return s.bot }
-
-// setName makes a fresh set name: a letter for the kind, random hex and the
-// required _by_<bot> suffix. Random, so a name says nothing about the user.
-func (s *Service) setName(kind Kind) string {
-	var raw [6]byte
-	_, _ = rand.Read(raw[:]) // never fails on supported platforms
-	prefix := "s"
-	if kind == KindMosaic {
-		prefix = "e"
-	}
-	return prefix + hex.EncodeToString(raw[:]) + "_by_" + s.bot
-}
-
-// createAttempts bounds the retries on a taken name; with 48 random bits a
-// second collision means something else is wrong.
-const createAttempts = 3
-
-// createSet creates a Telegram set under a fresh name and returns the name.
-func (s *Service) createSet(ctx context.Context, set NewSet) (string, error) {
-	for range createAttempts {
-		set.Name = s.setName(set.Kind)
-		err := s.sets.Create(ctx, set)
-		if errors.Is(err, ErrNameTaken) {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("create sticker set: %w", err)
-		}
-		return set.Name, nil
-	}
-	return "", fmt.Errorf("create sticker set: %w", ErrNameTaken)
-}
 
 // packTitle is the title Telegram shows: on the free plan it ends with the bot's
 // @username, which is how other people find the bot; the base is cut to fit.

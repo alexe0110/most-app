@@ -67,12 +67,15 @@ func (s Sets) Upload(ctx context.Context, user int64, png []byte) (string, error
 	return f.FileID, nil
 }
 
+// customEmojiType is the Bot API sticker type of a custom-emoji set.
+const customEmojiType = "custom_emoji"
+
 // Create makes a set. Stickers given as PNG are attached to the request, each
 // under its own part name.
 func (s Sets) Create(ctx context.Context, set stickerbot.NewSet) error {
 	params := &bot.CreateNewStickerSetParams{UserID: set.User, Name: set.Name, Title: set.Title}
 	if set.Kind == stickerbot.KindMosaic {
-		params.StickerType = "custom_emoji"
+		params.StickerType = customEmojiType
 	}
 	for i, st := range set.Stickers {
 		params.Stickers = append(params.Stickers, inputSticker(st, "tile"+strconv.Itoa(i)))
@@ -113,7 +116,10 @@ func (s Sets) Get(ctx context.Context, name string) (stickerbot.Set, error) {
 	if err != nil {
 		return stickerbot.Set{}, stickerErr("getStickerSet", err)
 	}
-	out := stickerbot.Set{Stickers: make([]stickerbot.SetSticker, len(set.Stickers))}
+	out := stickerbot.Set{Title: set.Title, Kind: stickerbot.KindStickers, Stickers: make([]stickerbot.SetSticker, len(set.Stickers))}
+	if set.StickerType == customEmojiType {
+		out.Kind = stickerbot.KindMosaic
+	}
 	for i, st := range set.Stickers {
 		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, CustomEmojiID: st.CustomEmojiID}
 	}

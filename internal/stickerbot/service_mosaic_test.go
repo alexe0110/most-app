@@ -102,3 +102,42 @@ func TestMosaicWithoutEmojiIDs(t *testing.T) {
 	require.NoError(t, err, "the set exists; only the message can't be assembled")
 	require.Nil(t, m.EmojiIDs)
 }
+
+func TestMakeMosaicSettlesTheSet(t *testing.T) {
+	t.Parallel()
+	g := stickerbot.Grid{Cols: 2, Rows: 1}
+	tests := []struct {
+		name  string
+		setup func(e *env)
+		want  error
+		sets  []int // tiles in each set in Telegram
+	}{
+		{
+			name:  "telegram created but the answer was lost",
+			setup: func(e *env) { e.sets.Lose("Create", context.DeadlineExceeded) },
+			sets:  []int{2},
+		},
+		{
+			name:  "mosaic not stored after telegram created",
+			setup: func(e *env) { e.repo.Fail("CreatePack", context.DeadlineExceeded) },
+			want:  context.DeadlineExceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			tt.setup(e)
+
+			m, err := e.svc.MakeMosaic(context.Background(), alice, "p", g)
+
+			require.ErrorIs(t, err, tt.want)
+			require.Equal(t, tt.sets, e.sets.Sizes())
+			require.Equal(t, 1, e.sets.Count("Create"))
+			if tt.want == nil {
+				require.Len(t, m.EmojiIDs, g.Tiles())
+				require.Len(t, e.repo.Live(alice.ID), 1)
+			}
+		})
+	}
+}

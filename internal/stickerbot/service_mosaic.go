@@ -95,18 +95,13 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 		stickers[i] = InputSticker{PNG: t, Emoji: []string{MosaicEmoji}}
 	}
 	title := s.packTitle(s.titles.Mosaic, left < 0)
-	name, err := s.createSet(ctx, NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers})
+	p, err := s.createPack(ctx,
+		NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers},
+		NewPack{User: u.ID, Grid: g})
 	if err != nil {
 		return Mosaic{}, err
 	}
-	p, err := s.repo.CreatePack(ctx, NewPack{
-		User: u.ID, Kind: KindMosaic, Name: name, Title: title, Count: len(tiles), Grid: g,
-	})
-	if err != nil {
-		s.dropSet(ctx, name)
-		return Mosaic{}, fmt.Errorf("store mosaic: %w", err)
-	}
-	return Mosaic{Pack: p, EmojiIDs: s.emojiIDs(ctx, name, len(tiles))}, nil
+	return Mosaic{Pack: p, EmojiIDs: s.emojiIDs(ctx, p.Name, len(tiles))}, nil
 }
 
 // emojiIDs reads the tiles' custom emoji ids; nil unless all are there.

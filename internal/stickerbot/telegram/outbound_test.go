@@ -130,10 +130,31 @@ func TestSetsErrorsBecomeDomainErrors(t *testing.T) {
 }
 
 func TestSetsGet(t *testing.T) {
-	_, b := newRawAPI(t, 200, `{"ok":true,"result":{"name":"e","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`)
-	set, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "e")
-	require.NoError(t, err)
-	require.Equal(t, []stickerbot.SetSticker{{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"}}, set.Stickers)
+	tests := []struct {
+		name, body string
+		want       stickerbot.Set
+	}{
+		{
+			name: "custom emoji",
+			body: `{"ok":true,"result":{"name":"e","title":"M","sticker_type":"custom_emoji","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`,
+			want: stickerbot.Set{Title: "M", Kind: stickerbot.KindMosaic, Stickers: []stickerbot.SetSticker{
+				{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"},
+			}},
+		},
+		{
+			name: "regular",
+			body: `{"ok":true,"result":{"name":"s","title":"S","sticker_type":"regular","stickers":[{"file_id":"F1"}]}}`,
+			want: stickerbot.Set{Title: "S", Kind: stickerbot.KindStickers, Stickers: []stickerbot.SetSticker{{FileID: "F1"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, b := newRawAPI(t, 200, tt.body)
+			set, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "x")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, set)
+		})
+	}
 }
 
 func TestPaymentsRefund(t *testing.T) {

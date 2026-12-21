@@ -54,11 +54,12 @@ func explain(err error) problem {
 // Telegram limit, not a failure worth an error log.
 func known(err error) bool { return explain(err).text != textFailed }
 
-// logFailure logs a failed use case once: an unknown error at Error, the rest
+// logFailure logs a failed use case once: an unknown error or a set left
+// without a pack (it needs a person, whatever the cause) at Error, the rest
 // at Info. Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
-	if !known(err) && !errors.Is(err, context.Canceled) {
+	if errors.Is(err, stickerbot.ErrOrphanSet) || (!known(err) && !errors.Is(err, context.Canceled)) {
 		level = slog.LevelError
 	}
 	h.Log.Log(ctx, level, what, "err", err)

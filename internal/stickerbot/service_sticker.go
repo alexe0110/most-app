@@ -92,18 +92,13 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 // startPack creates a sticker set with the first sticker and makes it current.
 func (s *Service) startPack(ctx context.Context, u User, st InputSticker, base string, set Settings) (Added, error) {
 	title := s.packTitle(base, set.Pro(s.now()))
-	name, err := s.createSet(ctx, NewSet{
-		User: u.TgID, Kind: KindStickers, Title: title, Stickers: []InputSticker{st},
-	})
+	p, err := s.createPack(ctx,
+		NewSet{User: u.TgID, Kind: KindStickers, Title: title, Stickers: []InputSticker{st}},
+		NewPack{User: u.ID})
 	if err != nil {
 		return Added{}, err
 	}
-	p, err := s.repo.CreatePack(ctx, NewPack{User: u.ID, Kind: KindStickers, Name: name, Title: title, Count: 1})
-	if err != nil {
-		s.dropSet(ctx, name)
-		return Added{}, fmt.Errorf("store pack: %w", err)
-	}
-	return Added{Pack: p, NewPack: true, StickerFileID: lastSticker(ctx, s, name)}, nil
+	return Added{Pack: p, NewPack: true, StickerFileID: lastSticker(ctx, s, p.Name)}, nil
 }
 
 // syncCount stores the number of stickers Telegram has in the set: the user
@@ -137,13 +132,6 @@ func lastSticker(ctx context.Context, s *Service, name string) string {
 		return ""
 	}
 	return set.Stickers[len(set.Stickers)-1].FileID
-}
-
-// dropSet deletes a set the database does not know about, best effort.
-func (s *Service) dropSet(ctx context.Context, name string) {
-	if err := s.sets.DeleteSet(ctx, name); err != nil && !errors.Is(err, ErrSetGone) {
-		s.log.WarnContext(ctx, "delete orphan sticker set", "err", err)
-	}
 }
 
 // OwnPack finds the user's pack by its set name: a sticker the user sends from

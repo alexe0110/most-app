@@ -23,6 +23,13 @@ var (
 	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
+	// ErrUnconfirmed means Telegram may or may not have done what it was
+	// asked and reading the set back did not tell which: repeating the call
+	// blindly could do it twice.
+	ErrUnconfirmed = errors.New("stickerbot: outcome of a Telegram call is unknown")
+	// ErrOrphanSet means Telegram created a set the database did not store
+	// and deleting it failed: the set is left without a pack.
+	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
 	// ErrFeedbackNotFound means no request of a user of the bot sits under
 	// that message of the support chat.
 	ErrFeedbackNotFound = errors.New("stickerbot: feedback message not found")
@@ -35,4 +42,15 @@ type RateLimitedError struct {
 
 func (e *RateLimitedError) Error() string {
 	return fmt.Sprintf("stickerbot: rate limited, retry after %s", e.RetryAfter)
+}
+
+// definitive reports a Telegram answer that refused a sticker call: nothing
+// changed in Telegram. Any other error (a timeout, a 5xx, a dropped
+// connection, an expired request) leaves the outcome unknown.
+func definitive(err error) bool {
+	var rl *RateLimitedError
+	return errors.As(err, &rl) ||
+		errors.Is(err, ErrSetFull) || errors.Is(err, ErrSetGone) || errors.Is(err, ErrNameTaken) ||
+		errors.Is(err, ErrBadEmoji) || errors.Is(err, ErrStickerGone) || errors.Is(err, ErrUnsupportedImage) ||
+		errors.Is(err, ErrFileTooLarge) || errors.Is(err, ErrImageTooLarge)
 }
