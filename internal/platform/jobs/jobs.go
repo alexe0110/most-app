@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
-	"github.com/riverqueue/river/rivermigrate"
 	"github.com/riverqueue/river/rivertype"
 )
 
@@ -40,7 +39,7 @@ type Client struct {
 // NewInserter builds an insert-only client bound to pool: no queues and no
 // workers, so River skips its check that a job kind has a registered worker.
 // Jobs it inserts are worked by the client from New, in this or another process.
-// Migrate must run first.
+// The River schema must be ready first.
 func NewInserter(pool *pgxpool.Pool, log *slog.Logger) (*Inserter, error) {
 	rc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		// Defaults are stored on the job row at insert time, so they must match New.
@@ -55,7 +54,7 @@ func NewInserter(pool *pgxpool.Pool, log *slog.Logger) (*Inserter, error) {
 
 // New builds a River client bound to pool that works jobs. workers must have at
 // least one worker registered; queues adds (or overrides) named queues next to
-// the default one; periodic lists scheduled jobs. Migrate must run first.
+// the default one; periodic lists scheduled jobs. The River schema must be ready first.
 func New(pool *pgxpool.Pool, log *slog.Logger, workers *river.Workers, queues map[string]river.QueueConfig, periodic ...*river.PeriodicJob) (*Client, error) {
 	qs := map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: maxWorkers}}
 	for name, qc := range queues {
@@ -182,16 +181,4 @@ func (i *Inserter) deleteJobsByArg(ctx context.Context, tx pgx.Tx, kind, argKey,
 			return total, nil
 		}
 	}
-}
-
-// Migrate brings the River queue tables up to date. Run it before New.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
-	if err != nil {
-		return fmt.Errorf("new river migrator: %w", err)
-	}
-	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("river migrate up: %w", err)
-	}
-	return nil
 }

@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"sync/atomic"
@@ -13,8 +14,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/alexe0110/most-app/internal/platform/db"
-	"github.com/alexe0110/most-app/internal/platform/jobs"
 	"github.com/alexe0110/most-app/migrations"
 )
 
@@ -77,6 +76,17 @@ func Run(m *testing.M) int {
 // fails the test if the package has no TestMain calling Run.
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	return newDatabase(t, templateName)
+}
+
+// NewEmpty creates a database without bot or River migrations.
+func NewEmpty(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return newDatabase(t, "template0")
+}
+
+func newDatabase(t *testing.T, template string) *pgxpool.Pool {
+	t.Helper()
 	if shared.admin == nil {
 		t.Fatal("dbtest: no container; add `func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }` to the package")
 	}
@@ -87,7 +97,7 @@ func New(t *testing.T) *pgxpool.Pool {
 
 	ctx, cancel := context.WithTimeout(t.Context(), opTimeout)
 	defer cancel()
-	_, err := shared.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", name, templateName))
+	_, err := shared.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", name, template))
 	if err != nil {
 		t.Fatalf("dbtest: create database %s: %v", name, err)
 	}
@@ -181,21 +191,17 @@ func buildTemplate(ctx context.Context, admin *pgxpool.Pool, baseDSN string) err
 	}
 	// The template carries every bot's tables so any package can test against
 	// it; a production database gets only the sets its bots apply.
-	for _, set := range migrations.All() {
-		if err := db.Migrate(ctx, dsn, set.FS, set.Table); err != nil {
-			return fmt.Errorf("migrate template (%s): %w", set.Table, err)
-		}
-	}
-
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return fmt.Errorf("open template pool: %w", err)
 	}
-	err = jobs.Migrate(ctx, pool)
-	pool.Close()
-	if err != nil {
-		return fmt.Errorf("migrate template queue: %w", err)
+	for _, set := range migrations.All() {
+		if err := set.Prepare(ctx, pool, slog.Default(), true); err != nil {
+			pool.Close()
+			return fmt.Errorf("migrate template (%s): %w", set.Table, err)
+		}
 	}
+	pool.Close()
 
 	return waitNoSessions(ctx, admin, templateName)
 }

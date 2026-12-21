@@ -4,6 +4,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+
+	"github.com/alexe0110/most-app/internal/platform/db"
 )
 
 // The embedded directories are package-level because go:embed only works on
@@ -17,20 +19,16 @@ var stickerbotFS embed.FS
 
 // Set is one bot's migrations and the goose table that records them. Each bot
 // applies only its own set, so deploying one bot never changes the other's schema.
-type Set struct {
-	FS    fs.FS
-	Table string
-}
+type Set = db.Schema
 
 // Docsbot is the migration set of Most Files. Its table keeps the goose default
 // name: production already records versions 1..18 there.
 func Docsbot() Set {
-	return Set{FS: sub(docsbotFS, "docsbot"), Table: "goose_db_version"}
+	return Set{FS: sub(docsbotFS, "docsbot"), Table: "goose_db_version", River: true}
 }
 
 // Stickerbot is the migration set of Most Stickers. Its version table lives in
 // public: goose creates it before the first migration creates schema stickers.
-// The makefile's migrate target repeats the table name (make cannot import Go).
 func Stickerbot() Set {
 	return Set{FS: sub(stickerbotFS, "stickerbot"), Table: "goose_db_version_stickerbot"}
 }

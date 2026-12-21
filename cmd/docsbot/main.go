@@ -39,15 +39,23 @@ import (
 var revision = "unknown"
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	migration, err := config.MigrationMode(args, "docsbot")
+	if err != nil {
+		return err
+	}
+	if migration {
+		return migrations.Run(ctx, migrations.Docsbot(), revision)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -62,10 +70,9 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := migrate(ctx, cfg.DatabaseURL, pool); err != nil {
+	if err := migrations.Docsbot().Prepare(ctx, pool, log, cfg.MigrateOnStart); err != nil {
 		return err
 	}
-	log.Info("migrations applied")
 
 	app, err := wire(ctx, cfg, pool, log)
 	if err != nil {
@@ -81,14 +88,6 @@ func run() error {
 		srv.Intake = db.NewIntakeLock(pool, docsbot.BotName, cfg.Env)
 	}
 	return app.bot.Serve(ctx, srv)
-}
-
-func migrate(ctx context.Context, databaseURL string, pool *pgxpool.Pool) error {
-	set := migrations.Docsbot()
-	if err := db.Migrate(ctx, databaseURL, set.FS, set.Table); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	return jobs.Migrate(ctx, pool)
 }
 
 type application struct {

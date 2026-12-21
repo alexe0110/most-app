@@ -10,12 +10,13 @@ import (
 // same common variables as Config; each bot is its own service with its own
 // environment.
 type Stickers struct {
-	Env         string // dev | prod
-	LogLevel    string // debug | info | warn | error
-	HTTPAddr    string // listen address, ":" + PORT
-	DatabaseURL string // Postgres DSN
-	MediaSlots  int    // heavy media operations per process
-	IntakeGuard bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
+	Env            string // dev | prod
+	LogLevel       string // debug | info | warn | error
+	HTTPAddr       string // listen address, ":" + PORT
+	DatabaseURL    string // Postgres DSN
+	MediaSlots     int    // heavy media operations per process
+	MigrateOnStart bool   // apply schema migrations at runtime startup
+	IntakeGuard    bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
 
 	TelegramToken         string // bot API token, required
 	TelegramMode          string // polling | webhook
@@ -70,13 +71,18 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
+	migrateOnStart, err := optionalBool("MIGRATE_ON_START", getenv("MIGRATE_ON_START", "true"))
+	if err != nil {
+		return Stickers{}, err
+	}
 	cfg := Stickers{
-		MediaSlots:  slots,
-		IntakeGuard: guard,
-		Env:         env,
-		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
-		HTTPAddr:    ":" + getenv("PORT", defaultPort),
-		DatabaseURL: getenv("DATABASE_URL", defaultDatabaseURL),
+		MediaSlots:     slots,
+		MigrateOnStart: migrateOnStart,
+		IntakeGuard:    guard,
+		Env:            env,
+		LogLevel:       getenv("LOG_LEVEL", defaultLogLevel),
+		HTTPAddr:       ":" + getenv("PORT", defaultPort),
+		DatabaseURL:    getenv("DATABASE_URL", defaultDatabaseURL),
 
 		TelegramToken:         os.Getenv("TELEGRAM_TOKEN"),
 		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),

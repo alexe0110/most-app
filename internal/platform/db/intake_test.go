@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/pressly/goose/v3/lock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,7 +14,8 @@ func TestIntakeKeySeparatesBotsAndEnvs(t *testing.T) {
 	names := []struct{ bot, env string }{
 		{"docs", "prod"}, {"docs", "dev"}, {"stickers", "prod"}, {"stickers", "dev"},
 	}
-	seen := map[int64]string{}
+	require.NotEqual(t, lock.DefaultLockID, migrationLockID)
+	seen := map[int64]string{lock.DefaultLockID: "goose migrations", migrationLockID: "full migrations"}
 	for _, n := range names {
 		key := intakeKey(n.bot, n.env)
 		require.Equal(t, key, intakeKey(n.bot, n.env), "the key is stable across calls and processes")

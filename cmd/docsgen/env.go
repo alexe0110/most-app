@@ -25,8 +25,8 @@ type envSpec struct {
 
 // envSpecs are the bots of the series, in the order of the docs.
 var envSpecs = []envSpec{
-	{Title: "Most Files (`cmd/docsbot`)", Load: "Load", Type: "Config", Validators: []string{"Config", "common"}},
-	{Title: "Most Stickers (`cmd/stickerbot`)", Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common"}},
+	{Title: "Most Files (`cmd/docsbot`)", Load: "Load", Type: "Config", Validators: []string{"Config", "common", "Migration"}},
+	{Title: "Most Stickers (`cmd/stickerbot`)", Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common", "Migration"}},
 }
 
 // envVar is one environment variable read by a Load function. Default values

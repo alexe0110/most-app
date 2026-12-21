@@ -31,15 +31,23 @@ import (
 var revision = "unknown"
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	migration, err := config.MigrationMode(args, "stickerbot")
+	if err != nil {
+		return err
+	}
+	if migration {
+		return migrations.Run(ctx, migrations.Stickerbot(), revision)
+	}
 
 	cfg, err := config.LoadStickers()
 	if err != nil {
@@ -53,11 +61,9 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	set := migrations.Stickerbot()
-	if err := db.Migrate(ctx, cfg.DatabaseURL, set.FS, set.Table); err != nil {
-		return fmt.Errorf("migrate: %w", err)
+	if err := migrations.Stickerbot().Prepare(ctx, pool, log, cfg.MigrateOnStart); err != nil {
+		return err
 	}
-	log.Info("migrations applied")
 
 	tgbot, stars, err := wire(ctx, cfg, pool, log)
 	if err != nil {

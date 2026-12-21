@@ -19,6 +19,7 @@
 | `INTAKE_GUARD` | нет | есть | off \| advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
+| `MIGRATE_ON_START` | нет | есть | apply schema migrations at runtime startup |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. |
 | `TELEGRAM_BOT_USERNAME` | нет | — | bot username, optional: checked against getMe at startup, empty takes getMe's |
@@ -41,6 +42,7 @@
 | `INTAKE_GUARD` | нет | есть | off \| advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
+| `MIGRATE_ON_START` | нет | есть | apply schema migrations at runtime startup |
 | `PORT` | нет | есть | listen address, ":" + PORT |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook. |
 | `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |
