@@ -22,8 +22,8 @@ type IntakeLock interface {
 }
 
 const (
-	acquireRetryMin = 500 * time.Millisecond
-	acquireRetryMax = 5 * time.Second
+	acquireRetryBase = 500 * time.Millisecond
+	acquireRetryMax  = 5 * time.Second
 	// lateReleaseTimeout bounds giving back a lock acquired after shutdown
 	// already released, when no shutdown budget is left to borrow.
 	lateReleaseTimeout = 5 * time.Second
@@ -61,6 +61,12 @@ func (g *intakeGuard) setOwner(lease context.Context) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.lease = lease
+}
+
+func (g *intakeGuard) clearOwner() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lease = nil
 }
 
 // run acquires the lock, runs start under it until the lock is lost or ctx
@@ -101,7 +107,7 @@ func (g *intakeGuard) acquire(ctx context.Context) (<-chan struct{}, bool) {
 			standby = true
 			g.log.InfoContext(ctx, "intake lock held by another process, standing by")
 		}
-		delay = min(max(2*delay, acquireRetryMin), acquireRetryMax)
+		delay = min(max(2*delay, acquireRetryBase), acquireRetryMax)
 		// Jitter keeps replicas that lost the lock together from retrying in step.
 		wait := delay/2 + rand.N(delay/2+1)
 		select {
@@ -142,7 +148,7 @@ func (g *intakeGuard) serve(ctx context.Context, lost <-chan struct{}, start fun
 	case <-lost:
 	case <-ctx.Done():
 	}
-	g.setOwner(nil)
+	g.clearOwner()
 	cancel()
 	<-stopped
 	if ctx.Err() != nil {

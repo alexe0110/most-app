@@ -182,22 +182,65 @@ func TestIntakeGuardStopsWhileStandingBy(t *testing.T) {
 	})
 }
 
+func TestIntakeGuardGivesBackLockAcquiredAfterRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		coord := &fakeCoordinator{}
+		lock := coord.newLock()
+		g := newIntakeGuard(lock, discardLog())
+		require.NoError(t, g.release(t.Context()))
+		p := &pollers{active: map[int]bool{}}
+
+		<-g.run(t.Context(), p.start(0))
+
+		_, starts, _ := p.snapshot()
+		require.Zero(t, starts, "no intake after shutdown released")
+		require.Equal(t, 1, lock.releaseCount(), "the late lock is given back")
+		require.Nil(t, coord.owner())
+	})
+}
+
+func TestIntakeGuardKeepsLockWhenCancelledDuringAcquire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		coord := &fakeCoordinator{}
+		lock := coord.newLock()
+		g := newIntakeGuard(lock, discardLog())
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		p := &pollers{active: map[int]bool{}}
+
+		<-g.run(ctx, p.start(0))
+
+		_, starts, _ := p.snapshot()
+		require.Zero(t, starts)
+		require.Same(t, lock, coord.owner(), "release after the drain gives it back")
+		require.NoError(t, g.release(t.Context()))
+		require.Nil(t, coord.owner())
+	})
+}
+
 func TestOwnedWebhook(t *testing.T) {
 	tests := []struct {
 		name        string
 		owner       bool
+		lostLease   bool
 		wantStatus  int
 		wantPending int
 	}{
-		{"standby", false, http.StatusServiceUnavailable, 0},
-		{"owner", true, http.StatusOK, 1},
+		{"standby", false, false, http.StatusServiceUnavailable, 0},
+		{"owner", true, false, http.StatusOK, 1},
+		{"lease cancelled after loss", true, true, http.StatusServiceUnavailable, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &Bot{cfg: Config{Mode: ModeWebhook, WebhookSecret: testWebhookSecret}, log: discardLog()}
 			g := newIntakeGuard((&fakeCoordinator{}).newLock(), discardLog())
 			if tt.owner {
-				g.setOwner(t.Context())
+				lease, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				g.setOwner(lease)
+				if tt.lostLease {
+					cancel()
+				}
 			}
 			inbox := newUpdateInbox()
 			srv := b.server(t.Context(), ServerConfig{}, inbox, g)

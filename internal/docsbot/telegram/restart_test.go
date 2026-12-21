@@ -15,7 +15,8 @@ import (
 )
 
 // The in-memory stores (renames, searches, origins, sessions) are empty after
-// a restart. These tests press old buttons against empty stores.
+// a restart or when another replica takes over intake, which the new owner
+// sees the same way. These tests press old buttons against empty stores.
 
 func TestRestart_renameTextWithoutArmedRenameIsASearch(t *testing.T) {
 	b, sent, repo := newBot(t)
