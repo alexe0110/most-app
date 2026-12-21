@@ -26,6 +26,9 @@ func syncService(repo *docsbottest.FakeRepo, storage docsbottest.FakeStorage, fi
 // inYandex moves a seeded document to Yandex, a cloud the user no longer uses.
 func inYandex(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }
 
+// inInbox puts a seeded document into Inbox.
+func inInbox(d *docsbot.Document) { d.Category = docsbot.CatInbox }
+
 func backedUpDoc(repo *docsbottest.FakeRepo, mod func(*docsbot.Document)) docsbot.Document {
 	d := docsbot.Document{
 		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Договор",
@@ -93,6 +96,7 @@ func TestService_Recategorize_sync(t *testing.T) {
 		{"connected queues a sync", true, nil, docsbot.SyncPending, 1, false},
 		{"not connected leaves the file in the old folder", false, nil, docsbot.SyncOK, 0, true},
 		{"file in another cloud stays in the old folder", true, inYandex, docsbot.SyncOK, 0, true},
+		{"sorted out of Inbox: the copy moves, no second upload", true, inInbox, docsbot.SyncPending, 1, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,6 +111,8 @@ func TestService_Recategorize_sync(t *testing.T) {
 			require.Equal(t, tt.wantSync, card.Doc.SyncStatus)
 			require.Equal(t, tt.wantOldPlace, card.FileInOldFolder)
 			require.Len(t, syncs.Jobs, tt.wantJobs)
+			require.Equal(t, docsbot.BackupBackedUp, card.Doc.BackupStatus, "never uploaded again")
+			require.Equal(t, doc.RemoteID, card.Doc.RemoteID)
 		})
 	}
 

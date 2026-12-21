@@ -9,6 +9,7 @@ type EventName string
 const (
 	EventStart             EventName = "start"
 	EventDocSaved          EventName = "doc_saved"
+	EventDocOrganized      EventName = "doc_organized" // a document moved from Inbox to a regular category
 	EventDocOpened         EventName = "doc_opened"
 	EventSearch            EventName = "search"
 	EventInlineSent        EventName = "inline_sent"

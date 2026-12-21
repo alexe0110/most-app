@@ -35,15 +35,23 @@ func categoryRows(cats []docsbot.Category, button func(docsbot.Category) models.
 	return rows
 }
 
-// categoryKeyboard offers every category, two per row. action is actCategory for
-// a new document or actSetCategory when changing one.
+// categoryKeyboard offers every regular category, two per row. action is
+// actCategory or actCategoryGroup for a new document, which gets «Во входящие»
+// as the first row, or actSetCategory when changing one: a card is sorted out
+// of «Входящие», not into it.
 func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboardMarkup {
-	rows := categoryRows(docsbot.AllCategories, func(c docsbot.Category) models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	if action == actCategory || action == actCategoryGroup {
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox)),
+		}})
+	}
+	rows = append(rows, categoryRows(docsbot.AllCategories, func(c docsbot.Category) models.InlineKeyboardButton {
 		return models.InlineKeyboardButton{
 			Text:         c.Label(),
 			CallbackData: docCB(action, id, string(c)),
 		}
-	})
+	})...)
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 

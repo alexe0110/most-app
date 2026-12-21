@@ -173,7 +173,7 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, lineCap
 	if st.manual {
 		parts = append(parts, textStatusManualHint)
 	}
-	for _, cat := range docsbot.AllCategories {
+	for _, cat := range docsbot.KnownCategories() {
 		if lines := st.lines[cat]; len(lines) > 0 {
 			parts = append(parts, categoryBlock(cat, lines, folderURL(st.chosen, folderByCat[cat]), lineCap))
 		}

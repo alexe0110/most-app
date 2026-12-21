@@ -95,11 +95,12 @@ func parseInlineOffset(offset string) int {
 	return min(n, MaxDocumentsPerUser)
 }
 
-// categoriesMatching lists the categories whose label contains query, ignoring case.
+// categoriesMatching lists the categories, Inbox included, whose label contains
+// query, ignoring case.
 func categoriesMatching(query string) []Category {
 	q := strings.ToLower(query)
 	var out []Category
-	for _, c := range AllCategories {
+	for _, c := range KnownCategories() {
 		if strings.Contains(strings.ToLower(c.Label()), q) {
 			out = append(out, c)
 		}

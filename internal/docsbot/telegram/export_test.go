@@ -14,6 +14,9 @@ const (
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
 	BtnCardOpenFolder        = btnCardOpenFolder
+	BtnChangeCat             = btnChangeCat
+	BtnSortInbox             = btnSortInbox
+	BtnToInbox               = btnToInbox
 	BtnRetryBackup           = btnRetryBackup
 	PluralDocumentFew        = pluralDocumentFew
 	PluralDocumentMany       = pluralDocumentMany

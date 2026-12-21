@@ -104,7 +104,10 @@ type Card struct {
 // Catalog lists categories with their saved-document counts. NotInDrive and
 // Storage drive the 📥 banner, shown only once cloud storage is connected.
 type Catalog struct {
-	Counts     []CategoryCount
+	// Counts holds the regular categories (AllCategories) that have documents.
+	Counts []CategoryCount
+	// Inbox counts the saved documents in CatInbox, shown apart from Counts.
+	Inbox      int
 	NotInDrive int
 	// Storage is the user's active cloud, "" when none is connected.
 	Storage Provider

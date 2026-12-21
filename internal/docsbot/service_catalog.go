@@ -218,7 +218,8 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 
 // Recategorize moves a document to another category. The file of a document
 // backed up to the active cloud is moved by the sync worker; a file in no active
-// cloud or another one stays in its old folder and the card says so.
+// cloud or another one stays in its old folder and the card says so. Moving a
+// document out of CatInbox records doc_organized.
 func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, cat Category) (Card, error) {
 	if !cat.Valid() {
 		return Card{}, ErrUnknownCategory
@@ -233,6 +234,9 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	}
 	if _, err = s.syncs.SetCategory(ctx, user, id, cat, b); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
+	}
+	if old.Category == CatInbox && cat != CatInbox {
+		s.track(ctx, Event{User: user, Name: EventDocOrganized, Props: EventProps{Category: cat}})
 	}
 	card, err := s.Card(ctx, user, id)
 	if err != nil {
@@ -282,7 +286,15 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("count not backed up: %w", err)
 		}
 	}
-	return Catalog{Counts: foldCategoryCounts(counts), NotInDrive: notInDrive, Storage: active}, nil
+	out := Catalog{NotInDrive: notInDrive, Storage: active}
+	for _, cc := range foldCategoryCounts(counts) {
+		if cc.Category == CatInbox {
+			out.Inbox = cc.Count
+			continue
+		}
+		out.Counts = append(out.Counts, cc)
+	}
+	return out, nil
 }
 
 // CategoryPage returns one page (pageSize) of a category, newest first. page is

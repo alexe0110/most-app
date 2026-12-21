@@ -12,9 +12,10 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// renderCatalog lists categories with counts; nil keyboard means an empty list.
+// renderCatalog lists «Входящие» and the categories with counts; nil keyboard
+// means an empty list.
 func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
-	if len(c.Counts) == 0 {
+	if len(c.Counts) == 0 && c.Inbox == 0 {
 		return textCatalogEmpty, nil
 	}
 	b := &strings.Builder{}
@@ -28,12 +29,19 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 		counts[cc.Category] = cc.Count
 		cats = append(cats, cc.Category)
 	}
-	rows := categoryRows(cats, func(cat docsbot.Category) models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	if c.Inbox > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text:         fmt.Sprintf(textInboxCount, docsbot.CatInbox.Label(), c.Inbox),
+			CallbackData: docCB(actListCat, "", string(docsbot.CatInbox), "1"),
+		}})
+	}
+	rows = append(rows, categoryRows(cats, func(cat docsbot.Category) models.InlineKeyboardButton {
 		return models.InlineKeyboardButton{
 			Text:         fmt.Sprintf("%s (%d)", cat.Label(), counts[cat]),
 			CallbackData: docCB(actListCat, "", string(cat), "1"),
 		}
-	})
+	})...)
 	if c.Storage != "" && c.NotInDrive > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnTransfer, CallbackData: docCB(actTransfer, "")}})
 	}

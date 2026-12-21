@@ -46,7 +46,7 @@
 | Из → в | Когда | Где в коде |
 |---|---|---|
 | — → `pending` | Пришёл файл | `Service.Receive` → `Admit` → `InsertDocument` (`postgres/admit.go`) |
-| `pending` → `saved` | Выбрана категория | `SaveChosen` → `SaveDocumentCategory` (`postgres/documents_sync.go`) |
+| `pending` → `saved` | Выбрана категория или «Входящие» (`inbox`) | `SaveChosen` → `SaveDocumentCategory` (`postgres/documents_sync.go`) |
 | `pending` → удалён | Не сохранён за 24 ч; оригинал вошёл в доставленный [PDF из альбома](flows.md#pdf-из-альбома) | задача `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` → `DeletePendingAlbumDocuments` |
 | `saved` → удалён | Удаление документа; удаление данных пользователя | `Service.Delete` → `DeleteDocument`; `DeleteUserData` |
 

@@ -242,10 +242,13 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 	tests := []struct {
 		name      string
 		connected bool
+		cat       docsbot.Category
 		wantQueue int
 	}{
-		{"drive off", false, 0},
-		{"drive on", true, 3},
+		{"drive off", false, docsbot.CatReceipts, 0},
+		{"drive on", true, docsbot.CatReceipts, 3},
+		{"Inbox, drive off", false, docsbot.CatInbox, 0},
+		{"Inbox, drive on", true, docsbot.CatInbox, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -261,25 +264,29 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 					first = rep.(docsbot.NeedCategory).Doc.ID
 				}
 			}
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск"))
 			// A pending document of another album and of another user stay untouched.
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "album-2", TgFileUniqueID: "x"})
 			foreign := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusPending, MediaGroupID: "album-1", TgFileUniqueID: "y"})
 
-			got, err := svc.ChooseCategoryGroup(t.Context(), user, first, docsbot.CatReceipts)
+			got, err := svc.ChooseCategoryGroup(t.Context(), user, first, tt.cat)
 			require.NoError(t, err)
 
 			require.False(t, got.Already)
 			require.Len(t, got.Docs, 3)
-			for _, d := range got.Docs {
+			for i, d := range got.Docs {
 				require.Equal(t, docsbot.StatusSaved, repo.Docs[d.ID].Status)
-				require.Equal(t, docsbot.CatReceipts, repo.Docs[d.ID].Category)
+				require.Equal(t, tt.cat, repo.Docs[d.ID].Category)
+				want := fmt.Sprintf("Отпуск (%d)", i+1)
+				require.Equal(t, want, d.Title, "arrival order and the album titles are kept")
+				require.Equal(t, want, repo.Docs[d.ID].Title)
 			}
 			require.Len(t, uploads.Calls, tt.wantQueue)
 			require.Equal(t, docsbot.StatusPending, repo.Docs[other.ID].Status)
 			require.Equal(t, docsbot.StatusPending, repo.Docs[foreign.ID].Status)
 
 			// A second tap is a no-op, flagged so the handler does not redraw.
-			again, err := svc.ChooseCategoryGroup(t.Context(), user, first, docsbot.CatReceipts)
+			again, err := svc.ChooseCategoryGroup(t.Context(), user, first, tt.cat)
 			require.NoError(t, err)
 			require.True(t, again.Already)
 			require.Empty(t, again.Docs)
@@ -552,6 +559,7 @@ func TestService_PurgeStalePending(t *testing.T) {
 	stale := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "a", CreatedAt: now.Add(-25 * time.Hour)})
 	fresh := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "b", CreatedAt: now.Add(-23 * time.Hour)})
 	oldSaved := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusSaved, TgFileUniqueID: "c", CreatedAt: now.Add(-48 * time.Hour)})
+	oldInbox := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatInbox, TgFileUniqueID: "d", CreatedAt: now.Add(-48 * time.Hour)})
 	status := docsbottest.NewFakeStatus(repo)
 	status.Msgs["old-closed"] = docsbot.StatusMessage{ID: "old-closed", UserID: user, Closed: true, CreatedAt: now.Add(-48 * time.Hour)}
 	status.Msgs["old-open"] = docsbot.StatusMessage{ID: "old-open", UserID: user, CreatedAt: now.Add(-48 * time.Hour)}
@@ -568,6 +576,7 @@ func TestService_PurgeStalePending(t *testing.T) {
 	require.NotContains(t, repo.Docs, stale.ID)
 	require.Contains(t, repo.Docs, fresh.ID)
 	require.Contains(t, repo.Docs, oldSaved.ID, "saved documents are never purged")
+	require.Contains(t, repo.Docs, oldInbox.ID, "a document saved to Inbox is saved, not pending")
 }
 
 func TestService_DiscardAlbum_preservesConcurrentCategorySave(t *testing.T) {

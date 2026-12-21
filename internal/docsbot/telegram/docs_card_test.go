@@ -228,18 +228,24 @@ func TestCard_noConvertRowForHEIC(t *testing.T) {
 func TestChangeCategory_pickerAndBack(t *testing.T) {
 	tests := []struct {
 		name     string
+		cat      docsbot.Category
 		suffix   string // origin token the card was opened with
 		wantBack string // callback of the card's own "Назад", "" for none
+		wantBtn  string // the card's button that opens the picker
 	}{
-		{"opened from a list", ":l:" + string(docsbot.CatPassport) + ":2", "d:lc:" + string(docsbot.CatPassport) + ":2"},
-		{"opened from a search", ":s", "d:sb"},
-		{"no origin", "", ""},
+		{"opened from a list", docsbot.CatPassport, ":l:" + string(docsbot.CatPassport) + ":2", "d:lc:" + string(docsbot.CatPassport) + ":2", telegram.BtnChangeCat},
+		{"opened from a search", docsbot.CatPassport, ":s", "d:sb", telegram.BtnChangeCat},
+		{"no origin", docsbot.CatPassport, "", "", telegram.BtnChangeCat},
+		{"Inbox document is sorted out of it", docsbot.CatInbox, ":l:" + string(docsbot.CatInbox) + ":1", "d:lc:" + string(docsbot.CatInbox) + ":1", telegram.BtnSortInbox},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b, sent, repo := newBot(t)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			doc := seedPassport(repo, "Паспорт <РК> & Ко", "u1")
+			doc := repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+				Category: tt.cat, Title: "Паспорт <РК> & Ко", TgFileID: "u1", TgFileUniqueID: "u1",
+			})
 			id := string(doc.ID)
 
 			b.ProcessUpdate(ctx, dataCallback("d:oc:"+id+tt.suffix))
@@ -253,6 +259,7 @@ func TestChangeCategory_pickerAndBack(t *testing.T) {
 			for _, cat := range docsbot.AllCategories {
 				require.Contains(t, pickerKB, "d:sc:"+id+":"+string(cat))
 			}
+			require.NotContains(t, pickerKB, ":inbox", "a card is sorted out of Inbox, never into it")
 			require.Contains(t, pickerKB, "d:cb:"+id, "a way back")
 			require.Contains(t, pickerKB, telegram.BtnBack)
 
@@ -262,11 +269,12 @@ func TestChangeCategory_pickerAndBack(t *testing.T) {
 			require.Equal(t, "HTML", sent.editModes[len(sent.editModes)-1])
 			cardKB := sent.editMarkups[len(sent.editMarkups)-1]
 			require.Contains(t, cardKB, "d:chc:"+id)
+			require.Contains(t, cardKB, tt.wantBtn)
 			require.NotContains(t, cardKB, "d:sc:", "the category buttons are gone")
 			if tt.wantBack != "" {
 				require.Contains(t, cardKB, tt.wantBack, "the card keeps where it was opened from")
 			}
-			require.Equal(t, docsbot.CatPassport, repo.Docs[doc.ID].Category, "going back changes nothing")
+			require.Equal(t, tt.cat, repo.Docs[doc.ID].Category, "going back changes nothing")
 			require.Empty(t, sent.texts, "everything is edited in place")
 		})
 	}

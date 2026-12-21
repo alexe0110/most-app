@@ -50,7 +50,8 @@ Most Stickers источник не записывает: `/start pro` — пе�
 | Событие | Зачем | Когда пишется | props |
 |---|---|---|---|
 | `start` | новые пользователи, источник, удержание | каждый `/start`: `telegram/docs_settings.go` → `Service.Start` | `source`, `new` |
-| `doc_saved` | активация, повторное использование | документ получил категорию, один раз на документ: `Service.ChooseCategory` | `category`, `kind` |
+| `doc_saved` | активация, повторное использование | документ получил категорию, один раз на документ: `Service.ChooseCategory` | `category` (`inbox` — сохранён «Во входящие»), `kind` |
+| `doc_organized` | разбор «Входящих» | документ из «Входящих» перенесён в обычную категорию: `Service.Recategorize` | `category`: новая категория |
 | `doc_opened` | первое извлечение | открыта карточка из списка или поиска: `Service.OpenCard` | — |
 | `search` | пустые поиски | новый непустой запрос: `telegram/docs_catalog.go` `runSearch` | `empty`: ничего не найдено |
 | `inline_sent` | первое извлечение | выбран inline-результат; нужен inline feedback в BotFather ([operations.md](operations.md#событие-inline_sent)): `telegram/inline.go` | — |

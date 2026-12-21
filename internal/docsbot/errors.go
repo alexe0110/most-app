@@ -9,7 +9,7 @@ var (
 	ErrStorageChanged = errors.New("storage connection changed")
 	// ErrNotFound means the user has no such document.
 	ErrNotFound = errors.New("document not found")
-	// ErrUnknownCategory means the category is not one of AllCategories.
+	// ErrUnknownCategory means the category is not one of KnownCategories.
 	ErrUnknownCategory = errors.New("unknown category")
 	// ErrEmptyTitle means a rename was given a blank title.
 	ErrEmptyTitle = errors.New("empty title")

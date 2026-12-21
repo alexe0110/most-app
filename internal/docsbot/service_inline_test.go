@@ -59,6 +59,13 @@ func TestService_Inline(t *testing.T) {
 			wantTitles: []string{"scan 1"},
 		},
 		{
+			name:       "Inbox label match",
+			seed:       []docsbot.Document{saved(user, "scan 1", docsbot.CatInbox), saved(user, "scan 2", docsbot.CatOther), saved(stranger, "scan 3", docsbot.CatInbox)},
+			user:       user,
+			query:      "входящ",
+			wantTitles: []string{"scan 1"},
+		},
+		{
 			name:      "nothing found is still OK",
 			seed:      []docsbot.Document{saved(user, "scan", docsbot.CatWork)},
 			user:      user,

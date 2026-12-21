@@ -17,37 +17,57 @@ const (
 	CatEducation    Category = "education"
 	CatWork         Category = "work"
 	CatOther        Category = "other"
+	// CatInbox holds the documents the user saved without sorting them. It is a
+	// registered slug with its own label and cloud folder, but not a regular
+	// category: pickers offer it separately, and «Другое» never absorbs it.
+	CatInbox Category = "inbox"
 )
 
 // categories is the single source of truth: slug, display label and Drive folder
-// name, in display order. CatOther must stay last.
+// name, in display order: Inbox first, then the regular categories with CatOther
+// last.
 var categories = []struct {
-	slug  Category
-	label string
+	slug    Category
+	label   string
+	regular bool // offered in the category pickers and counted by Catalog.Counts
 }{
-	{CatPassport, "Паспорт и ID"},
-	{CatCertificates, "Справки"},
-	{CatInsurance, "Страховки"},
-	{CatRealty, "Недвижимость"},
-	{CatReceipts, "Чеки и гарантии"},
-	{CatAuto, "Авто"},
-	{CatMedical, "Медицина"},
-	{CatTravel, "Путешествия"},
-	{CatEducation, "Учёба"},
-	{CatWork, "Работа"},
-	{CatOther, "Другое"},
+	{CatInbox, "Входящие", false},
+	{CatPassport, "Паспорт и ID", true},
+	{CatCertificates, "Справки", true},
+	{CatInsurance, "Страховки", true},
+	{CatRealty, "Недвижимость", true},
+	{CatReceipts, "Чеки и гарантии", true},
+	{CatAuto, "Авто", true},
+	{CatMedical, "Медицина", true},
+	{CatTravel, "Путешествия", true},
+	{CatEducation, "Учёба", true},
+	{CatWork, "Работа", true},
+	{CatOther, "Другое", true},
 }
 
-// AllCategories lists the categories in display order (product.md).
+// AllCategories lists the regular categories in display order (product.md);
+// CatInbox is not among them.
 var AllCategories = func() []Category {
+	var out []Category
+	for _, c := range categories {
+		if c.regular {
+			out = append(out, c.slug)
+		}
+	}
+	return out
+}()
+
+// KnownCategories lists every registered slug in display order: CatInbox, then
+// AllCategories. A stored slug outside it reads as CatOther.
+func KnownCategories() []Category {
 	out := make([]Category, len(categories))
 	for i, c := range categories {
 		out[i] = c.slug
 	}
 	return out
-}()
+}
 
-// Valid reports whether c is one of the known categories.
+// Valid reports whether c is one of KnownCategories.
 func (c Category) Valid() bool {
 	for _, k := range categories {
 		if c == k.slug {
@@ -77,9 +97,10 @@ func ParseCategory(s string) (Category, bool) {
 }
 
 // foldCategoryCounts merges counts of unknown (retired) slugs into CatOther and
-// orders the result by AllCategories; categories without documents are omitted.
+// orders the result by KnownCategories, so CatInbox keeps its own count;
+// categories without documents are omitted.
 func foldCategoryCounts(counts []CategoryCount) []CategoryCount {
-	byCat := make(map[Category]int, len(AllCategories))
+	byCat := make(map[Category]int, len(categories))
 	for _, cc := range counts {
 		c := cc.Category
 		if !c.Valid() {
@@ -88,7 +109,7 @@ func foldCategoryCounts(counts []CategoryCount) []CategoryCount {
 		byCat[c] += cc.Count
 	}
 	var out []CategoryCount
-	for _, c := range AllCategories {
+	for _, c := range KnownCategories() {
 		if n := byCat[c]; n > 0 {
 			out = append(out, CategoryCount{Category: c, Count: n})
 		}

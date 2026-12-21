@@ -100,24 +100,32 @@ func TestAlbum_withDuplicateReportsCount(t *testing.T) {
 }
 
 func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-	var first docsbot.DocumentID
-	for _, uid := range []string{"p1", "p2", "p3"} {
-		send(albumPhoto("alb", uid))
-	}
-	ft.Fire()
-	for id, d := range repo.Docs {
-		if d.TgFileUniqueID == "p1" {
-			first = id
-		}
-	}
-	require.NotEmpty(t, first)
+	for _, cat := range []docsbot.Category{docsbot.CatReceipts, docsbot.CatInbox} {
+		t.Run(string(cat), func(t *testing.T) {
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+			var first docsbot.DocumentID
+			for _, uid := range []string{"p1", "p2", "p3"} {
+				send(albumPhoto("alb", uid))
+			}
+			ft.Fire()
+			for id, d := range repo.Docs {
+				if d.TgFileUniqueID == "p1" {
+					first = id
+				}
+			}
+			require.NotEmpty(t, first)
 
-	send(dataCallback("d:ga:" + string(first) + ":" + string(docsbot.CatReceipts)))
+			send(dataCallback("d:ga:" + string(first) + ":" + string(cat)))
 
-	require.Zero(t, pendingCount(repo))
-	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 3)
-	require.True(t, has(sent.edits, "Сохранил 3 документа"), "edits %q", sent.edits)
+			require.Zero(t, pendingCount(repo))
+			saved := repo.SavedFor(docsbottest.TestUserID)
+			require.Len(t, saved, 3)
+			for _, d := range saved {
+				require.Equal(t, cat, d.Category)
+			}
+			require.True(t, has(sent.edits, "Сохранил 3 документа в «"+cat.Label()+"»"), "edits %q", sent.edits)
+		})
+	}
 }
 
 func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
@@ -352,6 +360,8 @@ func TestAlbum_photosAndDocumentsGetOnePicker(t *testing.T) {
 	require.Equal(t, 3, pendingCount(repo))
 	require.Len(t, sent.texts, 1)
 	require.Contains(t, sent.markups[0], "d:ga:")
+	require.Contains(t, sent.markups[0], telegram.BtnToInbox)
+	require.Regexp(t, `d:ga:[^"]+:inbox`, sent.markups[0])
 }
 
 func TestAlbum_pickerAfterRestartStillSavesAlbum(t *testing.T) {

@@ -190,7 +190,9 @@ const (
 	textCatalogTitle = "Твои документы:"
 	// textCategoryTitle heads a category page: label, count, plural("документ").
 	textCategoryTitle = "%s · %d %s"
-	textFoundTitle    = "Нашёл %d %s:" // count, plural("документ")
+	// textInboxCount is the catalog's Inbox button, above the categories: label, count.
+	textInboxCount = "📨 %s (%d)"
+	textFoundTitle = "Нашёл %d %s:" // count, plural("документ")
 )
 
 // Command menu descriptions (setMyCommands).
@@ -252,6 +254,8 @@ const (
 	btnOpenCategoryFolder = "📁 Папка категории"
 	btnRename             = "✏️ Название"
 	btnChangeCat          = "🗂 Категория"
+	btnSortInbox          = "🗂 Разложить" // btnChangeCat on a card in «Входящие»
+	btnToInbox            = "📨 Во входящие"
 	btnDelete             = "🗑 Удалить"
 	btnDeleteYes          = "Да, удалить"
 	btnCancel             = "Отмена"

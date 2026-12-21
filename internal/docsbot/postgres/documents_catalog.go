@@ -74,11 +74,12 @@ func (r *Documents) ListByCategory(ctx context.Context, user docsbot.UserID, cat
 	return toDocuments(rows), nil
 }
 
-// knownCategories are the current category slugs; "other" also collects the rows
-// whose slug is not among them.
+// knownCategories are the registered category slugs, Inbox included; "other"
+// also collects the rows whose slug is not among them.
 func knownCategories() []string {
-	out := make([]string, len(docsbot.AllCategories))
-	for i, c := range docsbot.AllCategories {
+	known := docsbot.KnownCategories()
+	out := make([]string, len(known))
+	for i, c := range known {
 		out[i] = string(c)
 	}
 	return out

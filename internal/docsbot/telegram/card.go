@@ -208,9 +208,13 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 	if url := folderURL(card.Chosen, card.CategoryFolderID); url != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnOpenFolder, cloudOf(card.Chosen).Loc), URL: url}})
 	}
+	changeCat := btnChangeCat
+	if doc.Category == docsbot.CatInbox {
+		changeCat = btnSortInbox
+	}
 	rows = append(rows, []models.InlineKeyboardButton{
 		{Text: btnRename, CallbackData: docCB(actRename, doc.ID)},
-		{Text: btnChangeCat, CallbackData: docCB(actChangeCat, doc.ID)},
+		{Text: changeCat, CallbackData: docCB(actChangeCat, doc.ID)},
 	})
 	var last []models.InlineKeyboardButton
 	if converter.Convertible(doc) {
