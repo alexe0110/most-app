@@ -143,7 +143,8 @@ func (c *CopyCheck) add(r copyCheck) {
 // stopFor is whether a copy's failed check ends the page. A missing file,
 // unclear identity or an unknown account are answers about that copy alone.
 // The adapters do not tell throttling from other transient failures, so any
-// of them ends the page: the bot backs off from the provider.
+// of them ends the page: the bot backs off from the provider. So does
+// errLookupUnanswered: the provider has not answered within the minute.
 func stopFor(cause error) CopyCheckStop {
 	switch {
 	case cause == nil, errors.Is(cause, ErrStorageManual), errors.Is(cause, ErrAccountUnknown), errors.Is(cause, ErrRemoteMissing):
@@ -166,7 +167,8 @@ func stopFor(cause error) CopyCheckStop {
 // unknown account. A failed check changes nothing and is checkUnknown with its
 // cause; only a database error is returned. Within the minute the verdict of
 // the last lookup is reported again (recent); without one, the copy is
-// checkUnknown and the cloud is not asked.
+// checkUnknown and the cloud is not asked: errLookupUnanswered when that
+// lookup got no answer, no cause when the throttle has no room to track it.
 func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (copyCheck, error) {
 	doc := card.Doc
 	skipped := copyCheck{card: card, outcome: checkSkipped}
@@ -189,11 +191,8 @@ func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Bindi
 		return skipped, nil
 	}
 	// Only a real lookup takes a throttle slot; every exit above is no lookup.
-	if allowed, last := s.allowRemoteCheck(doc.ID, b); !allowed {
-		if last == checkUnknown {
-			return copyCheck{card: card, outcome: checkUnknown}, nil
-		}
-		return copyCheck{card: card, outcome: last, recent: true}, nil
+	if allowed, last, cause := s.allowRemoteCheck(doc.ID, b); !allowed {
+		return copyCheck{card: card, outcome: last, cause: cause, recent: last != checkUnknown}, nil
 	}
 	ctx = WithBinding(ctx, b)
 	var (
@@ -312,12 +311,17 @@ type remoteCheck struct {
 	verdict checkOutcome
 }
 
+// errLookupUnanswered is the cause of a throttled copy whose lookup within
+// remoteCheckEvery got no answer (timeout, network, throttling).
+var errLookupUnanswered = errors.New("last lookup within the minute got no answer")
+
 // allowRemoteCheck reports whether the document's remote file may be looked up
-// now and, if so, records the attempt; if not, last is the verdict of the
-// lookup within the window, checkUnknown when it gave none or the map is full.
-// Entries older than the throttle window are dropped on the way, and the map
-// holds at most MaxDocumentsPerUser entries.
-func (s *Service) allowRemoteCheck(id DocumentID, b Binding) (allowed bool, last checkOutcome) {
+// now and, if so, records the attempt. If not, last is the verdict of the
+// lookup within the window; checkUnknown with errLookupUnanswered when it got
+// none, and checkUnknown with no cause when the map is full. Entries older
+// than the throttle window are dropped on the way, and the map holds at most
+// MaxDocumentsPerUser entries.
+func (s *Service) allowRemoteCheck(id DocumentID, b Binding) (allowed bool, last checkOutcome, cause error) {
 	key := remoteCheckKey{id: id, binding: b}
 	now := s.now()
 	s.checksMu.Lock()
@@ -328,13 +332,16 @@ func (s *Service) allowRemoteCheck(id DocumentID, b Binding) (allowed bool, last
 		}
 	}
 	if c, recent := s.checks[key]; recent {
-		return false, c.verdict
+		if c.verdict == checkUnknown {
+			return false, checkUnknown, errLookupUnanswered
+		}
+		return false, c.verdict, nil
 	}
 	if len(s.checks) >= MaxDocumentsPerUser {
-		return false, checkUnknown
+		return false, checkUnknown, nil
 	}
 	s.checks[key] = remoteCheck{at: now, verdict: checkUnknown}
-	return true, checkUnknown
+	return true, checkUnknown, nil
 }
 
 // answered records a lookup's verdict on its throttle entry when it is a

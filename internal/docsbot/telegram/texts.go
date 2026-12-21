@@ -423,7 +423,9 @@ const (
 	textCheckMissingHint  = "Открой документ, чтобы загрузить его заново."
 	textCheckMoment       = "Это проверка на момент нажатия."
 	textCheckInterrupted  = "Проверку остановил."
-	textCheckUnavailable  = "%s не отвечает. Проверь остальные чуть позже."                    // cloudName.Title
+	// textCheckUnavailable: cloudName.Title. A copy without an answer is not
+	// asked again within the minute, so retrying sooner shows this again.
+	textCheckUnavailable  = "%s не отвечает. Попробуй снова через минуту."
 	textCheckRevoked      = "Я потерял доступ %s. Переподключи облако, чтобы проверить копии." // cloudName.Dat
 	textCheckChanged      = "Подключение к облаку изменилось — проверку нужно начать заново."
 	textCheckNotConnected = "Облако не подключено — проверять нечего."

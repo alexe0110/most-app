@@ -135,9 +135,9 @@ func TestService_CheckCopies(t *testing.T) {
 		{"429 or network failure is unknown, not missing, and stops the page", google, 3, nil, &copyCloud{errs: map[string]error{"r0": netErr}},
 			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 3, Remaining: 3},
 			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
-		{"a second press after a 429 counts that copy unknown without asking again, not present", google, 3, nil, &copyCloud{errs: map[string]error{"r0": netErr}},
-			docsbot.CopyCheck{Present: 2, Unknown: 1, Total: 3},
-			[]string{"exists:r0", "exists:r1", "exists:r2"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, true},
+		{"a second press after a 429 stops at that copy again without asking, not present", google, 3, nil, &copyCloud{errs: map[string]error{"r0": netErr}},
+			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 3, Remaining: 3},
+			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, true},
 		{"a check timeout is unknown, not missing", google, 1, nil, &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}},
 			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 1, Remaining: 1},
 			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
@@ -299,7 +299,7 @@ func TestService_CheckCopies_interrupted(t *testing.T) {
 }
 
 // A copy checked less than a minute ago is not looked up again: the check
-// reports the status the last one left and says so. After the window it is
+// reports the last lookup's verdict and says so. After the window it is
 // checked again, so a copy that came back is present again.
 func TestService_CheckCopies_missingThenBack(t *testing.T) {
 	cloud := &copyCloud{gone: map[string]bool{"r0": true}}
@@ -317,7 +317,7 @@ func TestService_CheckCopies_missingThenBack(t *testing.T) {
 
 	cloud.gone = nil
 	recent := check()
-	require.Equal(t, [2]int{1, 1}, [2]int{recent.Missing, recent.Recent}, "reported from the row, not looked up")
+	require.Equal(t, [2]int{1, 1}, [2]int{recent.Missing, recent.Recent}, "the last lookup's verdict, not looked up")
 	require.Len(t, cloud.Calls(), 1)
 
 	e.now = e.now.Add(time.Minute)
@@ -403,8 +403,9 @@ func TestService_CheckCopies_unansweredCopyIsLookedUpAgainAtOnce(t *testing.T) {
 }
 
 // A cloud slower than the per-copy timeout gave no answer, but the caller did
-// not stop the check: the copy stays throttled, so the cloud is not asked again,
-// and without an answer to repeat it is unknown, not a past result.
+// not stop the check: the copy stays throttled, so the cloud is not asked again;
+// without an answer to repeat it is unknown, not a past result, and the page
+// stops before it as for a cloud that does not answer.
 func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
 	cloud := &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}}
 	e := newCheckEnv(t, docsbot.ProviderGoogle, cloud)
@@ -418,5 +419,28 @@ func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, [3]int{1, 0, 0}, [3]int{next.Unknown, next.Recent, next.Present}, "unknown, recent, present")
+	require.Equal(t, docsbot.CopyCheckUnavailable, next.Stop)
+	require.True(t, next.Next.IsZero(), "checking again starts with that copy")
 	require.Len(t, cloud.Calls(), 1, "not looked up again within the minute")
+}
+
+// The throttle tracks at most MaxDocumentsPerUser lookups. A copy it has no
+// room for is unknown, without a lookup, and the page goes on: that is the
+// bot's limit, not the cloud failing to answer.
+func TestService_CheckCopies_fullThrottleIsUnknown(t *testing.T) {
+	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
+	docs := e.seed(docsbot.MaxDocumentsPerUser+1, nil)
+	for _, d := range docs[1:] {
+		_, err := e.svc.OpenCard(t.Context(), user, d.ID)
+		require.NoError(t, err)
+		require.NoError(t, e.repo.DeleteDocument(t.Context(), user, d.ID)) // the check lists only docs[0]
+	}
+	calls := len(e.cloud.Calls())
+
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+
+	require.NoError(t, err)
+	require.Equal(t, [3]int{1, 0, 0}, [3]int{res.Unknown, res.Recent, res.Present}, "unknown, recent, present")
+	require.Equal(t, docsbot.CopyCheckDone, res.Stop)
+	require.Len(t, e.cloud.Calls(), calls, "no lookup")
 }
