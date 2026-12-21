@@ -16,6 +16,7 @@
 | `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the chat that receives user feedback and where replies are written: a private chat or a group. Zero disables feedback. |
 | `GOOGLE_CLIENT_ID` | да | — | required |
 | `GOOGLE_CLIENT_SECRET` | да | — | required |
+| `INTAKE_GUARD` | нет | есть | off \| advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
@@ -37,6 +38,7 @@
 | `APP_ENV` | нет | есть | dev \| prod |
 | `DATABASE_URL` | да | есть | Postgres DSN |
 | `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the support chat of /feedback and /paysupport, where staff replies are written: a private chat or a group. Zero turns sending requests off. |
+| `INTAKE_GUARD` | нет | есть | off \| advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |
