@@ -200,6 +200,48 @@ func TestEvents_RecordStart_existingUserIsNotNew(t *testing.T) {
 	require.Empty(t, userSource(t, pool, user))
 }
 
+// A first /start writes inline mode off explicitly, so a rollback to code that
+// reads a missing row as on keeps the profile opt-in; a stored setting is never
+// overwritten, and a later start writes nothing.
+func TestEvents_RecordStart_firstStartWritesInlineOff(t *testing.T) {
+	tests := []struct {
+		name    string
+		before  string // inline_enabled of the stored row, "" for none
+		started bool   // the user has started before (first_start_at set)
+		want    string // inline_enabled after, "no row" for none
+	}{
+		{"first start without a row: off", "", false, "false"},
+		{"first start keeps an opt-in", "true", false, "true"},
+		{"first start keeps an opt-out", "false", false, "false"},
+		{"a later start writes nothing", "", true, "no row"},
+	}
+	pool := dbtest.New(t)
+	repo := newAdapters(pool, noJobs{})
+	events := postgres.NewEvents(pool)
+	ctx := t.Context()
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			user := docsbot.UserID(makeUser(t, repo, int64(710+i)).ID.String())
+			if tt.before != "" {
+				_, err := pool.Exec(ctx, `insert into docs_settings (user_id, inline_enabled) values ($1, $2::boolean)`, string(user), tt.before)
+				require.NoError(t, err)
+			}
+			if tt.started {
+				_, err := pool.Exec(ctx, `update users set first_start_at = created_at where id = $1`, string(user))
+				require.NoError(t, err)
+			}
+
+			_, err := events.RecordStart(ctx, user, "")
+
+			require.NoError(t, err)
+			var got string
+			require.NoError(t, pool.QueryRow(ctx,
+				`select coalesce((select inline_enabled::text from docs_settings where user_id = $1), 'no row')`, string(user)).Scan(&got))
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // Events expire after 180 days; the user must not become new again with them.
 func TestEvents_RecordStart_expiredStartsDoNotMakeTheUserNew(t *testing.T) {
 	pool := dbtest.New(t)

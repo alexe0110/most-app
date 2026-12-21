@@ -25,7 +25,10 @@ create table document_reminders (
 create index document_reminders_user_expires_on on document_reminders (user_id, expires_on);
 
 -- +goose Down
--- Scheduled expiry_reminder jobs stay in river_job; an old binary has no
--- consumer for the reminders queue, and a new one finds no row and does nothing.
+-- Scheduled expiry_reminder jobs go too: the sequence restarts after down and
+-- up, so a leftover job's (user, document, version) could match a new
+-- reminder and fire at the wrong time, or its unique key could swallow a new
+-- job's insert. An old binary has no consumer for them anyway.
+delete from river_job where kind = 'expiry_reminder';
 drop table document_reminders;
 drop sequence document_reminders_version_seq;

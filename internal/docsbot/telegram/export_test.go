@@ -21,6 +21,7 @@ const (
 	BtnCheckCopies           = btnCheckCopies
 	BtnCheckMore             = btnCheckMore
 	BtnCheckRestart          = btnCheckRestart
+	BtnCheckAgain            = btnCheckAgain
 	TextCheckAllDone         = textCheckAllDone
 	TextCheckChanged         = textCheckChanged
 	TextCheckInterrupted     = textCheckInterrupted
@@ -56,6 +57,8 @@ const (
 	TextDeleteWrongWord      = textDeleteWrongWord
 	TextDriveConnected       = textDriveConnected
 	TextFoundTitle           = textFoundTitle
+	TextFoundMore            = textFoundMore
+	TextFoundRange           = textFoundRange
 	TextGone                 = textGone
 	TextNoFailed             = textNoFailed
 	TextNothingToTransfer    = textNothingToTransfer

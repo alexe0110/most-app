@@ -15,9 +15,11 @@ const (
 	searchTTL   = 10 * time.Minute
 	confirmTTL  = 2 * time.Minute
 	settingsTTL = 24 * time.Hour // the user may take a while on Google's consent screen
-	// copyCheckTTL outlives one check page, which the domain bounds by its
-	// budget; the margin covers the reads and the edits around it.
-	copyCheckTTL = docsbot.CopyCheckBudget + 10*time.Second
+	// copyCheckTTL outlives the handler that runs a check: besides the page
+	// (docsbot.CopyCheckBudget) it answers, edits and reads the binding outside
+	// that budget, and only the handler timeout bounds all of it. The handler
+	// releases the entry itself when it ends; the TTL only covers a lost release.
+	copyCheckTTL = tg.HandlerTimeout
 )
 
 // renameEntry is a text prompt the user armed on a card: a new title, or with

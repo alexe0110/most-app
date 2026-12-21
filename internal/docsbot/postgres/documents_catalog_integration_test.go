@@ -126,6 +126,18 @@ func TestSearch_ranking(t *testing.T) {
 			[]string{"scan"},
 		},
 		{
+			"«Другое» also finds a retired slug, at the category rank",
+			[]seed{doc("Другой договор"), {title: "Старый договор", cat: "contracts"}, doc("scan"), {title: "Полис", cat: docsbot.CatAuto}},
+			docsbot.SearchQuery{Text: "друг", Cats: []docsbot.Category{docsbot.CatOther}},
+			[]string{"Другой договор", "scan", "Старый договор"},
+		},
+		{
+			"a retired slug is not found by another category",
+			[]seed{{title: "scan", cat: "contracts"}, {title: "Паспорт РК", cat: docsbot.CatPassport}},
+			docsbot.SearchQuery{Text: "паспорт", Cats: []docsbot.Category{docsbot.CatPassport}},
+			[]string{"Паспорт РК"},
+		},
+		{
 			"pending and another user's documents are not found",
 			[]seed{{title: "Паспорт", pending: true}, {title: "Паспорт РК", cat: docsbot.CatPassport, foreign: true}},
 			docsbot.SearchQuery{Text: "паспорт", Cats: []docsbot.Category{docsbot.CatPassport}, Fuzzy: true},

@@ -104,6 +104,7 @@ func (r *Documents) Search(ctx context.Context, user docsbot.UserID, q docsbot.S
 		Pattern: pgtype.Text{String: likeEscaper.Replace(q.Text), Valid: true},
 		Query:   q.Text,
 		Cats:    cats,
+		Known:   knownCategories(),
 		Fuzzy:   q.Fuzzy,
 		Lim:     int32(q.Limit),
 		Off:     int32(q.Offset),

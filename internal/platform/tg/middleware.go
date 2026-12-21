@@ -54,10 +54,12 @@ func recoverPanic(log *slog.Logger) bot.Middleware {
 	}
 }
 
-// handlerTimeout is the budget of one update handler. It is above the slowest
-// regular flow (several Telegram downloads plus a PDF operation) and exists so a
-// hung call to Telegram or Drive cannot hold a handler goroutine forever.
-const handlerTimeout = 2 * time.Minute
+// HandlerTimeout is the budget of one update handler (except Config.Unbounded
+// ones). It is above the slowest regular flow (several Telegram downloads plus
+// a PDF operation) and exists so a hung call to Telegram or Drive cannot hold a
+// handler goroutine forever. A bot's per-handler state may rely on it as the
+// longest a handler runs.
+const HandlerTimeout = 2 * time.Minute
 
 // withTimeout bounds a handler by d. Updates for which unbounded returns true
 // (nil means none) get no deadline: a long job that is paced and capped by its

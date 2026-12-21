@@ -106,6 +106,20 @@ func (q *Queries) GetStorageProvider(ctx context.Context, userID pgtype.UUID) (s
 	return storage_provider, err
 }
 
+const insertInlineOffIfMissing = `-- name: InsertInlineOffIfMissing :exec
+insert into docs_settings (user_id, inline_enabled)
+values ($1, false)
+on conflict (user_id) do nothing
+`
+
+// A first /start writes inline mode off explicitly when the user has no row,
+// so a rollback to code that reads a missing row as on keeps the profile
+// opt-in. An existing row, an opt-in above all, is left as it is.
+func (q *Queries) InsertInlineOffIfMissing(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, insertInlineOffIfMissing, userID)
+	return err
+}
+
 const setInlineEnabled = `-- name: SetInlineEnabled :exec
 insert into docs_settings (user_id, inline_enabled)
 values ($1, $2)

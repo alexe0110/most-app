@@ -178,7 +178,12 @@ func copyCheckKeyboard(res docsbot.CopyCheck, reconnectURL string, haveURL bool)
 		if !res.Next.IsZero() {
 			data = cursorCB(actCheckCopies, res.Next)
 		}
-		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnCheckMore, res.NextPage()), CallbackData: data}})
+		label := fmt.Sprintf(btnCheckMore, res.NextPage())
+		if res.Stop == docsbot.CopyCheckUnavailable {
+			// The page starts again with the copy the cloud did not answer about.
+			label = btnCheckAgain
+		}
+		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: data}})
 	case res.Stop == docsbot.CopyCheckRevoked && haveURL:
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: reconnectURL}})
 	case res.Stop == docsbot.CopyCheckChanged:

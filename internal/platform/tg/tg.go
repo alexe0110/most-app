@@ -70,7 +70,7 @@ func New(cfg Config, users Users, log *slog.Logger, opts ...bot.Option) (*Bot, e
 		bot.WithSkipGetMe(),
 		bot.WithNotAsyncHandlers(),
 		bot.WithErrorsHandler(func(err error) { logErrorKind(log, "telegram sdk error", err) }),
-		bot.WithMiddlewares(recoverPanic(log), withTimeout(handlerTimeout, cfg.Unbounded, log), privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log), ensureUser(users, log)),
+		bot.WithMiddlewares(recoverPanic(log), withTimeout(HandlerTimeout, cfg.Unbounded, log), privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log), ensureUser(users, log)),
 		// Unmatched updates are already logged by the middleware; stay silent.
 		bot.WithDefaultHandler(func(context.Context, *bot.Bot, *models.Update) {}),
 	)

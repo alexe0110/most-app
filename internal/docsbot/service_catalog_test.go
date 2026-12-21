@@ -3,6 +3,7 @@ package docsbot_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -17,7 +18,7 @@ func TestService_Search_hugeAndOddQueries(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 	for _, q := range []string{"%", "_", `\`, "😀😀", "ДОГОВОР"} {
-		found, err := svc.Search(t.Context(), user, q)
+		found, err := svc.Search(t.Context(), user, q, 1)
 		require.NoError(t, err, q)
 		require.False(t, found.BlankQuery, q)
 	}
@@ -67,7 +68,7 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 			spy := &searchSpy{FakeRepo: docsbottest.NewFakeRepo()}
 			svc := docsbottest.NewService(spy, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: spy.FakeRepo}, spy, docsbottest.NewFakeStatus(spy.FakeRepo), &docsbottest.FakeSyncs{Repo: spy.FakeRepo})
 
-			found, err := svc.Search(t.Context(), user, tt.query)
+			found, err := svc.Search(t.Context(), user, tt.query, 1)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantBlank, found.BlankQuery)
@@ -75,7 +76,7 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 				require.Zero(t, spy.calls, "a blank query must not hit the repository")
 				return
 			}
-			require.Equal(t, docsbot.SearchQuery{Text: tt.wantQuery, Cats: tt.wantCats, Fuzzy: tt.wantFuzzy, Limit: 10}, spy.query)
+			require.Equal(t, docsbot.SearchQuery{Text: tt.wantQuery, Cats: tt.wantCats, Fuzzy: tt.wantFuzzy, Limit: 11}, spy.query, "a page and one more")
 			require.Equal(t, tt.wantQuery, found.Query)
 		})
 	}
@@ -125,10 +126,47 @@ func TestService_Search(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "Договор аренды"})
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
-	found, err := svc.Search(t.Context(), user, "паспорт")
+	found, err := svc.Search(t.Context(), user, "паспорт", 1)
 	require.NoError(t, err)
 	require.Len(t, found.Docs, 1)
 	require.Equal(t, "Паспорт РК", found.Docs[0].Title)
+}
+
+// Search pages like the catalog, but tells only whether more matches exist; a
+// page past the last match (a stale button) shows the first page.
+func TestService_Search_pages(t *testing.T) {
+	tests := []struct {
+		name     string
+		matches  int
+		page     int
+		wantPage int
+		wantDocs int
+		wantMore bool
+		wantFrom int
+	}{
+		{"first page of 25 has more", 25, 1, 1, 10, true, 1},
+		{"middle page", 25, 2, 2, 10, true, 11},
+		{"last page has the rest", 25, 3, 3, 5, false, 21},
+		{"a stale page past the end shows the first", 25, 4, 1, 10, true, 1},
+		{"a forged huge page shows the first", 25, 1 << 40, 1, 10, true, 1},
+		{"page zero is the first", 25, 0, 1, 10, true, 1},
+		{"exactly one page has no more", 10, 1, 1, 10, false, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			for i := range tt.matches {
+				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: fmt.Sprintf("Чек %d", i)})
+			}
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+
+			found, err := svc.Search(t.Context(), user, "чек", tt.page)
+
+			require.NoError(t, err)
+			require.Equal(t, [3]int{tt.wantPage, tt.wantDocs, tt.wantFrom}, [3]int{found.Page, len(found.Docs), found.From()}, "page, docs, from")
+			require.Equal(t, tt.wantMore, found.More)
+		})
+	}
 }
 
 func TestService_Search_driveStatusFailure(t *testing.T) {
@@ -137,7 +175,7 @@ func TestService_Search_driveStatusFailure(t *testing.T) {
 	repo.ChosenErr = boom
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
-	_, err := svc.Search(t.Context(), user, "паспорт")
+	_, err := svc.Search(t.Context(), user, "паспорт", 1)
 
 	require.ErrorIs(t, err, boom)
 }
@@ -229,7 +267,7 @@ func TestService_listsReportDriveConnection(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, connected, page.Storage == docsbot.ProviderGoogle)
 
-			found, err := svc.Search(t.Context(), user, "чек")
+			found, err := svc.Search(t.Context(), user, "чек", 1)
 			require.NoError(t, err)
 			require.Len(t, found.Docs, 1)
 			require.Equal(t, connected, found.Storage == docsbot.ProviderGoogle)
@@ -245,14 +283,14 @@ func TestService_Search_keepsQueryForTheNothingFoundText(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
-	found, err := svc.Search(t.Context(), user, "  Страховка  ")
+	found, err := svc.Search(t.Context(), user, "  Страховка  ", 1)
 
 	require.NoError(t, err)
 	require.Empty(t, found.Docs)
 	require.NotEmpty(t, found.Query)
 	require.NotContains(t, found.Query, "  ", "the query is shown back to the user, trimmed")
 
-	huge, err := svc.Search(t.Context(), user, strings.Repeat("я", 5000))
+	huge, err := svc.Search(t.Context(), user, strings.Repeat("я", 5000), 1)
 	require.NoError(t, err)
 	require.LessOrEqual(t, utf8.RuneCountInString(huge.Query), 100, "an echoed query must fit a Telegram message")
 }

@@ -1465,25 +1465,28 @@ where user_id = $1
   and (
       title ilike '%' || $2 || '%' escape '\'
       or category = any($3::text[])
-      or ($4::boolean and similarity(title, $5) > 0.3)
+      or ('other' = any($3::text[]) and category <> all($4::text[]))
+      or ($5::boolean and similarity(title, $6) > 0.3)
   )
 order by case
              when title ilike $2 escape '\' then 0
              when title ilike $2 || '%' escape '\' then 1
              when title ilike '%' || $2 || '%' escape '\' then 2
-             when category = any($3::text[]) then 3
+             when category = any($3::text[])
+                  or ('other' = any($3::text[]) and category <> all($4::text[])) then 3
              else 4
              end,
-         case when $4::boolean then similarity(title, $5) else 0 end desc,
+         case when $5::boolean then similarity(title, $6) else 0 end desc,
          created_at desc,
          id desc
-limit $7 offset $6
+limit $8 offset $7
 `
 
 type SearchDocumentsParams struct {
 	UserID  pgtype.UUID
 	Pattern pgtype.Text
 	Cats    []string
+	Known   []string
 	Fuzzy   bool
 	Query   string
 	Off     int32
@@ -1493,13 +1496,16 @@ type SearchDocumentsParams struct {
 // One search for the chat and inline mode; docsbot.SearchQuery is the rule.
 // @pattern is the query with LIKE metacharacters escaped (backslash escape);
 // @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
-// categories whose label matches the query (docsbot.categoriesMatching). 0.3 is docsbot.FuzzyThreshold.
+// categories whose label matches the query (docsbot.categoriesMatching); with
+// 'other' among them a slug outside @known (retired, shown as «Другое»)
+// matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
 // Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, searchDocuments,
 		arg.UserID,
 		arg.Pattern,
 		arg.Cats,
+		arg.Known,
 		arg.Fuzzy,
 		arg.Query,
 		arg.Off,

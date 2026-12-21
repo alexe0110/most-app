@@ -109,19 +109,12 @@ func (d *docs) returnToOrigin(ctx context.Context, b *bot.Bot, p press) {
 			return
 		}
 		d.editCatalog(ctx, b, user, chatID, msgID)
-	case orig == "s":
-		q, ok := d.searches.Get(p.tgUser)
-		if !ok {
-			d.editCatalog(ctx, b, user, chatID, msgID)
-			return
+	case orig == "s" || strings.HasPrefix(orig, "s:"):
+		page := 1
+		if _, arg, ok := strings.Cut(orig, ":"); ok {
+			page, _ = strconv.Atoi(arg) // garbled: Search shows the first page
 		}
-		found, err := d.svc.Search(ctx, user, q)
-		if err != nil {
-			d.fail(ctx, b, chatID, "search", err)
-			return
-		}
-		text, kb := renderFound(found)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+		d.editSearch(ctx, b, p, page)
 	default:
 		d.editDeleted(ctx, b, chatID, msgID)
 	}

@@ -210,24 +210,32 @@ func paginationRow(p docsbot.CategoryPage) []models.InlineKeyboardButton {
 	if p.Pages <= 1 {
 		return nil
 	}
-	var row []models.InlineKeyboardButton
+	var prev, next string
 	if p.Page > 1 {
-		row = append(row, models.InlineKeyboardButton{
-			Text: "◀", CallbackData: docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page-1)),
-		})
+		prev = docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page-1))
 	}
-	row = append(row, models.InlineKeyboardButton{
-		Text: fmt.Sprintf("%d/%d", p.Page, p.Pages), CallbackData: docCB(actNoop, ""),
-	})
 	if p.Page < p.Pages {
-		row = append(row, models.InlineKeyboardButton{
-			Text: "▶", CallbackData: docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page+1)),
-		})
+		next = docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page+1))
+	}
+	return pagerRow(fmt.Sprintf("%d/%d", p.Page, p.Pages), prev, next)
+}
+
+// pagerRow is ◀ label ▶ of a paged list; an arrow appears only with its data.
+func pagerRow(label, prev, next string) []models.InlineKeyboardButton {
+	var row []models.InlineKeyboardButton
+	if prev != "" {
+		row = append(row, models.InlineKeyboardButton{Text: "◀", CallbackData: prev})
+	}
+	row = append(row, models.InlineKeyboardButton{Text: label, CallbackData: docCB(actNoop, "")})
+	if next != "" {
+		row = append(row, models.InlineKeyboardButton{Text: "▶", CallbackData: next})
 	}
 	return row
 }
 
-// renderFound lists search results; nil keyboard means nothing was found.
+// renderFound lists one page of search results; nil keyboard means nothing
+// was found. The pages re-run the remembered query (searchCB), and a card
+// opened from a page returns to it.
 func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	if f.BlankQuery {
 		return textSearchHint, nil
@@ -235,14 +243,38 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	if len(f.Docs) == 0 {
 		return fmt.Sprintf(textNothingFound, f.Query), nil
 	}
+	page := strconv.Itoa(f.Page)
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range f.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text:         listLabel(doc, activeCloud(f.Storage, f.Account)),
-			CallbackData: docCB(actOpenCard, doc.ID, "s"),
+			CallbackData: docCB(actOpenCard, doc.ID, "s", page),
 		}})
 	}
-	return fmt.Sprintf(textFoundTitle, len(f.Docs), plural(len(f.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	if f.Page > 1 || f.More {
+		var prev, next string
+		if f.Page > 1 {
+			prev = searchCB(f.Page - 1)
+		}
+		if f.More {
+			next = searchCB(f.Page + 1)
+		}
+		rows = append(rows, pagerRow(page, prev, next))
+	}
+	return foundTitle(f), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+// foundTitle heads a search page: the exact count when it is known (a single
+// page, or the last one), otherwise how many are shown and that more exist.
+func foundTitle(f docsbot.Found) string {
+	from, to := f.From(), f.From()+len(f.Docs)-1
+	switch {
+	case f.More:
+		return fmt.Sprintf(textFoundMore, to, from, to)
+	case f.Page > 1:
+		return fmt.Sprintf(textFoundRange, to, plural(to, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), from, to)
+	}
+	return fmt.Sprintf(textFoundTitle, to, plural(to, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 }
 
 // listTitleRunes is how many runes of a title one list or search button shows.

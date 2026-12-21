@@ -124,28 +124,32 @@ func TestService_CheckCopies(t *testing.T) {
 		want      docsbot.CopyCheck // counts, Stop, Total, Remaining
 		wantCalls []string
 		wantSync  map[int]docsbot.SyncStatus // rows after the check, by seed index
+		again     bool                       // pressed a second time within the minute; want is that press
 	}{
 		{"a page is five copies, the rest is left", google, 7, nil, &copyCloud{},
 			docsbot.CopyCheck{Present: 5, Total: 7, Remaining: 2},
-			[]string{"exists:r0", "exists:r1", "exists:r2", "exists:r3", "exists:r4"}, nil},
+			[]string{"exists:r0", "exists:r1", "exists:r2", "exists:r3", "exists:r4"}, nil, false},
 		{"a gone file is missing: ok -> missing", google, 2, nil, &copyCloud{gone: map[string]bool{"r1": true}},
 			docsbot.CopyCheck{Present: 1, Missing: 1, Total: 2},
-			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncMissing}},
+			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncMissing}, false},
 		{"429 or network failure is unknown, not missing, and stops the page", google, 3, nil, &copyCloud{errs: map[string]error{"r0": netErr}},
-			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 3, Remaining: 2},
-			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}},
+			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 3, Remaining: 3},
+			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
+		{"a second press after a 429 counts that copy unknown without asking again, not present", google, 3, nil, &copyCloud{errs: map[string]error{"r0": netErr}},
+			docsbot.CopyCheck{Present: 2, Unknown: 1, Total: 3},
+			[]string{"exists:r0", "exists:r1", "exists:r2"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, true},
 		{"a check timeout is unknown, not missing", google, 1, nil, &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}},
-			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 1},
-			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}},
+			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckUnavailable, Total: 1, Remaining: 1},
+			[]string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
 		{"revoked access stops the page", google, 3, nil, &copyCloud{errs: map[string]error{"r1": docsbot.ErrStorageRevoked}},
 			docsbot.CopyCheck{Present: 1, Unknown: 1, Stop: docsbot.CopyCheckRevoked, Total: 3, Remaining: 1},
-			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{1: docsbot.SyncOK}},
+			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{1: docsbot.SyncOK}, false},
 		{"a changed connection stops the page", google, 3, nil, &copyCloud{errs: map[string]error{"r0": docsbot.ErrBindingChanged}},
 			docsbot.CopyCheck{Unknown: 1, Stop: docsbot.CopyCheckChanged, Total: 3, Remaining: 2},
-			[]string{"exists:r0"}, nil},
+			[]string{"exists:r0"}, nil, false},
 		{"uncertain identity goes to manual recovery, not missing", google, 2, nil, &copyCloud{errs: map[string]error{"r0": docsbot.ErrStorageManual}},
 			docsbot.CopyCheck{Present: 1, Unknown: 1, Total: 2},
-			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{0: docsbot.SyncFailed}},
+			[]string{"exists:r0", "exists:r1"}, map[int]docsbot.SyncStatus{0: docsbot.SyncFailed}, false},
 		{"too large, failed and pending copies are never listed", google, 4, func(i int, d *docsbot.Document) {
 			switch i {
 			case 1:
@@ -155,24 +159,30 @@ func TestService_CheckCopies(t *testing.T) {
 			case 3:
 				d.Status = docsbot.StatusPending
 			}
-		}, &copyCloud{}, docsbot.CopyCheck{Present: 1, Total: 1}, []string{"exists:r0"}, nil},
+		}, &copyCloud{}, docsbot.CopyCheck{Present: 1, Total: 1}, []string{"exists:r0"}, nil, false},
 		{"a sync in flight is not checked", google, 1, func(_ int, d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending }, &copyCloud{},
-			docsbot.CopyCheck{Skipped: 1, Total: 1}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncPending}},
+			docsbot.CopyCheck{Skipped: 1, Total: 1}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncPending}, false},
 		{"a Yandex copy of an unknown account is never checked or changed", yandex, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
-			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}},
+			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, false},
+		{"a second press on a Yandex copy of an unknown account is still skipped, never a past result", yandex, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
+			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, true},
 		{"a Yandex copy of the account is checked", yandex, 1, nil, &copyCloud{gone: map[string]bool{"r0": true}},
-			docsbot.CopyCheck{Missing: 1, Total: 1}, []string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncMissing}},
+			docsbot.CopyCheck{Missing: 1, Total: 1}, []string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncMissing}, false},
 		{"a Google copy of an unknown account is proven by its owner, as on the card", google, 1, unverified, &copyCloud{},
-			docsbot.CopyCheck{Present: 1, Total: 1}, []string{"owner:r0"}, nil},
+			docsbot.CopyCheck{Present: 1, Total: 1}, []string{"owner:r0"}, nil, false},
 		{"a Google copy proven to be another account's is counted apart", google, 1, unverified, &copyCloud{owner: accountB},
-			docsbot.CopyCheck{OtherAccount: 1, Total: 1}, []string{"owner:r0"}, nil},
+			docsbot.CopyCheck{OtherAccount: 1, Total: 1}, []string{"owner:r0"}, nil, false},
 		{"a Google copy not found by its owner is unknown: it may be another account's", google, 1, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
-			docsbot.CopyCheck{Unknown: 1, Total: 1}, []string{"owner:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}},
+			docsbot.CopyCheck{Unknown: 1, Total: 1}, []string{"owner:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newCheckEnv(t, tt.provider, tt.cloud)
 			docs := e.seed(tt.n, tt.mod)
+			if tt.again {
+				_, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+				require.NoError(t, err)
+			}
 
 			res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
 
@@ -393,7 +403,8 @@ func TestService_CheckCopies_unansweredCopyIsLookedUpAgainAtOnce(t *testing.T) {
 }
 
 // A cloud slower than the per-copy timeout gave no answer, but the caller did
-// not stop the check: the copy stays throttled, so the cloud is not asked again.
+// not stop the check: the copy stays throttled, so the cloud is not asked again,
+// and without an answer to repeat it is unknown, not a past result.
 func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
 	cloud := &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}}
 	e := newCheckEnv(t, docsbot.ProviderGoogle, cloud)
@@ -406,6 +417,6 @@ func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
 	next, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{}) // no clock move
 
 	require.NoError(t, err)
-	require.Equal(t, 1, next.Recent)
+	require.Equal(t, [3]int{1, 0, 0}, [3]int{next.Unknown, next.Recent, next.Present}, "unknown, recent, present")
 	require.Len(t, cloud.Calls(), 1, "not looked up again within the minute")
 }

@@ -213,7 +213,9 @@ limit @lim offset @off;
 -- One search for the chat and inline mode; docsbot.SearchQuery is the rule.
 -- @pattern is the query with LIKE metacharacters escaped (backslash escape);
 -- @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
--- categories whose label matches the query (docsbot.categoriesMatching). 0.3 is docsbot.FuzzyThreshold.
+-- categories whose label matches the query (docsbot.categoriesMatching); with
+-- 'other' among them a slug outside @known (retired, shown as «Другое»)
+-- matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
 -- Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 select *
 from documents
@@ -222,13 +224,15 @@ where user_id = @user_id
   and (
       title ilike '%' || @pattern || '%' escape '\'
       or category = any(@cats::text[])
+      or ('other' = any(@cats::text[]) and category <> all(@known::text[]))
       or (@fuzzy::boolean and similarity(title, @query) > 0.3)
   )
 order by case
              when title ilike @pattern escape '\' then 0
              when title ilike @pattern || '%' escape '\' then 1
              when title ilike '%' || @pattern || '%' escape '\' then 2
-             when category = any(@cats::text[]) then 3
+             when category = any(@cats::text[])
+                  or ('other' = any(@cats::text[]) and category <> all(@known::text[])) then 3
              else 4
              end,
          case when @fuzzy::boolean then similarity(title, @query) else 0 end desc,

@@ -6,6 +6,14 @@ select coalesce(
     false
 )::boolean as inline_enabled;
 
+-- name: InsertInlineOffIfMissing :exec
+-- A first /start writes inline mode off explicitly when the user has no row,
+-- so a rollback to code that reads a missing row as on keeps the profile
+-- opt-in. An existing row, an opt-in above all, is left as it is.
+insert into docs_settings (user_id, inline_enabled)
+values (@user_id, false)
+on conflict (user_id) do nothing;
+
 -- name: SetInlineEnabled :exec
 insert into docs_settings (user_id, inline_enabled)
 values (@user_id, @inline_enabled)

@@ -20,8 +20,10 @@ const (
 // search and inline mode so both find and order the same way.
 //
 // A document matches when its title contains Text (case-insensitive, literally:
-// LIKE wildcards in Text are plain characters), its category is one of Cats, or,
-// with Fuzzy, the trigram similarity of title and Text is above FuzzyThreshold.
+// LIKE wildcards in Text are plain characters), its category is one of Cats
+// (with CatOther, also a slug outside KnownCategories, which reads as CatOther),
+// or, with Fuzzy, the trigram similarity of title and Text is above
+// FuzzyThreshold.
 // Matches are ordered by rank: exact title, title prefix, title substring,
 // category, fuzzy only; within a rank by similarity when Fuzzy, then newest
 // first, then by id, so equal ranks keep a stable order across pages.

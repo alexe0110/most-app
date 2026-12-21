@@ -68,7 +68,7 @@ func searchRank(d docsbot.Document, q docsbot.SearchQuery) int {
 		return rankPrefix
 	case strings.Contains(title, text):
 		return rankSubstring
-	case slices.Contains(q.Cats, d.Category):
+	case slices.Contains(q.Cats, d.Category), slices.Contains(q.Cats, docsbot.CatOther) && !d.Category.Valid():
 		return rankCategory
 	case q.Fuzzy:
 		return rankFuzzy

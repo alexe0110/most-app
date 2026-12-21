@@ -219,23 +219,43 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	}, nil
 }
 
-// Search finds up to searchLimit saved documents matching query, best match
-// first (SearchQuery). The query is trimmed and cut to maxQueryRunes; a blank
-// one is not searched (BlankQuery).
-func (s *Service) Search(ctx context.Context, user UserID, query string) (Found, error) {
+// Search finds one page (searchLimit) of saved documents matching query, best
+// match first (SearchQuery); page is 1-based. A page past the last match, as a
+// stale button after deletions asks for, shows the first page instead. The
+// query is trimmed and cut to maxQueryRunes; a blank one is not searched
+// (BlankQuery).
+func (s *Service) Search(ctx context.Context, user UserID, query string, page int) (Found, error) {
 	query = normalizeQuery(query)
 	if query == "" {
 		return Found{BlankQuery: true}, nil
 	}
-	docs, err := s.repo.Search(ctx, user, newSearchQuery(query, searchLimit, 0))
+	// The upper bound keeps the offset in range; no user has more documents.
+	page = clamp(page, 1, MaxDocumentsPerUser/searchLimit+1)
+	docs, err := s.searchPage(ctx, user, query, page)
+	if err == nil && len(docs) == 0 && page > 1 {
+		page = 1
+		docs, err = s.searchPage(ctx, user, query, page)
+	}
 	if err != nil {
-		return Found{}, fmt.Errorf("search documents: %w", err)
+		return Found{}, err
 	}
 	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Found{}, err
 	}
-	return Found{Query: query, Docs: docs, Storage: b.Cloud(), Account: b.Account}, nil
+	return Found{
+		Query: query, Docs: docs[:min(len(docs), searchLimit)], Storage: b.Cloud(), Account: b.Account,
+		Page: page, More: len(docs) > searchLimit,
+	}, nil
+}
+
+// searchPage reads one page of matches and one more, to tell whether more exist.
+func (s *Service) searchPage(ctx context.Context, user UserID, query string, page int) ([]Document, error) {
+	docs, err := s.repo.Search(ctx, user, newSearchQuery(query, searchLimit+1, (page-1)*searchLimit))
+	if err != nil {
+		return nil, fmt.Errorf("search documents: %w", err)
+	}
+	return docs, nil
 }
 
 // normalizeQuery trims a search query and cuts it to maxQueryRunes.

@@ -51,14 +51,14 @@ const (
 	actDeleteData     = "dd"  // start the delete-all-data confirmation
 	actDeleteDataNo   = "ddn" // cancel it
 	actRetryBatch     = "rsm" // retry failed docs in a status message: d:rsm:<smID>
-	actOpenCard       = "oc"  // open a card: d:oc:<docID>[:<l|s|u>[:<cat>:<page>]]
+	actOpenCard       = "oc"  // open a card: d:oc:<docID>[:<l:<cat>:<page>|s:<page>|u>]
 	actReminder       = "rm"  // the card's expiry: reminder screen, or the date prompt without one: d:rm:<docID>
 	actReminderDate   = "rmd" // ask for a new expiry date: d:rmd:<docID>
 	actReminderLeads  = "rml" // choose when to remind: d:rml:<docID>:<yyyymmdd>
 	actReminderSet    = "rms" // save the reminder: d:rms:<docID>:<yyyymmdd>:<lead days>
 	actReminderDelete = "rmx" // delete the reminder: d:rmx:<docID>
 	actUpcoming       = "rmu" // the upcoming expiries page
-	actSearchBack     = "sb"  // re-run the last search
+	actSearchBack     = "sb"  // re-run the last search at a page: d:sb[:<page>]
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
 	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode
@@ -197,15 +197,20 @@ func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
 	return docsbot.ExportCursor{CreatedAt: time.UnixMicro(us).UTC(), ID: c.docID}, true
 }
 
+// searchCB re-runs the user's remembered search at a page; the query itself
+// never goes into button data.
+func searchCB(page int) string { return docCB(actSearchBack, "", strconv.Itoa(page)) }
+
 // backFromOrig is the callback of the card's "Назад" button for an origin token:
-// the category page for "l:<cat>:<page>", the last search for "s", the
-// upcoming expiries for "u", "" otherwise.
+// the category page for "l:<cat>:<page>", the last search's page for
+// "s:<page>" (the first for a bare "s" of an older card), the upcoming
+// expiries for "u", "" otherwise.
 func backFromOrig(orig string) string {
 	switch {
 	case strings.HasPrefix(orig, "l:"):
 		return docCB(actListCat, "", strings.Split(orig, ":")[1:]...)
-	case orig == "s":
-		return docCB(actSearchBack, "")
+	case orig == "s" || strings.HasPrefix(orig, "s:"):
+		return docCB(actSearchBack, "", strings.Split(orig, ":")[1:]...)
 	case orig == "u":
 		return docCB(actUpcoming, "")
 	}

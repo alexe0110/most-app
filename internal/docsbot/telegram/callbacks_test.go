@@ -18,6 +18,7 @@ import (
 func TestBackFromOrig(t *testing.T) {
 	require.Equal(t, "d:lc:auto:2", backFromOrig("l:auto:2"))
 	require.Equal(t, "d:sb", backFromOrig("s"))
+	require.Equal(t, "d:sb:3", backFromOrig("s:3"))
 	require.Empty(t, backFromOrig(""))
 }
 

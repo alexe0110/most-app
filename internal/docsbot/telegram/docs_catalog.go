@@ -30,7 +30,7 @@ func (d *docs) list(ctx context.Context, b *bot.Bot, u *models.Update) {
 // that is also used to redraw the results on "back", and only this entry point
 // knows the user asked a new question.
 func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, query string) {
-	found, err := d.svc.Search(ctx, user, query)
+	found, err := d.svc.Search(ctx, user, query, 1)
 	if err != nil {
 		d.fail(ctx, b, chatID, "search", err)
 		return
@@ -117,30 +117,32 @@ func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
 }
 
-// onSearchBack re-runs the user's last search in place of the card; without a
-// remembered query it falls back to the catalog.
+// onSearchBack shows a page of the user's last search in place of the message:
+// the pager of the results and "Назад" of a card opened from them.
 func (d *docs) onSearchBack(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
+	page := 1
+	if len(p.data.args) > 0 {
+		page, _ = strconv.Atoi(p.data.args[0]) // garbled: Search shows the first page
+	}
+	d.editSearch(ctx, b, p, page)
+}
+
+// editSearch re-runs the user's remembered search at page in place of the
+// pressed message; without a remembered query it shows the catalog.
+func (d *docs) editSearch(ctx context.Context, b *bot.Bot, p press, page int) {
 	q, ok := d.searches.Get(p.tgUser)
 	if !ok {
-		cat, err := d.svc.Catalog(ctx, user)
-		if err != nil {
-			d.fail(ctx, b, chatID, "catalog", err)
-			return
-		}
-		text, kb := renderCatalog(cat)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+		d.editCatalog(ctx, b, p.user, p.chatID, p.msgID)
 		return
 	}
-	found, err := d.svc.Search(ctx, user, q)
+	found, err := d.svc.Search(ctx, p.user, q, page)
 	if err != nil {
-		d.fail(ctx, b, chatID, "search", err)
+		d.fail(ctx, b, p.chatID, "search", err)
 		return
 	}
 	text, kb := renderFound(found)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
 }

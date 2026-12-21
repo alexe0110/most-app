@@ -452,9 +452,10 @@ func TestInlineExplicitMigration_keepsEffectiveSetting(t *testing.T) {
 // documentReminders is 0021: the document_reminders table and its version sequence.
 const documentReminders int64 = 21
 
-// The reminders table comes and goes with its migration; it accepts the leads
-// the bot offers only, follows its document, and draws versions from the
-// sequence.
+// The reminders table comes and goes with its migration, and the down takes
+// the scheduled reminder jobs with it (the restarted sequence would reuse their
+// versions), leaving other jobs alone. The table accepts the leads the bot
+// offers only, follows its document, and draws versions from the sequence.
 func TestRemindersMigration_upDownUp(t *testing.T) {
 	pool, provider := newProvider(t)
 	ctx := t.Context()
@@ -464,17 +465,23 @@ func TestRemindersMigration_upDownUp(t *testing.T) {
 			`select to_regclass('document_reminders') is not null and to_regclass('document_reminders_version_seq') is not null`).Scan(&ok))
 		return ok
 	}
+	exec(t, pool, `insert into river_job (kind, args, queue, state) values
+		('expiry_reminder', '{"Version": 1}', 'reminders', 'scheduled'),
+		('storage_sync', '{}', 'drive_upload', 'available')`)
+	jobs := `select kind from river_job order by id`
 	steps := []struct {
-		name string
-		run  func() error
-		want bool
+		name     string
+		run      func() error
+		want     bool
+		wantJobs [][]string
 	}{
-		{"down", func() error { _, err := provider.DownTo(ctx, documentReminders-1); return err }, false},
-		{"up", func() error { _, err := provider.UpTo(ctx, documentReminders); return err }, true},
+		{"down", func() error { _, err := provider.DownTo(ctx, documentReminders-1); return err }, false, [][]string{{"storage_sync"}}},
+		{"up", func() error { _, err := provider.UpTo(ctx, documentReminders); return err }, true, [][]string{{"storage_sync"}}},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.run(), step.name)
 		require.Equal(t, step.want, exists(), step.name)
+		require.Equal(t, step.wantJobs, queryRows(t, pool, jobs), step.name)
 	}
 
 	var user, doc string

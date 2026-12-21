@@ -145,7 +145,15 @@ type Found struct {
 	Storage    Provider
 	// Account is the active cloud's account, like CategoryPage.Account.
 	Account AccountKey
+	// Page is the 1-based page of matches Docs are, searchLimit per page; More
+	// reports matches after it. The total is not counted: only that more exist.
+	Page int
+	More bool
 }
+
+// From is the position of the page's first match among all matches, 1-based;
+// a zero Page counts as the first.
+func (f Found) From() int { return (max(f.Page, 1)-1)*searchLimit + 1 }
 
 // SettingsView is the /settings screen: storage state and document counts.
 type SettingsView struct {
@@ -243,8 +251,8 @@ type CopyCheck struct {
 	// Skipped: copies the bot does not check (a Yandex Disk copy of an unknown
 	// account, one waiting for manual recovery or a write of unclear outcome).
 	Skipped int
-	// Recent: copies, among Present and Missing, checked less than a minute
-	// ago and reported by that check.
+	// Recent: copies, among Present, Missing and OtherAccount, looked up less
+	// than a minute ago and reported by that lookup's answer.
 	Recent int
 	// Next continues the check after the last copy looked at; Total is every
 	// copy the check goes through, Remaining those after Next.

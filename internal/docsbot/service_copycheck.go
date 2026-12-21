@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // checkOutcome is what one check learned about a document's cloud copy.
@@ -17,21 +18,22 @@ const (
 	// checkMissing: the cloud definitively said the file is not there.
 	checkMissing
 	// checkUnknown: no definite answer (timeout, network, throttling, unclear
-	// identity); never a missing file.
+	// identity, a throttled copy whose last lookup gave none); never a missing
+	// file.
 	checkUnknown
 	// checkOtherAccount: the copy is another account's; the connection cannot see it.
 	checkOtherAccount
-	// checkRecent: checked less than remoteCheckEvery ago; the sync status
-	// that check left stands.
-	checkRecent
 )
 
 // copyCheck is the result of checkCopy: the card as the check left it, what
 // the check learned and, for checkUnknown, the storage failure behind it.
+// Recent marks a verdict of a lookup less than remoteCheckEvery ago, reported
+// again instead of asking the cloud.
 type copyCheck struct {
 	card    Card
 	outcome checkOutcome
 	cause   error
+	recent  bool
 }
 
 // CheckCopies is the explicit check the user asks for: it goes through up to
@@ -39,8 +41,10 @@ type copyCheck struct {
 // first, and checks each as OpenCard does (checkCopy), within CopyCheckBudget.
 // A deleted document is passed over. A revoked grant, a changed connection or
 // a cloud that does not answer ends the page early; so does ctx or the budget
-// (CopyCheckInterrupted), with Next before the copy left unchecked. Without an
-// active cloud nothing is checked. A database error fails the whole page.
+// (CopyCheckInterrupted), with Next before the copy left unchecked; a cloud
+// that does not answer (CopyCheckUnavailable) leaves Next before the copy it
+// did not answer about, so checking again starts with it. Without an active
+// cloud nothing is checked. A database error fails the whole page.
 func (s *Service) CheckCopies(ctx context.Context, user UserID, after ExportCursor) (CopyCheck, error) {
 	b, storage, err := s.binding(ctx, user)
 	if err != nil {
@@ -76,13 +80,16 @@ func (s *Service) CheckCopies(ctx context.Context, user UserID, after ExportCurs
 		if err != nil {
 			return CopyCheck{}, err
 		}
+		if found {
+			res.add(checked)
+			res.Stop = stopFor(checked.cause)
+		}
+		if res.Stop == CopyCheckUnavailable {
+			break
+		}
 		res.Next = ExportCursor{CreatedAt: listed.CreatedAt, ID: listed.ID}
 		res.Remaining = max(res.Remaining-1, 0)
-		if !found {
-			continue
-		}
-		res.add(checked)
-		if res.Stop = stopFor(checked.cause); res.Stop != CopyCheckDone {
+		if res.Stop != CopyCheckDone {
 			break
 		}
 	}
@@ -113,23 +120,12 @@ func (s *Service) checkListed(ctx context.Context, user UserID, b Binding, stora
 	return checked, true, err
 }
 
-// add counts one checked copy. A recently checked one is reported by the sync
-// status its last check left: ok present, missing missing.
+// add counts one checked copy; a recently checked one also counts as Recent.
 func (c *CopyCheck) add(r copyCheck) {
-	outcome := r.outcome
-	if outcome == checkRecent {
-		switch r.card.Doc.SyncStatus {
-		case SyncOK:
-			outcome = checkPresent
-			c.Recent++
-		case SyncMissing:
-			outcome = checkMissing
-			c.Recent++
-		default:
-			outcome = checkUnknown
-		}
+	if r.recent {
+		c.Recent++
 	}
-	switch outcome {
+	switch r.outcome {
 	case checkPresent:
 		c.Present++
 	case checkMissing:
@@ -168,7 +164,9 @@ func stopFor(cause error) CopyCheckStop {
 // instead, which also records whose it is. A copy in another account is not
 // checked: the connection cannot see it; neither is a Yandex copy of an
 // unknown account. A failed check changes nothing and is checkUnknown with its
-// cause; only a database error is returned.
+// cause; only a database error is returned. Within the minute the verdict of
+// the last lookup is reported again (recent); without one, the copy is
+// checkUnknown and the cloud is not asked.
 func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (copyCheck, error) {
 	doc := card.Doc
 	skipped := copyCheck{card: card, outcome: checkSkipped}
@@ -187,17 +185,28 @@ func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Bindi
 		}
 		return skipped, nil
 	}
-	if !s.allowRemoteCheck(doc.ID, b) {
-		return copyCheck{card: card, outcome: checkRecent}, nil
-	}
-	ctx = WithBinding(ctx, b)
 	if b.Provider == ProviderYandex && b.Copy(doc) != CopyOwn {
 		return skipped, nil
 	}
-	if needsProof(b, doc) || recoverable {
-		return s.checkOwner(ctx, user, card, b, storage)
+	// Only a real lookup takes a throttle slot; every exit above is no lookup.
+	if allowed, last := s.allowRemoteCheck(doc.ID, b); !allowed {
+		if last == checkUnknown {
+			return copyCheck{card: card, outcome: checkUnknown}, nil
+		}
+		return copyCheck{card: card, outcome: last, recent: true}, nil
 	}
-	return s.checkExists(ctx, user, card, b, storage)
+	ctx = WithBinding(ctx, b)
+	var (
+		checked copyCheck
+		err     error
+	)
+	if needsProof(b, doc) || recoverable {
+		checked, err = s.checkOwner(ctx, user, card, b, storage)
+	} else {
+		checked, err = s.checkExists(ctx, user, card, b, storage)
+	}
+	s.answered(doc.ID, b, checked.outcome)
+	return checked, err
 }
 
 // checkExists is checkCopy's lookup of a copy of the connection's own: an
@@ -295,32 +304,57 @@ type remoteCheckKey struct {
 	binding Binding
 }
 
-// allowRemoteCheck reports whether the document's remote file may be checked now,
-// and records the attempt. Entries older than the throttle window are dropped on
-// the way, so the map does not grow without bound.
-func (s *Service) allowRemoteCheck(id DocumentID, b Binding) bool {
+// remoteCheck is the last lookup of a remote file: when it started and its
+// definite verdict (checkPresent, checkMissing or checkOtherAccount), or
+// checkUnknown while it has none: still running, timed out or failed.
+type remoteCheck struct {
+	at      time.Time
+	verdict checkOutcome
+}
+
+// allowRemoteCheck reports whether the document's remote file may be looked up
+// now and, if so, records the attempt; if not, last is the verdict of the
+// lookup within the window, checkUnknown when it gave none or the map is full.
+// Entries older than the throttle window are dropped on the way, and the map
+// holds at most MaxDocumentsPerUser entries.
+func (s *Service) allowRemoteCheck(id DocumentID, b Binding) (allowed bool, last checkOutcome) {
 	key := remoteCheckKey{id: id, binding: b}
 	now := s.now()
 	s.checksMu.Lock()
 	defer s.checksMu.Unlock()
-	for k, t := range s.checks {
-		if now.Sub(t) >= remoteCheckEvery {
+	for k, c := range s.checks {
+		if now.Sub(c.at) >= remoteCheckEvery {
 			delete(s.checks, k)
 		}
 	}
-	if _, recent := s.checks[key]; recent {
-		return false
+	if c, recent := s.checks[key]; recent {
+		return false, c.verdict
 	}
 	if len(s.checks) >= MaxDocumentsPerUser {
-		return false
+		return false, checkUnknown
 	}
-	s.checks[key] = now
-	return true
+	s.checks[key] = remoteCheck{at: now, verdict: checkUnknown}
+	return true, checkUnknown
+}
+
+// answered records a lookup's verdict on its throttle entry when it is a
+// definite one; an entry dropped meanwhile (unanswered, window over) stays gone.
+func (s *Service) answered(id DocumentID, b Binding, outcome checkOutcome) {
+	if outcome != checkPresent && outcome != checkMissing && outcome != checkOtherAccount {
+		return
+	}
+	key := remoteCheckKey{id: id, binding: b}
+	s.checksMu.Lock()
+	defer s.checksMu.Unlock()
+	if c, ok := s.checks[key]; ok {
+		c.verdict = outcome
+		s.checks[key] = c
+	}
 }
 
 // unanswered forgets the throttle entry of a lookup the caller stopped (user
 // stop or the CopyCheckBudget) before the cloud answered, so the next check
-// looks the copy up at once instead of reporting its old status as recent.
+// looks the copy up at once instead of reporting it as unknown.
 // ctx is the caller's, not the per-call one: a cloud slower than
 // remoteCheckTimeout is a non-answer of the cloud and stays throttled.
 func (s *Service) unanswered(ctx context.Context, id DocumentID, b Binding) {

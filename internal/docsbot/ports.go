@@ -422,7 +422,9 @@ type Events interface {
 	// still empty, and it is set then. That mark is durable: neither the rollout of
 	// event tracking (existing users are backfilled) nor the expiry of old events
 	// makes a user new. Only on a first start is source (if not empty) written to
-	// users.source, and never over a stored one.
+	// users.source, and never over a stored one; a first start also records inline
+	// mode off when the user has no setting yet (rollback safety, see migration
+	// 0020), never over a stored one.
 	RecordStart(ctx context.Context, user UserID, source string) (first bool, err error)
 }
 

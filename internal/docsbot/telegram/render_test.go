@@ -74,14 +74,15 @@ func TestRenderCategoryPage_openCardData(t *testing.T) {
 }
 
 func TestRenderFound_opensCards(t *testing.T) {
-	text, kb := renderFound(docsbot.Found{Storage: docsbot.ProviderGoogle, Docs: []docsbot.Document{
+	text, kb := renderFound(docsbot.Found{Storage: docsbot.ProviderGoogle, Page: 1, Docs: []docsbot.Document{
 		{ID: "x1", Title: "Паспорт", Category: docsbot.CatPassport},
 	}})
 	require.Equal(t, fmt.Sprintf(textFoundTitle, 1, pluralDocumentOne), text)
 	btn := kb.InlineKeyboard[0][0]
 	require.Equal(t, "📥 📄 Паспорт", btn.Text, "same row format as the list, no category")
 	require.True(t, strings.HasPrefix(btn.CallbackData, "d:oc:"))
-	require.True(t, strings.HasSuffix(btn.CallbackData, ":s"))
+	require.True(t, strings.HasSuffix(btn.CallbackData, ":s:1"), "the card returns to this page")
+	require.Len(t, kb.InlineKeyboard, 1, "a single page has no pager")
 
 	text, kb = renderFound(docsbot.Found{Query: "привет"})
 	require.Equal(t, fmt.Sprintf(textNothingFound, "привет"), text)

@@ -64,6 +64,7 @@ func TestOpenCard_editsMessageWithBack(t *testing.T) {
 	}{
 		{"from list", ":l:" + string(docsbot.CatPassport) + ":1", "d:lc:" + string(docsbot.CatPassport) + ":1"},
 		{"from search", ":s", "d:sb"},
+		{"from a search page", ":s:2", "d:sb:2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

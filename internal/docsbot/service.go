@@ -16,7 +16,7 @@ const BotName = "docs"
 const (
 	// pageSize is how many documents one catalog page shows.
 	pageSize = 10
-	// searchLimit caps search results.
+	// searchLimit is how many search results one page shows.
 	searchLimit = 10
 	// exportLimit caps how many documents one "send all" request resends.
 	exportLimit = 50
@@ -111,10 +111,10 @@ type Service struct {
 	now      func() time.Time
 	loc      *time.Location
 
-	// checks remembers when each document's remote file was last looked up, to
-	// throttle OpenCard; guarded by checksMu.
+	// checks remembers when each document's remote file was last looked up and
+	// what it answered, to throttle OpenCard and CheckCopies; guarded by checksMu.
 	checksMu sync.Mutex
-	checks   map[remoteCheckKey]time.Time
+	checks   map[remoteCheckKey]remoteCheck
 
 	media *admission.Budget
 	pages PageCounter // nil: pages are not counted
@@ -172,7 +172,7 @@ func NewService(p Ports, opts ...Option) *Service {
 		now: time.Now,
 		loc: defaultLocation(),
 
-		checks: make(map[remoteCheckKey]time.Time),
+		checks: make(map[remoteCheckKey]remoteCheck),
 	}
 	for _, opt := range opts {
 		opt(s)

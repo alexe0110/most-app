@@ -152,8 +152,8 @@ func TestCheckCopies_stopsForTheRightReason(t *testing.T) {
 		wantButton string
 		wantData   string
 	}{
-		{"cloud not answering: unknown, not missing", fmt.Errorf("status 429"), telegram.TextCheckUnknownHint,
-			fmt.Sprintf(telegram.BtnCheckMore, 1), ""},
+		{"cloud not answering: unknown, not missing, retried from that copy", fmt.Errorf("status 429"), telegram.TextCheckUnknownHint,
+			telegram.BtnCheckAgain, "d:ck"},
 		{"access revoked: reconnect", docsbot.ErrStorageRevoked, "Я потерял доступ к Google Диску.",
 			telegram.BtnReconnect, "https://auth.example/consent"},
 		{"connection changed: start over", docsbot.ErrBindingChanged, telegram.TextCheckChanged,

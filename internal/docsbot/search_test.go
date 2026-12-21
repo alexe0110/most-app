@@ -95,6 +95,12 @@ func TestService_Search_ranking(t *testing.T) {
 			[]string{"scan"},
 		},
 		{
+			"«Другое» also finds a retired slug, at the category rank",
+			[]seed{doc("Другой договор"), {title: "old visa", cat: "contracts"}, doc("scan"), {title: "Полис", cat: docsbot.CatAuto}},
+			"друг",
+			[]string{"Другой договор", "scan", "old visa"},
+		},
+		{
 			"pending and another user's documents are not found",
 			[]seed{{title: "Паспорт", state: docsbot.StatusPending, cat: docsbot.CatOther}, {title: "Паспорт", owner: stranger, cat: docsbot.CatPassport}},
 			"паспорт",
@@ -113,7 +119,7 @@ func TestService_Search_ranking(t *testing.T) {
 			}
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			found, err := svc.Search(t.Context(), user, tt.query)
+			found, err := svc.Search(t.Context(), user, tt.query, 1)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.want, titlesOrNil(found.Docs))
@@ -131,7 +137,7 @@ func TestService_Search_tiesByID(t *testing.T) {
 	}
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	found, err := svc.Search(t.Context(), user, "чек")
+	found, err := svc.Search(t.Context(), user, "чек", 1)
 
 	require.NoError(t, err)
 	got := make([]docsbot.DocumentID, len(found.Docs))

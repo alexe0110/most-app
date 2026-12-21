@@ -17,5 +17,9 @@ on conflict (user_id) do nothing;
 -- +goose Down
 -- Nothing to undo. The rows cannot be told from ones users wrote, and the old
 -- code reads a missing row as on, the same as these rows. Applying Up again
--- skips every user that has a row.
+-- skips every user that has a row. A rollback of the code alone keeps new
+-- profiles opt-in only where a row exists: the new code writes inline off on
+-- the first /start. Without a row the old code shows inline mode on: profiles
+-- that never sent /start (a file sent straight away), and users created
+-- between this migration and the new code's start (off under the new code).
 select 1;

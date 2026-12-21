@@ -202,6 +202,12 @@ const (
 	// textInboxCount is the catalog's Inbox button, above the categories: label, count.
 	textInboxCount = "📨 %s (%d)"
 	textFoundTitle = "Нашёл %d %s:" // count, plural("документ")
+	// textFoundMore heads a search page with matches after it; the total is
+	// not counted: shown so far (the page's last), the page's first, its last.
+	textFoundMore = "Нашёл больше %d — показаны %d–%d:"
+	// textFoundRange heads the last of several search pages: total,
+	// plural("документ"), the page's first, its last.
+	textFoundRange = "Нашёл %d %s — показаны %d–%d:"
 )
 
 // Command menu descriptions (setMyCommands).
@@ -398,6 +404,7 @@ const (
 	btnCheckCopies    = "🔎 Проверить копии"
 	btnCheckMore      = "🔎 Проверить ещё %d" // the next page's size
 	btnCheckRestart   = "🔎 Начать заново"
+	btnCheckAgain     = "🔎 Проверить снова" // the cloud did not answer: retry from that copy
 	btnCheckStop      = "⏹ Остановить"
 	toastCheckRunning = "Уже проверяю"
 	textCheckRunning  = "⏳ Проверяю копии…"
