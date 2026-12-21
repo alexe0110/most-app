@@ -59,7 +59,7 @@ where closed_at < $1
                   from documents d
                   where d.status_message_id = status_messages.id
                     and d.backup_status = 'failed'
-                    and coalesce(d.backup_reason, '') not in ('manual', 'independent'))
+                    and coalesce(d.backup_reason, '') not in ('manual', 'independent', 'uncertain'))
 `
 
 // Global TTL purge: status messages closed before @older_than. Documents keep

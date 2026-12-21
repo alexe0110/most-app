@@ -256,13 +256,15 @@ func (r *OAuthStore) SetAccountKey(ctx context.Context, userID, bot, provider, a
 	if err != nil {
 		return err
 	}
-	if err := r.q.SetIntegrationAccountKey(ctx, SetIntegrationAccountKeyParams{
-		AccountKey: accountKey, UserID: uid, Bot: bot, Provider: provider,
-		Generation: expected.Generation, RefreshTokenEnc: expected.RefreshTokenEnc,
-	}); err != nil {
-		return fmt.Errorf("set integration account: %w", err)
-	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := q.SetIntegrationAccountKey(ctx, SetIntegrationAccountKeyParams{
+			AccountKey: accountKey, UserID: uid, Bot: bot, Provider: provider,
+			Generation: expected.Generation, RefreshTokenEnc: expected.RefreshTokenEnc,
+		}); err != nil {
+			return fmt.Errorf("set integration account: %w", err)
+		}
+		return nil
+	})
 }
 
 // BeginDisconnect captures the grant before provider HTTP. If no grant exists,
@@ -364,12 +366,11 @@ func (r *OAuthStore) ReplaceRefreshToken(ctx context.Context, userID, bot, provi
 	if err != nil {
 		return err
 	}
-	if err := r.q.ReplaceRefreshToken(ctx, ReplaceRefreshTokenParams{
-		NewEnc: swap.New, UserID: uid, Bot: bot, Provider: provider, OldEnc: swap.Old, Status: swap.Status,
-	}); err != nil {
-		return fmt.Errorf("replace refresh token: %w", err)
-	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		return q.ReplaceRefreshToken(ctx, ReplaceRefreshTokenParams{
+			NewEnc: swap.New, UserID: uid, Bot: bot, Provider: provider, OldEnc: swap.Old, Status: swap.Status,
+		})
+	})
 }
 
 // RevokeMatching marks only the grant used by the failed refresh as revoked.
@@ -378,8 +379,13 @@ func (r *OAuthStore) RevokeMatching(ctx context.Context, userID, bot, provider s
 	if err != nil {
 		return false, err
 	}
-	n, err := r.q.RevokeMatchingIntegration(ctx, RevokeMatchingIntegrationParams{
-		UserID: uid, Bot: bot, Provider: provider, RefreshTokenEnc: enc,
+	var n int64
+	err = inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		var err error
+		n, err = q.RevokeMatchingIntegration(ctx, RevokeMatchingIntegrationParams{
+			UserID: uid, Bot: bot, Provider: provider, RefreshTokenEnc: enc,
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("revoke matching integration: %w", err)

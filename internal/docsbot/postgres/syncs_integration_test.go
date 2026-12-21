@@ -330,11 +330,12 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, replaced)
 	require.ErrorIs(t, m.deleteDoc(ctx, e, e.otherUser, id), docsbot.ErrNotFound)
-	ok, err := e.repo.MarkSynced(ctx, e.otherUser, id, before.Meta, "foreign")
+	doc := backupOf(t, e.repo, e.user, id)
+	ok, err := e.repo.ClaimRemoteSync(ctx, e.otherUser, doc)
 	require.NoError(t, err)
 	require.False(t, ok)
-	require.NoError(t, e.repo.SetRemoteID(ctx, e.otherUser, id, docsbot.ProviderGoogle, "foreign"))
-	require.NoError(t, e.repo.SetSyncStatus(ctx, e.otherUser, id, docsbot.SyncOK, ""))
+	_, err = e.repo.CompleteRemoteSync(ctx, e.otherUser, doc, docsbot.RemoteSyncOutcome{RemoteID: "foreign", Status: docsbot.SyncOK})
+	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	claimed, err := e.with(m).RetryUpload(ctx, e.otherUser, id)
 	require.NoError(t, err)
 	require.False(t, claimed)
@@ -470,34 +471,29 @@ func TestSyncs_replaceContentDuplicateFile(t *testing.T) {
 	require.True(t, replaced)
 }
 
-func TestSyncs_markSyncedChecksVersionAndState(t *testing.T) {
+func TestSyncs_claimAndCompleteChecksVersionAndState(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
-	id := e.seed(t, e.user, "a", "backed_up", "ok")
+	id := e.seed(t, e.user, "a", "backed_up", "pending")
+	stale := backupOf(t, e.repo, e.user, id)
 	_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", active(docsbot.ProviderGoogle))
 	require.NoError(t, err)
 	_, err = e.pool.Exec(ctx, `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
-
-	stale, err := e.repo.MarkSynced(ctx, e.user, id, 0, "stale")
+	won, err := e.repo.ClaimRemoteSync(ctx, e.user, stale)
 	require.NoError(t, err)
-	require.False(t, stale, "meta_version moved on")
-	r := e.row(t, id)
-	require.Equal(t, "pending", r.Sync)
-	require.Equal(t, "remote-a", r.Remote, "a lost MarkSynced keeps the remote id")
-
-	won, err := e.repo.MarkSynced(ctx, e.user, id, 1, "remote-moved")
+	require.False(t, won)
+	doc := backupOf(t, e.repo, e.user, id)
+	won, err = e.repo.ClaimRemoteSync(ctx, e.user, doc)
 	require.NoError(t, err)
 	require.True(t, won)
-	r = e.row(t, id)
-	require.Equal(t, "ok", r.Sync)
-	require.False(t, r.Dirty)
-	require.Equal(t, "remote-moved", r.Remote, "the current remote id is stored")
-	require.Equal(t, string(docsbot.ProviderGoogle), r.Provider)
-
-	again, err := e.repo.MarkSynced(ctx, e.user, id, 1, "again")
+	got, err := e.repo.CompleteRemoteSync(ctx, e.user, doc, docsbot.RemoteSyncOutcome{RemoteID: "remote-moved", Status: docsbot.SyncOK})
 	require.NoError(t, err)
-	require.False(t, again, "no longer pending")
+	require.Equal(t, docsbot.SyncOK, got.SyncStatus)
+	require.False(t, got.ContentDirty)
+	require.Equal(t, "remote-moved", got.RemoteID)
+	_, err = e.repo.CompleteRemoteSync(ctx, e.user, doc, docsbot.RemoteSyncOutcome{RemoteID: "again", Status: docsbot.SyncOK})
+	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	require.Equal(t, "remote-moved", e.row(t, id).Remote)
 }
 
@@ -606,17 +602,19 @@ func TestSyncs_deleteDecidesOnTheDeletedRow(t *testing.T) {
 
 // The failed state keeps its reason (the card picks the button by it) until the
 // next status change clears it.
-func TestSyncs_setSyncStatusStoresAndClearsReason(t *testing.T) {
+func TestSyncs_transitionSyncStatusStoresAndClearsReason(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()
 	id := e.seed(t, e.user, "a", "backed_up", "pending")
-
-	require.NoError(t, e.repo.SetSyncStatus(ctx, e.user, id, docsbot.SyncFailed, docsbot.SyncReasonRevoked))
+	won, err := e.repo.TransitionSyncStatus(ctx, e.user, id, docsbot.SyncTransition{RemoteID: "remote-a", From: docsbot.SyncPending, To: docsbot.SyncFailed, Reason: docsbot.SyncReasonRevoked})
+	require.NoError(t, err)
+	require.True(t, won)
 	got := backupOf(t, e.repo, e.user, id)
 	require.Equal(t, docsbot.SyncFailed, got.SyncStatus)
 	require.Equal(t, docsbot.SyncReasonRevoked, got.SyncReason)
-
-	require.NoError(t, e.repo.SetSyncStatus(ctx, e.user, id, docsbot.SyncPending, ""))
+	won, err = e.repo.TransitionSyncStatus(ctx, e.user, id, docsbot.SyncTransition{RemoteID: "remote-a", From: docsbot.SyncFailed, FromReason: docsbot.SyncReasonRevoked, To: docsbot.SyncPending})
+	require.NoError(t, err)
+	require.True(t, won)
 	got = backupOf(t, e.repo, e.user, id)
 	require.Equal(t, docsbot.SyncPending, got.SyncStatus)
 	require.Empty(t, got.SyncReason)

@@ -74,7 +74,12 @@ func (r *Documents) MarkBackedUp(ctx context.Context, user docsbot.UserID, id do
 		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
 			return err
 		}
+		expected := up.ExpectedStatus
+		if expected == "" {
+			expected = docsbot.BackupUploading
+		}
 		row, err := q.MarkDocumentBackedUpSync(ctx, MarkDocumentBackedUpSyncParams{
+			ExpectedStatus: string(expected),
 			ID:             docID,
 			UserID:         uid,
 			RemoteID:       pgtype.Text{String: up.RemoteID, Valid: true},
@@ -205,8 +210,17 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		if err != nil {
 			return notFoundOr(err, "delete document")
 		}
+		if row.SyncReason.String == docsbot.SyncReasonInFlight || row.SyncReason.String == docsbot.SyncReasonUncertain ||
+			row.BackupStatus == string(docsbot.BackupUploading) || row.BackupReason.String == string(docsbot.BackupReasonUncertain) {
+			deleted = docsbot.Deleted{RemoteKept: true, Provider: docsbot.Provider(row.BackupProvider.String), Unconfirmed: true}
+			return nil
+		}
 		if docsbot.BackupReason(row.BackupReason.String).Manual() {
-			deleted = docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderYandex}
+			provider := docsbot.Provider(row.BackupProvider.String)
+			if provider == "" && docsbot.BackupReason(row.BackupReason.String) != docsbot.BackupReasonUncertain {
+				provider = docsbot.ProviderYandex
+			}
+			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider}
 			return nil
 		}
 		// remote_id and backup_provider are set together (a check constraint), so

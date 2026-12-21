@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearDriveFolderReservation = `-- name: ClearDriveFolderReservation :exec
+delete from drive_folders
+where provider = 'google' and account_key = $1::text and category = $2
+`
+
+type ClearDriveFolderReservationParams struct {
+	AccountKey string
+	Category   string
+}
+
+func (q *Queries) ClearDriveFolderReservation(ctx context.Context, arg ClearDriveFolderReservationParams) error {
+	_, err := q.db.Exec(ctx, clearDriveFolderReservation, arg.AccountKey, arg.Category)
+	return err
+}
+
 const deleteDriveFolder = `-- name: DeleteDriveFolder :exec
 delete
 from drive_folders
@@ -83,6 +98,23 @@ func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) 
 		&i.AccountKey,
 	)
 	return i, err
+}
+
+const hasDriveFolderReservation = `-- name: HasDriveFolderReservation :one
+select exists(select 1 from drive_folders
+    where provider = 'google' and account_key = $1::text and category = $2)::boolean
+`
+
+type HasDriveFolderReservationParams struct {
+	AccountKey string
+	Category   string
+}
+
+func (q *Queries) HasDriveFolderReservation(ctx context.Context, arg HasDriveFolderReservationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDriveFolderReservation, arg.AccountKey, arg.Category)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const upsertDriveFolder = `-- name: UpsertDriveFolder :one

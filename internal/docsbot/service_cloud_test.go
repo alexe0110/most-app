@@ -140,9 +140,9 @@ func TestService_SyncRemote_accounts(t *testing.T) {
 			docsbot.ErrBindingChanged, []string{"owner"}, docsbot.SyncPending, ""},
 		{accountCase{name: "google successful stale sync cannot commit", provider: google, copy: docsbottest.AccountA, bumped: true}, docsbot.ErrBindingChanged, []string{"place"}, docsbot.SyncPending, docsbottest.AccountA},
 		{accountCase{name: "google gone after a consent is not missing", provider: google, copy: docsbottest.AccountA, bumped: true,
-			cloud: docsbottest.FakeStorage{PlaceErr: docsbot.ErrRemoteMissing}}, nil, []string{"place"}, docsbot.SyncPending, docsbottest.AccountA},
+			cloud: docsbottest.FakeStorage{PlaceErr: docsbot.ErrRemoteMissing}}, docsbot.ErrBindingChanged, []string{"place"}, docsbot.SyncPending, docsbottest.AccountA},
 		{accountCase{name: "yandex gone after a consent is not missing", provider: yandex, copy: docsbottest.AccountA, bumped: true,
-			cloud: docsbottest.FakeStorage{PlaceErr: docsbot.ErrRemoteMissing}}, nil, []string{"place"}, docsbot.SyncPending, docsbottest.AccountA},
+			cloud: docsbottest.FakeStorage{PlaceErr: docsbot.ErrRemoteMissing}}, docsbot.ErrBindingChanged, []string{"place"}, docsbot.SyncPending, docsbottest.AccountA},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 // never reach another's documents. Declared here, at the consumer; implemented
 // by docsbot/postgres.
 type Repo interface {
+	LockCloudWork(ctx context.Context, user UserID, id DocumentID) (context.Context, func(), error)
 	// Admit stores a received file as pending (no category yet) if it fits
 	// limits, in one transaction under the owner's row lock, so parallel sends
 	// of one user are decided one at a time. A file the user already has is
@@ -37,7 +38,7 @@ type Repo interface {
 	FailBackup(ctx context.Context, user UserID, id DocumentID, reason BackupReason) error
 	// MarkUploading sets backup_status=uploading WITHOUT touching updated_at, so
 	// the stuck-clock keeps running from enqueue time (sweeper 24h backstop).
-	MarkUploading(ctx context.Context, user UserID, id DocumentID) error
+	MarkUploading(ctx context.Context, user UserID, id DocumentID, from BackupStatus) error
 	// ReserveIndependent marks an attempt ambiguous before sending any bytes.
 	ReserveIndependent(ctx context.Context, user UserID, id DocumentID, attempt IndependentReservation) (bool, error)
 	// FinishIndependent records the definitive result only for that reservation.
@@ -67,16 +68,6 @@ type Repo interface {
 	// It reports false, changing nothing, when the copy changed or is bound
 	// already, or the connection's generation moved on.
 	BindCopy(ctx context.Context, user UserID, id DocumentID, b CopyBinding) (bool, error)
-	// MarkSynced records a finished sync (sync_status ok, content_dirty cleared) and
-	// the remote file's current id. It reports false, changing nothing, when
-	// meta_version moved on or the sync is no longer pending.
-	MarkSynced(ctx context.Context, user UserID, id DocumentID, metaVersion int, remoteID string) (bool, error)
-	// SetRemoteID stores the remote file's current id regardless of meta_version,
-	// only while the document is backed up to provider. A sync that lost MarkSynced
-	// still moved the file, so the row must not keep pointing at the old path.
-	SetRemoteID(ctx context.Context, user UserID, id DocumentID, provider Provider, remoteID string) error
-	// SetSyncStatus sets sync_status and sync_reason ("" clears it).
-	SetSyncStatus(ctx context.Context, user UserID, id DocumentID, s SyncStatus, reason string) error
 	// TransitionSyncStatus moves a backed-up document from one sync_status to
 	// another, clearing sync_reason, only while it still has the from status. It
 	// reports false when the status moved on (e.g. an edit queued a sync), the
@@ -178,6 +169,7 @@ type SyncTransition struct {
 	From, To    SyncStatus
 	Reason      string
 	Generation  int64
+	FromReason  string
 }
 
 // Placement is where Storage.Place puts a remote file. Yandex Disk requires
@@ -211,11 +203,13 @@ type ReplacementResult struct {
 
 // StorageUpload is a file to copy to the user's cloud storage.
 type StorageUpload struct {
-	Category Category
-	Name     string
-	MIME     string
-	Data     []byte
-	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
+	// Reconcile permits only lookup of an already-created copy after a lost outcome.
+	Reconcile bool
+	Category  Category
+	Name      string
+	MIME      string
+	Data      []byte
+	DocID     string // stable document id the adapter stores with the remote file for idempotent re-upload
 	// Account is the connection's account, which scopes the folder cache ("" skips it).
 	Account AccountKey
 }
@@ -343,6 +337,8 @@ type JobCanceler interface {
 // binding) act on the cloud copy too, but only on a copy the binding acts on
 // (Binding.Acts); for any other document only the row changes.
 type Syncs interface {
+	ClaimRemoteSync(ctx context.Context, user UserID, doc Document) (bool, error)
+	CompleteRemoteSync(ctx context.Context, user UserID, doc Document, outcome RemoteSyncOutcome) (Document, error)
 	// SetTitle renames the document; a document backed up to cloud with a live
 	// file also queues a sync. ErrNotFound if the user has no such document.
 	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud Binding) (queued bool, err error)
@@ -425,4 +421,11 @@ type Feedback interface {
 	// FeedbackAuthor returns the Telegram id of the user behind a message of the
 	// feedback chat, or ErrFeedbackNotFound if it is unknown or the user is deleted.
 	FeedbackAuthor(ctx context.Context, chatID int64, msgID int) (tgUserID int64, err error)
+}
+
+// RemoteSyncOutcome records an observed outcome of the claimed remote write.
+type RemoteSyncOutcome struct {
+	RemoteID string
+	Status   SyncStatus
+	Reason   string
 }

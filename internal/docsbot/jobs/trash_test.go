@@ -30,7 +30,7 @@ func (t *fakeTrasher) TrashRemote(_ context.Context, user docsbot.UserID, provid
 func trashJob(attempt, maxAttempts int) *river.Job[StorageTrashArgs] {
 	return &river.Job[StorageTrashArgs]{
 		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: maxAttempts},
-		Args:   StorageTrashArgs{UserID: "u1", RemoteID: "remote-1", Provider: "google", Generation: new(int64)},
+		Args:   StorageTrashArgs{UserID: "u1", RemoteID: "remote-1", DocumentID: "doc-1", Provider: "google", OwnedDeletion: true, Generation: new(int64)},
 	}
 }
 
@@ -50,7 +50,7 @@ func TestTrashWorker_work(t *testing.T) {
 		{"revoked access: file stays, not retried", docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"disconnected by user: file stays, not retried", docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
 		{"early failure is retried silently", boom, 1, boom, 0, "trash retry"},
-		{"last attempt tells the user and still fails the job", boom, 3, boom, 1, "remote trash failed permanently"},
+		{"rescued attempt tells the user and skips mutation", boom, 3, nil, 1, "remote trash requires manual recovery"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,9 +67,13 @@ func TestTrashWorker_work(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			require.Equal(t, docsbot.UserID("u1"), svc.user)
-			require.Equal(t, docsbot.ProviderGoogle, svc.provider)
-			require.Equal(t, "remote-1", svc.remoteID)
+			if tt.attempt == 1 {
+				require.Equal(t, docsbot.UserID("u1"), svc.user)
+				require.Equal(t, docsbot.ProviderGoogle, svc.provider)
+				require.Equal(t, "remote-1", svc.remoteID)
+			} else {
+				require.Empty(t, svc.remoteID)
+			}
 			require.Empty(t, svc.account, "account keys are not stored in retained jobs")
 			require.Equal(t, tt.wantKept, notify.kept)
 			if tt.wantKept > 0 {
@@ -105,6 +109,7 @@ func TestTrashWorker_legacyYandexArgsFinishWithoutCloudAccess(t *testing.T) {
 	notify := &spyReconnect{}
 	w := &trashWorker{svc: svc, notify: notify, log: log}
 	job := trashJob(1, 3)
+	job.Args = StorageTrashArgs{}
 	require.NoError(t, json.Unmarshal([]byte(`{"UserID":"u1","Provider":"yandex","RemoteID":"app:/a/b.pdf"}`), &job.Args))
 
 	require.NoError(t, w.Work(t.Context(), job))
@@ -113,4 +118,8 @@ func TestTrashWorker_legacyYandexArgsFinishWithoutCloudAccess(t *testing.T) {
 	require.Equal(t, 1, notify.kept)
 	require.Equal(t, docsbot.ProviderYandex, notify.keptIn)
 	require.NotContains(t, buf.String(), "b.pdf")
+}
+
+func (*fakeTrasher) LockCloudWork(ctx context.Context, _ docsbot.UserID, _ docsbot.DocumentID) (context.Context, func(), error) {
+	return ctx, func() {}, nil
 }

@@ -39,6 +39,7 @@ func saveDocIn(t *testing.T, repo *adapters, u postgres.User, uniq string, cloud
 		RemoteID:       pgtype.Text{String: "r-" + uniq, Valid: true},
 		BackupProvider: pgtype.Text{String: string(cloud), Valid: true},
 		StartVersion:   d.MetaVersion,
+		ExpectedStatus: "none",
 		ID:             d.ID, UserID: u.ID,
 	})
 	require.NoError(t, err)

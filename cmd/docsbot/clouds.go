@@ -35,6 +35,7 @@ type cloudDeps struct {
 	folders     gdrive.FolderCache
 	onConnected oauth.OnConnected // shared: the provider name tells the clouds apart
 	log         *slog.Logger
+	locker      oauth.GrantLocker
 }
 
 // newClouds builds Google Drive and, when cfg enables it, Yandex Disk.
@@ -43,7 +44,7 @@ func newClouds(cfg config.Config, d cloudDeps) (clouds, error) {
 	if err != nil {
 		return clouds{}, err
 	}
-	gd := gdrive.New(gdriveClients{oauth: google}, d.folders, gdrive.WithLogger(d.log), gdrive.WithRootFolder(cfg.DriveRootFolder))
+	gd := gdrive.New(gdriveClients{oauth: google}, d.folders, gdrive.WithLogger(d.log), gdrive.WithRootFolder(cfg.DriveRootFolder), gdrive.WithFolderLocker(d.locker))
 	c := clouds{
 		storages: docsbot.Storages{docsbot.ProviderGoogle: gdriveStorage{oauthConn: oauthConn{oauth: google}, gd: gd}},
 		google:   google,
@@ -70,7 +71,7 @@ func newOAuth(cfg config.Config, p oauth.Provider, clientID, clientSecret string
 		PublicURL:    cfg.PublicURL,
 		Bot:          docsbot.BotName,
 		BotURL:       botURL(cfg.TelegramBotUsername),
-	}, p, d.store, d.onConnected, d.log)
+	}, p, d.store, d.onConnected, d.log, oauth.WithGrantLocker(d.locker))
 	if err != nil {
 		return nil, fmt.Errorf("new %s oauth service: %w", p.Name, err)
 	}

@@ -98,6 +98,7 @@ const (
 	textDeleteConfirmYandex     = "Удалить «%s» из Telegram? Файл на Яндекс Диске я не меняю. Если нужно, проверь копию в папке приложения."
 	textDeletedYandex           = "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."
 	// textDeletedRemoteKept: the cloud file could not be trashed and stays: cloudName.Loc.
+	textTrashUnconfirmed  = "Документ удалён. Не удалось подтвердить удаление файла %s. Проверь облако."
 	textDeletedRemoteKept = "Документ удалён. Файл остался %s — удали его вручную."
 	// textDeletedOtherAccount: the file is in another account of the connected
 	// cloud, which the bot does not touch: cloudName.Loc.
@@ -139,6 +140,8 @@ const (
 	textStorageSyncing          = "⏳ Обновляю %s…"                          // Loc
 	textStorageSyncFailed       = "⚠️ Не удалось обновить %s"               // Loc
 	textStorageSyncRevoked      = "⚠️ Не удалось обновить %s: нет доступа"  // Loc
+	textStorageUploadUncertain  = "Документ в Telegram. Не удалось подтвердить загрузку. Проверь, есть ли копия в облаке."
+	textStorageSyncUncertain    = "Документ в Telegram. Не удалось подтвердить изменение файла %s. Проверь копию вручную."
 	textStorageSyncManual       = "Документ в Telegram. Файл на Яндекс Диске не менял. Открой папку и проверь копию."
 	textIndependentCopy         = "☁️ Загружен на Яндекс Диск · копия в Telegram\nФайл «%s» в папке «%s»."
 	textUnconfirmedPath         = "Документ в Telegram. Результат загрузки на Яндекс Диск неизвестен. Проверь файл «%s» в папке «%s»."
@@ -342,7 +345,7 @@ const (
 	textReasonQuota            = "нет места %s" // cloudName.Loc
 	textReasonRevoked          = "доступ отозван"
 	textReasonManual           = "копию нужно проверить вручную"
-	textStatusManualHint       = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию на Яндекс Диске."
+	textStatusManualHint       = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию в облаке."
 	textReasonUnavailable      = "%s не отвечает" // cloudName.Nom
 	textReasonTooLarge         = "больше %d\u00A0МБ"
 	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.

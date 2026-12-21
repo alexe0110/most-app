@@ -61,7 +61,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 returning id, created_at
 `
 
@@ -105,7 +105,7 @@ set backup_status   = 'pending',
 where id = $1
   and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 `
 
 type ClaimFailedForRetryParams struct {
@@ -128,6 +128,49 @@ func (q *Queries) ClaimFailedForRetry(ctx context.Context, arg ClaimFailedForRet
 	return result.RowsAffected(), nil
 }
 
+const claimRemoteSync = `-- name: ClaimRemoteSync :execrows
+update documents
+set sync_status = 'pending', sync_reason = 'in_flight'
+where id = $1 and user_id = $2
+  and backup_status = 'backed_up'
+  and remote_id = $3
+  and backup_provider = $4
+  and backup_account is not distinct from $5::text
+  and meta_version = $6
+  and sync_status = $7
+  and sync_status = 'pending'
+  and sync_reason is not distinct from $8::text
+  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+`
+
+type ClaimRemoteSyncParams struct {
+	ID          pgtype.UUID
+	UserID      pgtype.UUID
+	OldRemoteID pgtype.Text
+	Provider    pgtype.Text
+	Account     pgtype.Text
+	Version     int32
+	FromStatus  string
+	FromReason  pgtype.Text
+}
+
+func (q *Queries) ClaimRemoteSync(ctx context.Context, arg ClaimRemoteSyncParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimRemoteSync,
+		arg.ID,
+		arg.UserID,
+		arg.OldRemoteID,
+		arg.Provider,
+		arg.Account,
+		arg.Version,
+		arg.FromStatus,
+		arg.FromReason,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimSyncFailed = `-- name: ClaimSyncFailed :execrows
 update documents
 set sync_status = 'pending',
@@ -137,7 +180,7 @@ where id = $1
   and user_id = $2
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and sync_reason is distinct from 'manual'
+  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
 `
 
 type ClaimSyncFailedParams struct {
@@ -162,7 +205,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 returning id, created_at
 `
 
@@ -193,13 +236,85 @@ func (q *Queries) ClaimTransferableDocuments(ctx context.Context, userID pgtype.
 	return items, nil
 }
 
+const completeRemoteSync = `-- name: CompleteRemoteSync :one
+update documents
+set remote_id = $1,
+    sync_status = case when meta_version <> $2 and coalesce($3::text, '') <> 'uncertain' then 'pending' else $4::text end,
+    sync_reason = case when meta_version <> $2 and coalesce($3::text, '') <> 'uncertain' then null else $3::text end,
+    content_dirty = case when $4::text = 'ok' and meta_version = $2 then false else content_dirty end
+where id = $5 and user_id = $6
+  and backup_status = 'backed_up' and sync_status = 'pending' and sync_reason = 'in_flight'
+  and remote_id = $7
+  and backup_provider = $8
+  and backup_account is not distinct from $9::text
+returning id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
+`
+
+type CompleteRemoteSyncParams struct {
+	NewRemoteID pgtype.Text
+	Version     int32
+	Reason      pgtype.Text
+	ToStatus    string
+	ID          pgtype.UUID
+	UserID      pgtype.UUID
+	OldRemoteID pgtype.Text
+	Provider    pgtype.Text
+	Account     pgtype.Text
+}
+
+// The owning session is also the session of this transaction. New metadata
+// may arrive during the remote call. Only the same copy may adopt its locator.
+func (q *Queries) CompleteRemoteSync(ctx context.Context, arg CompleteRemoteSyncParams) (Document, error) {
+	row := q.db.QueryRow(ctx, completeRemoteSync,
+		arg.NewRemoteID,
+		arg.Version,
+		arg.Reason,
+		arg.ToStatus,
+		arg.ID,
+		arg.UserID,
+		arg.OldRemoteID,
+		arg.Provider,
+		arg.Account,
+	)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Status,
+		&i.Category,
+		&i.Title,
+		&i.TgFileID,
+		&i.TgFileUniqueID,
+		&i.RemoteID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.BackupStatus,
+		&i.StatusMessageID,
+		&i.FileSize,
+		&i.MimeType,
+		&i.MediaGroupID,
+		&i.SyncStatus,
+		&i.SyncReason,
+		&i.MetaVersion,
+		&i.ContentDirty,
+		&i.PageCount,
+		&i.ImageWidth,
+		&i.ImageHeight,
+		&i.BackupReason,
+		&i.BackupProvider,
+		&i.BackupAccount,
+	)
+	return i, err
+}
+
 const countDocumentsNotBackedUp = `-- name: CountDocumentsNotBackedUp :one
 select count(*)
 from documents
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status not in ('backed_up', 'too_large')
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 `
 
 func (q *Queries) CountDocumentsNotBackedUp(ctx context.Context, userID pgtype.UUID) (int64, error) {
@@ -251,7 +366,7 @@ delete
 from documents
 where id = $1
   and user_id = $2
-returning backup_status, sync_status, remote_id, backup_provider, backup_account, backup_reason
+returning backup_status, sync_status, sync_reason, remote_id, backup_provider, backup_account, backup_reason
 `
 
 type DeleteDocumentReturningParams struct {
@@ -262,6 +377,7 @@ type DeleteDocumentReturningParams struct {
 type DeleteDocumentReturningRow struct {
 	BackupStatus   string
 	SyncStatus     string
+	SyncReason     pgtype.Text
 	RemoteID       pgtype.Text
 	BackupProvider pgtype.Text
 	BackupAccount  pgtype.Text
@@ -276,6 +392,7 @@ func (q *Queries) DeleteDocumentReturning(ctx context.Context, arg DeleteDocumen
 	err := row.Scan(
 		&i.BackupStatus,
 		&i.SyncStatus,
+		&i.SyncReason,
 		&i.RemoteID,
 		&i.BackupProvider,
 		&i.BackupAccount,
@@ -425,7 +542,8 @@ set backup_status = 'failed',
     updated_at    = now()
 where id = $2
   and user_id = $3
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
 `
 
 type FailDocumentBackupParams struct {
@@ -434,9 +552,7 @@ type FailDocumentBackupParams struct {
 	UserID       pgtype.UUID
 }
 
-// Unconditional on purpose: correct only while the upload queue runs one worker
-// (MaxWorkers: 1). Not guarded by the current status: the worker also fails a
-// document that was reset to none or already failed by the sweeper meanwhile.
+// A terminal upload is never failed by a delayed job.
 func (q *Queries) FailDocumentBackup(ctx context.Context, arg FailDocumentBackupParams) error {
 	_, err := q.db.Exec(ctx, failDocumentBackup, arg.BackupReason, arg.ID, arg.UserID)
 	return err
@@ -952,6 +1068,7 @@ set backup_status   = 'backed_up',
     updated_at      = now()
 where documents.id = $8
   and documents.user_id = $3
+  and backup_status = $9
 returning meta_version,
     coalesce((select i.generation
               from integrations i
@@ -969,6 +1086,7 @@ type MarkDocumentBackedUpSyncParams struct {
 	NeedsPlacement bool
 	PageCount      pgtype.Int4
 	ID             pgtype.UUID
+	ExpectedStatus string
 }
 
 type MarkDocumentBackedUpSyncRow struct {
@@ -978,8 +1096,7 @@ type MarkDocumentBackedUpSyncRow struct {
 
 // Marks the document backed up and, in the same statement, queues a sync when the
 // title or category changed since the upload started (meta_version differs).
-// Unconditional on purpose: correct only while the upload queue runs one worker
-// (MaxWorkers: 1), so no second upload of the same document races this one.
+// The document must still be uploading under the owning session.
 // The copy's account is the connection's at @generation, null when unknown.
 // generation returns the connection's current one, read in the same snapshot:
 // the caller rolls back when it moved on, as the account then may be another's.
@@ -993,32 +1110,38 @@ func (q *Queries) MarkDocumentBackedUpSync(ctx context.Context, arg MarkDocument
 		arg.NeedsPlacement,
 		arg.PageCount,
 		arg.ID,
+		arg.ExpectedStatus,
 	)
 	var i MarkDocumentBackedUpSyncRow
 	err := row.Scan(&i.MetaVersion, &i.Generation)
 	return i, err
 }
 
-const markDocumentUploading = `-- name: MarkDocumentUploading :exec
+const markDocumentUploading = `-- name: MarkDocumentUploading :execrows
 update documents
 set backup_status = 'uploading',
     backup_reason = null
 where id = $1
   and user_id = $2
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status = $3
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
+  and status = 'saved'
 `
 
 type MarkDocumentUploadingParams struct {
-	ID     pgtype.UUID
-	UserID pgtype.UUID
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	FromStatus string
 }
 
-// Unconditional on purpose: correct only while the upload queue runs one worker
-// (MaxWorkers: 1). Not guarded by the current status: a worker that outlived the
-// sweeper's failing of its document still claims it (see Service.Backup).
-func (q *Queries) MarkDocumentUploading(ctx context.Context, arg MarkDocumentUploadingParams) error {
-	_, err := q.db.Exec(ctx, markDocumentUploading, arg.ID, arg.UserID)
-	return err
+// Only an upload that is still queued or recovering can own this operation.
+func (q *Queries) MarkDocumentUploading(ctx context.Context, arg MarkDocumentUploadingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markDocumentUploading, arg.ID, arg.UserID, arg.FromStatus)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markSyncPending = `-- name: MarkSyncPending :execrows
@@ -1031,6 +1154,7 @@ where id = $1
   and user_id = $2
   and backup_status = 'backed_up'
   and sync_status <> 'missing'
+  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
 `
 
 type MarkSyncPendingParams struct {
@@ -1039,44 +1163,9 @@ type MarkSyncPendingParams struct {
 }
 
 // 0 rows: the document is gone, not backed up, or its Drive file is missing.
-// meta_version moves on, so a stale parallel MarkSynced (older version) loses.
+// meta_version moves on, so a stale remote completion cannot settle the edit.
 func (q *Queries) MarkSyncPending(ctx context.Context, arg MarkSyncPendingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markSyncPending, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markSynced = `-- name: MarkSynced :execrows
-update documents
-set sync_status   = 'ok',
-    sync_reason   = null,
-    content_dirty = false,
-    remote_id     = $1
-where id = $2
-  and user_id = $3
-  and meta_version = $4
-  and sync_status = 'pending'
-`
-
-type MarkSyncedParams struct {
-	RemoteID    pgtype.Text
-	ID          pgtype.UUID
-	UserID      pgtype.UUID
-	MetaVersion int32
-}
-
-// Succeeds only if nothing changed since the worker read the document
-// (meta_version) and the sync is still pending. remote_id is the file's current
-// id: on a path-based cloud a rename or move changes it.
-func (q *Queries) MarkSynced(ctx context.Context, arg MarkSyncedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markSynced,
-		arg.RemoteID,
-		arg.ID,
-		arg.UserID,
-		arg.MetaVersion,
-	)
 	if err != nil {
 		return 0, err
 	}
@@ -1193,6 +1282,7 @@ where id = $11
   and user_id = $12
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
+  and coalesce(sync_reason, '') <> 'uncertain'
 returning content_dirty as queued
 `
 
@@ -1249,7 +1339,7 @@ where id = $3
   and status = 'saved'
   and meta_version = $5::integer
   and backup_status in ('none', 'pending', 'uploading', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
   and remote_id is null
 `
 
@@ -1278,8 +1368,8 @@ func (q *Queries) ReserveIndependentUpload(ctx context.Context, arg ReserveIndep
 
 const resetPendingUploads = `-- name: ResetPendingUploads :exec
 update documents
-set backup_status = case when $1::text = 'yandex' and backup_status = 'uploading' then 'failed' else 'none' end,
-    backup_reason = case when $1::text = 'yandex' and backup_status = 'uploading' then 'manual' else null end,
+set backup_status = case when backup_status = 'uploading' then 'failed' else 'none' end,
+    backup_reason = case when backup_status = 'uploading' and $1::text = 'yandex' then 'manual' when backup_status = 'uploading' then 'uncertain' else null end,
     updated_at    = now()
 where user_id = $2
   and status = 'saved'
@@ -1392,64 +1482,6 @@ func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams
 		return nil, err
 	}
 	return items, nil
-}
-
-const setRemoteID = `-- name: SetRemoteID :exec
-update documents
-set remote_id = $1
-where id = $2
-  and user_id = $3
-  and backup_provider = $4
-`
-
-type SetRemoteIDParams struct {
-	RemoteID       pgtype.Text
-	ID             pgtype.UUID
-	UserID         pgtype.UUID
-	BackupProvider pgtype.Text
-}
-
-// Used when MarkSynced lost: the file was moved anyway, so the row must never
-// point at a stale path. Unconditional on meta_version on purpose: correct only
-// while the upload queue, which also runs the sync workers, has one worker
-// (MaxWorkers: 1). Guarded by the provider, so an id of one cloud never lands on
-// a row backed up to another.
-func (q *Queries) SetRemoteID(ctx context.Context, arg SetRemoteIDParams) error {
-	_, err := q.db.Exec(ctx, setRemoteID,
-		arg.RemoteID,
-		arg.ID,
-		arg.UserID,
-		arg.BackupProvider,
-	)
-	return err
-}
-
-const setSyncStatus = `-- name: SetSyncStatus :exec
-update documents
-set sync_status = $1,
-    sync_reason = $2
-where id = $3
-  and user_id = $4
-`
-
-type SetSyncStatusParams struct {
-	SyncStatus string
-	SyncReason pgtype.Text
-	ID         pgtype.UUID
-	UserID     pgtype.UUID
-}
-
-// Unconditional on purpose: correct only while the upload queue, which also runs
-// the sync workers, has one worker (MaxWorkers: 1). A check that must not overwrite
-// a newer state uses TransitionSyncStatus instead.
-func (q *Queries) SetSyncStatus(ctx context.Context, arg SetSyncStatusParams) error {
-	_, err := q.db.Exec(ctx, setSyncStatus,
-		arg.SyncStatus,
-		arg.SyncReason,
-		arg.ID,
-		arg.UserID,
-	)
-	return err
 }
 
 const stuckSyncs = `-- name: StuckSyncs :many
@@ -1616,15 +1648,16 @@ set sync_status = $1,
 where documents.id = $3
   and documents.user_id = $4
   and documents.sync_status = $5
+  and sync_reason is not distinct from $6::text
   and documents.backup_status = 'backed_up'
-  and documents.remote_id = $6
-  and documents.meta_version = $7
+  and documents.remote_id = $7
+  and documents.meta_version = $8
   and ($1::text <> 'ok' or not documents.content_dirty)
   and coalesce((select i.generation
                 from integrations i
                 where i.user_id = $4
                   and i.bot = 'docs'
-                  and i.provider = documents.backup_provider), 0) = $8::bigint
+                  and i.provider = documents.backup_provider), 0) = $9::bigint
 `
 
 type TransitionSyncStatusParams struct {
@@ -1633,6 +1666,7 @@ type TransitionSyncStatusParams struct {
 	ID          pgtype.UUID
 	UserID      pgtype.UUID
 	FromStatus  string
+	FromReason  pgtype.Text
 	RemoteID    pgtype.Text
 	MetaVersion int32
 	Generation  int64
@@ -1641,8 +1675,7 @@ type TransitionSyncStatusParams struct {
 // Conditional: a concurrent edit that queued a sync (pending), a re-upload that
 // gave the row another Drive file, or a new consent to the copy's cloud since
 // the check started (@generation) is never overwritten. A cloud without an
-// integration row is at generation 0, as GetCloudBinding reads it. Like
-// SetSyncStatus it leaves updated_at alone (that clock belongs to uploads and
+// integration row is at generation 0, as GetCloudBinding reads it. It leaves updated_at alone (that clock belongs to uploads and
 // the sweeper).
 func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncStatusParams) (int64, error) {
 	result, err := q.db.Exec(ctx, transitionSyncStatus,
@@ -1651,6 +1684,7 @@ func (q *Queries) TransitionSyncStatus(ctx context.Context, arg TransitionSyncSt
 		arg.ID,
 		arg.UserID,
 		arg.FromStatus,
+		arg.FromReason,
 		arg.RemoteID,
 		arg.MetaVersion,
 		arg.Generation,
@@ -1668,7 +1702,8 @@ set backup_status = $1,
     updated_at    = now()
 where id = $2
   and user_id = $3
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
 `
 
 type UpdateDocumentBackupStatusParams struct {
@@ -1677,9 +1712,7 @@ type UpdateDocumentBackupStatusParams struct {
 	UserID       pgtype.UUID
 }
 
-// Unconditional on purpose: correct only while the upload queue runs one worker
-// (MaxWorkers: 1), so no other writer races this status. Callers set it from any
-// state (a retry, a reset after a disconnect, too_large).
+// A terminal upload is never reset by a delayed job.
 func (q *Queries) UpdateDocumentBackupStatus(ctx context.Context, arg UpdateDocumentBackupStatusParams) error {
 	_, err := q.db.Exec(ctx, updateDocumentBackupStatus, arg.BackupStatus, arg.ID, arg.UserID)
 	return err
@@ -1689,10 +1722,10 @@ const updateDocumentCategory = `-- name: UpdateDocumentCategory :one
 update documents
 set category     = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
-        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then null else sync_reason end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
   and user_id = $5
@@ -1726,10 +1759,10 @@ const updateDocumentTitle = `-- name: UpdateDocumentTitle :one
 update documents
 set title        = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing'
-        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then null else sync_reason end,
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+        and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
   and user_id = $5

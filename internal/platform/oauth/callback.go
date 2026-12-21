@@ -70,17 +70,24 @@ func (s *Service) connect(ctx context.Context, st State, code string) {
 	}
 	// Serialize the final local write with token refresh and provider revoke.
 	// Deletion can still invalidate the claim while exchange is in flight.
-	key := tokenKey(st.UserID, st.Bot)
-	unlock, err := s.tokens.lock(ctx, key)
+	grantCtx, release, err := s.waitGrant(ctx, st.UserID, st.Bot)
 	if err != nil {
+		s.log.WarnContext(ctx, "oauth finalization lock unavailable")
+		return
+	}
+	key := tokenKey(st.UserID, st.Bot)
+	unlock, err := s.tokens.lock(grantCtx, key)
+	if err != nil {
+		release()
 		s.log.WarnContext(ctx, "oauth finalization cancelled")
 		return
 	}
-	result, err := s.store.Finalize(ctx, st, Grant{RefreshTokenEnc: enc, AccountKey: account})
+	result, err := s.store.Finalize(grantCtx, st, Grant{RefreshTokenEnc: enc, AccountKey: account})
 	if err == nil && !result.Busy {
 		s.tokens.drop(key)
 	}
 	unlock()
+	release()
 	if err != nil {
 		s.log.InfoContext(ctx, "oauth finalization rejected")
 		return

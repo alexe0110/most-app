@@ -103,3 +103,28 @@ func (r *FolderCache) DeleteFolderID(ctx context.Context, userID, account, cache
 func (r *FolderCache) CategoryFolderID(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, account docsbot.AccountKey, cat docsbot.Category) (string, bool, error) {
 	return r.folderID(ctx, string(user), provider, string(account), string(cat))
 }
+
+// FolderPending checks reservations by verified account, including ones made
+// by another user connected to the same account.
+func (r *FolderCache) FolderPending(ctx context.Context, account, key string) (bool, error) {
+	return r.q.HasDriveFolderReservation(ctx, HasDriveFolderReservationParams{AccountKey: account, Category: key})
+}
+
+// ReserveFolder marks a folder as being created, so a lost reply is not retried blindly.
+func (r *FolderCache) ReserveFolder(ctx context.Context, user, account, key string) error {
+	return r.SaveFolderID(ctx, user, account, key, "pending")
+}
+
+// ClearFolderPending drops the reservation once the folder is known not to exist.
+func (r *FolderCache) ClearFolderPending(ctx context.Context, user, account, key string) error {
+	uid, err := parseUUID(user)
+	if err != nil {
+		return err
+	}
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
+			return err
+		}
+		return q.ClearDriveFolderReservation(ctx, ClearDriveFolderReservationParams{AccountKey: account, Category: key})
+	})
+}

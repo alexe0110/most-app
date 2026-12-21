@@ -111,6 +111,7 @@ func (r *FakeRepo) DocumentByID(_ context.Context, user docsbot.UserID, id docsb
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if d, ok := r.Docs[id]; ok && d.UserID == user {
+		d.UpdatedAt = r.Updated[id]
 		return d, nil
 	}
 	return docsbot.Document{}, docsbot.ErrNotFound
@@ -192,8 +193,16 @@ func (r *FakeRepo) PurgeStalePending(_ context.Context, olderThan time.Time) (in
 	return n, nil
 }
 
-func (r *FakeRepo) MarkUploading(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
-	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupUploading })
+func (r *FakeRepo) MarkUploading(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, from docsbot.BackupStatus) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Docs[id]
+	if !ok || d.UserID != user || d.BackupStatus != from {
+		return docsbot.ErrUploadChanged
+	}
+	d.BackupStatus, d.BackupReason = docsbot.BackupUploading, ""
+	r.Docs[id] = d
+	return nil
 }
 
 func (r *FakeRepo) SetBackupStatus(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, s docsbot.BackupStatus) error {
@@ -398,4 +407,8 @@ func (r *FakeRepo) ListByCategory(_ context.Context, user docsbot.UserID, cat do
 		end = len(all)
 	}
 	return all[offset:end], nil
+}
+
+func (r *FakeRepo) LockCloudWork(ctx context.Context, _ docsbot.UserID, _ docsbot.DocumentID) (context.Context, func(), error) {
+	return ctx, func() {}, nil
 }

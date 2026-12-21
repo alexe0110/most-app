@@ -43,6 +43,11 @@ func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx
 // returned. A refresh also fills in an unknown account where the provider's
 // lookup is not optional.
 func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
+	ctx, release, err := s.lockGrant(ctx, userID, bot)
+	if err != nil {
+		return nil, fmt.Errorf("lock grant: %w", err)
+	}
+	defer release()
 	key := tokenKey(userID, bot)
 	unlock, err := s.tokens.lock(ctx, key)
 	if err != nil {

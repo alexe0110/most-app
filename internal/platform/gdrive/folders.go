@@ -3,12 +3,15 @@ package gdrive
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 // This file resolves the folders files go into: "<root>/<category folder>",
@@ -21,6 +24,9 @@ type FolderCache interface {
 	FolderID(ctx context.Context, userID, account, cacheKey string) (id string, ok bool, err error)
 	SaveFolderID(ctx context.Context, userID, account, cacheKey, id string) error
 	DeleteFolderID(ctx context.Context, userID, account, cacheKey string) error
+	FolderPending(ctx context.Context, account, key string) (bool, error)
+	ReserveFolder(ctx context.Context, user, account, key string) error
+	ClearFolderPending(ctx context.Context, user, account, key string) error
 }
 
 // folderSlot is where a resolved folder id is cached: a user's account and a
@@ -35,7 +41,22 @@ func (f folderSlot) cached() bool { return f.key != "" && f.account != "" }
 // resolveFolder returns the id of "<root>/<folderName>", the category folder
 // cached in slot; the root folder is never cached.
 func (s *Service) resolveFolder(ctx context.Context, httpc *http.Client, slot folderSlot, folderName string) (string, error) {
-	rootID, err := s.ensureFolder(ctx, httpc, folderSlot{userID: slot.userID}, s.rootFolder, "root")
+	if s.folderLocker != nil {
+		if slot.account == "" {
+			// OAuth may have learned the account since the caller read its binding.
+			// A new attempt will carry the verified key.
+			return "", oauth.ErrAccountUnknown
+		}
+		// An unknown account may be the same as any known one. Serialize only
+		// folder lookup/creation; upload and file placement have their own locks.
+		workCtx, release, err := s.folderLocker.Acquire(ctx, "folder:google")
+		if err != nil {
+			return "", err
+		}
+		defer release()
+		ctx = workCtx
+	}
+	rootID, err := s.ensureFolder(ctx, httpc, folderSlot{userID: slot.userID, account: slot.account}, s.rootFolder, "root")
 	if err != nil {
 		return "", fmt.Errorf("ensure root folder: %w", err)
 	}
@@ -68,19 +89,56 @@ func (s *Service) ensureFolder(ctx context.Context, httpc *http.Client, slot fol
 		}
 	}
 
-	id, err := s.findFolder(ctx, httpc, name, parentID)
+	id, err := s.findOrCreateFolder(ctx, httpc, slot, name, parentID)
 	if err != nil {
 		return "", err
-	}
-	if id == "" {
-		id, err = s.createFolder(ctx, httpc, name, parentID)
-		if err != nil {
-			return "", err
-		}
 	}
 	if slot.cached() {
 		if err := s.cache.SaveFolderID(ctx, slot.userID, slot.account, slot.key, id); err != nil {
 			return "", fmt.Errorf("save folder cache: %w", err)
+		}
+	}
+	return id, nil
+}
+
+// findOrCreateFolder reserves even the uncached root before a create call.
+// The key is distinct from category slugs and includes the parent and name.
+func (s *Service) findOrCreateFolder(ctx context.Context, httpc *http.Client, slot folderSlot, name, parentID string) (string, error) {
+	id, err := s.findFolder(ctx, httpc, name, parentID)
+	if err != nil {
+		return "", err
+	}
+	// Tests and unguarded standalone clients can still resolve known folders.
+	if s.folderLocker == nil {
+		if id != "" {
+			return id, nil
+		}
+		return s.createFolder(ctx, httpc, name, parentID)
+	}
+	key := fmt.Sprintf("!pending:%x", sha256.Sum256([]byte(slot.account+"\x00"+parentID+"\x00"+name)))
+	pending, err := s.cache.FolderPending(ctx, slot.account, key)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		if pending {
+			return "", ErrNotOwner
+		}
+		if err := s.cache.ReserveFolder(ctx, slot.userID, slot.account, key); err != nil {
+			return "", err
+		}
+		id, err = s.createFolder(ctx, httpc, name, parentID)
+		if err != nil {
+			return "", err
+		}
+		if id == "" {
+			return "", ErrNotOwner
+		}
+		pending = true
+	}
+	if pending {
+		if err := s.cache.ClearFolderPending(ctx, slot.userID, slot.account, key); err != nil {
+			return "", err
 		}
 	}
 	return id, nil

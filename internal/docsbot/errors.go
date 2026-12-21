@@ -51,3 +51,6 @@ var (
 	// ErrFeedbackNotFound means no feedback message of a known user sits under that id.
 	ErrFeedbackNotFound = errors.New("feedback message not found")
 )
+
+// ErrCloudBusy means another process owns the operation or lock capacity is full.
+var ErrCloudBusy = errors.New("cloud operation busy")

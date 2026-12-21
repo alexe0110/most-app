@@ -181,3 +181,7 @@ func TestSyncWorker_markFailureIsLoggedNotReturned(t *testing.T) {
 	require.Equal(t, 1, notify.syncOutcome)
 	require.Equal(t, 1, notify.reconnect)
 }
+
+func (*fakeSyncer) LockCloudWork(ctx context.Context, _ docsbot.UserID, _ docsbot.DocumentID) (context.Context, func(), error) {
+	return ctx, func() {}, nil
+}

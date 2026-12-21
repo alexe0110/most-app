@@ -44,13 +44,17 @@ func (r *Documents) FailBackup(ctx context.Context, user docsbot.UserID, id docs
 
 // MarkUploading sets the status to uploading without touching updated_at, so
 // the sweeper's 24h backstop counts from enqueue time.
-func (r *Documents) MarkUploading(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
+func (r *Documents) MarkUploading(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, from docsbot.BackupStatus) error {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return err
 	}
 	if err := r.cloudWrite(ctx, uid, false, func(q *Queries) error {
-		return q.MarkDocumentUploading(ctx, MarkDocumentUploadingParams{ID: docID, UserID: uid})
+		n, err := q.MarkDocumentUploading(ctx, MarkDocumentUploadingParams{ID: docID, UserID: uid, FromStatus: string(from)})
+		if err == nil && n == 0 {
+			return docsbot.ErrUploadChanged
+		}
+		return err
 	}); err != nil {
 		return fmt.Errorf("mark document uploading: %w", err)
 	}
@@ -132,64 +136,6 @@ func (r *Documents) StuckSyncs(ctx context.Context, olderThan time.Time, limit i
 	return out, nil
 }
 
-// MarkSynced records a finished sync and the remote file's current id if the
-// document is unchanged since version.
-func (r *Documents) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
-	docID, uid, err := ids(id, user)
-	if err != nil {
-		return false, err
-	}
-	var n int64
-	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
-		var err error
-		n, err = q.MarkSynced(ctx, MarkSyncedParams{
-			ID: docID, UserID: uid, MetaVersion: int32(version), RemoteID: pgtype.Text{String: remoteID, Valid: true},
-		})
-		return err
-	})
-	if err != nil {
-		return false, fmt.Errorf("mark synced: %w", err)
-	}
-	return n > 0, nil
-}
-
-// SetRemoteID stores the remote file's current id while the document is backed
-// up to provider.
-func (r *Documents) SetRemoteID(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string) error {
-	docID, uid, err := ids(id, user)
-	if err != nil {
-		return err
-	}
-	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
-		return q.SetRemoteID(ctx, SetRemoteIDParams{
-			ID: docID, UserID: uid,
-			BackupProvider: pgtype.Text{String: string(provider), Valid: true},
-			RemoteID:       pgtype.Text{String: remoteID, Valid: true},
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("set remote id: %w", err)
-	}
-	return nil
-}
-
-// SetSyncStatus sets sync_status and sync_reason ("" clears the reason).
-func (r *Documents) SetSyncStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, s docsbot.SyncStatus, reason string) error {
-	docID, uid, err := ids(id, user)
-	if err != nil {
-		return err
-	}
-	err = r.cloudWrite(ctx, uid, false, func(q *Queries) error {
-		return q.SetSyncStatus(ctx, SetSyncStatusParams{
-			ID: docID, UserID: uid, SyncStatus: string(s), SyncReason: pgtype.Text{String: reason, Valid: reason != ""},
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("set sync status: %w", err)
-	}
-	return nil
-}
-
 // TransitionSyncStatus moves sync_status from -> to for a backed-up document and
 // reports whether the row still had the from status and the checked remote file.
 func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, change docsbot.SyncTransition) (bool, error) {
@@ -198,12 +144,12 @@ func (r *Documents) TransitionSyncStatus(ctx context.Context, user docsbot.UserI
 		return false, err
 	}
 	var n int64
-	err = r.cloudWrite(ctx, uid, true, func(q *Queries) error {
+	err = r.cloudWrite(ctx, uid, false, func(q *Queries) error {
 		var err error
 		n, err = q.TransitionSyncStatus(ctx, TransitionSyncStatusParams{
 			ID: docID, UserID: uid, FromStatus: string(change.From), ToStatus: string(change.To),
 			RemoteID: pgtype.Text{String: change.RemoteID, Valid: true}, MetaVersion: int32(change.MetaVersion),
-			Reason: pgtype.Text{String: change.Reason, Valid: change.Reason != ""}, Generation: change.Generation,
+			Reason: pgtype.Text{String: change.Reason, Valid: change.Reason != ""}, Generation: change.Generation, FromReason: optionalText(change.FromReason),
 		})
 		return err
 	})

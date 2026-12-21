@@ -103,6 +103,8 @@ func yandexManualCopyText(doc docsbot.Document) string {
 // file is never changed, whoever holds it.
 func deletedRemoteText(d docsbot.Deleted) string {
 	switch {
+	case d.Unconfirmed:
+		return fmt.Sprintf(textTrashUnconfirmed, cloudOf(d.Provider).Loc)
 	case d.Provider == docsbot.ProviderYandex:
 		return textDeletedYandex
 	case d.OtherAccount:

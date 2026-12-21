@@ -75,6 +75,7 @@ type SavedGroup struct {
 // or another account of it: OtherAccount), so the user has to remove it by
 // hand; Provider is that cloud.
 type Deleted struct {
+	Unconfirmed  bool // an unresolved cloud write may still be in flight
 	RemoteKept   bool
 	Provider     Provider
 	OtherAccount bool

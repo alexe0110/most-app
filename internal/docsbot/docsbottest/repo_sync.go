@@ -11,22 +11,6 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// MarkSynced mirrors MarkSynced: only a pending sync at the same meta_version.
-func (r *FakeRepo) MarkSynced(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, version int, remoteID string) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if b, ok := docsbot.ExpectedBinding(ctx); ok && (b.Generation != r.Generation || b.Provider != r.Chosen) {
-		return false, docsbot.ErrBindingChanged
-	}
-	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || d.MetaVersion != version || d.SyncStatus != docsbot.SyncPending {
-		return false, nil
-	}
-	d.SyncStatus, d.SyncReason, d.ContentDirty, d.RemoteID = docsbot.SyncOK, "", false, remoteID
-	r.Docs[id] = d
-	return true, nil
-}
-
 // SetRemoteID mirrors SetRemoteID: no version check, only a row backed up to provider.
 func (r *FakeRepo) SetRemoteID(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, provider docsbot.Provider, remoteID string) error {
 	r.mu.Lock()
@@ -45,7 +29,7 @@ func (r *FakeRepo) TransitionSyncStatus(_ context.Context, user docsbot.UserID, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Docs[id]
-	if !ok || d.UserID != user || d.SyncStatus != change.From || d.BackupStatus != docsbot.BackupBackedUp ||
+	if !ok || d.UserID != user || d.SyncStatus != change.From || d.SyncReason != change.FromReason || d.BackupStatus != docsbot.BackupBackedUp ||
 		d.RemoteID != change.RemoteID || d.MetaVersion != change.MetaVersion || (change.To == docsbot.SyncOK && d.ContentDirty) ||
 		change.Generation != r.Generation {
 		return false, nil

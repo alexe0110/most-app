@@ -18,9 +18,10 @@ import (
 // Syncs and Uploads, translating sqlc rows to and from domain types; Syncs and
 // Uploads also queue their jobs through JobInserter inside the same transaction.
 type Documents struct {
-	pool *pgxpool.Pool
-	q    *Queries
-	jobs JobInserter
+	pool  *pgxpool.Pool
+	q     *Queries
+	jobs  JobInserter
+	locks *CloudLocks
 }
 
 var (
@@ -32,8 +33,11 @@ var (
 // NewDocuments wires Documents around an existing pool; jobs enqueues the jobs
 // that commit together with a document change.
 func NewDocuments(pool *pgxpool.Pool, jobs JobInserter) *Documents {
-	return &Documents{pool: pool, q: New(pool), jobs: jobs}
+	return &Documents{pool: pool, q: New(pool), jobs: jobs, locks: NewCloudLocks(pool)}
 }
+
+// CloudLocks returns the session coordinator shared by the storage adapters.
+func (r *Documents) CloudLocks() *CloudLocks { return r.locks }
 
 // DocumentByFileUniqueID returns the user's document for a Telegram file.
 func (r *Documents) DocumentByFileUniqueID(ctx context.Context, user docsbot.UserID, uniqueID string) (docsbot.Document, error) {
@@ -196,6 +200,7 @@ func toDocument(d Document) docsbot.Document {
 		MetaVersion:     int(d.MetaVersion),
 		ContentDirty:    d.ContentDirty,
 		CreatedAt:       d.CreatedAt.Time,
+		UpdatedAt:       d.UpdatedAt.Time,
 	}
 }
 

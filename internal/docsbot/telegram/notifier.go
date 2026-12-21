@@ -22,6 +22,7 @@ type notifierService interface {
 	CloseStatus(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error
 	SetStatusMessageID(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID, messageID int) error
 	ChosenStorage(ctx context.Context, user docsbot.UserID) (docsbot.Provider, error)
+	NotificationBinding(ctx context.Context, user docsbot.UserID) (docsbot.Binding, error)
 }
 
 // editInterval is the minimum gap between edits of one status message, to stay
@@ -32,14 +33,19 @@ const editInterval = time.Second
 // only has to outlive editInterval: an older edit no longer delays the next one.
 const lastEditTTL = time.Minute
 
+type notificationLocker interface {
+	AcquireWait(ctx context.Context, key string, wait time.Duration) (context.Context, func(), error)
+}
+
 // Notifier posts upload outcomes to the user in Telegram. It satisfies
 // docsbot/jobs.Notifier (checked where it is bound to the worker in cmd).
 type Notifier struct {
-	out   tg.Sender
-	users userLookup
-	auth  Authorizer
-	svc   notifierService
-	log   *slog.Logger
+	out    tg.Sender
+	users  userLookup
+	auth   Authorizer
+	svc    notifierService
+	log    *slog.Logger
+	locker notificationLocker
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
 
@@ -78,6 +84,32 @@ func WithNotifierYandexFolder(folder string) NotifierOption {
 	return func(n *Notifier) { n.yandexFolder = folder }
 }
 
+// WithNotifierLocker serializes redraws of the same user's status messages
+// across worker processes.
+func WithNotifierLocker(locker notificationLocker) NotifierOption {
+	return func(n *Notifier) { n.locker = locker }
+}
+
+func (n *Notifier) lockNotice(ctx context.Context, key string) (context.Context, func(), error) {
+	if n.locker == nil {
+		return ctx, func() {}, nil
+	}
+	return n.locker.AcquireWait(ctx, key, 45*time.Second)
+}
+
+func (n *Notifier) noticeCurrent(ctx context.Context, user docsbot.UserID, reconnect bool) (bool, error) {
+	expected, guarded := docsbot.ExpectedBinding(ctx)
+	if !guarded {
+		return true, nil
+	}
+	current, err := n.svc.NotificationBinding(ctx, user)
+	if err != nil {
+		return false, err
+	}
+	return current.Provider == expected.Provider && current.Generation == expected.Generation &&
+		(expected.Account == "" || current.Account == expected.Account) && (!reconnect || !current.Active), nil
+}
+
 // dropRename ends a rename prompt shown on a message the Notifier is about to redraw.
 func (n *Notifier) dropRename(chat int64, msg int) {
 	if n.renames != nil {
@@ -89,6 +121,15 @@ func (n *Notifier) dropRename(chat int64, msg int) {
 // status message, or, for a document outside one, sends a single notice. It only
 // returns errors; the worker logs them.
 func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error {
+	ctx, release, err := n.lockNotice(ctx, "status:"+string(user))
+	if err != nil {
+		return fmt.Errorf("lock status notification: %w", err)
+	}
+	defer release()
+	current, err := n.noticeCurrent(ctx, user, false)
+	if err != nil || !current {
+		return err
+	}
 	view, err := n.svc.StatusView(ctx, user, doc)
 	if err != nil {
 		return fmt.Errorf("status view: %w", err)
@@ -98,6 +139,9 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	}
 	text, kb := renderStatusMessage(view, n.yandexFolder)
 	n.throttle(view.Message.ID)
+	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
+		return err
+	}
 	n.dropRename(view.Message.ChatID, view.Message.MessageID) // the redraw overwrites a prompt shown here
 	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
 	n.dropRename(view.Message.ChatID, view.Message.MessageID)
@@ -141,9 +185,12 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 		}
 		text, kb = fmt.Sprintf(textBackedUp, doc.Title, cloud.Loc), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		if doc.BackupReason.Manual() {
+		switch {
+		case doc.BackupReason == docsbot.BackupReasonUncertain:
+			text, kb = textStorageUploadUncertain, cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
+		case doc.BackupReason.Manual():
 			text, kb = yandexManualCopyText(doc), cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
-		} else {
+		default:
 			text, kb = fmt.Sprintf(textBackupFailed, doc.Title, cloud.Acc), retryKeyboard(doc.ID)
 		}
 	default:
@@ -160,6 +207,9 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 // SyncOutcome shows the document's card after a cloud sync failed or found the
 // remote file gone, with the matching button (retry or re-upload).
 func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error {
+	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
+		return err
+	}
 	card, err := n.svc.Card(ctx, user, doc)
 	if errors.Is(err, docsbot.ErrNotFound) {
 		return nil
@@ -182,6 +232,9 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	// The card goes out as a new message: no folder row, it would push the actions down.
 	card.CategoryFolderID = ""
 	kb := cardKeyboardWith(card, "", url, n.yandexFolder)
+	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
+		return err
+	}
 	_, err = n.out.TrySend(ctx, chatID, cardText(card), tg.WithHTML(), tg.WithKeyboard(kb))
 	return n.out.IgnoreBlocked(ctx, err)
 }
@@ -194,7 +247,7 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
 	keyboard := deletedRemoteKeyboard(provider, n.yandexFolder, nil)
-	_, err = n.out.TrySend(ctx, chatID, deletedRemoteText(docsbot.Deleted{Provider: provider}), tg.WithKeyboard(keyboard))
+	_, err = n.out.TrySend(ctx, chatID, fmt.Sprintf(textTrashUnconfirmed, cloudOf(provider).Loc), tg.WithKeyboard(keyboard))
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
@@ -215,6 +268,17 @@ func (n *Notifier) throttle(id docsbot.StatusMessageID) {
 // retry can still reach the user. A blocked bot does count: retrying on every
 // upload would not help.
 func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
+	if b, ok := docsbot.ExpectedBinding(ctx); ok {
+		workCtx, release, err := n.lockNotice(ctx, "oauth:"+docsbot.BotName+":"+string(b.Provider)+":"+string(user))
+		if err != nil {
+			return err
+		}
+		defer release()
+		ctx = workCtx
+	}
+	if current, err := n.noticeCurrent(ctx, user, true); err != nil || !current {
+		return err
+	}
 	if _, prompted := n.revokedAt.Get(user); prompted {
 		return nil
 	}
@@ -226,6 +290,9 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 	chosen, cErr := n.svc.ChosenStorage(ctx, user)
 	if cErr != nil {
 		n.log.WarnContext(ctx, "chosen storage", "err", cErr, "user_id", user)
+	}
+	if current, err := n.noticeCurrent(ctx, user, true); err != nil || !current {
+		return err
 	}
 	cloud := cloudOf(chosen)
 	text := fmt.Sprintf(textReconnect, cloud.Dat, cloud.Nom)

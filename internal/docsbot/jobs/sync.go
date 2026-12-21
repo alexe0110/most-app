@@ -27,6 +27,7 @@ func (StorageSyncArgs) Kind() string { return "storage_sync" }
 
 // Syncer is the subset of docsbot.Service the sync worker needs.
 type Syncer interface {
+	cloudLocker
 	SyncRemote(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (docsbot.SyncResult, error)
 	MarkSyncFailed(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, reason string) error
 }
@@ -52,19 +53,29 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)
 
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer release()
 	start := time.Now()
 	res, err := w.svc.SyncRemote(ctx, user, id)
 	if res.Binding != nil {
 		ctx = docsbot.WithBinding(ctx, *res.Binding)
 	}
+	ctx = docsbot.WithSyncSnapshot(ctx, res.Doc)
 	switch {
 	case errors.Is(err, docsbot.ErrBindingChanged):
-		return river.JobSnooze(5 * time.Second)
-	case admission.Rejected(err):
+		w.log.DebugContext(ctx, "stale cloud operation skipped", "job_id", job.ID)
+		return nil
+	case admission.Rejected(err), errors.Is(err, docsbot.ErrCloudBusy):
 		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkSyncFailed(ctx, user, id, docsbot.SyncReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark sync failed", "err", err, "user_id", user, "doc_id", id)
+			if errors.Is(err, docsbot.ErrBindingChanged) {
+				return nil
+			}
 		}
 		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
 		notifyWarn(ctx, w.log, "Reconnect", w.notify.Reconnect(ctx, user), user)
@@ -75,6 +86,9 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
 			if markErr := w.svc.MarkSyncFailed(ctx, user, id, ""); markErr != nil {
 				w.log.ErrorContext(ctx, "mark sync failed", "err", markErr, "user_id", user, "doc_id", id)
+				if errors.Is(markErr, docsbot.ErrBindingChanged) {
+					return nil
+				}
 			}
 			notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
 			w.log.ErrorContext(ctx, "storage sync failed permanently", "job_id", job.ID, "attempt", job.Attempt,
@@ -85,6 +99,9 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 		return fmt.Errorf("sync document: %w", err)
 	}
 	switch {
+	case res.Doc.SyncStatus == docsbot.SyncFailed && res.Doc.SyncReason == docsbot.SyncReasonRevoked:
+		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
+		notifyWarn(ctx, w.log, "Reconnect", w.notify.Reconnect(ctx, user), user)
 	case res.Manual:
 		notifyWarn(ctx, w.log, "SyncOutcome", w.notify.SyncOutcome(ctx, user, id), user, id)
 		w.log.InfoContext(ctx, "storage sync requires manual recovery", "user_id", user, "doc_id", id)

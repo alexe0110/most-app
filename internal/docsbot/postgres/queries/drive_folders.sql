@@ -30,3 +30,11 @@ where user_id = @user_id
 delete
 from drive_folders
 where user_id = @user_id;
+
+-- name: HasDriveFolderReservation :one
+select exists(select 1 from drive_folders
+    where provider = 'google' and account_key = @account_key::text and category = @category)::boolean;
+
+-- name: ClearDriveFolderReservation :exec
+delete from drive_folders
+where provider = 'google' and account_key = @account_key::text and category = @category;

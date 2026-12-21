@@ -277,7 +277,7 @@ func TestDeleteDocument_trashArgsPreserveOwnerProviderDocumentAndAccount(t *test
 			var got jobs.StorageTrashArgs
 			require.NoError(t, json.Unmarshal(raw, &got))
 			require.Equal(t, jobs.StorageTrashArgs{
-				UserID: string(e.user), Provider: string(provider), RemoteID: remote, DocumentID: string(id), Generation: new(int64),
+				UserID: string(e.user), Provider: string(provider), RemoteID: remote, DocumentID: string(id), OwnedDeletion: true, Generation: new(int64),
 			}, got)
 		})
 	}

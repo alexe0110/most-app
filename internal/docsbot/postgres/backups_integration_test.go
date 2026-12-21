@@ -32,6 +32,7 @@ func TestBackups_markAndList(t *testing.T) {
 	a := savedDoc(t, repo, user, "a")
 	b := savedDoc(t, repo, user, "b")
 
+	require.NoError(t, repo.MarkUploading(ctx, user, a.ID, docsbot.BackupNone))
 	_, err := repo.MarkBackedUp(ctx, user, a.ID, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-a"})
 	require.NoError(t, err)
 	got, err := repo.DocumentByID(ctx, user, a.ID)
@@ -174,16 +175,15 @@ func TestBackups_failReason(t *testing.T) {
 	require.Contains(t, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp), other.ID)
 	require.Empty(t, reason(other.ID), "a bulk claim clears the reason")
 
-	// A worker that was already running when the sweeper failed its document
-	// still finishes: success and the uploading claim must not keep a stale reason.
+	// A late result cannot overwrite a failed document.
 	late := savedDoc(t, repo, user, "late")
 	require.NoError(t, repo.FailBackup(ctx, user, late.ID, docsbot.BackupReasonUnavailable))
-	require.NoError(t, repo.MarkUploading(ctx, user, late.ID))
+	require.NoError(t, repo.MarkUploading(ctx, user, late.ID, docsbot.BackupFailed))
 	require.Empty(t, reason(late.ID), "uploading clears the reason")
 	require.NoError(t, repo.FailBackup(ctx, user, late.ID, docsbot.BackupReasonUnavailable))
 	_, err = repo.MarkBackedUp(ctx, user, late.ID, docsbot.BackedUp{Provider: docsbot.ProviderGoogle, RemoteID: "drive-late"})
-	require.NoError(t, err)
-	require.Empty(t, reason(late.ID), "a successful upload clears the reason")
+	require.ErrorIs(t, err, docsbot.ErrNotFound)
+	require.Equal(t, docsbot.BackupReasonUnavailable, reason(late.ID), "a late completion must leave the current failure")
 
 	foreign := docsbot.UserID("00000000-0000-0000-0000-000000000000")
 	require.NoError(t, repo.FailBackup(ctx, foreign, doc.ID, docsbot.BackupReasonQuota))
@@ -223,7 +223,7 @@ func TestBackups_independentReservationSurvivesStaleWork(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.NoError(t, e.repo.FailBackup(bound, e.user, id, docsbot.BackupReasonUnavailable))
-	require.NoError(t, e.repo.MarkUploading(bound, e.user, id))
+	require.ErrorIs(t, e.repo.MarkUploading(bound, e.user, id, docsbot.BackupFailed), docsbot.ErrUploadChanged)
 	_, err = e.pool.Exec(ctx, `update integrations set generation = 2, account_key = 'b' where user_id = $1::uuid`, string(e.user))
 	require.NoError(t, err)
 	require.ErrorIs(t, e.repo.FinishIndependent(bound, e.user, id, docsbot.IndependentResult{Locator: locator, Reason: docsbot.BackupReasonIndependent}), docsbot.ErrBindingChanged)

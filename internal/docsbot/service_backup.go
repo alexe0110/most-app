@@ -37,7 +37,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	if err != nil {
 		return BackupResult{}, fmt.Errorf("load document: %w", err)
 	}
-	if doc.BackupStatus == BackupBackedUp {
+	if doc.BackupStatus == BackupBackedUp || doc.BackupStatus == BackupTooLarge {
 		return BackupResult{Doc: doc, Noop: true}, nil
 	}
 	b, storage, err := s.binding(ctx, user)
@@ -47,14 +47,22 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	if !matchesQueuedCloud(ctx, b) {
 		return BackupResult{Noop: true}, nil
 	}
-	defer func() { result.Binding = &b }()
+	defer func() {
+		result.Binding = &b
+		if result.Doc.ID == "" {
+			result.Doc = doc
+		}
+	}()
 	ctx = WithBinding(ctx, b)
 	provider := b.Provider
 	if doc.BackupReason.Manual() {
 		// Repeat delivery after a lost result/notice must refresh the status
 		// message but cannot issue another write.
-		matches := provider == ProviderYandex && (doc.BackupAccount == "" || doc.BackupAccount == b.Account)
+		matches := (doc.BackupReason == BackupReasonUncertain || provider == ProviderYandex) && (doc.BackupAccount == "" || doc.BackupAccount == b.Account)
 		return BackupResult{Doc: doc, Noop: !matches}, nil
+	}
+	if _, queued := ctx.Value(queuedCloudKey{}).(*CloudTarget); queued && doc.BackupStatus != BackupPending && doc.BackupStatus != BackupUploading {
+		return BackupResult{Noop: true}, nil
 	}
 	if provider == "" {
 		return s.backupDropped(ctx, user, id)
@@ -73,16 +81,13 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	}
 	defer release()
 	startVersion := doc.MetaVersion
-	// Do not bump updated_at here: a poisoned document that crashes every
-	// attempt must still age out to failed via the sweeper's 24h backstop.
-	if _, independent := storage.(IndependentStorage); !independent {
-		if err := s.repo.MarkUploading(ctx, user, id); err != nil {
-			return BackupResult{}, fmt.Errorf("mark uploading: %w", err)
-		}
-	}
+	reconcile := doc.BackupStatus == BackupUploading
 
 	data, mime, err := s.files.Download(ctx, doc.TgFileID)
 	if errors.Is(err, ErrFileTooLarge) {
+		if reconcile {
+			return BackupResult{}, ErrStorageManual
+		}
 		if err := s.repo.SetBackupStatus(ctx, user, id, BackupTooLarge); err != nil {
 			return BackupResult{}, fmt.Errorf("mark too large: %w", err)
 		}
@@ -93,9 +98,18 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 		return BackupResult{}, fmt.Errorf("download file: %w", err)
 	}
 
+	// Do not bump updated_at here: a poisoned document that crashes every
+	// attempt must still age out to failed via the sweeper's 24h backstop.
+	if _, independent := storage.(IndependentStorage); !independent {
+		if err := s.repo.MarkUploading(ctx, user, id, doc.BackupStatus); err != nil {
+			return BackupResult{}, fmt.Errorf("mark uploading: %w", err)
+		}
+		doc.BackupStatus = BackupUploading
+	}
+
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	upload := StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account}
+	upload := StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account, Reconcile: reconcile}
 	var file RemoteFile
 	if independent, ok := storage.(IndependentStorage); ok {
 		prepared, prepareErr := independent.PrepareUpload(ctx, user, upload)
@@ -109,15 +123,30 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	} else {
 		file, err = storage.Upload(ctx, user, upload)
 	}
+	if errors.Is(err, ErrCloudBusy) {
+		// No provider write was made while the folder/grant lock was busy.
+		if !upload.Reconcile {
+			if resetErr := s.repo.SetBackupStatus(ctx, user, id, BackupPending); resetErr != nil {
+				return BackupResult{}, resetErr
+			}
+		}
+		return BackupResult{}, err
+	}
 	if errors.Is(err, ErrStorageDisconnected) {
-		// User disconnected cloud storage mid-upload.
+		// A concurrent disconnect already invalidates this operation's binding.
+		// Preserve an ambiguous upload if the remote call started.
+		if reconcile {
+			return BackupResult{}, ErrStorageManual
+		}
 		return s.backupDropped(ctx, user, id)
 	}
-	if errors.Is(err, ErrStorageRevoked) {
-		return BackupResult{}, ErrStorageRevoked
-	}
-	if errors.Is(err, ErrStorageFull) {
-		return BackupResult{}, ErrStorageFull
+	if errors.Is(err, ErrStorageRevoked) || errors.Is(err, ErrStorageFull) {
+		// A read-only reconciliation failure says nothing about the original
+		// write. Do not turn it into a retryable upload.
+		if reconcile {
+			return BackupResult{}, ErrStorageManual
+		}
+		return BackupResult{}, err
 	}
 	if err != nil {
 		return BackupResult{}, fmt.Errorf("upload to storage: %w", err)
@@ -125,12 +154,15 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 
 	queued, err := s.syncs.MarkBackedUp(ctx, user, id, BackedUp{
 		Provider: provider, RemoteID: file.ID, StartVersion: startVersion, Pages: pages, NeedsPlacement: file.NeedsPlacement,
-		Generation: b.Generation,
+		Generation: b.Generation, ExpectedStatus: doc.BackupStatus,
 	})
 	if errors.Is(err, ErrNotFound) {
 		// Deleted while the file was uploading: nobody references the file, so
 		// trash it (best effort; a failure leaves an orphan the user can delete
 		// and is reported to the worker to log).
+		if _, checkErr := s.repo.DocumentByID(ctx, user, id); !errors.Is(checkErr, ErrNotFound) {
+			return BackupResult{Noop: checkErr == nil}, checkErr
+		}
 		ref := RemoteRef{DocID: id, RemoteID: file.ID, Account: b.Account}
 		return BackupResult{Noop: true, OrphanTrashErr: s.TrashRemote(ctx, user, provider, ref)}, nil
 	}
@@ -226,6 +258,7 @@ func (s *Service) MarkBackupFailed(ctx context.Context, user UserID, id Document
 
 // SweepResult summarizes one sweeper run.
 type SweepResult struct {
+	Busy     int
 	Found    int
 	Requeued int
 	Failed   []StuckUpload
@@ -246,42 +279,61 @@ func (s *Service) SweepStuckUploads(ctx context.Context) (SweepResult, error) {
 	}
 	res.Found = len(rows)
 	for _, r := range rows {
-		workCtx := ctx
-		if r.Binding != nil {
-			workCtx = WithBinding(ctx, *r.Binding)
+		if err := s.sweepUpload(ctx, now, r, &res); err != nil {
+			return res, err
 		}
-		if now.Sub(r.UpdatedAt) >= sweepFailAfter {
-			reason := BackupReasonUnavailable
-			if r.Binding != nil && r.Binding.Provider == ProviderYandex {
-				doc, err := s.repo.DocumentByID(workCtx, r.User, r.ID)
-				if errors.Is(err, ErrNotFound) {
-					continue
-				}
-				if err != nil {
-					return res, fmt.Errorf("load stuck upload: %w", err)
-				}
-				if doc.BackupStatus == BackupUploading {
-					reason = BackupReasonManual
-				}
-			}
-			if err := s.repo.FailBackup(workCtx, r.User, r.ID, reason); err != nil {
-				if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
-					continue
-				}
-				return res, fmt.Errorf("fail stuck upload: %w", err)
-			}
-			res.Failed = append(res.Failed, r)
-			continue
-		}
-		if err := s.uploads.RequeueUpload(workCtx, r.User, r.ID); err != nil {
-			if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
-				continue
-			}
-			return res, fmt.Errorf("requeue stuck upload: %w", err)
-		}
-		res.Requeued++
 	}
 	return s.sweepStuckSyncs(ctx, now, res)
+}
+
+func (s *Service) sweepUpload(ctx context.Context, now time.Time, r StuckUpload, res *SweepResult) error {
+	ctx, release, err := s.LockCloudWork(ctx, r.User, r.ID)
+	if errors.Is(err, ErrCloudBusy) {
+		res.Busy++
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.Binding != nil {
+		ctx = WithBinding(ctx, *r.Binding)
+	}
+	doc, err := s.repo.DocumentByID(ctx, r.User, r.ID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if doc.UpdatedAt.After(r.UpdatedAt) || (doc.BackupStatus != BackupPending && doc.BackupStatus != BackupUploading) {
+		return nil
+	}
+	if now.Sub(r.UpdatedAt) >= sweepFailAfter {
+		reason := BackupReasonUnavailable
+		if doc.BackupStatus == BackupUploading {
+			reason = BackupReasonUncertain
+			if r.Binding != nil && r.Binding.Provider == ProviderYandex {
+				reason = BackupReasonManual
+			}
+		}
+		if err := s.repo.FailBackup(ctx, r.User, r.ID, reason); err != nil {
+			if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		res.Failed = append(res.Failed, r)
+		return nil
+	}
+	if err := s.uploads.RequeueUpload(ctx, r.User, r.ID); err != nil {
+		if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	res.Requeued++
+	return nil
 }
 
 // TransferSaved moves every saved document not yet backed up to the cloud, tracked by
