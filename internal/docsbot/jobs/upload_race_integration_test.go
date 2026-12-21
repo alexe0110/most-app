@@ -256,7 +256,7 @@ func TestUploadDocument_batchCreatesFoldersOnce(t *testing.T) {
 	enq := postgres.NewDocuments(pool, jq)
 	svc := newService(pool, enq, jq, raceStorage{gd: gd})
 	workers := river.NewWorkers()
-	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{})
+	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{}, nil)
 	queue, err := pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})
 	require.NoError(t, err)
 

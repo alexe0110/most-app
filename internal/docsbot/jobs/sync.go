@@ -44,6 +44,7 @@ type syncWorker struct {
 	river.WorkerDefaults[StorageSyncArgs]
 	svc    Syncer
 	notify SyncNotifier
+	gate   *OwnerGate
 	log    *slog.Logger
 }
 
@@ -53,12 +54,13 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)
 
-	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.gate, w.log, user, id)
 	if lockErr != nil {
 		return lockErr
 	}
 	defer release()
 	start := time.Now()
+	logStarted(ctx, w.log, "sync started", job.JobRow, "user_id", user, "doc_id", id)
 	res, err := w.svc.SyncRemote(ctx, user, id)
 	if res.Binding != nil {
 		ctx = docsbot.WithBinding(ctx, *res.Binding)
@@ -116,9 +118,9 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	return nil
 }
 
-// RegisterStorageSync registers the sync worker.
-func RegisterStorageSync(workers *river.Workers, log *slog.Logger, svc Syncer, notify SyncNotifier) {
-	river.AddWorker(workers, &syncWorker{svc: svc, notify: notify, log: log})
+// RegisterStorageSync registers the sync worker; gate as in RegisterUploadDocument.
+func RegisterStorageSync(workers *river.Workers, log *slog.Logger, svc Syncer, notify SyncNotifier, gate *OwnerGate) {
+	river.AddWorker(workers, &syncWorker{svc: svc, notify: notify, gate: gate, log: log})
 }
 
 // syncInsertOpts leaves jobs non-unique on purpose. River's unique option must

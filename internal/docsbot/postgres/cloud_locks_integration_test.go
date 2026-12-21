@@ -89,3 +89,40 @@ func TestRemoteSync_busyCompletionDoesNotEnqueueDuplicate(t *testing.T) {
 	require.Equal(t, docsbot.SyncPending, current.SyncStatus)
 	require.Zero(t, m.calls, "the original River job will retry")
 }
+
+func TestCloudLocks_ownerSlotsHeldUntilTheSessionCloses(t *testing.T) {
+	e := newSyncEnv(t)
+	locks := postgres.NewCloudLocks(e.pool)
+	const user = docsbot.UserID("u")
+
+	firstCtx, releaseFirst, err := locks.Acquire(t.Context(), "document:u:1")
+	require.NoError(t, err)
+	won, err := locks.TryOwnerSlot(firstCtx, user, 2)
+	require.NoError(t, err)
+	require.True(t, won)
+
+	secondCtx, releaseSecond, err := locks.Acquire(t.Context(), "document:u:2")
+	require.NoError(t, err)
+	won, err = locks.TryOwnerSlot(secondCtx, user, 2)
+	require.NoError(t, err)
+	require.True(t, won, "the owner's second slot")
+	won, err = locks.TryOwnerSlot(secondCtx, "other", 1)
+	require.NoError(t, err)
+	require.True(t, won, "other owners have their own slots")
+
+	thirdCtx, releaseThird, err := locks.Acquire(t.Context(), "document:u:3")
+	require.NoError(t, err)
+	defer releaseThird()
+	won, err = locks.TryOwnerSlot(thirdCtx, user, 2)
+	require.NoError(t, err)
+	require.False(t, won, "both slots are held")
+
+	releaseFirst()
+	won, err = locks.TryOwnerSlot(thirdCtx, user, 2)
+	require.NoError(t, err)
+	require.True(t, won, "closing the session frees its slot")
+	releaseSecond()
+
+	_, err = locks.TryOwnerSlot(t.Context(), user, 1)
+	require.Error(t, err, "a slot needs the document lock's session")
+}

@@ -43,6 +43,9 @@ type ServerConfig struct {
 	// Intake, when set, lets the process take updates only while it holds the
 	// lock; nil takes them unconditionally.
 	Intake IntakeLock
+
+	// workerOnly drops Telegram intake and the webhook route; set by ServeWorker.
+	workerOnly bool
 }
 
 // Serve runs HTTP and Telegram intake, then drains accepted updates before
@@ -58,8 +61,21 @@ func (b *Bot) Serve(ctx context.Context, cfg ServerConfig) error {
 	return b.serve(ctx, cfg, listener)
 }
 
+// ServeWorker runs only the background queue and the health probes, for a
+// process that works jobs next to the one taking Telegram updates. It never
+// registers the webhook, polls or takes the intake lock; cfg.Mux and cfg.Intake
+// are ignored. Readiness and shutdown are those of Serve: on SIGTERM /readyz
+// turns 503 and the queue stops within the same budget. Call it only once.
+func (b *Bot) ServeWorker(ctx context.Context, cfg ServerConfig) error {
+	return b.Serve(ctx, workerConfig(cfg))
+}
+
+func workerConfig(cfg ServerConfig) ServerConfig {
+	return ServerConfig{Addr: cfg.Addr, Env: cfg.Env, DB: cfg.DB, Queue: cfg.Queue, workerOnly: true}
+}
+
 func (b *Bot) serve(ctx context.Context, cfg ServerConfig, listener net.Listener) error {
-	if b.cfg.Mode == ModeWebhook {
+	if b.cfg.Mode == ModeWebhook && !cfg.workerOnly {
 		if _, err := b.api.SetWebhook(ctx, &bot.SetWebhookParams{
 			URL:         strings.TrimRight(b.cfg.PublicURL, "/") + webhookPath,
 			SecretToken: b.cfg.WebhookSecret,
@@ -105,16 +121,19 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	intakeCtx, cancelIntake := context.WithCancel(ctx)
 	defer cancelIntake()
 	var inbox *updateInbox
-	if cfg.Intake == nil {
+	if cfg.Intake == nil && !cfg.workerOnly {
 		inbox = newUpdateInbox()
 	}
 	guard := newIntakeGuard(cfg.Intake, b.log)
 	srv := b.server(intakeCtx, cfg, inbox, guard)
-	updatesDone := b.startIntake(intakeCtx, workCtx, inbox, guard)
+	updatesDone := noIntake()
+	if !cfg.workerOnly {
+		updatesDone = b.startIntake(intakeCtx, workCtx, inbox, guard)
+	}
 
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- srv.Serve(listener) }()
-	b.log.InfoContext(ctx, "bot started", "addr", listener.Addr(), "env", cfg.Env, "mode", b.cfg.Mode)
+	b.log.InfoContext(ctx, "bot started", "addr", listener.Addr(), "env", cfg.Env, "mode", b.cfg.Mode, "worker_only", cfg.workerOnly)
 
 	var serveErr error
 	var serveReturned bool
@@ -146,7 +165,7 @@ func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateI
 	// Readiness ignores the intake lock: a new replica must become ready while
 	// the old one still holds it, or a rolling deploy would never finish.
 	mux.HandleFunc("GET /readyz", b.readiness(intakeCtx, cfg))
-	if b.cfg.Mode == ModeWebhook {
+	if b.cfg.Mode == ModeWebhook && !cfg.workerOnly {
 		receive := b.receiveWebhook(intakeCtx, inbox)
 		if guard != nil {
 			receive = b.ownedWebhook(intakeCtx, guard)
@@ -250,6 +269,13 @@ func shutdown(ctx context.Context, tasks shutdownTasks, cancelWork context.Cance
 		err = errors.Join(err, tasks.queue.Stop(ctx))
 	}
 	return errors.Join(err, <-httpDone)
+}
+
+// noIntake stands for the intake of a worker-only process: there is nothing to drain.
+func noIntake() <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
 }
 
 func waitDone(ctx context.Context, done <-chan struct{}) error {

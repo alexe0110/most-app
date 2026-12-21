@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -138,6 +139,27 @@ func (i *Inserter) OldestWaitingJobAge(ctx context.Context, queue string) (time.
 		return 0, nil
 	}
 	return max(0, time.Since(res.Jobs[0].CreatedAt)), nil
+}
+
+// LiveJobsAtLeastTx reports, as seen from tx, whether queue holds at least n
+// waiting or running jobs whose args contain match (JSON containment, which
+// River's GIN index on args serves).
+func (i *Inserter) LiveJobsAtLeastTx(ctx context.Context, tx pgx.Tx, queue string, match map[string]string, n int) (bool, error) {
+	contained, err := json.Marshal(match)
+	if err != nil {
+		return false, fmt.Errorf("encode job args match: %w", err)
+	}
+	params := river.NewJobListParams().
+		Queues(queue).
+		States(rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning,
+			rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+		Where("args @> @args_match::jsonb", river.NamedArgs{"args_match": string(contained)}).
+		First(n)
+	res, err := i.river.JobListTx(ctx, tx, params)
+	if err != nil {
+		return false, fmt.Errorf("list live jobs: %w", err)
+	}
+	return len(res.Jobs) >= n, nil
 }
 
 // DeleteJobsByArg removes queued (not yet running) jobs of the given kind whose

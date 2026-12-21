@@ -34,7 +34,8 @@ func TestLoad(t *testing.T) {
 			want: Config{
 				MigrateOnStart: true,
 				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
-				MediaSlots:    1,
+				MediaSlots:  1,
+				ProcessRole: "all", CloudWorkers: 1, CloudWorkersPerOwner: 1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -55,10 +56,12 @@ func TestLoad(t *testing.T) {
 				"GOOGLE_CLIENT_ID": "gid", "GOOGLE_CLIENT_SECRET": "gsecret", "TOKEN_ENC_KEY": "key",
 				"DRIVE_ROOT_FOLDER": "Most Docs Test",
 				"FEEDBACK_CHAT_ID":  "-1001234567890",
+				"PROCESS_ROLE":      "worker", "CLOUD_WORKERS": "4", "CLOUD_WORKERS_PER_OWNER": "2",
 			},
 			want: Config{
 				MigrateOnStart: false,
 				Env:            "prod", LogLevel: "debug", HTTPAddr: ":3000", MediaSlots: 1,
+				ProcessRole: "worker", CloudWorkers: 4, CloudWorkersPerOwner: 2,
 				DatabaseURL:   "postgres://u:p@db:5432/x",
 				TelegramToken: "tok", TelegramMode: "webhook",
 				TelegramWebhookSecret: "sec", TelegramBotUsername: "most_files_bot",
@@ -71,6 +74,23 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "worker does not migrate by default",
+			env:  with(map[string]string{"PROCESS_ROLE": "worker"}),
+			want: Config{
+				MigrateOnStart: false,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:  1,
+				ProcessRole: "worker", CloudWorkers: 1, CloudWorkersPerOwner: 1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling",
+				PublicURL:          "http://localhost:8080",
+				GoogleClientID:     "gid",
+				GoogleClientSecret: "gsecret",
+				TokenEncKey:        "key",
+				DriveRootFolder:    "Most Docs",
+			},
+		},
+		{
 			name: "empty drive root folder falls back to default",
 			env: map[string]string{
 				"TELEGRAM_TOKEN": "t", "GOOGLE_CLIENT_ID": "gid", "GOOGLE_CLIENT_SECRET": "gsecret",
@@ -79,7 +99,8 @@ func TestLoad(t *testing.T) {
 			want: Config{
 				MigrateOnStart: true,
 				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
-				MediaSlots:    1,
+				MediaSlots:  1,
+				ProcessRole: "all", CloudWorkers: 1, CloudWorkersPerOwner: 1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -90,13 +111,25 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{name: "invalid migration flag", env: with(map[string]string{"MIGRATE_ON_START": "maybe"}), wantErr: "MIGRATE_ON_START"},
+		{name: "unknown process role", env: with(map[string]string{"PROCESS_ROLE": "intake"}), wantErr: "PROCESS_ROLE: unknown value"},
+		{name: "worker must not migrate", env: with(map[string]string{"PROCESS_ROLE": "worker", "MIGRATE_ON_START": "true"}), wantErr: "MIGRATE_ON_START: must be false when PROCESS_ROLE=worker"},
+		{name: "no cloud workers", env: with(map[string]string{"CLOUD_WORKERS": "0"}), wantErr: "CLOUD_WORKERS: must be 1..4"},
+		{name: "too many cloud workers", env: with(map[string]string{"CLOUD_WORKERS": "5"}), wantErr: "CLOUD_WORKERS: must be 1..4"},
+		{name: "cloud workers not a number", env: with(map[string]string{"CLOUD_WORKERS": "two"}), wantErr: "CLOUD_WORKERS: must be 1..4"},
+		{name: "no cloud workers per owner", env: with(map[string]string{"CLOUD_WORKERS_PER_OWNER": "0"}), wantErr: "CLOUD_WORKERS_PER_OWNER: must be 1..4"},
+		{
+			name:    "more per owner than workers",
+			env:     with(map[string]string{"CLOUD_WORKERS": "2", "CLOUD_WORKERS_PER_OWNER": "3"}),
+			wantErr: "CLOUD_WORKERS_PER_OWNER: must not exceed CLOUD_WORKERS",
+		},
 		{
 			name: "yandex enabled",
 			env:  with(map[string]string{"YANDEX_CLIENT_ID": "yid", "YANDEX_CLIENT_SECRET": "ysecret"}),
 			want: Config{
 				MigrateOnStart: true,
 				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
-				MediaSlots:    1,
+				MediaSlots:  1,
+				ProcessRole: "all", CloudWorkers: 1, CloudWorkersPerOwner: 1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
 				PublicURL:          "http://localhost:8080",
@@ -114,7 +147,8 @@ func TestLoad(t *testing.T) {
 			want: Config{
 				MigrateOnStart: true,
 				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
-				MediaSlots:    1,
+				MediaSlots:  1,
+				ProcessRole: "all", CloudWorkers: 1, CloudWorkersPerOwner: 1,
 				IntakeGuard:   true,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
@@ -197,7 +231,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, k := range []string{
-				"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
+				"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "PROCESS_ROLE", "CLOUD_WORKERS", "CLOUD_WORKERS_PER_OWNER", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
 				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
 				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",

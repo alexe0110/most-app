@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -74,8 +75,7 @@ func (l *CloudLocks) acquire(ctx context.Context, key string, wait time.Duration
 		_ = conn.Close(closeCtx) // pgx closes the underlying socket on error.
 		<-l.slots
 	}
-	hash := sha256.Sum256([]byte("most:cloud:" + key))
-	if err := waitAdvisoryLock(acquireCtx, New(conn), int64(binary.BigEndian.Uint64(hash[:8])), wait > 0); err != nil {
+	if err := waitAdvisoryLock(acquireCtx, New(conn), cloudLockKey(key), wait > 0); err != nil {
 		closeConn()
 		return ctx, nil, err
 	}
@@ -90,6 +90,40 @@ func (l *CloudLocks) acquire(ctx context.Context, key string, wait time.Duration
 		defer session.mu.Unlock()
 		closeConn()
 	}, nil
+}
+
+// cloudLockKey maps a lock name to its advisory lock key.
+func cloudLockKey(key string) int64 {
+	hash := sha256.Sum256([]byte("most:cloud:" + key))
+	return int64(binary.BigEndian.Uint64(hash[:8]))
+}
+
+// TryOwnerSlot takes one of the user's slots fleet-wide owner locks, without
+// waiting, on the session that Acquire bound to ctx. The lock is never released
+// by itself: closing that session (the release returned by Acquire, or Postgres
+// dropping a dead worker's connection) frees it together with the document lock.
+// ok is false while all of the user's slots are held by other sessions.
+func (l *CloudLocks) TryOwnerSlot(ctx context.Context, user docsbot.UserID, slots int) (bool, error) {
+	session, ok := ctx.Value(cloudSessionKey{}).(*cloudSession)
+	if !ok {
+		return false, errors.New("owner slot: no cloud lock session in context")
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.lost {
+		return false, errors.New("owner slot: cloud lock session lost")
+	}
+	q := New(session.conn)
+	for k := range slots {
+		won, err := q.TryCloudLock(ctx, cloudLockKey(fmt.Sprintf("owner:%s:%d", user, k)))
+		if err != nil {
+			return false, fmt.Errorf("try owner slot: %w", err)
+		}
+		if won {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func waitAdvisoryLock(ctx context.Context, q *Queries, key int64, wait bool) error {

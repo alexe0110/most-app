@@ -61,6 +61,7 @@ type uploadWorker struct {
 	river.WorkerDefaults[UploadDocumentArgs]
 	svc    Backuper
 	notify Notifier
+	gate   *OwnerGate
 	log    *slog.Logger
 }
 
@@ -70,13 +71,13 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)
 
-	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.gate, w.log, user, id)
 	if lockErr != nil {
 		return lockErr
 	}
 	defer release()
 	start := time.Now()
-	w.log.InfoContext(ctx, "upload started", "job_id", job.ID, "attempt", job.Attempt, "user_id", user, "doc_id", id)
+	logStarted(ctx, w.log, "upload started", job.JobRow, "user_id", user, "doc_id", id)
 
 	res, err := w.svc.Backup(docsbot.WithQueuedCloud(ctx, job.Args.Target), user, id)
 	if res.Binding != nil {
@@ -165,7 +166,8 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	return nil
 }
 
-// RegisterUploadDocument registers the upload worker.
-func RegisterUploadDocument(workers *river.Workers, log *slog.Logger, svc Backuper, notify Notifier) {
-	river.AddWorker(workers, &uploadWorker{svc: svc, notify: notify, log: log})
+// RegisterUploadDocument registers the upload worker; gate caps the owner's
+// parallel cloud jobs (nil: no cap).
+func RegisterUploadDocument(workers *river.Workers, log *slog.Logger, svc Backuper, notify Notifier, gate *OwnerGate) {
+	river.AddWorker(workers, &uploadWorker{svc: svc, notify: notify, gate: gate, log: log})
 }

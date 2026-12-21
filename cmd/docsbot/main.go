@@ -79,15 +79,24 @@ func run(args []string) error {
 		return err
 	}
 
-	if err := app.bot.SetCommands(ctx, telegram.Commands()); err != nil {
-		log.Error("set bot commands", "err", err) // not fatal
-	}
-
 	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue}
 	if cfg.IntakeGuard {
 		srv.Intake = db.NewIntakeLock(pool, docsbot.BotName, cfg.Env)
 	}
-	return app.bot.Serve(ctx, srv)
+	return serve(ctx, cfg.ProcessRole, app.bot, srv, log)
+}
+
+// serve runs the process role. A worker works the queue and answers the health
+// probes only: no command menu, webhook, polling, intake lock or web routes,
+// so it can run next to the intake process of the same bot and environment.
+func serve(ctx context.Context, role string, bot *tg.Bot, srv tg.ServerConfig, log *slog.Logger) error {
+	if role == config.RoleWorker {
+		return bot.ServeWorker(ctx, srv)
+	}
+	if err := bot.SetCommands(ctx, telegram.Commands()); err != nil {
+		log.Error("set bot commands", "err", err) // not fatal
+	}
+	return bot.Serve(ctx, srv)
 }
 
 type application struct {
@@ -134,7 +143,10 @@ func wire(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, log *slog.
 		return application{}, err
 	}
 
-	queue, err := wireQueue(pool, log, connections, inserter)
+	queue, err := wireQueue(connections, queueDeps{
+		pool: pool, log: log, inserter: inserter, cloudWorkers: cfg.CloudWorkers,
+		gate: docjobs.NewOwnerGate(documents.CloudLocks(), cfg.CloudWorkersPerOwner),
+	})
 	if err != nil {
 		return application{}, err
 	}
@@ -215,16 +227,27 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil
 }
 
-func wireQueue(pool *pgxpool.Pool, log *slog.Logger, c telegramConnections, inserter *jobs.Inserter) (*jobs.Client, error) {
+type queueDeps struct {
+	pool         *pgxpool.Pool
+	log          *slog.Logger
+	inserter     *jobs.Inserter
+	cloudWorkers int
+	gate         *docjobs.OwnerGate
+}
+
+// wireQueue registers the workers and the periodic jobs. River runs periodic
+// jobs only on its elected leader, so extra worker processes do not repeat them.
+func wireQueue(c telegramConnections, d queueDeps) (*jobs.Client, error) {
 	workers := river.NewWorkers()
-	purge := jobs.RegisterPurgeUsers(workers, pool, log)
-	purgeStates := jobs.RegisterPurgeOAuthStates(workers, pool, log)
-	docjobs.RegisterUploadDocument(workers, log, c.svc, c.notifier)
-	docjobs.RegisterStorageSync(workers, log, c.svc, c.notifier)
-	docjobs.RegisterStorageTrash(workers, log, c.svc, c.notifier)
-	sweepPeriodic := docjobs.RegisterSweepUploads(workers, log, c.svc, c.notifier, inserter)
-	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, log, c.svc)
-	return jobs.New(pool, log, workers, map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: 1}}, purge, purgeStates, sweepPeriodic, purgePendingPeriodic)
+	purge := jobs.RegisterPurgeUsers(workers, d.pool, d.log)
+	purgeStates := jobs.RegisterPurgeOAuthStates(workers, d.pool, d.log)
+	docjobs.RegisterUploadDocument(workers, d.log, c.svc, c.notifier, d.gate)
+	docjobs.RegisterStorageSync(workers, d.log, c.svc, c.notifier, d.gate)
+	docjobs.RegisterStorageTrash(workers, d.log, c.svc, c.notifier, d.gate)
+	sweepPeriodic := docjobs.RegisterSweepUploads(workers, d.log, c.svc, c.notifier, d.inserter)
+	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, d.log, c.svc)
+	queues := map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: d.cloudWorkers}}
+	return jobs.New(d.pool, d.log, workers, queues, purge, purgeStates, sweepPeriodic, purgePendingPeriodic)
 }
 
 // botURL builds the t.me deep link the user is redirected to after OAuth.

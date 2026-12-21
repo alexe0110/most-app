@@ -131,10 +131,10 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 	jq := jobs.NewQueue(inserter)
 	svc := newService(pool, postgres.NewDocuments(pool, jq), jq, storage)
 	workers := river.NewWorkers()
-	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{})
-	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{})
+	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{}, nil)
+	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{}, nil)
 	kept := &keptNotifier{}
-	jobs.RegisterStorageTrash(workers, log, svc, kept)
+	jobs.RegisterStorageTrash(workers, log, svc, kept, nil)
 	queue, err := pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})
 	require.NoError(t, err)
 	return syncEnv{pool: pool, svc: svc, queue: queue, user: docsbot.UserID(uid), id: docsbot.DocumentID(did), kept: kept}
