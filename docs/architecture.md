@@ -84,7 +84,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `internal/platform/stars/starstest` | `stars`, SDK | — ; импортируется только из `_test.go` |
 | `cmd/<bot>` | свой бот, `platform/*`, SDK | другой бот |
 
-Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
+Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Маршрутизация Most Stickers: команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды в чате поддержки → кнопки `st:` → стикеры, прочие медиа, картинки, текст. Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
 
 Платежи Stars: домен бота проверяет заказ и читает факты платежа через `platform/stars` (правила `stickerdomain` и `stars`), транспорт — `tg.Stars` и `tg.PaymentCharge` в `platform/tg`, фикстуры — `starstest` (правило `starstest`). Протокол — [flows.md](flows.md#платежи-stars-общий-протокол).
 
@@ -135,6 +135,7 @@ flowchart TD
 | Откуда открыта карточка | `origins` | 30 мин | «Назад» теряет путь |
 | Сообщение /settings | `settingsMsgs` | 24 ч | после OAuth экран не перерисуется, придёт только сообщение |
 | Режим обратной связи и альбом обращения | `platform/feedback` `Desk`: `pending`, `groups`, `albums` | 10 мин, 1 мин, 1,5 с после последней части | следующее сообщение обработается как обычно; несобранный альбом не уйдёт |
+| Платежи, предложенные в `/paysupport` (Most Stickers) | `stickerbot/telegram` `receipts` | 10 мин | кнопка платежа ответит «Список платежей устарел…», `/paysupport` нужно отправить снова |
 | Сборка альбома | `albumBuffer` | 1,5 с после последней части | вопрос о категории не придёт; документы уже в БД |
 | Сессии конвертера, токены кнопок | `converter` `sessionStore`, `tokenMap` | 15 мин | `/convert` нужно начать заново |
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |

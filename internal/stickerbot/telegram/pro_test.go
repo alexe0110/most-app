@@ -351,12 +351,26 @@ func TestPaymentNotRecordedUntilRedelivered(t *testing.T) {
 	}
 }
 
+// Payment help goes through the bot's own support flow, never to a person.
 func TestPaySupportAndTerms(t *testing.T) {
-	e := defaultEnv(t)
-	e.text("/paysupport")
-	require.Contains(t, e.api.lastText(t).form["text"], "@most_support")
-	e.text("/terms")
-	require.Contains(t, e.api.lastText(t).form["text"], "Условия")
+	tests := []struct {
+		cmd  string
+		want string
+	}{
+		{"/terms", "/paysupport"},
+		{"/paysupport", "Опиши, что случилось с оплатой"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd, func(t *testing.T) {
+			e := defaultEnv(t)
+
+			e.text(tt.cmd)
+
+			text := e.api.lastText(t).form["text"]
+			require.Contains(t, text, tt.want)
+			require.NotContains(t, text, "@", "no personal handle")
+		})
+	}
 }
 
 func TestRefund(t *testing.T) {

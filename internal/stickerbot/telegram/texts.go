@@ -6,13 +6,14 @@ package telegram
 
 // Commands menu.
 const (
-	cmdDescStart   = "Начать"
-	cmdDescPacks   = "Мои паки"
-	cmdDescNewPack = "Новый пак"
-	cmdDescPro     = "Most Stickers Pro"
-	cmdDescHelp    = "Что я умею"
-	cmdDescSupport = "Помощь с оплатой"
-	cmdDescTerms   = "Условия"
+	cmdDescStart    = "Начать"
+	cmdDescPacks    = "Мои паки"
+	cmdDescNewPack  = "Новый пак"
+	cmdDescPro      = "Most Stickers Pro"
+	cmdDescHelp     = "Что я умею"
+	cmdDescFeedback = "Написать разработчикам"
+	cmdDescSupport  = "Помощь с оплатой"
+	cmdDescTerms    = "Условия"
 )
 
 // Pack titles the bot gives by default (stickerbot.Titles).
@@ -89,8 +90,7 @@ const (
 	textPaidFailed    = "Оплата прошла, но я не смог её записать. Включу Pro сам в течение нескольких минут, а если нет — напиши в /paysupport."
 	textPaidCase      = "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
 	textPaidAgain     = "Этот платёж уже учтён."
-	textPaidRecovered = "⭐ Нашёл твою оплату — Pro активен до %s."                               // date
-	textSupport       = "По оплате пиши %s. Если что-то пошло не так, разберусь и верну звёзды." // contact
+	textPaidRecovered = "⭐ Нашёл твою оплату — Pro активен до %s." // date
 	textTerms         = "Условия Most Stickers:\n" +
 		"• Стикеры и паки создаются в Telegram от твоего имени и принадлежат тебе.\n" +
 		"• Не присылай картинки, на которые у тебя нет прав, и запрещённое правилами Telegram.\n" +
@@ -128,6 +128,46 @@ const (
 	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."
 )
 
+// Support: /feedback and /paysupport (platform/feedback). The fallback contact
+// (Deps.Support) is shown only where a request did not reach the team.
+const (
+	textFeedbackPrompt   = "Напиши сообщение команде — можно приложить скриншот или файл."
+	textFeedbackSent     = "Спасибо, передал команде. Ответ придёт в этот чат."
+	textFeedbackCanceled = "Хорошо, ничего не отправил."
+	// textFeedbackUnavailable and textFeedbackFailed end with the fallback contact.
+	textFeedbackUnavailable = "Написать команде из бота сейчас нельзя.\nПоддержка: %s"
+	textFeedbackFailed      = "Не смог передать сообщение. Попробуй ещё раз через минуту.\nПоддержка: %s"
+	textFeedbackUnsupported = "Принимаю текст, фото и файлы. Стикер, видео или голосовое опиши словами или пришли скриншот."
+	textFeedbackLimit       = "За последний час уже много обращений. Подожди немного и напиши снова."
+	// textFeedbackAnswer comes before the team's reply, which is copied right after it.
+	textFeedbackAnswer = "Ответ от команды Most:"
+
+	textPayPrompt = "Опиши, что случилось с оплатой и когда: например, звёзды списались, а Pro не включился. Можно приложить скриншот."
+	textPayPick   = "О каком платеже пишешь? Команда увидит его сумму, дату и статус."
+	textPayPicked = "Платёж: %s" // receipt label
+	textPayStale  = "Список платежей устарел. Отправь /paysupport ещё раз."
+
+	// What the team sees in the support chat. textFeedbackHeader is a format
+	// string: Telegram id, @username, language, source, send time (UTC).
+	textFeedbackHeader      = "Обращение в Most Stickers\nTelegram id: %d\nUsername: %s\nЯзык: %s\nИсточник: %s\nОтправлено: %s UTC"
+	textFeedbackNoValue     = "—"
+	textFeedbackFromCommand = "команда /feedback"
+	textPayFromNone         = "команда /paysupport; платежей нет"
+	textPayFromUnread       = "команда /paysupport; платежи не прочитались"
+	textPayFromUnlinked     = "команда /paysupport; без привязки к платежу"
+	// textPayFromReceipt: product, amount, paid date, status, charge id (for /refund).
+	textPayFromReceipt = "команда /paysupport\nПлатёж: %s, %d ⭐, оплачен %s\nСтатус: %s\nCharge id: %s"
+	textReceiptPro     = "Pro до %s"             // grant end
+	textReceiptCase    = "ждёт поддержки (%s)"   // issue
+	textReceiptRefund  = "звёзды возвращены %s"  // refund date
+	textReceiptNoGrant = "период Pro не записан" // a charge recorded before grants were
+	// What the team hears after answering a user.
+	textFeedbackDelivered    = "Доставлено"
+	textFeedbackBlocked      = "Не доставлено: пользователь заблокировал бота"
+	textFeedbackNotFound     = "Не доставлено: обращение не найдено"
+	textFeedbackNotDelivered = "Не доставлено: ошибка Telegram"
+)
+
 // Buttons: one per row up to 25 characters, two up to 15 (docs/texts.md).
 const (
 	btnMosaic     = "🧩 Мозаика из эмодзи"
@@ -145,6 +185,9 @@ const (
 	btnToList     = "⬅️ К списку"
 	btnBuy        = "⭐ Pro за %d звёзд" // price
 	btnExtend     = "⭐ Продлить за %d"  // price
+	btnReceiptPro = "Pro · %d ⭐ · %s"   // amount, paid date
+	btnReceipt    = "%d ⭐ · %s"         // amount, paid date
+	btnUnlinked   = "Без привязки к платежу"
 )
 
 // stickerEmoji are the emoji offered for a new sticker, two rows of four.

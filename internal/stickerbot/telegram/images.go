@@ -85,6 +85,7 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if strings.HasPrefix(m.Text, "/") {
+		h.feedback.Drop(m.From.ID) // any command leaves the support mode, an unknown one too
 		out.Send(ctx, m.Chat.ID, textHelp)
 		return
 	}

@@ -28,5 +28,6 @@
 | `/newpack` | Новый пак |
 | `/pro` | Most Stickers Pro |
 | `/help` | Что я умею |
+| `/feedback` | Написать разработчикам |
 | `/paysupport` | Помощь с оплатой |
 | `/terms` | Условия |

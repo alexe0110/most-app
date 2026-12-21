@@ -8,6 +8,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type StickersFeedbackMessage struct {
+	ID            pgtype.UUID
+	FeedbackID    pgtype.UUID
+	UserID        pgtype.UUID
+	ChatID        int64
+	ChatMessageID int64
+	CreatedAt     pgtype.Timestamptz
+}
+
 type StickersPack struct {
 	ID        pgtype.UUID
 	UserID    pgtype.UUID

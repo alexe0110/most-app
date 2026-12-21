@@ -283,6 +283,8 @@ sequenceDiagram
 
 **Если процесс упал после копирования, до `Store.Record`:** команда видит сообщение, но ответ на него не найдёт пользователя (`textFeedbackNotFound`).
 
+У Most Stickers свои связи (`stickers.feedback_messages`) и своя очистка: `Store.Record` одной транзакцией пишет связи обращения и удаляет связи старше срока хранения ([model.md](model.md#хранение-и-очистка)); упавшая запись не удаляет ничего. `/paysupport` идёт тем же потоком, источник — `payment` ([продукт](products/most-stickers.md#поддержка)).
+
 ## Платежи Stars: общий протокол
 
 Общее для ботов, принимающих Stars, — `platform/stars` (без I/O) и транспорт в `platform/tg` (`Stars`, `PaymentCharge`, `TrySendStarsInvoice`). Что даёт покупка, квоты, таблица платежей и политика удаления у каждого бота свои; общего пользователя, кошелька и таблицы платежей нет.
@@ -327,5 +329,5 @@ sequenceDiagram
 - Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `documents_upload.go`, `jobs/queue.go`.
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `account.go` (ключ аккаунта, `Admit`), `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`Disconnect`, `DeleteAllData`); `telegram/connect.go`.
-- Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`).
+- Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`); Most Stickers — `stickerbot/telegram/feedback.go`, `paysupport.go` (выбор платежа), `Store` поверх `stickerbot/service_support.go`.
 - Платежи Stars: `platform/stars` (`OrderRef`, `Catalog.Check`, `Classify`, `Subscription`), `platform/tg/stars.go`, `stars_charge.go`; фикстуры — `platform/stars/starstest`; Stickers — `stickerbot/payment.go`, `stickerbot/telegram/pro.go`, `reconciliation.go`.

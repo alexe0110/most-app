@@ -91,11 +91,12 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 	users, repo := postgres.NewUsers(pool), postgres.NewRepo(pool)
 
 	tgbot, err := tg.New(tg.Config{
-		Token:         cfg.TelegramToken,
-		Mode:          tg.Mode(cfg.TelegramMode),
-		PublicURL:     cfg.PublicURL,
-		WebhookSecret: cfg.TelegramWebhookSecret,
-		GroupNotice:   telegram.GroupNotice(),
+		Token:          cfg.TelegramToken,
+		Mode:           tg.Mode(cfg.TelegramMode),
+		PublicURL:      cfg.PublicURL,
+		WebhookSecret:  cfg.TelegramWebhookSecret,
+		GroupNotice:    telegram.GroupNotice(),
+		FeedbackChatID: cfg.FeedbackChatID,
 	}, users, log)
 	if err != nil {
 		return nil, starsLedger{}, err
@@ -114,10 +115,12 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Converter: imaging.Converter{},
 		Sets:      telegram.NewSets(api, log),
 		Payments:  payments,
+		Feedback:  postgres.NewFeedback(pool),
 	}, username, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		stickerbot.WithLogger(log))
 	telegram.Register(api, telegram.Deps{
-		Log: log, Svc: svc, Support: cfg.Support, AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
+		Log: log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
+		AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
 	})
 	stars := starsLedger{payments: payments, deps: telegram.Reconciliation{Users: users, Repo: repo, Service: svc}}
 	pass, err := payments.Reconcile(ctx, stars.deps, 0)

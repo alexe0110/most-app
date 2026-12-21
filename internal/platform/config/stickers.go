@@ -27,9 +27,14 @@ type Stickers struct {
 	// PublicURL is the base for the webhook.
 	PublicURL string
 
-	// Support is who users write to about payments (/paysupport, required by
-	// Telegram for bots that take payments), e.g. "@most_support".
+	// Support is the non-personal fallback support contact, an email or a
+	// support channel, never a staff member's account: shown when the support
+	// chat is not set or a request could not reach it. The code cannot check it.
 	Support string
+	// FeedbackChatID is the support chat of /feedback and /paysupport, where
+	// staff replies are written: a private chat or a group. Zero turns sending
+	// requests off.
+	FeedbackChatID int64
 	// AdminTgID is the Telegram user who may refund payments; zero: nobody.
 	AdminTgID int64
 	// MosaicMessage sends a finished mosaic as a message of custom emoji. It
@@ -56,6 +61,10 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
+	feedbackChatID, err := parseFeedbackChatID(os.Getenv("FEEDBACK_CHAT_ID"))
+	if err != nil {
+		return Stickers{}, err
+	}
 	cfg := Stickers{
 		MediaSlots:  slots,
 		Env:         env,
@@ -70,9 +79,10 @@ func LoadStickers() (Stickers, error) {
 
 		PublicURL: publicURL,
 
-		Support:       os.Getenv("STICKER_SUPPORT"),
-		AdminTgID:     admin,
-		MosaicMessage: mosaic,
+		Support:        os.Getenv("STICKER_SUPPORT"),
+		FeedbackChatID: feedbackChatID,
+		AdminTgID:      admin,
+		MosaicMessage:  mosaic,
 	}
 	if err := cfg.validate(); err != nil {
 		return Stickers{}, err

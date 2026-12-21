@@ -21,6 +21,14 @@ func TestDesk_Start(t *testing.T) {
 		require.True(t, e.desk.Owns(userText(55, "hi")))
 		require.Equal(t, 1, e.desk.pending.Len())
 	})
+	t.Run("an entry's own prompt replaces the default", func(t *testing.T) {
+		e := newEnv(t, supportChat)
+
+		e.desk.Start(e.ctx, e.bot, userChat, userChat, Entry{Source: "payment", Prompt: "about the payment"})
+
+		require.Equal(t, []string{"100: about the payment"}, e.api.sent())
+		require.True(t, e.desk.Owns(userText(55, "hi")))
+	})
 	t.Run("off without a support chat", func(t *testing.T) {
 		e := newEnv(t, 0)
 

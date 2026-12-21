@@ -23,6 +23,9 @@ var (
 	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
+	// ErrFeedbackNotFound means no request of a user of the bot sits under
+	// that message of the support chat.
+	ErrFeedbackNotFound = errors.New("stickerbot: feedback message not found")
 )
 
 // RateLimitedError means Telegram asked to wait before the next sticker call.

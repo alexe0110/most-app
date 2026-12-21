@@ -105,6 +105,7 @@ flowchart LR
     p_stickerbot_stickerbottest --> p_platform_stars
     p_stickerbot_stickerbottest --> p_stickerbot
     p_stickerbot_telegram --> p_platform_admission
+    p_stickerbot_telegram --> p_platform_feedback
     p_stickerbot_telegram --> p_platform_stars
     p_stickerbot_telegram --> p_platform_tg
     p_stickerbot_telegram --> p_stickerbot

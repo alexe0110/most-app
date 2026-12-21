@@ -31,6 +31,9 @@ const (
 	cbWipeAsk     = "st:wa"
 	cbWipeYes     = "st:wy"
 	cbWipeNo      = "st:wn"
+	// cbFeedbackCancel cancels a support prompt or the payment picker.
+	cbFeedbackCancel = "st:fbx"
+	cbReceipt        = "st:ps:" // <tok>:<index in the pick, or receiptNone>
 )
 
 func button(text, data string) models.InlineKeyboardButton {

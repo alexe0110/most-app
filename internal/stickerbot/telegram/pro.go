@@ -170,11 +170,6 @@ func (h *handlers) refundNotice(ctx context.Context, from *models.User) string {
 	return fmt.Sprintf(textRefundNotice, st.Until.UTC().Format(dateLayout))
 }
 
-// support is /paysupport, which Telegram requires of bots that take payments.
-func (h *handlers) support(ctx context.Context, b *bot.Bot, upd *models.Update) {
-	h.out(b).Send(ctx, upd.Message.Chat.ID, fmt.Sprintf(textSupport, h.Support))
-}
-
 // refund is the admin's /refund <charge id>. For anyone else the command does
 // not exist.
 func (h *handlers) refund(ctx context.Context, b *bot.Bot, upd *models.Update) {

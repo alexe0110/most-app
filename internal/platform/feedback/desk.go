@@ -113,6 +113,8 @@ type Entry struct {
 	// Context is the line the header shows about where the request came from,
 	// rendered by the bot.
 	Context string
+	// Prompt replaces Texts.Prompt for this entry point; empty: Texts.Prompt.
+	Prompt string
 	// promptMsgID is the prompt, to drop its cancel button once the message is sent.
 	promptMsgID int
 }
@@ -171,7 +173,11 @@ func (d *Desk) Start(ctx context.Context, b *bot.Bot, chatID, tgUser int64, e En
 	if user, known := tg.UserIDFromContext(ctx); known && d.limited(ctx, out, chatID, user) {
 		return
 	}
-	e.promptMsgID = out.Send(ctx, chatID, d.texts.Prompt, tg.WithKeyboard(d.cancelKeyboard()))
+	prompt := d.texts.Prompt
+	if e.Prompt != "" {
+		prompt = e.Prompt
+	}
+	e.promptMsgID = out.Send(ctx, chatID, prompt, tg.WithKeyboard(d.cancelKeyboard()))
 	d.pending.Set(tgUser, e)
 }
 

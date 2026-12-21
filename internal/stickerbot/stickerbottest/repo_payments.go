@@ -48,6 +48,8 @@ func (r *FakeRepo) addPayment(p stickerbot.Payment, period time.Duration, at tim
 		out.ProUntil = s.ProUntil
 	}
 	r.PaymentsByCharge[p.ChargeID] = p
+	r.paidAt[p.ChargeID] = at
+	r.paidOrder = append(r.paidOrder, p.ChargeID)
 	out.Payment = p
 	return out
 }
