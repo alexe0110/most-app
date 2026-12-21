@@ -314,24 +314,27 @@ sequenceDiagram
 
 ## Стикеры: Telegram и база
 
-Most Stickers меняет набор в Telegram и пак в своей базе разными вызовами, общей транзакции у них нет. Состав набора знает Telegram; строка `stickers.packs` — ссылка на набор и кеш числа стикеров. Ошибка, которой Telegram отказал (набор полон или удалён, имя занято, эмодзи или картинка не подходят, 429), значит «ничего не сделано» (`stickerbot.definitive`). Любая другая (таймаут, 5xx, обрыв, истёкший запрос) — исход неизвестен: бот перечитывает набор (`getStickerSet`) на отдельном контексте до 10 с (`settleTimeout`), который переживает истёкший апдейт.
+Most Stickers меняет набор в Telegram и пак в своей базе разными вызовами, общей транзакции у них нет. Состав набора знает Telegram; строка `stickers.packs` — ссылка на набор и кеш числа стикеров. Только явный отказ Telegram значит «ничего не сделано» (`stickerbot.definitive`): ответ 4xx (набор полон или удалён, имя занято, эмодзи или картинка не подходят; прочие 4xx — `ErrRejected`) или 429. Любая другая ошибка (таймаут, 5xx, обрыв, истёкший запрос) — исход неизвестен: запрос может дойти до Telegram и позже. Тогда бот перечитывает набор (`getStickerSet`) на отдельном контексте до 10 с (`settleTimeout`), который переживает истёкший апдейт, и признаёт только положительный результат. Запрос, который бот не успел отправить из-за истёкшего апдейта, — не неясность: он просто не отправляется.
 
 ```mermaid
 flowchart TD
-    C["createNewStickerSet, имя-кандидат"] -->|"ok"| S["CreatePack: пак, текущий, замена старого — одна транзакция"]
+    C["createNewStickerSet, имя-кандидат"] -->|"ok"| S["CreatePack на отдельном контексте: пак, текущий, замена старого — одна транзакция"]
     C -->|"отказ Telegram"| E["ошибка, повтор безопасен"]
     C -->|"неясно"| G{"getStickerSet кандидата"}
-    G -->|"нет набора"| E
     G -->|"название, тип и число стикеров как просили"| S
-    G -->|"другой набор или не прочитать"| U["ErrUnconfirmed: не принимаем и не удаляем"]
-    S -->|"база не приняла"| D["deleteStickerSet"]
-    D -->|"не удалось"| O["ErrOrphanSet, лог Error с именем набора"]
+    G -->|"нет набора, другой набор или не прочитать"| U["ErrSetUnconfirmed: не принимаем и не удаляем"]
+    S -->|"ошибка"| P{"PackByName"}
+    P -->|"пак есть"| OK["пак записан"]
+    P -->|"пака нет"| D["deleteStickerSet"]
+    P -->|"не прочитать"| U
+    D -->|"не удалось"| O["ErrOrphanSet"]
 ```
 
 - **Создание.** Имя-кандидат держится всю попытку; новое — только после «имя занято». Принятый после неясного ответа набор дальше идёт как созданный.
-- **Запись пака.** `CreatePack` одной транзакцией пишет пак, делает стикерный пак текущим, тратит отложенное название и мягко удаляет пак, чей набор пропал (`NewPack.Replaces`). Не записалось — старый пак остаётся текущим, следующий стикер попробует снова с тем же названием.
-- **Добавление.** Перед `addStickerToSet` бот читает набор: в нём N стикеров. Неясный ответ — читает снова: N+1 — добавлен, N или набора нет — не добавлен (повтор безопасен), иначе или если N неизвестно — `ErrUnconfirmed`. С числом в базе не сравнивает: пользователь мог менять набор в @Stickers. Неудачная запись числа — Warn в лог, не ошибка.
+- **Запись пака.** Когда набор есть, `CreatePack` идёт на своём контексте до 10 с: истёкший апдейт его не прерывает. Одной транзакцией пишет пак, делает стикерный пак текущим, тратит отложенное название и мягко удаляет пак, чей набор пропал (`NewPack.Replaces`). Ошибка записи — бот ищет пак по имени набора (запись могла пройти и потерять ответ): нашёл — готово; нет — удаляет набор; не смог прочитать — набор не трогает. Старый пак при неудаче остаётся текущим, следующий стикер попробует снова с тем же названием.
+- **Добавление.** Перед `addStickerToSet` бот читает набор: в нём N стикеров. Неясный ответ — читает снова: N+1 — добавлен; всё остальное (N, нет набора, не прочитать, N неизвестно) — `ErrUnconfirmed`. С числом в базе не сравнивает: пользователь мог менять набор в @Stickers. Неудачная запись числа — Warn в лог, не ошибка.
 - **Удаление стикера.** Telegram говорит «стикера нет», а набора тоже нет — пак забывается.
+- **Логи.** `ErrSetUnconfirmed` и `ErrOrphanSet` — Error с именем набора, для ручного разбора; `ErrUnconfirmed` — Warn.
 - **Ответ пользователю** — [продукт](products/most-stickers.md#решения).
 
 **Если процесс упал после создания набора, до записи пака** (или до удаления набора, который база не приняла): в Telegram остаётся набор без пака. Пользователь не видит его в /packs, следующий стикер начнёт новый набор; сирота остаётся у владельца в @Stickers. **После добавления стикера, до записи числа:** число в базе отстаёт, следующее изменение пака его исправит. **После удаления набора или последнего стикера в Telegram, до записи в базе:** пак остаётся в /packs; следующий стикер или «🗑 Удалить» увидит, что набора нет, и забудет пак. Найти и убрать сироту — [operations.md](operations.md#наборы-most-stickers-без-пака).
@@ -354,5 +357,5 @@ flowchart TD
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `account.go` (ключ аккаунта, `Admit`), `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`Disconnect`, `DeleteAllData`); `telegram/connect.go`.
 - Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`); Most Stickers — `stickerbot/telegram/feedback.go`, `paysupport.go` (выбор платежа), `Store` поверх `stickerbot/service_support.go`.
-- Наборы Most Stickers: `stickerbot/service_create.go` (`createPack`, `settleCreate`, `dropSet`), `service_sticker.go` (`addToCurrent`, `settleAdd`, `syncCount`), `service_own.go` (`DeleteSticker`), `errors.go` (`definitive`); ответ — `stickerbot/telegram/errors.go` (`show`).
+- Наборы Most Stickers: `stickerbot/service_create.go` (`createPack`, `settleCreate`, `settleStore`, `dropSet`), `service_sticker.go` (`addToCurrent`, `settleAdd`, `syncCount`), `service_own.go` (`DeleteSticker`), `errors.go` (`definitive`); отказы Telegram — `stickerbot/telegram/outbound.go` (`stickerErr`); ответ — `stickerbot/telegram/errors.go` (`show`).
 - Платежи Stars: `platform/stars` (`OrderRef`, `Catalog.Check`, `Classify`, `Subscription`), `platform/tg/stars.go`, `stars_charge.go`; фикстуры — `platform/stars/starstest`; Stickers — `stickerbot/payment.go`, `stickerbot/telegram/pro.go`, `reconciliation.go`.
