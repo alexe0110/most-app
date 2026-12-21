@@ -40,6 +40,9 @@ type ServerConfig struct {
 	Mux       *http.ServeMux
 	Queue     workQueue
 	DB        databasePinger
+	// Intake, when set, lets the process take updates only while it holds the
+	// lock; nil takes them unconditionally.
+	Intake IntakeLock
 }
 
 // Serve runs HTTP and Telegram intake, then drains accepted updates before
@@ -102,8 +105,9 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	intakeCtx, cancelIntake := context.WithCancel(ctx)
 	defer cancelIntake()
 	inbox := newUpdateInbox()
-	srv := b.server(intakeCtx, cfg, inbox)
-	pollDone := b.startPolling(intakeCtx, inbox)
+	guard := newIntakeGuard(cfg.Intake, b.log)
+	srv := b.server(intakeCtx, cfg, inbox, guard)
+	pollDone := b.startIntake(intakeCtx, inbox, guard)
 	updatesDone := inbox.start(workCtx, b.api.ProcessUpdate)
 
 	serverDone := make(chan error, 1)
@@ -122,7 +126,7 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	b.log.InfoContext(workCtx, "shutting down")
 
 	shutdownErr := shutdown(workCtx, shutdownTasks{
-		server: srv, pollDone: pollDone, updatesDone: updatesDone, queue: cfg.Queue,
+		server: srv, pollDone: pollDone, updatesDone: updatesDone, queue: cfg.Queue, intake: guard,
 	}, cancelWork)
 	if !serveReturned {
 		serveErr = <-serverDone
@@ -130,7 +134,7 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	return errors.Join(listenerError(serveErr), shutdownErr)
 }
 
-func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateInbox) *http.Server {
+func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateInbox, guard *intakeGuard) *http.Server {
 	mux := cfg.Mux
 	if mux == nil {
 		mux = http.NewServeMux()
@@ -138,9 +142,15 @@ func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateI
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		b.writeProbeOK(w)
 	})
+	// Readiness ignores the intake lock: a new replica must become ready while
+	// the old one still holds it, or a rolling deploy would never finish.
 	mux.HandleFunc("GET /readyz", b.readiness(intakeCtx, cfg))
 	if b.cfg.Mode == ModeWebhook {
-		mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, b.receiveWebhook(intakeCtx, inbox)))
+		receive := b.receiveWebhook(intakeCtx, inbox)
+		if guard != nil {
+			receive = b.ownedWebhook(guard, inbox)
+		}
+		mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, receive))
 	}
 	return &http.Server{
 		Handler:           mux,
@@ -210,6 +220,7 @@ type shutdownTasks struct {
 	pollDone    <-chan struct{}
 	updatesDone <-chan struct{}
 	queue       workQueue
+	intake      *intakeGuard
 }
 
 func shutdown(ctx context.Context, tasks shutdownTasks, cancelWork context.CancelFunc) error {
@@ -227,6 +238,10 @@ func shutdown(ctx context.Context, tasks shutdownTasks, cancelWork context.Cance
 	}()
 
 	err := errors.Join(waitDone(ctx, tasks.pollDone), waitDone(ctx, tasks.updatesDone))
+	if tasks.intake != nil {
+		// Only now may a successor take updates: the accepted ones are handled.
+		err = errors.Join(err, tasks.intake.release(ctx))
+	}
 	if tasks.queue != nil {
 		err = errors.Join(err, tasks.queue.Stop(ctx))
 	}

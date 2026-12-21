@@ -191,14 +191,9 @@ func sendPayment(t *testing.T, addr net.Addr, id int, charge string) {
 
 func sendRuntimeWebhook(t *testing.T, addr net.Addr, body string) {
 	t.Helper()
-	client := &http.Client{Timeout: 3 * time.Second}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr.String()+webhookPath, strings.NewReader(body))
+	status, err := webhookStatus(t.Context(), addr, body)
 	require.NoError(t, err)
-	req.Header.Set("X-Telegram-Bot-Api-Secret-Token", testWebhookSecret)
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusOK, status)
 }
 
 func waitSignal(t *testing.T, ready <-chan struct{}) {
@@ -299,7 +294,7 @@ func TestServerProbes(t *testing.T) {
 						return tt.db(ctx)
 					})
 				}
-				srv := b.server(ctx, cfg, newUpdateInbox())
+				srv := b.server(ctx, cfg, newUpdateInbox(), nil)
 				if tt.drain {
 					cancel()
 				}
@@ -332,7 +327,7 @@ func TestReadinessDuringPing(t *testing.T) {
 						return ctx.Err()
 					}
 				})
-				srv := b.server(intake, ServerConfig{DB: db, Queue: queue}, newUpdateInbox())
+				srv := b.server(intake, ServerConfig{DB: db, Queue: queue}, newUpdateInbox(), nil)
 				rec := httptest.NewRecorder()
 				done := make(chan struct{})
 				go func() {
@@ -356,7 +351,7 @@ func TestReadinessDuringPing(t *testing.T) {
 func TestServerBoundsBodyRead(t *testing.T) {
 	b := &Bot{cfg: Config{Mode: ModeWebhook, WebhookSecret: testWebhookSecret}, log: discardLog()}
 	inbox := newUpdateInbox()
-	srv := b.server(t.Context(), ServerConfig{}, inbox)
+	srv := b.server(t.Context(), ServerConfig{}, inbox, nil)
 	require.Positive(t, srv.ReadHeaderTimeout)
 	require.Positive(t, srv.ReadTimeout)
 	require.Positive(t, srv.WriteTimeout)
