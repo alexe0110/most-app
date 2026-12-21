@@ -86,9 +86,6 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
-		if v.Unverified > 0 {
-			fmt.Fprintf(b, "\n"+textSettingsUnverified, v.Unverified)
-		}
 		if v.OtherAccount > 0 {
 			fmt.Fprintf(b, "\n"+textSettingsInOtherAccount, cloudOf(v.Storage).Loc, v.OtherAccount)
 		}
@@ -132,6 +129,9 @@ func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, i
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Retryable), CallbackData: docCB(actRetryAll, ""),
 		}})
+	}
+	if v.Storage != "" && v.InDrive > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnCheckCopies, CallbackData: docCB(actCheckCopies, "")}})
 	}
 	rows = append(rows, inlineToggleRow(v.InlineEnabled))
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnFeedback, CallbackData: docCB(actFeedback, "", fbSettings)}})

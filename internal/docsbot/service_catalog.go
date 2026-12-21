@@ -2,7 +2,6 @@ package docsbot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -26,7 +25,7 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 	if err != nil {
 		return Card{}, Binding{}, nil, err
 	}
-	card := Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
+	card := cardOf(b, doc)
 	if doc.InDrive() || doc.BackupReason.Manual() {
 		// The file may still sit in an older category folder until the sync worker
 		// moves it, so link only to the file itself.
@@ -36,6 +35,11 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 		return Card{}, Binding{}, nil, err
 	}
 	return card, b, storage, nil
+}
+
+// cardOf is the card of doc with its copy placed relative to the binding.
+func cardOf(b Binding, doc Document) Card {
+	return Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
 }
 
 // categoryFolder returns the cached id of the category's folder in the chosen
@@ -54,9 +58,7 @@ func (s *Service) categoryFolder(ctx context.Context, user UserID, b Binding, ca
 // OpenCard is Card for a card the user opens from a list or search: when the
 // document has a live remote file it also checks, at most once a minute and within
 // remoteCheckTimeout, that the file still exists, and flips the sync status
-// ok <-> missing accordingly. An unverified Google copy is checked by its owner
-// instead, which also records whose it is. A copy in another account is not
-// checked: the connection cannot see it. A failure of the check itself
+// ok <-> missing accordingly (checkCopy). A failure of the check itself
 // (network, timeout, revoked or disconnected storage) is not an error: the card
 // stays as it is. A database error comes back together with the card read so
 // far (Card.Doc.ID set), which the caller may still show; nothing is
@@ -67,132 +69,8 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 		return Card{}, err
 	}
 	s.track(ctx, Event{User: user, Name: EventDocOpened})
-	doc := card.Doc
-	if doc.SyncReason == SyncReasonUncertain || doc.SyncReason == SyncReasonInFlight {
-		return card, nil
-	}
-	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
-		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
-	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing && !recoverable) {
-		return card, nil
-	}
-	if !b.Acts(doc) || !s.allowRemoteCheck(doc.ID, b) {
-		// A file outside the active cloud or its account is not ours to check.
-		return card, nil
-	}
-	ctx = WithBinding(ctx, b)
-	if b.Provider == ProviderYandex && b.Copy(doc) != CopyOwn {
-		return card, nil
-	}
-	if needsProof(b, doc) || recoverable {
-		return s.checkOwner(ctx, user, card, b, storage)
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
-	defer cancel()
-	exists, err := storage.FileExists(checkCtx, user, remotePlacement(doc))
-	if err != nil && !errors.Is(err, ErrStorageManual) {
-		return card, nil
-	}
-	to, reason := SyncMissing, ""
-	switch {
-	case errors.Is(err, ErrStorageManual):
-		to, reason = SyncFailed, SyncReasonManual
-	case exists && doc.ContentDirty:
-		return card, nil
-	case exists:
-		to = SyncOK
-	}
-	return s.moveCardSync(ctx, user, card, b, to, reason)
-}
-
-// checkOwner is OpenCard's check of an unverified Google copy: its owner,
-// within remoteCheckTimeout. The owner's account is recorded on the copy;
-// another account's copy is shown as such, never as missing. A gone file is
-// missing as with FileExists.
-func (s *Service) checkOwner(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (Card, error) {
-	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
-	defer cancel()
-	own, err := s.proveCopy(checkCtx, user, b, storage, card.Doc)
-	switch {
-	case errors.Is(err, ErrRemoteMissing):
-		return s.moveCardSync(ctx, user, card, b, SyncMissing, "")
-	case err != nil:
-		return card, nil
-	case !own:
-		card.Unverified = false
-		card.OtherAccount = true
-		return card, nil
-	}
-	card.Unverified = false
-	if card.Doc.SyncStatus == SyncFailed && card.Doc.SyncReason == SyncReasonManual {
-		// The owner has now been verified. Keep the dirty content and let the
-		// user explicitly retry the failed sync.
-		moved, err := s.transitionSync(ctx, user, b, card.Doc, SyncFailed, "")
-		if errors.Is(err, ErrBindingChanged) {
-			return card, nil
-		}
-		if err != nil {
-			return card, err
-		}
-		if moved {
-			card.Doc.SyncReason = ""
-		}
-		return card, nil
-	}
-	return s.moveCardSync(ctx, user, card, b, SyncOK, "")
-}
-
-// moveCardSync applies a check's verdict to the card's document, fenced like
-// transitionSync: ok <-> missing, or to manual from whatever the card read.
-func (s *Service) moveCardSync(ctx context.Context, user UserID, card Card, b Binding, to SyncStatus, reason string) (Card, error) {
-	doc := card.Doc
-	from := SyncOK
-	switch {
-	case reason == SyncReasonManual:
-		from = doc.SyncStatus
-	case to == SyncOK:
-		from = SyncMissing
-	}
-	if doc.SyncStatus != from {
-		return card, nil
-	}
-	moved, err := s.transitionSync(ctx, user, b, doc, to, reason)
-	if errors.Is(err, ErrBindingChanged) {
-		return card, nil
-	}
-	if err != nil || !moved {
-		return card, err
-	}
-	card.Doc.SyncStatus, card.Doc.SyncReason = to, reason
-	return card, nil
-}
-
-// allowRemoteCheck reports whether the document's remote file may be checked now,
-// and records the attempt. Entries older than the throttle window are dropped on
-// the way, so the map does not grow without bound.
-type remoteCheckKey struct {
-	id      DocumentID
-	binding Binding
-}
-
-func (s *Service) allowRemoteCheck(id DocumentID, b Binding) bool {
-	key := remoteCheckKey{id: id, binding: b}
-	now := s.now()
-	s.checksMu.Lock()
-	defer s.checksMu.Unlock()
-	for k, t := range s.checks {
-		if now.Sub(t) >= remoteCheckEvery {
-			delete(s.checks, k)
-		}
-	}
-	if _, recent := s.checks[key]; recent {
-		return false
-	}
-	if len(s.checks) >= MaxDocumentsPerUser {
-		return false
-	}
-	s.checks[key] = now
-	return true
+	checked, err := s.checkCopy(ctx, user, card, b, storage)
+	return checked.card, err
 }
 
 // Rename changes a document's title to a normalized, non-blank value of at most

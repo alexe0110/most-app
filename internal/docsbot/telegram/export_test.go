@@ -18,6 +18,16 @@ const (
 	BtnSortInbox             = btnSortInbox
 	BtnToInbox               = btnToInbox
 	BtnRetryBackup           = btnRetryBackup
+	BtnCheckCopies           = btnCheckCopies
+	BtnCheckMore             = btnCheckMore
+	BtnCheckRestart          = btnCheckRestart
+	TextCheckAllDone         = textCheckAllDone
+	TextCheckChanged         = textCheckChanged
+	TextCheckInterrupted     = textCheckInterrupted
+	TextCheckNotConnected    = textCheckNotConnected
+	TextCheckRunning         = textCheckRunning
+	TextCheckUnknownHint     = textCheckUnknownHint
+	ToastCheckRunning        = toastCheckRunning
 	PluralDocumentFew        = pluralDocumentFew
 	PluralDocumentMany       = pluralDocumentMany
 	PluralDocumentOne        = pluralDocumentOne

@@ -55,6 +55,9 @@ const (
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
 	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode
+	actCheckCopies    = "ck"  // check cloud copies: d:ck from the start, d:ck:<docID>:<created_at, unix µs, base36> after
+	actCheckStop      = "cks" // stop the running copy check
+	actSettings       = "st"  // show the settings screen in place of the message
 	actNoop           = "noop"
 )
 
@@ -73,7 +76,7 @@ func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
 		actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
-		actRetry, actRetrySync, actExportMore:
+		actRetry, actRetrySync, actExportMore, actCheckCopies:
 		return true
 	}
 	return false
@@ -154,11 +157,14 @@ func docCB(action string, id docsbot.DocumentID, args ...string) string {
 	return callbackData{action: action, docID: id, args: args}.String()
 }
 
-// exportMoreCB is the data of the "send more" button: the export cursor, the
-// last sent document's id and created_at in base-36 microseconds (Postgres
-// keeps microseconds, so the cursor is exact). Worst case: 55 bytes.
-func exportMoreCB(c docsbot.ExportCursor) string {
-	return docCB(actExportMore, c.ID, strconv.FormatInt(c.CreatedAt.UnixMicro(), 36))
+// exportMoreCB is the data of the "send more" button: the export cursor.
+func exportMoreCB(c docsbot.ExportCursor) string { return cursorCB(actExportMore, c) }
+
+// cursorCB is the data of a button that continues a keyset listing: the last
+// document's id and created_at in base-36 microseconds (Postgres keeps
+// microseconds, so the cursor is exact). Worst case: 55 bytes for "exm".
+func cursorCB(action string, c docsbot.ExportCursor) string {
+	return docCB(action, c.ID, strconv.FormatInt(c.CreatedAt.UnixMicro(), 36))
 }
 
 // The time of an export cursor lies in years 1970-9999: cursorUntil is
@@ -170,7 +176,7 @@ const cursorUntil = 253402300800000000
 // the braced and urn forms, which no button carries.
 const uuidLen = 36
 
-// exportCursor reads the cursor of "d:exm:<docID>:<µs>"; false when malformed:
+// exportCursor reads the cursor of cursorCB, "d:<action>:<docID>:<µs>"; false when malformed:
 // the id is not a canonical UUID or the time is out of range.
 func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
 	if len(c.docID) != uuidLen || uuid.Validate(string(c.docID)) != nil || len(c.args) != 1 {

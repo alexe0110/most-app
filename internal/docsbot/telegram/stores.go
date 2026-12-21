@@ -15,6 +15,9 @@ const (
 	searchTTL   = 10 * time.Minute
 	confirmTTL  = 2 * time.Minute
 	settingsTTL = 24 * time.Hour // the user may take a while on Google's consent screen
+	// copyCheckTTL outlives one check page, which the domain bounds by its
+	// budget; the margin covers the reads and the edits around it.
+	copyCheckTTL = docsbot.CopyCheckBudget + 10*time.Second
 )
 
 // renameEntry is a rename the user armed: the document, and the card message that
@@ -24,6 +27,15 @@ type renameEntry struct {
 	id   docsbot.DocumentID
 	chat int64
 	msg  int
+}
+
+// copyCheckRun is a user's running copy check: its stop and the token that
+// tells it from a later check of the same user. Losing it on restart is
+// harmless: the check died with the process, and a stale «Остановить» redraws
+// the settings screen.
+type copyCheckRun struct {
+	stop  func()
+	token string
 }
 
 // originKey is a card message; its origin is where the card was opened from (a

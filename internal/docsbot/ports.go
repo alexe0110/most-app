@@ -83,6 +83,13 @@ type Repo interface {
 	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
 	// CountSavedAfter counts the user's saved documents after the cursor.
 	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
+	// CopiesToCheck lists up to q.Limit of the user's saved documents with a
+	// recorded copy in q.Provider (backed up, remote id set) not known to be in
+	// another account than q.Account, after q.After, ordered by (CreatedAt, ID).
+	CopiesToCheck(ctx context.Context, user UserID, q CopyQuery) ([]Document, error)
+	// CountCopiesToCheck counts the documents CopiesToCheck goes through: all
+	// of them, and those after q.After.
+	CountCopiesToCheck(ctx context.Context, user UserID, q CopyQuery) (total, after int, err error)
 	// StuckUploads lists saved documents stuck in pending/uploading since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
@@ -109,6 +116,16 @@ type StuckUpload struct {
 type CategoryCount struct {
 	Category Category
 	Count    int
+}
+
+// CopyQuery selects the recorded copies the explicit copy check goes through:
+// in Provider, held by Account or an account not known ("" unknown matches
+// every copy), after the keyset cursor After, at most Limit of them.
+type CopyQuery struct {
+	Provider Provider
+	Account  AccountKey
+	After    ExportCursor
+	Limit    int
 }
 
 // BackupStatusCount is the number of saved documents in one backup_status,

@@ -67,6 +67,10 @@ type docs struct {
 	exports        map[docsbot.UserID]bool
 	exportProgress *tg.TTLMap[docsbot.UserID, exportProgress]
 	exportStarts   *tg.TTLMap[originKey, struct{}]
+	// copyChecks holds each user's running copy check, one at a time;
+	// copyChecksMu makes its claim atomic.
+	copyChecksMu sync.Mutex
+	copyChecks   *tg.TTLMap[int64, copyCheckRun]
 }
 
 func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Option) *docs {
@@ -85,6 +89,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		exports:        map[docsbot.UserID]bool{},
 		exportProgress: tg.NewTTLMap[docsbot.UserID, exportProgress](exportTTL, tg.MaxStoreEntries, time.Now),
 		exportStarts:   tg.NewTTLMap[originKey, struct{}](exportTTL, tg.MaxStoreEntries, time.Now),
+		copyChecks:     tg.NewTTLMap[int64, copyCheckRun](copyCheckTTL, tg.MaxStoreEntries, time.Now),
 	}
 	for _, opt := range opts {
 		opt(d)
@@ -232,8 +237,6 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onDisconnectAsk(ctx, b, p)
 	case actDisconnect:
 		d.onDisconnect(ctx, b, p)
-	case actDisconnectNo:
-		d.onDisconnectNo(ctx, b, p)
 	case actConnectAsk:
 		d.onConnectAsk(ctx, b, p)
 	case actConnectNo:
@@ -258,6 +261,12 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onFeedbackButton(ctx, b, p)
 	case actFeedbackCancel:
 		d.onFeedbackCancel(ctx, b, p)
+	case actCheckCopies:
+		d.onCheckCopies(ctx, b, p)
+	case actCheckStop:
+		d.onCheckStop(ctx, b, p)
+	case actSettings, actDisconnectNo:
+		d.onSettingsBack(ctx, b, p)
 	case actNoop:
 	}
 }
@@ -265,7 +274,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // answersItself reports whether the action handler answers the callback query
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
-	return c.action == actRetry || c.action == actRetrySync
+	return c.action == actRetry || c.action == actRetrySync || c.action == actCheckCopies
 }
 
 // toastFor is the short pop-up shown for an action, "" for none.

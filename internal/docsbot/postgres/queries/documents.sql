@@ -431,6 +431,38 @@ where user_id = @user_id
   and (sqlc.narg(after_id)::uuid is null
     or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid));
 
+-- name: ListCopiesToCheck :many
+-- One page of the explicit copy check: the user's saved documents with a copy
+-- recorded in the provider, not known to be in another account than @account
+-- ('' unknown matches every copy), after the keyset cursor (created_at, id),
+-- oldest first; a null cursor starts from the beginning.
+select *
+from documents
+where user_id = @user_id
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
+  and (sqlc.narg(after_id)::uuid is null
+    or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+order by created_at, id
+limit @lim;
+
+-- name: CountCopiesToCheck :one
+-- The documents ListCopiesToCheck goes through: all of them, and those after
+-- the keyset cursor (created_at, id).
+select count(*) as total,
+       count(*) filter (where sqlc.narg(after_id)::uuid is null
+           or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid)) as after
+from documents
+where user_id = @user_id
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
+
 -- name: DeleteUserDocuments :exec
 delete
 from documents

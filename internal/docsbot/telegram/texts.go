@@ -177,6 +177,11 @@ const (
 	pluralImageOne  = "изображение"
 	pluralImageFew  = "изображения"
 	pluralImageMany = "изображений"
+
+	// Accusative: «проверил 1 копию, 2 копии, 5 копий».
+	pluralCopyOne  = "копию"
+	pluralCopyFew  = "копии"
+	pluralCopyMany = "копий"
 )
 
 // Document card facts, catalog and search headings.
@@ -375,10 +380,40 @@ const (
 	// textSettingsInOtherCloud counts documents left in a cloud other than the
 	// active one: cloudName.Loc, count.
 	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
+	// textSettingsUnknownAccount: the connection's account is unknown and
+	// failed uploads cannot be retried until it is.
+	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен, поэтому повторить загрузку не получится. Отключи облако и подключи его заново."
+	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
 	// textSettingsInOtherAccount counts documents left in another account of the
 	// active cloud: cloudName.Loc, count.
-	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен. Отключи облако и подключи его заново."
-	textSettingsUnverified     = "⚠️ Копии с неизвестным аккаунтом: %d"
-	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
 	textSettingsInOtherAccount = "⛅ Ещё %s, в другом аккаунте: %d"
+)
+
+// The explicit copy check from /settings.
+const (
+	btnCheckCopies    = "🔎 Проверить копии"
+	btnCheckMore      = "🔎 Проверить ещё %d" // the next page's size
+	btnCheckRestart   = "🔎 Начать заново"
+	btnCheckStop      = "⏹ Остановить"
+	toastCheckRunning = "Уже проверяю"
+	textCheckRunning  = "⏳ Проверяю копии…"
+	// textCheckHead: checked, plural("копия", accusative), cloudName.Loc, time.
+	textCheckHead         = "🔎 Проверил %d %s %s в %s."
+	textCheckPresent      = "На месте: %d"
+	textCheckMissing      = "Нет в облаке: %d"
+	textCheckUnknown      = "Не удалось проверить: %d"
+	textCheckOtherAccount = "В другом аккаунте: %d"
+	textCheckSkipped      = "Без проверки: %d — почему, написано в карточке документа"
+	textCheckRecent       = "Из них проверены меньше минуты назад, показан прошлый результат: %d"
+	textCheckLeft         = "Осталось проверить: %d из %d." // remaining, total
+	textCheckAllDone      = "Больше проверять нечего."
+	textCheckNone         = "Копий %s для проверки нет." // cloudName.Loc
+	textCheckUnknownHint  = "«Не удалось проверить» не значит, что файла нет."
+	textCheckMissingHint  = "Открой документ, чтобы загрузить его заново."
+	textCheckMoment       = "Это проверка на момент нажатия."
+	textCheckInterrupted  = "Проверку остановил."
+	textCheckUnavailable  = "%s не отвечает. Проверь остальные чуть позже."                    // cloudName.Title
+	textCheckRevoked      = "Я потерял доступ %s. Переподключи облако, чтобы проверить копии." // cloudName.Dat
+	textCheckChanged      = "Подключение к облаку изменилось — проверку нужно начать заново."
+	textCheckNotConnected = "Облако не подключено — проверять нечего."
 )

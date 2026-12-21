@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"fmt"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -61,6 +62,14 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	// the delete confirmation was never armed: "yes" on a missing document.
 	b.ProcessUpdate(ctx, dataCallback("d:dy:missing"))
 	require.True(t, has(sent.edits, telegram.TextGone), "edits %q", sent.edits)
+
+	// the copy check died with the old process: its «Остановить» shows the
+	// settings again, and a new check is not refused as already running.
+	b.ProcessUpdate(ctx, dataCallback("d:cks"))
+	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextSettingsTotal, 1))
+	b.ProcessUpdate(ctx, dataCallback("d:ck"))
+	require.NotContains(t, sent.answers, telegram.ToastCheckRunning)
+	require.Contains(t, sent.edits[len(sent.edits)-1], telegram.TextCheckNotConnected)
 }
 
 func TestRestart_deleteWordWithoutArmedConfirmationIsASearch(t *testing.T) {

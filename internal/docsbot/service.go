@@ -50,6 +50,11 @@ const (
 	remoteCheckTimeout = 3 * time.Second
 	// remoteCheckEvery is the minimum gap between existence checks of one document.
 	remoteCheckEvery = time.Minute
+	// copyCheckPage is how many cloud copies one explicit check goes through.
+	copyCheckPage = 5
+	// CopyCheckBudget bounds one page of the explicit copy check; the channel
+	// keeps the running check's stop handle at least this long.
+	CopyCheckBudget = 20 * time.Second
 )
 
 // IntakeLimits is the per-user admission policy for a received file. Recent
