@@ -137,20 +137,17 @@ func TestStickerAddedButCountNotStored(t *testing.T) {
 
 	e.press(btn)
 
-	// TODO(#172): the sticker counts as added: the user sees "Добавил в пак
-	// «Мои стикеры» (2 из 120)" with no retry buttons, and the second tap
-	// below adds nothing: the set holds 2, Add is called once.
-	failed := e.api.last(t, "editMessageText")
-	require.Contains(t, failed.form["text"], "Что-то пошло не так")
-	require.Contains(t, failed.data(t), btn, "retry buttons are offered")
+	done := e.api.last(t, "editMessageText")
+	require.Contains(t, done.form["text"], "Добавил в пак «Мои стикеры» (2 из 120)", "the sticker counts as added")
+	require.NotContains(t, done.data(t), btn, "no retry is offered")
 
 	e.repo.Fail("SetPackCount", nil)
 	e.press(btn)
-	require.Contains(t, e.api.lastText(t).form["text"], "Добавил в пак «Мои стикеры» (3 из 120)")
+	require.Contains(t, e.lastToast(), "устарела", "a second tap adds nothing")
 	packs := e.repo.Live(userID)
 	require.Len(t, packs, 1)
-	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 3)
-	require.Equal(t, 2, e.sets.Count("Add"))
+	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 2)
+	require.Equal(t, 1, e.sets.Count("Add"))
 }
 
 func TestStatusMessageFailures(t *testing.T) {
@@ -281,5 +278,6 @@ func TestDeletedSetIsForgottenOnDelete(t *testing.T) {
 	delete(e.sets.Sets, p.Name) // the user deleted the set in @Stickers
 
 	e.press(del)
-	require.Contains(t, e.api.lastText(t).form["text"], "Этого стикера уже нет")
+	require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
+	require.Empty(t, e.repo.Live(userID), "the pack is forgotten")
 }

@@ -16,7 +16,8 @@ type Repo interface {
 	Pack(ctx context.Context, user UserID, id PackID) (Pack, error)
 	PackByName(ctx context.Context, user UserID, name string) (Pack, error)
 	// CreatePack stores a pack. A sticker pack replaces the current one and
-	// clears the pending title, in one transaction.
+	// clears the pending title, and the pack in Replaces is forgotten, in one
+	// transaction.
 	CreatePack(ctx context.Context, p NewPack) (Pack, error)
 	SetPackCount(ctx context.Context, user UserID, id PackID, count int) error
 	// SetCurrentPack makes a live sticker pack current and clears the pending

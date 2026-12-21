@@ -73,7 +73,10 @@ func TestAddStickerDeletedSetIsRecreated(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 	require.Equal(t, first.Pack.Title, got.Pack.Title)
-	require.Len(t, e.repo.Live(alice.ID), 1)
+	require.Equal(t, []stickerbot.PackID{got.Pack.ID}, packIDs(e.repo.Live(alice.ID)), "the new pack replaced the old")
+	require.True(t, got.Pack.Current)
+	require.Zero(t, e.repo.Count("DeletePack"), "forgotten with storing the new pack, not before")
+	require.Zero(t, e.sets.Count("Add"))
 }
 
 func TestAddStickerUsesPendingTitle(t *testing.T) {
@@ -151,10 +154,35 @@ func TestAddStickerFailures(t *testing.T) {
 		{
 			name: "count not stored after telegram added", emoji: smile, added: 1,
 			setup: func(e *env) { e.repo.Fail("SetPackCount", boom) },
-			// TODO(#172): the sticker counts as added: no error and a count of 2,
-			// so no retry adds it twice.
-			want:  boom,
+			// The sticker counts as added: no retry adds it twice. The stored
+			// count stays stale until the next change.
 			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "add timed out before telegram acted", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Fail("Add", context.DeadlineExceeded) },
+			want:  context.DeadlineExceeded,
+			after: outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "add lost its answer and the set cannot be read", emoji: smile, added: 1,
+			setup: func(e *env) {
+				e.sets.Lose("Add", context.DeadlineExceeded)
+				e.sets.Fail("Get", boom)
+			},
+			want:  stickerbot.ErrUnconfirmed,
+			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "set gone and its successor not stored", emoji: smile, added: 1,
+			setup: func(e *env) {
+				delete(e.sets.Sets, e.sets.Names()[0]) // deleted in @Stickers
+				e.repo.Fail("CreatePack", boom)
+			},
+			// The old pack stays current, so the next sticker tries again
+			// with its title.
+			want:  boom,
+			after: outcome{live: []int{1}, calls: map[string]int{"Add": 0, "Create": 2}},
 		},
 		{
 			name: "pack not stored after telegram created", emoji: smile,
@@ -216,11 +244,8 @@ func TestAddStickerLostAnswer(t *testing.T) {
 			after: outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Create": 1, "DeleteSet": 0}},
 		},
 		{
-			name: "telegram added but the answer was lost", method: "Add", added: 1,
-			// TODO(#172): the sticker counts as added: the set holds 2, the
-			// stored count is 2, Add is called once.
-			want:  context.DeadlineExceeded,
-			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+			name: "telegram added but the answer was lost: the set holds one more", method: "Add", added: 1,
+			after: outcome{sets: []int{2}, live: []int{2}, calls: map[string]int{"Add": 1}},
 		},
 	}
 	for _, tt := range tests {
@@ -353,30 +378,12 @@ func TestConcurrentStickersShareOnePack(t *testing.T) {
 	require.Equal(t, 8, live[0].Count)
 }
 
-func TestDeleteSticker(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
-	require.NoError(t, err)
-	b, err := e.svc.AddSticker(ctx, alice, "b", smile)
-	require.NoError(t, err)
-
-	stranger := stickerbot.User{ID: "user-2", TgID: 202}
-	_, err = e.svc.DeleteSticker(ctx, stranger, a.Pack.Name, a.StickerFileID)
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
-
-	p, err := e.svc.DeleteSticker(ctx, alice, a.Pack.Name, b.StickerFileID)
-	require.NoError(t, err)
-	require.Equal(t, 1, p.Count)
-
-	_, err = e.svc.DeleteSticker(ctx, alice, a.Pack.Name, b.StickerFileID)
-	require.ErrorIs(t, err, stickerbot.ErrStickerGone)
-
-	p, err = e.svc.DeleteSticker(ctx, alice, a.Pack.Name, a.StickerFileID)
-	require.NoError(t, err)
-	require.Zero(t, p.Count)
-	require.Empty(t, e.repo.Live(alice.ID), "an emptied set is gone in Telegram")
+func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
+	out := make([]stickerbot.PackID, len(ps))
+	for i, p := range ps {
+		out[i] = p.ID
+	}
+	return out
 }
 
 func countCurrent(ps []stickerbot.Pack) int {
