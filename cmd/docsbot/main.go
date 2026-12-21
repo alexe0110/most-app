@@ -76,7 +76,11 @@ func run() error {
 		log.Error("set bot commands", "err", err) // not fatal
 	}
 
-	return app.bot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue})
+	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue}
+	if cfg.IntakeGuard {
+		srv.Intake = db.NewIntakeLock(pool, docsbot.BotName, cfg.Env)
+	}
+	return app.bot.Serve(ctx, srv)
 }
 
 func migrate(ctx context.Context, databaseURL string, pool *pgxpool.Pool) error {

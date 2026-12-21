@@ -76,7 +76,11 @@ func run() error {
 	defer stopWatch()
 	watch.Go(func() { stars.payments.Watch(watchCtx, stars.deps, stars.next, telegram.ReconcileSchedule()) })
 
-	return tgbot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool})
+	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool}
+	if cfg.IntakeGuard {
+		srv.Intake = db.NewIntakeLock(pool, stickerbot.BotName, cfg.Env)
+	}
+	return tgbot.Serve(ctx, srv)
 }
 
 // starsLedger is what the uptime reconciliation needs to go on from where the

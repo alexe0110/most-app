@@ -12,6 +12,9 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
+// BotName identifies this bot in the intake lock, apart from Most Files.
+const BotName = "stickers"
+
 // Ports are the service's collaborators.
 type Ports struct {
 	Media     *admission.Budget
