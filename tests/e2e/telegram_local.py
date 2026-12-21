@@ -1,18 +1,19 @@
 """Local user session and bounded interactions with the verified dev bot."""
 
 import asyncio
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 import fcntl
 import getpass
 import json
-import logging
 import os
 from pathlib import Path
 import re
 import stat
-import sys
+from typing import Any, NamedTuple
 
 from telethon import TelegramClient, functions, types
+from telethon.tl.custom import Message
 from telethon.errors import NetworkMigrateError, PhoneMigrateError, SessionPasswordNeededError
 
 
@@ -21,25 +22,34 @@ RPC_TIMEOUT = 20
 REPLY_TIMEOUT = 30
 UPLOAD_TIMEOUT = 120
 
+Matcher = Callable[[Message], object]
+
 
 class SmokeFailure(Exception):
     """Contains only a fixed, non-sensitive diagnostic."""
 
 
-def require(condition, reason):
+def require(condition: object, reason: str) -> None:
     if not condition:
         raise SmokeFailure(reason)
 
 
-def private_file(path):
+def private_file(path: Path) -> None:
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
             and not info.st_mode & 0o077, "Локальный файл должен быть обычным файлом с правами 600.")
     require(info.st_nlink == 1, "Локальный файл не должен иметь жёстких ссылок.")
 
 
+class LocalConfig(NamedTuple):
+    session: Path
+    api_id: int
+    api_hash: str
+    bot_id: int
+
+
 @contextmanager
-def local_config():
+def local_config() -> Iterator[LocalConfig]:
     # The fixed private directory keeps credentials and sessions out of the worktree.
     directory = Path.home() / ".most-files-e2e"
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -73,10 +83,10 @@ def local_config():
             raise SmokeFailure("Другой локальный E2E уже запущен.") from None
         for path in directory.glob("telegram.session*"):
             private_file(path)
-        yield directory / "telegram.session", api_id, api_hash, bot_id
+        yield LocalConfig(directory / "telegram.session", api_id, api_hash, bot_id)
 
 
-async def rpc(phase, operation, timeout=RPC_TIMEOUT):
+async def rpc(phase: str, operation: Awaitable[Any], timeout: float = RPC_TIMEOUT) -> Any:
     try:
         return await asyncio.wait_for(operation, timeout)
     except TimeoutError:
@@ -85,7 +95,7 @@ async def rpc(phase, operation, timeout=RPC_TIMEOUT):
         raise SmokeFailure(f"{phase}: ошибка Telegram или соединения.") from None
 
 
-async def request_login_code(client, phone):
+async def request_login_code(client: TelegramClient, phone: str) -> Any:
     try:
         return await client.send_code_request(phone)
     except (PhoneMigrateError, NetworkMigrateError):
@@ -94,7 +104,7 @@ async def request_login_code(client, phone):
         return await client.send_code_request(phone)
 
 
-async def authorize(client):
+async def authorize(client: TelegramClient) -> None:
     await rpc("Подключение к Telegram", client.connect())
     if not await rpc("Проверка сессии", client.is_user_authorized()):
         phone = getpass.getpass("Телефон Telegram (скрыт): ")
@@ -111,7 +121,7 @@ async def authorize(client):
     require(me is not None and not me.bot, "Нужен обычный аккаунт Telegram.")
 
 
-async def verified_peer(client, bot_id):
+async def verified_peer(client: TelegramClient, bot_id: int) -> types.InputPeerUser:
     # ResolveUsernameRequest bypasses the session's cached username mapping.
     result = await rpc("Проверка dev-бота", client(functions.contacts.ResolveUsernameRequest(DEV_USERNAME)))
     require(isinstance(result.peer, types.PeerUser) and result.peer.user_id == bot_id,
@@ -124,28 +134,30 @@ async def verified_peer(client, bot_id):
     return types.InputPeerUser(user.id, user.access_hash)
 
 
-def text_of(message):
+def text_of(message: Message) -> str:
     return message.raw_text.replace("\ufe0f", "")
 
 
-def inline_buttons(message):
+def inline_buttons(message: Message) -> list[Any]:
     markup = message.reply_markup
     if not isinstance(markup, types.ReplyInlineMarkup):
         return []
     return [button for row in markup.rows for button in row.buttons]
 
 
-def callback_buttons(message):
+def callback_buttons(message: Message) -> list[types.KeyboardInlineButton]:
     return [button for button in inline_buttons(message)
             if isinstance(button, types.KeyboardInlineButton)
             and isinstance(button.type, types.InlineButtonTypeCallback) and not button.type.requires_password]
 
 
-def button_label(button):
+def button_label(button: Any) -> str:
     return button.text.replace("\ufe0f", "")
 
 
-def callback_document(message, label, action, doc_id=None):
+def callback_document(
+    message: Message, label: str, action: str, doc_id: str | None = None
+) -> tuple[str, types.KeyboardInlineButton]:
     # This is the mutation allowlist, independent of labels supplied by the bot.
     arguments = {"cat": [b"other"], "ga": [b"other"], "gpk": [], "oc": [b"s"], "snd": []}
     require(action in arguments, "Недопустимое действие E2E.")
@@ -162,20 +174,20 @@ def callback_document(message, label, action, doc_id=None):
 
 
 class BotChat:
-    def __init__(self, client, peer):
+    def __init__(self, client: TelegramClient, peer: types.InputPeerUser) -> None:
         self.client = client
         self.peer = peer
 
-    def from_bot(self, message):
+    def from_bot(self, message: Message | None) -> bool:
         return (message is not None and not message.out
                 and message.chat_id == self.peer.user_id and message.sender_id == self.peer.user_id)
 
-    async def send(self, text):
+    async def send(self, text: str) -> int:
         message = await rpc("Отправка сообщения", self.client.send_message(self.peer, text, parse_mode=None))
         require(message.out and message.chat_id == self.peer.user_id, "Не подтверждена отправка в dev-чат.")
         return message.id
 
-    async def upload(self, files, caption):
+    async def upload(self, files: Any, caption: str) -> int:
         before = await self.latest_id()
         result = await rpc("Отправка синтетического файла", self.client.send_file(
             self.peer, files, caption=caption, force_document=True, parse_mode=None), UPLOAD_TIMEOUT)
@@ -195,19 +207,19 @@ class BotChat:
                 "В dev-чате обнаружены другие действия во время отправки.")
         return last
 
-    async def latest_id(self):
+    async def latest_id(self) -> int:
         messages = await rpc("Проверка границы сообщений", self.client.get_messages(self.peer, limit=1))
         return messages[0].id if messages else 0
 
-    async def history(self, after):
+    async def history(self, after: int) -> list[Message]:
         messages = await rpc("Чтение новых ответов", self.client.get_messages(self.peer, min_id=after, limit=50))
         require(len(messages) < 50, "Слишком много новых сообщений в dev-чате.")
         return [m for m in messages if m.id > after]
 
-    async def recent(self, after):
+    async def recent(self, after: int) -> list[Message]:
         return [m for m in await self.history(after) if self.from_bot(m)]
 
-    async def single_screen(self, after):
+    async def single_screen(self, after: int) -> Message | None:
         messages = await self.history(after)
         if not messages:
             return None
@@ -215,7 +227,7 @@ class BotChat:
                 "В dev-чате есть другие сообщения после действия, выбор кнопки небезопасен.")
         return messages[0]
 
-    async def wait_screen(self, after, matches, phase):
+    async def wait_screen(self, after: int, matches: Matcher, phase: str) -> Message:
         async def compare():
             message = await self.single_screen(after)
             if message is not None:
@@ -224,12 +236,12 @@ class BotChat:
 
         return await poll(compare, phase, REPLY_TIMEOUT)
 
-    async def current(self, message_id):
+    async def current(self, message_id: int) -> Message:
         message = await rpc("Чтение обновлённого ответа", self.client.get_messages(self.peer, ids=message_id))
         require(self.from_bot(message) and message.id == message_id, "Ответ dev-бота исчез или изменился.")
         return message
 
-    async def wait_new(self, after, matches, phase, timeout=REPLY_TIMEOUT):
+    async def wait_new(self, after: int, matches: Matcher, phase: str, timeout: float = REPLY_TIMEOUT) -> Message:
         async def compare():
             selected = [m for m in await self.recent(after) if matches(m)]
             require(len(selected) <= 1, f"{phase}: неоднозначный ответ.")
@@ -237,14 +249,18 @@ class BotChat:
 
         return await poll(compare, phase, timeout)
 
-    async def wait_edit(self, message_id, matches, phase, timeout=REPLY_TIMEOUT):
+    async def wait_edit(
+        self, message_id: int, matches: Matcher, phase: str, timeout: float = REPLY_TIMEOUT
+    ) -> Message:
         async def compare():
             message = await self.current(message_id)
             return message if matches(message) else None
 
         return await poll(compare, phase, timeout)
 
-    async def click(self, message, after, label, action, doc_id=None):
+    async def click(
+        self, message: Message, after: int, label: str, action: str, doc_id: str | None = None
+    ) -> str:
         fresh = await self.single_screen(after)
         require(fresh is not None and fresh.id == message.id and text_of(fresh) == text_of(message)
                 and fresh.reply_markup == message.reply_markup, "Ожидаемый экран исчез или изменился.")
@@ -253,11 +269,11 @@ class BotChat:
             peer=self.peer, msg_id=fresh.id, data=button.type.data)))
         return selected_id
 
-    async def download(self, message):
+    async def download(self, message: Message) -> bytes:
         return await rpc("Получение PDF", self.client.download_media(message, file=bytes))
 
 
-async def poll(read, phase, timeout):
+async def poll(read: Callable[[], Awaitable[Any]], phase: str, timeout: float) -> Any:
     try:
         async with asyncio.timeout(timeout):
             while True:
@@ -267,24 +283,3 @@ async def poll(read, phase, timeout):
                 await asyncio.sleep(1)
     except TimeoutError:
         raise SmokeFailure(f"{phase}: истекло время ожидания.") from None
-
-
-async def run_scenario(scenario, run_name):
-    require(sys.stdin.isatty() and sys.stderr.isatty(), "Запусти E2E в локальном интерактивном терминале.")
-    require(input("Dev-бот готов, облако подключено, нет других действий и открытых диалогов? Введи RUN: ") == "RUN",
-            "Запуск отменён владельцем.")
-    # Suppress the library's protocol logs as they can contain personal data.
-    logging.disable(logging.CRITICAL)
-    os.umask(0o077)
-    with local_config() as (session, api_id, api_hash, bot_id):
-        client = TelegramClient(str(session), api_id, api_hash, request_retries=0,
-                                connection_retries=0, auto_reconnect=False, flood_sleep_threshold=0,
-                                raise_last_call_error=True, receive_updates=False)
-        client.session.save_entities = False
-        try:
-            await authorize(client)
-            peer = await verified_peer(client, bot_id)
-            print(f"Синтетические документы: {run_name}", flush=True)
-            await scenario(BotChat(client, peer), run_name)
-        finally:
-            await rpc("Закрытие локальной сессии", client.disconnect())

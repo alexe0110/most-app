@@ -51,13 +51,8 @@ test-cover:   ## покрытие unit + integration по пакетам, ито
 		printf "%-45s %7d %8.1f%%\n", "total", total, 100 * covered / total }' coverage.out
 
 test-e2e:   ## локальный E2E Most Files Dev; PROVIDER=google|yandex
-ifeq ($(PROVIDER),google)
-	cd tests/e2e && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= uv run --locked pytest --provider=google
-else ifeq ($(PROVIDER),yandex)
-	cd tests/e2e && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= uv run --locked pytest --provider=yandex
-else
-	@echo "Укажи PROVIDER=google или PROVIDER=yandex"; exit 1
-endif
+	@case "$(PROVIDER)" in google|yandex) ;; *) echo "Укажи PROVIDER=google или PROVIDER=yandex"; exit 1 ;; esac
+	cd tests/e2e && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= uv run --locked pytest test_smoke.py::test_$(PROVIDER)
 
 lint:   ## Линтеры
 	golangci-lint run
