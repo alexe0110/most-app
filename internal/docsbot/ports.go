@@ -96,8 +96,8 @@ type Repo interface {
 	// StuckSyncs lists backed-up documents whose sync has been pending since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckSyncs(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
-	// DeleteUserData deletes the user's documents, drive_folders, integrations,
-	// events and feedback links, clears users.source and users.first_start_at and
+	// DeleteUserData deletes the user's documents with their reminders,
+	// drive_folders, integrations, events and feedback links, clears users.source and users.first_start_at and
 	// soft-deletes the user (users.deleted_at), all in one transaction.
 	DeleteUserData(ctx context.Context, user UserID) error
 }
@@ -343,8 +343,8 @@ type SaveChoice struct {
 // JobCanceler removes a user's queued jobs. Unlike Uploads and Syncs it touches
 // the queue only, not document rows.
 type JobCanceler interface {
-	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs and
-	// remote trashes. Used when the user's data is deleted.
+	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs,
+	// remote trashes and expiry reminders. Used when the user's data is deleted.
 	CancelUserJobs(ctx context.Context, user UserID) error
 }
 
@@ -438,6 +438,33 @@ type Feedback interface {
 	// FeedbackAuthor returns the Telegram id of the user behind a message of the
 	// feedback chat, or ErrFeedbackNotFound if it is unknown or the user is deleted.
 	FeedbackAuthor(ctx context.Context, chatID int64, msgID int) (tgUserID int64, err error)
+}
+
+// Reminders stores the documents' expiry reminders, one per document, and
+// schedules their notification jobs. Every method is scoped by user. Declared
+// here, at the consumer; implemented by docsbot/postgres.
+type Reminders interface {
+	// SetReminder creates or replaces the document's reminder with a new version
+	// and, in the same transaction, schedules its job at p.RemindAt. ErrNotFound
+	// if the user has no such document.
+	SetReminder(ctx context.Context, user UserID, p ReminderPlan) (Reminder, error)
+	// Reminder returns the document's reminder; false when it has none.
+	Reminder(ctx context.Context, user UserID, id DocumentID) (Reminder, bool, error)
+	// DeleteReminder removes the document's reminder, if any. Its queued job
+	// stays and does nothing.
+	DeleteReminder(ctx context.Context, user UserID, id DocumentID) error
+	// UpcomingReminders lists up to limit of the user's reminders expiring on
+	// or after from, soonest first, then by document id, with the titles.
+	UpcomingReminders(ctx context.Context, user UserID, from Date, limit int) ([]UpcomingReminder, error)
+	// CountUpcomingReminders counts the reminders UpcomingReminders goes through.
+	CountUpcomingReminders(ctx context.Context, user UserID, from Date) (int, error)
+	// DueReminder returns the reminder a job of that version was scheduled for,
+	// or ErrNotFound when it no longer stands: changed, deleted, already closed,
+	// or its document or owner is gone.
+	DueReminder(ctx context.Context, user UserID, id DocumentID, version int64) (Reminder, error)
+	// MarkReminderSent closes the reminder of that version at the given time; false
+	// when it changed or was closed meanwhile.
+	MarkReminderSent(ctx context.Context, user UserID, id DocumentID, version int64, at time.Time) (bool, error)
 }
 
 // RemoteSyncOutcome records an observed outcome of the claimed remote write.

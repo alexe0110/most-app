@@ -123,10 +123,10 @@ func (q *Queue) CancelUploadsTx(ctx context.Context, tx pgx.Tx, user docsbot.Use
 	return nil
 }
 
-// CancelUserJobs removes the user's pending upload_document, storage_sync and
-// storage_trash jobs.
+// CancelUserJobs removes the user's pending upload_document, storage_sync,
+// storage_trash and expiry_reminder jobs.
 func (q *Queue) CancelUserJobs(ctx context.Context, user docsbot.UserID) error {
-	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind())
+	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind(), ExpiryReminderArgs{}.Kind())
 }
 
 func (q *Queue) cancel(ctx context.Context, user docsbot.UserID, kinds ...string) error {

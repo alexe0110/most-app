@@ -99,6 +99,8 @@ type Card struct {
 	OtherAccount bool
 	// Unverified means ownership of the copy could not be confirmed.
 	Unverified bool
+	// Reminder is the document's expiry reminder, nil when it has none.
+	Reminder *Reminder
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
@@ -109,6 +111,8 @@ type Catalog struct {
 	// Inbox counts the saved documents in CatInbox, shown apart from Counts.
 	Inbox      int
 	NotInDrive int
+	// Expiries counts the user's reminders whose expiry is today or later.
+	Expiries int
 	// Storage is the user's active cloud, "" when none is connected.
 	Storage Provider
 }

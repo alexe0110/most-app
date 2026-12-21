@@ -18,6 +18,7 @@ import (
 //	📄 <b>ВНЖ</b>
 //	🗂 Паспорт и ID · PDF · 3 стр. · 194 КБ
 //	📅 Сохранён 10.11.2026
+//	⏰ Напомню 01.12.2027 в 10:00 (Алматы)
 //	☁️ Google Диск · копия в Telegram
 //
 // chosen is the user's chosen cloud: the one a document not uploaded yet is about.
@@ -27,6 +28,9 @@ func cardText(card docsbot.Card) string {
 	fmt.Fprintf(b, "%s <b>%s</b>\n", typeIcon(doc), html.EscapeString(doc.Title))
 	fmt.Fprintf(b, textFactCategory+"\n", html.EscapeString(strings.Join(cardFacts(doc), " · ")))
 	fmt.Fprintf(b, textFactSaved+"\n", formatDate(doc.CreatedAt))
+	if line := reminderLine(card.Reminder); line != "" {
+		b.WriteString(html.EscapeString(line) + "\n")
+	}
 	if card.Unverified && doc.InDrive() {
 		b.WriteString(html.EscapeString(textStorageUnverified))
 	} else {
@@ -215,7 +219,7 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 	rows = append(rows, []models.InlineKeyboardButton{
 		{Text: btnRename, CallbackData: docCB(actRename, doc.ID)},
 		{Text: changeCat, CallbackData: docCB(actChangeCat, doc.ID)},
-	})
+	}, []models.InlineKeyboardButton{reminderButton(card)})
 	var last []models.InlineKeyboardButton
 	if converter.Convertible(doc) {
 		last = append(last, convertRow(doc.ID, btnConvertCard)...)

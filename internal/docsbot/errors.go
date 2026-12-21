@@ -50,6 +50,20 @@ var (
 	ErrRevokeIncomplete = errors.New("storage revoke incomplete")
 	// ErrFeedbackNotFound means no feedback message of a known user sits under that id.
 	ErrFeedbackNotFound = errors.New("feedback message not found")
+	// ErrExpiryFormat means an expiry date is not written as Д.М.ГГГГ.
+	ErrExpiryFormat = errors.New("expiry date format")
+	// ErrExpiryNoSuchDate means an expiry date is not on the calendar (31.02).
+	ErrExpiryNoSuchDate = errors.New("no such expiry date")
+	// ErrExpiryPast means an expiry date is today or before: it must be at least tomorrow.
+	ErrExpiryPast = errors.New("expiry date not in the future")
+	// ErrExpiryTooFar means an expiry date is more than MaxExpiryYears ahead.
+	ErrExpiryTooFar = errors.New("expiry date too far")
+	// ErrLeadUnavailable means a reminder lead is not offered for the date: not
+	// one of ReminderLeads, or its moment has already passed.
+	ErrLeadUnavailable = errors.New("reminder lead unavailable")
+	// ErrChatUnreachable means Telegram refuses to deliver to the user (bot
+	// blocked, account deactivated): retrying will not help.
+	ErrChatUnreachable = errors.New("chat unreachable")
 )
 
 // ErrCloudBusy means another process owns the operation or lock capacity is full.

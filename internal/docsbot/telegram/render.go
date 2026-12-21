@@ -12,8 +12,8 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// renderCatalog lists «Входящие» and the categories with counts; nil keyboard
-// means an empty list.
+// renderCatalog lists «Входящие» and the categories with counts, then the
+// upcoming expiries when there are any; nil keyboard means an empty list.
 func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	if len(c.Counts) == 0 && c.Inbox == 0 {
 		return textCatalogEmpty, nil
@@ -42,6 +42,9 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 			CallbackData: docCB(actListCat, "", string(cat), "1"),
 		}
 	})...)
+	if c.Expiries > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(textUpcomingCount, c.Expiries), CallbackData: docCB(actUpcoming, "")}})
+	}
 	if c.Storage != "" && c.NotInDrive > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnTransfer, CallbackData: docCB(actTransfer, "")}})
 	}

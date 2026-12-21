@@ -19,6 +19,7 @@
 | `events` | Продуктовые события для метрик ([словарь](metrics.md#события-most-files)); `bot` — какой бот; в `props` только перечислимые значения | platform (общая для ботов), пишет `postgres.Events` |
 | `feedback_messages` | Связь «сообщение в чате обратной связи → пользователь»; `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится | platform (общая для ботов), пишет `postgres.Feedback` |
 | `documents` | Документ: файл в Telegram (`tg_file_id`), категория, название, статусы выгрузки и синхронизации, копия в облаке | docs |
+| `document_reminders` | Срок документа и одно напоминание о нём: дата срока, вариант (`lead_days`: 30, 7, 1 или 0 дней до срока), момент `remind_at`, номер версии `version`, `sent_at` — когда напоминание пришло или закрылось. Строка живёт вместе с документом (`on delete cascade`) | docs (`postgres.Reminders`) |
 | `status_messages` | Сообщение со статусом загрузки (одного документа или пачки); `closed_at` — больше не принимает документы | docs |
 | `drive_folders` | Кеш id папок категорий в облаке, ключ `(user_id, provider, category)`, ключ аккаунта | docs (`postgres.FolderCache`) |
 | `docs_settings` | Настройки пользователя в боте: inline-режим, выбранное облако `storage_provider` | docs |
@@ -127,6 +128,7 @@ stateDiagram-v2
 - `users.source` и `first_start_at` очищаются при удалении данных.
 - `events.user_id` пуст только у анонимного `data_deleted`.
 - `docs_settings.storage_provider` пуст — облако не выбрано.
+- `document_reminders.sent_at` пуст — напоминание ещё впереди; задан — пришло или закрыто без сообщения ([почему](flows.md#напоминания-о-сроке)).
 - `integrations.account_key`, `documents.backup_account`, `drive_folders.account_key` пусты — аккаунт неизвестен; так у всех строк, записанных до миграции 0019. `refresh_token_enc` пуст у отключённого облака.
 
 ## Хранение и очистка
@@ -141,6 +143,7 @@ stateDiagram-v2
 | `stickers.feedback_messages` | 180 дней (`stickerbot.FeedbackRetention`) | каждое новое обращение в Most Stickers, в той же транзакции (`Feedback.RecordFeedback`): своей периодической задачи у бота нет, поэтому без новых обращений старые связи ждут следующего |
 | Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
 | `oauth_states` | 10 мин (`expires_at`); verifier заменяется при захвате, запись удаляется при завершении/отказе, отмене согласия, отключении провайдера или удалении пользователя | callback (`ClaimState`, `Finalize`, `DiscardClaim`), `purge_oauth_states` |
+| `document_reminders` | пока жив документ; пришедшее напоминание остаётся как срок документа | удаление документа (каскад), «Удалить напоминание», `DeleteUserData` |
 | Данные пользователя | по его запросу | `DeleteUserData` — одна транзакция |
 
 ## Инварианты
@@ -152,12 +155,14 @@ stateDiagram-v2
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - Нет строки `docs_settings` — inline-режим выключен (`GetInlineEnabled`). Значение колонки `inline_enabled` по умолчанию — `true`, оно осталось от прежнего правила, поэтому каждая вставка в `docs_settings` пишет `inline_enabled` явно: `SetInlineEnabled` — выбор пользователя, `SetStorageProvider` — `false` у новой строки, существующую не трогает. Живым пользователям без строки миграция 0020 записала `true` — их прежнее состояние.
 - `meta_version` растёт при каждой правке названия, категории и содержимого.
+- `document_reminders.version` берётся из общей последовательности `document_reminders_version_seq` при каждой записи, поэтому не повторяется и после удаления строки; задача `expiry_reminder` действует, только пока её версия совпадает со строкой.
+- `document_reminders.user_id` — владелец документа: строка пишется только через документ этого пользователя.
 - Строка и её задача пишутся одной транзакцией — методы перечислены в [architecture.md](architecture.md#инварианты).
 - Refresh token хранится только зашифрованным — [security.md](security.md#токены-облаков).
 
 ## Где в коде
 
-- Миграции: `migrations/docsbot/*.sql`, `migrations/stickerbot/*.sql`; запросы: `internal/docsbot/postgres/queries/*.sql` (`documents.sql`, `status_messages.sql`, `docs_settings.sql`, `integrations.sql`).
+- Миграции: `migrations/docsbot/*.sql`, `migrations/stickerbot/*.sql`; запросы: `internal/docsbot/postgres/queries/*.sql` (`documents.sql`, `reminders.sql`, `status_messages.sql`, `docs_settings.sql`, `integrations.sql`).
 - Статусы в домене: `internal/docsbot/document.go` (`Status`, `BackupStatus`, `BackupReason`, `SyncStatus`); статусы интеграций: `internal/platform/oauth/oauth.go`.
 - Адаптеры: `internal/docsbot/postgres/documents_backup.go`, `documents_sync.go`, `settings.go` (`DeleteUserData`), `oauth.go` (`Finalize`, `CompleteDisconnect`).
 - Очистки: `internal/docsbot/jobs/purge_pending.go`, `internal/platform/jobs/purge.go`, `purge_oauth.go`.

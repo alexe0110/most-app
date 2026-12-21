@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ const (
 	actCardBack       = "cb"  // close the category picker, back to the card: d:cb:<docID>
 	actSend           = "snd" // resend the original file
 	actRename         = "rn"  // ask for a new title: the card message becomes the prompt
-	actRenameCancel   = "rnc" // cancel the rename prompt: d:rnc:<docID>
+	actRenameCancel   = "rnc" // cancel the text prompt (title or expiry date): d:rnc:<docID>
 	actDeleteAsk      = "del" // ask to confirm deletion
 	actDeleteYes      = "dy"  // confirm deletion
 	actDeleteNo       = "dn"  // cancel deletion
@@ -50,7 +51,13 @@ const (
 	actDeleteData     = "dd"  // start the delete-all-data confirmation
 	actDeleteDataNo   = "ddn" // cancel it
 	actRetryBatch     = "rsm" // retry failed docs in a status message: d:rsm:<smID>
-	actOpenCard       = "oc"  // open a card: d:oc:<docID>:<l|s>[:<cat>:<page>]
+	actOpenCard       = "oc"  // open a card: d:oc:<docID>[:<l|s|u>[:<cat>:<page>]]
+	actReminder       = "rm"  // the card's expiry: reminder screen, or the date prompt without one: d:rm:<docID>
+	actReminderDate   = "rmd" // ask for a new expiry date: d:rmd:<docID>
+	actReminderLeads  = "rml" // choose when to remind: d:rml:<docID>:<yyyymmdd>
+	actReminderSet    = "rms" // save the reminder: d:rms:<docID>:<yyyymmdd>:<lead days>
+	actReminderDelete = "rmx" // delete the reminder: d:rmx:<docID>
+	actUpcoming       = "rmu" // the upcoming expiries page
 	actSearchBack     = "sb"  // re-run the last search
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
 	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
@@ -76,7 +83,8 @@ func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
 		actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
-		actRetry, actRetrySync, actExportMore, actCheckCopies:
+		actRetry, actRetrySync, actExportMore, actCheckCopies,
+		actReminder, actReminderDate, actReminderLeads, actReminderSet, actReminderDelete:
 		return true
 	}
 	return false
@@ -190,13 +198,44 @@ func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
 }
 
 // backFromOrig is the callback of the card's "Назад" button for an origin token:
-// the category page for "l:<cat>:<page>", the last search for "s", "" otherwise.
+// the category page for "l:<cat>:<page>", the last search for "s", the
+// upcoming expiries for "u", "" otherwise.
 func backFromOrig(orig string) string {
 	switch {
 	case strings.HasPrefix(orig, "l:"):
 		return docCB(actListCat, "", strings.Split(orig, ":")[1:]...)
 	case orig == "s":
 		return docCB(actSearchBack, "")
+	case orig == "u":
+		return docCB(actUpcoming, "")
 	}
 	return ""
+}
+
+// dateArg is an expiry date in button data: yyyymmdd.
+func dateArg(d docsbot.Date) string {
+	return fmt.Sprintf("%04d%02d%02d", d.Year, int(d.Month), d.Day)
+}
+
+// reminderDate reads the date of dateArg that follows the document id; false
+// when it is missing, malformed or not on the calendar.
+func (c callbackData) reminderDate() (docsbot.Date, bool) {
+	if len(c.args) < 1 || len(c.args[0]) != len("20060102") {
+		return docsbot.Date{}, false
+	}
+	n, err := strconv.Atoi(c.args[0])
+	if err != nil || n < 0 {
+		return docsbot.Date{}, false
+	}
+	return docsbot.NewDate(n/10000, time.Month(n/100%100), n%100)
+}
+
+// reminderLead reads the lead days that follow the date; false when missing or
+// not a number. Whether the lead is offered is the domain's to decide.
+func (c callbackData) reminderLead() (int, bool) {
+	if len(c.args) < 2 {
+		return 0, false
+	}
+	lead, err := strconv.Atoi(c.args[1])
+	return lead, err == nil
 }

@@ -106,6 +106,7 @@ type Service struct {
 	syncs    Syncs
 	events   Events
 	feedback Feedback
+	remind   Reminders
 	log      *slog.Logger
 	now      func() time.Time
 	loc      *time.Location
@@ -139,7 +140,8 @@ func WithLogger(log *slog.Logger) Option {
 	return func(s *Service) { s.log = log }
 }
 
-// WithLocation sets the time zone used for the date in default titles.
+// WithLocation sets the time zone used for the date in default titles and for
+// expiry reminders: what "today" is and when a reminder fires.
 func WithLocation(loc *time.Location) Option {
 	return func(s *Service) { s.loc = loc }
 }
@@ -147,24 +149,25 @@ func WithLocation(loc *time.Location) Option {
 // Ports are the external dependencies of a Service, named so that wiring cannot
 // swap two of the same shape.
 type Ports struct {
-	Media    *admission.Budget
-	Repo     Repo
-	Storages Storages
-	Files    FileSource
-	Uploads  Uploads
-	Jobs     JobCanceler
-	Folders  Folders
-	Status   StatusMessages
-	Syncs    Syncs
-	Events   Events
-	Feedback Feedback
+	Media     *admission.Budget
+	Repo      Repo
+	Storages  Storages
+	Files     FileSource
+	Uploads   Uploads
+	Jobs      JobCanceler
+	Folders   Folders
+	Status    StatusMessages
+	Syncs     Syncs
+	Events    Events
+	Feedback  Feedback
+	Reminders Reminders
 }
 
 // NewService wires the service around its ports.
 func NewService(p Ports, opts ...Option) *Service {
 	s := &Service{
 		media: p.Media, repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
-		folders: p.Folders, status: p.Status, syncs: p.Syncs, events: p.Events, feedback: p.Feedback,
+		folders: p.Folders, status: p.Status, syncs: p.Syncs, events: p.Events, feedback: p.Feedback, remind: p.Reminders,
 		log: slog.New(slog.DiscardHandler),
 		now: time.Now,
 		loc: defaultLocation(),
@@ -191,8 +194,8 @@ func clamp(v, lo, hi int) int {
 	}
 }
 
-// defaultLocation is the zone for default-title dates: Asia/Almaty, or a fixed
-// UTC+5 if the zone database is unavailable.
+// defaultLocation is the zone for default-title dates and reminders:
+// Asia/Almaty, or a fixed UTC+5 if the zone database is unavailable.
 func defaultLocation() *time.Location {
 	if loc, err := time.LoadLocation("Asia/Almaty"); err == nil {
 		return loc

@@ -161,10 +161,11 @@ func newNotifierEnvGoogle(t *testing.T, google docsbottest.FakeStorage) *notifie
 	status := docsbottest.NewFakeStatus(repo)
 	clouds := docsbottest.TwoClouds(google, docsbottest.FakeStorage{})
 	repo.LinkClouds(clouds)
+	repo.Reminders = docsbottest.NewFakeReminders(repo)
 	svc := docsbot.NewService(docsbot.Ports{
 		Repo: repo, Storages: clouds, Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
 		Folders: repo, Status: status, Syncs: &docsbottest.FakeSyncs{Repo: repo},
-		Events: docsbottest.NoEvents{},
+		Events: docsbottest.NoEvents{}, Reminders: repo.Reminders,
 	})
 	return &notifierEnv{api: api, repo: repo, status: status, bot: b, svc: svc, n: telegram.NewNotifier(b, chatLookup{}, docsbottest.FakeAuth{}, svc, log)}
 }

@@ -32,13 +32,16 @@ func NewService(repo repoWithPorts, storage docsbot.Storage, files docsbot.FileS
 	return NewCloudsService(repo, Google(storage), Ports{Files: files, Uploads: uploads, Folders: folders, Status: status, Syncs: syncs}, opts...)
 }
 
-// Ports are the ports NewCloudsService takes besides the repository and the clouds.
+// Ports are the ports NewCloudsService takes besides the repository and the
+// clouds. Reminders may be nil: the service then keeps them in a FakeReminders
+// over the repository.
 type Ports struct {
-	Files   docsbot.FileSource
-	Uploads docsbot.Uploads
-	Folders docsbot.Folders
-	Status  docsbot.StatusMessages
-	Syncs   docsbot.Syncs
+	Files     docsbot.FileSource
+	Uploads   docsbot.Uploads
+	Folders   docsbot.Folders
+	Status    docsbot.StatusMessages
+	Syncs     docsbot.Syncs
+	Reminders docsbot.Reminders
 }
 
 // NewCloudsService is NewService with several clouds.
@@ -57,9 +60,12 @@ func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, op
 			u.Status = st
 		}
 	}
+	if p.Reminders == nil {
+		p.Reminders = NewFakeReminders(repo)
+	}
 	return docsbot.NewService(docsbot.Ports{
 		Repo: repo, Storages: storages, Files: p.Files, Uploads: p.Uploads, Jobs: jobs,
-		Folders: p.Folders, Status: p.Status, Syncs: p.Syncs, Events: repo, Feedback: repo,
+		Folders: p.Folders, Status: p.Status, Syncs: p.Syncs, Events: repo, Feedback: repo, Reminders: p.Reminders,
 	}, opts...)
 }
 
@@ -82,8 +88,11 @@ func NewDeps(storage FakeStorage) (*docsbot.Service, *FakeRepo) {
 func NewCloudsDeps(storages docsbot.Storages) (*docsbot.Service, *FakeRepo) {
 	repo := NewFakeRepo()
 	repo.Status = NewFakeStatus(repo)
+	repo.Reminders = NewFakeReminders(repo)
 	uploads := &FakeUploads{Repo: repo}
-	return NewCloudsService(repo, storages, Ports{Files: NoFiles{}, Uploads: uploads, Folders: repo, Status: repo.Status, Syncs: &FakeSyncs{Repo: repo}}), repo
+	return NewCloudsService(repo, storages, Ports{
+		Files: NoFiles{}, Uploads: uploads, Folders: repo, Status: repo.Status, Syncs: &FakeSyncs{Repo: repo}, Reminders: repo.Reminders,
+	}), repo
 }
 
 // NoEvents is an Events port that records nothing.

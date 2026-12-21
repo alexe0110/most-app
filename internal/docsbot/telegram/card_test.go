@@ -132,11 +132,13 @@ func TestHumanSize(t *testing.T) {
 
 func TestCardKeyboard_backButton(t *testing.T) {
 	doc := docsbot.Document{ID: "1"}
-	require.Len(t, cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard, 3)
+	require.Len(t, cardKeyboard(googleCard(doc, ""), "", "").InlineKeyboard, 4)
 	rows := cardKeyboard(googleCard(doc, ""), "s", "").InlineKeyboard
-	require.Len(t, rows, 4)
-	require.Equal(t, btnBack, rows[3][0].Text)
-	require.Equal(t, "d:sb", rows[3][0].CallbackData)
+	require.Len(t, rows, 5)
+	require.Equal(t, btnBack, rows[4][0].Text)
+	require.Equal(t, "d:sb", rows[4][0].CallbackData)
+	rows = cardKeyboard(googleCard(doc, ""), "u", "").InlineKeyboard
+	require.Equal(t, "d:rmu", rows[4][0].CallbackData, "back to the upcoming expiries")
 }
 
 func TestCardKeyboard_folderButton(t *testing.T) {
@@ -256,7 +258,7 @@ func TestFileType_defaultAndDottedTitles(t *testing.T) {
 
 func TestCardKeyboard_noBackWithoutOrigin(t *testing.T) {
 	kb := cardKeyboard(googleCard(docsbot.Document{ID: "1"}, ""), "", "")
-	require.Len(t, kb.InlineKeyboard, 3)
+	require.Len(t, kb.InlineKeyboard, 4)
 	require.Contains(t, kb.InlineKeyboard[1][0].Text, "Название")
 }
 
@@ -338,31 +340,31 @@ func TestCardKeyboard_layout(t *testing.T) {
 	}{
 		{"telegram only, not convertible",
 			docsbot.Document{ID: "d1", MIME: "text/plain"}, "", "",
-			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, "", false},
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnDelete}}, "", false},
 		{"in drive, convertible, with folder and back",
 			drive, "fld", "s",
-			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
+			[][]string{{btnCardSend, btnCardOpen}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
 		{"sync failed",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRetryBackup}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, "", false},
 		{"file deleted in drive",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }), "", "",
-			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
+			[][]string{{btnCardSend}, {btnReupload}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, "", false},
 		{"revoked without link has no retry",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed; d.SyncReason = docsbot.SyncReasonRevoked }), "", "l:auto:2",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}, {btnBack}}, "", false},
 		{"in yandex: no links to open",
 			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
-			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
+			[][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
 		{"google file after switching to yandex keeps its link",
 			drive, "fld", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, docsbot.ProviderYandex, false},
 		{"yandex file while google is chosen: the google folder only",
 			with(func(d *docsbot.Document) { d.BackupProvider = docsbot.ProviderYandex }), "fld", "",
-			[][]string{{btnCardSend}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", false},
+			[][]string{{btnCardSend}, {googleFolderBtn()}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, "", false},
 		{"another account's failed sync offers no retry",
 			with(func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed }), "", "",
-			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnConvertCard, btnDelete}}, "", true},
+			[][]string{{btnCardSend, btnCardOpen}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnConvertCard, btnDelete}}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

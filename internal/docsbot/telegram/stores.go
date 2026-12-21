@@ -20,13 +20,16 @@ const (
 	copyCheckTTL = docsbot.CopyCheckBudget + 10*time.Second
 )
 
-// renameEntry is a rename the user armed: the document, and the card message that
-// shows the prompt and then the renamed card. A stale arm (older than renameTTL)
-// is ignored.
+// renameEntry is a text prompt the user armed on a card: a new title, or with
+// expiry an expiry date. It holds the document and the card message that shows
+// the prompt and then the result. One map keeps both, so a user waits for one
+// text at a time and a redraw that ends one prompt ends either. A stale arm
+// (older than renameTTL) is ignored.
 type renameEntry struct {
-	id   docsbot.DocumentID
-	chat int64
-	msg  int
+	id     docsbot.DocumentID
+	chat   int64
+	msg    int
+	expiry bool
 }
 
 // copyCheckRun is a user's running copy check: its stop and the token that

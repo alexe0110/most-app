@@ -33,6 +33,7 @@ type FakeRepo struct {
 	InlineOn          map[docsbot.UserID]bool          // users who turned inline mode on; off by default
 	InlineErr         error                            // returned by InlineEnabled when set
 	Status            *FakeStatus                      // set by NewDeps
+	Reminders         *FakeReminders                   // set by NewDeps
 	Events            []docsbot.Event                  // recorded product events, in order
 	EventsErr         error                            // returned by Record and RecordStart when set
 	CountSavedErr     error                            // returned by CountSaved when set

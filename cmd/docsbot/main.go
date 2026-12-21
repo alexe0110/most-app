@@ -212,6 +212,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		Repo:  d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents, Jobs: d.queue,
 		Folders: folders, Status: postgres.NewStatusMessages(d.pool), Syncs: d.documents,
 		Events: postgres.NewEvents(d.pool), Feedback: postgres.NewFeedback(d.pool),
+		Reminders: postgres.NewReminders(d.pool, d.queue),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
 	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
@@ -244,9 +245,14 @@ func wireQueue(c telegramConnections, d queueDeps) (*jobs.Client, error) {
 	docjobs.RegisterUploadDocument(workers, d.log, c.svc, c.notifier, d.gate)
 	docjobs.RegisterStorageSync(workers, d.log, c.svc, c.notifier, d.gate)
 	docjobs.RegisterStorageTrash(workers, d.log, c.svc, c.notifier, d.gate)
+	docjobs.RegisterExpiryReminder(workers, d.log, c.svc, c.notifier)
 	sweepPeriodic := docjobs.RegisterSweepUploads(workers, d.log, c.svc, c.notifier, d.inserter)
 	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, d.log, c.svc)
-	queues := map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: d.cloudWorkers}}
+	// Both roles consume the reminders queue, so it is worked whichever runs.
+	queues := map[string]river.QueueConfig{
+		docjobs.UploadQueue:   {MaxWorkers: d.cloudWorkers},
+		docjobs.ReminderQueue: docjobs.ReminderQueueConfig(),
+	}
 	return jobs.New(d.pool, d.log, workers, queues, purge, purgeStates, sweepPeriodic, purgePendingPeriodic)
 }
 

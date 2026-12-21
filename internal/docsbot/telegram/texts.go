@@ -182,6 +182,10 @@ const (
 	pluralCopyOne  = "копию"
 	pluralCopyFew  = "копии"
 	pluralCopyMany = "копий"
+
+	pluralDayOne  = "день"
+	pluralDayFew  = "дня"
+	pluralDayMany = "дней"
 )
 
 // Document card facts, catalog and search headings.
@@ -416,4 +420,56 @@ const (
 	textCheckRevoked      = "Я потерял доступ %s. Переподключи облако, чтобы проверить копии." // cloudName.Dat
 	textCheckChanged      = "Подключение к облаку изменилось — проверку нужно начать заново."
 	textCheckNotConnected = "Облако не подключено — проверять нечего."
+)
+
+// Expiry reminders: the card's «⏰» row, its screens and the reminder itself.
+// Dates are dd.mm.yyyy (formatDay), times hh:mm in the bot's zone (zoneLabel).
+const (
+	// btnReminderAdd is the card's button for a document without a reminder.
+	btnReminderAdd = "⏰ Срок"
+	// btnReminderUntil + the expiry date (15 runes in all) is the card's button
+	// for a document with a reminder.
+	btnReminderUntil   = "⏰ до "
+	btnReminderDate    = "⏰ Изменить дату"
+	btnReminderLeads   = "⏰ Когда напомнить"
+	btnReminderDelete  = "🗑 Удалить напоминание"
+	btnReminderOpenDoc = "Открыть документ" // under the reminder; its text names no document
+
+	textExpiryPrompt = "Пришли дату окончания срока: ДД.ММ.ГГГГ, например 31.12.2030."
+	// The hints replace the prompt and keep waiting for a date.
+	textExpiryFormat     = "Не понял дату. Пришли её так: ДД.ММ.ГГГГ, например 31.12.2030, или нажми «Отмена»."
+	textExpiryNoSuchDate = "Такой даты нет в календаре. Проверь день и месяц или нажми «Отмена»."
+	textExpiryPast       = "Срок должен быть не раньше завтрашнего дня. Пришли другую дату или нажми «Отмена»."
+	textExpiryTooFar     = "Срок дальше чем через %d лет — так далеко я не напоминаю. Пришли другую дату или нажми «Отмена»." // docsbot.MaxExpiryYears
+
+	// textReminderLeads asks when to remind: expiry date, time, zone with offset.
+	textReminderLeads = "Срок: %s. Когда напомнить? Время — %s по %s."
+	// textReminderLeadGone heads the choice again when the chosen moment has passed meanwhile.
+	textReminderLeadGone = "Это время уже прошло — выбери другое."
+	// textReminderLeadBefore is a lead button before its date: days, plural("день").
+	textReminderLeadBefore = "За %d %s"
+	textReminderLeadOnDay  = "В день срока"
+
+	// textFactReminder is the card's line of a reminder still to come: date, time, zone.
+	textFactReminder = "⏰ Напомню %s в %s (%s)"
+	// textFactExpiry is the card's line once the reminder went out: expiry date.
+	textFactExpiry = "⏰ Срок до %s"
+
+	// textReminderScreen heads the reminder screen: title, expiry date.
+	textReminderScreen = "«%s» — срок до %s."
+	// textReminderNext follows it while the reminder is still to come: date, time, zone.
+	textReminderNext = "Напомню %s в %s (%s)."
+	textReminderDone = "Напоминание уже пришло."
+
+	// textReminderDue is the reminder itself. It names no document: the
+	// notification preview shows it outside the bot.
+	textReminderDue = "⏰ Подходит срок одного из документов. Открой, чтобы посмотреть."
+
+	// textUpcomingCount is the catalog's button to the upcoming expiries: count.
+	textUpcomingCount = "⏰ Сроки (%d)"
+	textUpcomingTitle = "Ближайшие сроки:"
+	textUpcomingEmpty = "Ближайших сроков нет."
+
+	// textZoneAlmaty names the Asia/Almaty zone; a zone without a name is shown by its offset.
+	textZoneAlmaty = "Алматы"
 )

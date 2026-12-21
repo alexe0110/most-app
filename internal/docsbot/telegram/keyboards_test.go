@@ -105,6 +105,14 @@ func builtButtons() []string {
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))
 	addRender(renderFound(docsbot.Found{Query: "q", Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}}}))
+	addRender(renderCatalog(docsbot.Catalog{Inbox: 1, Expiries: 99}))
+	reminded := googleCard(docsbot.Document{ID: uuidDoc}, "")
+	reminded.Reminder = &docsbot.Reminder{DocID: uuidDoc, ExpiresOn: docsbot.Date{Year: 2027, Month: 12, Day: 31}, LeadDays: 30}
+	add(cardKeyboard(reminded, "u", ""))
+	addRender(renderReminder(reminded))
+	addRender(renderLeads(uuidDoc, reminded.Reminder.ExpiresOn, []docsbot.ReminderOption{{LeadDays: 30}, {LeadDays: 0}}))
+	addRender(renderUpcoming([]docsbot.UpcomingReminder{{Reminder: *reminded.Reminder, Title: "t"}}))
+	add(reminderDueKeyboard(uuidDoc))
 
 	var data []string
 	for _, kb := range kbs {

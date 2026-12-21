@@ -26,6 +26,9 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 		return Card{}, Binding{}, nil, err
 	}
 	card := cardOf(b, doc)
+	if card.Reminder, err = s.cardReminder(ctx, user, id); err != nil {
+		return Card{}, Binding{}, nil, err
+	}
 	if doc.InDrive() || doc.BackupReason.Manual() {
 		// The file may still sit in an older category folder until the sync worker
 		// moves it, so link only to the file itself.
@@ -164,7 +167,11 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("count not backed up: %w", err)
 		}
 	}
-	out := Catalog{NotInDrive: notInDrive, Storage: active}
+	expiries, err := s.countUpcoming(ctx, user)
+	if err != nil {
+		return Catalog{}, err
+	}
+	out := Catalog{NotInDrive: notInDrive, Expiries: expiries, Storage: active}
 	for _, cc := range foldCategoryCounts(counts) {
 		if cc.Category == CatInbox {
 			out.Inbox = cc.Count

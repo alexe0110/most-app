@@ -448,3 +448,45 @@ func TestInlineExplicitMigration_keepsEffectiveSetting(t *testing.T) {
 		require.Equal(t, want, queryRows(t, pool, settings), step.name)
 	}
 }
+
+// documentReminders is 0021: the document_reminders table and its version sequence.
+const documentReminders int64 = 21
+
+// The reminders table comes and goes with its migration; it accepts the leads
+// the bot offers only, follows its document, and draws versions from the
+// sequence.
+func TestRemindersMigration_upDownUp(t *testing.T) {
+	pool, provider := newProvider(t)
+	ctx := t.Context()
+	exists := func() bool {
+		var ok bool
+		require.NoError(t, pool.QueryRow(ctx,
+			`select to_regclass('document_reminders') is not null and to_regclass('document_reminders_version_seq') is not null`).Scan(&ok))
+		return ok
+	}
+	steps := []struct {
+		name string
+		run  func() error
+		want bool
+	}{
+		{"down", func() error { _, err := provider.DownTo(ctx, documentReminders-1); return err }, false},
+		{"up", func() error { _, err := provider.UpTo(ctx, documentReminders); return err }, true},
+	}
+	for _, step := range steps {
+		require.NoError(t, step.run(), step.name)
+		require.Equal(t, step.want, exists(), step.name)
+	}
+
+	var user, doc string
+	require.NoError(t, pool.QueryRow(ctx, `insert into users (tg_user_id) values (1) returning id::text`).Scan(&user))
+	require.NoError(t, pool.QueryRow(ctx,
+		`insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id)
+		 values ($1::uuid, 'saved', 'document', 'other', 'Паспорт', 'f', 'u') returning id::text`, user).Scan(&doc))
+	insert := `insert into document_reminders (document_id, user_id, expires_on, lead_days, remind_at)
+		values ($1::uuid, $2::uuid, '2027-12-31', $3, '2027-12-01 05:00Z')`
+	_, err := pool.Exec(ctx, insert, doc, user, 5)
+	require.Error(t, err, "a lead the bot does not offer")
+	exec(t, pool, insert, doc, user, 30)
+	exec(t, pool, `delete from documents where id = $1::uuid`, doc)
+	require.Equal(t, [][]string{{"0"}}, queryRows(t, pool, `select count(*) from document_reminders`), "gone with its document")
+}

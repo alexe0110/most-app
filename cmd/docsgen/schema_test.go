@@ -155,6 +155,7 @@ create unique index t_e on t (e) where e is not null;`,
 			sql: `-- +goose Up
 create extension if not exists pg_trgm;
 create schema s;
+create sequence t_seq;
 create table t (id uuid primary key);
 create table old (id uuid);
 drop table old;
