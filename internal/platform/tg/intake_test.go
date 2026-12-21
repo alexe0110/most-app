@@ -237,7 +237,7 @@ func TestOwnedWebhook(t *testing.T) {
 			if tt.owner {
 				lease, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				g.setOwner(lease)
+				g.setOwner(lease.Done())
 				if tt.lostLease {
 					cancel()
 				}
@@ -255,6 +255,46 @@ func TestOwnedWebhook(t *testing.T) {
 			rec = httptest.NewRecorder()
 			srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
 			require.Equal(t, http.StatusOK, rec.Code, "readiness does not wait for the intake lock")
+		})
+	}
+}
+
+func TestWithLeaseEndsWithLeaseOrParent(t *testing.T) {
+	tests := []struct {
+		name          string
+		leaseOver     bool // the lease ended before the request came
+		loseLease     bool // the lease ends while the request is handled
+		cancelParent  bool
+		wantCancelled bool
+	}{
+		{"live lease", false, false, false, false},
+		{"lease already over", true, false, false, true},
+		{"lease lost during the request", false, true, false, true},
+		{"intake stopped", false, false, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				parent, cancelParent := context.WithCancel(t.Context())
+				defer cancelParent()
+				lease := make(chan struct{})
+				if tt.leaseOver {
+					close(lease)
+				}
+				ctx, cancel := withLease(parent, lease)
+				defer cancel()
+				if tt.leaseOver {
+					require.Error(t, ctx.Err(), "an ended lease cancels at once")
+				}
+				if tt.loseLease {
+					close(lease)
+				}
+				if tt.cancelParent {
+					cancelParent()
+				}
+				synctest.Wait()
+				require.Equal(t, tt.wantCancelled, ctx.Err() != nil)
+			})
 		})
 	}
 }

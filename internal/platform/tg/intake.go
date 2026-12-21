@@ -37,7 +37,7 @@ type intakeGuard struct {
 	log  *slog.Logger
 
 	mu     sync.Mutex
-	lease  context.Context // intake context of the current lease; nil when not the owner
+	lease  <-chan struct{} // closes when the current lease ends; nil when not the owner
 	held   bool
 	closed bool // release ran; a lock acquired after it is given back at once
 }
@@ -49,15 +49,15 @@ func newIntakeGuard(lock IntakeLock, log *slog.Logger) *intakeGuard {
 	return &intakeGuard{lock: lock, log: log}
 }
 
-// owner returns the intake context of the current lease, or nil while another
-// process owns intake.
-func (g *intakeGuard) owner() context.Context {
+// owner returns a channel that closes when the current lease ends, or nil
+// while another process owns intake.
+func (g *intakeGuard) owner() <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.lease
 }
 
-func (g *intakeGuard) setOwner(lease context.Context) {
+func (g *intakeGuard) setOwner(lease <-chan struct{}) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.lease = lease
@@ -142,7 +142,7 @@ func (g *intakeGuard) hold(ctx context.Context) bool {
 func (g *intakeGuard) serve(ctx context.Context, lost <-chan struct{}, start func(context.Context) <-chan struct{}) bool {
 	lease, cancel := context.WithCancel(ctx)
 	defer cancel()
-	g.setOwner(lease)
+	g.setOwner(lease.Done())
 	stopped := start(lease)
 	select {
 	case <-lost:
@@ -186,15 +186,38 @@ func (g *intakeGuard) giveUp(ctx context.Context, closing bool) error {
 
 // ownedWebhook answers 503 while another process owns intake, so Telegram
 // retries the update until the owner takes it.
-func (b *Bot) ownedWebhook(g *intakeGuard, inbox *updateInbox) http.HandlerFunc {
+func (b *Bot) ownedWebhook(intakeCtx context.Context, g *intakeGuard, inbox *updateInbox) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		lease := g.owner()
 		if lease == nil {
 			http.Error(w, "update intake unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		b.receiveWebhook(lease, inbox)(w, r)
+		ctx, cancel := withLease(intakeCtx, lease)
+		defer cancel()
+		b.receiveWebhook(ctx, inbox)(w, r)
 	}
+}
+
+// withLease derives an intake context from ctx that is also cancelled once
+// lease closes, so an update is not accepted after the lock is lost.
+func withLease(ctx context.Context, lease <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	select {
+	case <-lease:
+		// Cancel at once rather than racing the goroutine below.
+		cancel()
+		return ctx, cancel
+	default:
+	}
+	go func() {
+		select {
+		case <-lease:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // startIntake starts polling, or nothing in webhook mode, directly or under

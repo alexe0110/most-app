@@ -148,7 +148,7 @@ func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateI
 	if b.cfg.Mode == ModeWebhook {
 		receive := b.receiveWebhook(intakeCtx, inbox)
 		if guard != nil {
-			receive = b.ownedWebhook(guard, inbox)
+			receive = b.ownedWebhook(intakeCtx, guard, inbox)
 		}
 		mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, receive))
 	}
