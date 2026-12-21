@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
@@ -127,7 +128,7 @@ func (r *Repo) OpenPaymentCases(ctx context.Context) (int, error) {
 func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	out := stickerbot.Payment{
 		TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
-		Currency: stickerbot.StarsCurrency, Amount: int(p.Amount),
+		Currency: stars.Currency, Amount: int(p.Amount),
 		Product: p.Product.String, Issue: stickerbot.PaymentIssue(p.Issue.String),
 		RefundedAt: p.RefundedAt.Time,
 	}

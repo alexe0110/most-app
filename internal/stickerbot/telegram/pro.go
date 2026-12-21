@@ -58,7 +58,7 @@ func (h *handlers) pro(ctx context.Context, b *bot.Bot, upd *models.Update) {
 func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, _ string) {
 	out := h.out(b)
 	err := out.TrySendStarsInvoice(ctx, q.From.ID, tg.StarsInvoice{
-		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.InvoicePayload(q.From.ID),
+		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.InvoicePayload(q.From.ID, time.Now()),
 		Label: textInvoiceLabel, Amount: stickerbot.ProPrice, StartParameter: startPro,
 	})
 	if err != nil {
@@ -110,10 +110,9 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 	var st stickerbot.Settlement
 	err := errors.New("no user in context")
 	if ok {
-		st, err = h.Svc.CompletePayment(ctx, stickerbot.Payment{
-			User: u.ID, TgUserID: u.TgID, ChargeID: sp.TelegramPaymentChargeID,
-			Payload: sp.InvoicePayload, Currency: sp.Currency, Amount: sp.TotalAmount,
-		})
+		p := paymentOf(tg.PaymentCharge(u.TgID, *sp))
+		p.User = u.ID
+		st, err = h.Svc.CompletePayment(ctx, p)
 	}
 	switch {
 	case errors.Is(err, stickerbot.ErrAlreadyRefunded):

@@ -8,9 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/go-telegram/bot"
-	"github.com/go-telegram/bot/models"
-
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
@@ -52,14 +50,14 @@ type Pass struct {
 func (p Payments) Reconcile(ctx context.Context, d Reconciliation, from int) (Pass, error) {
 	pass := Pass{Next: from}
 	for offset := from; ; offset += starPageSize {
-		page, err := p.starPage(ctx, offset)
+		page, err := p.stars.Page(ctx, offset, starPageSize)
 		if err != nil {
 			return pass, err
 		}
-		if err := p.reconcilePage(ctx, d, page, &pass); err != nil {
+		if err := p.reconcilePage(ctx, d, page.Charges, &pass); err != nil {
 			return pass, err
 		}
-		if len(page) < starPageSize {
+		if !page.Full {
 			// Telegram lists transactions in chronological order, so new
 			// ones land at the tail: the next pass rereads the last page and
 			// the one before it.
@@ -80,30 +78,18 @@ func (p Payments) Reconcile(ctx context.Context, d Reconciliation, from int) (Pa
 	return pass, nil
 }
 
-func (p Payments) starPage(ctx context.Context, offset int) ([]models.StarTransaction, error) {
-	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
-	defer cancel()
-	start := time.Now()
-	page, err := p.api.GetStarTransactions(ctx, &bot.GetStarTransactionsParams{Offset: offset, Limit: starPageSize})
-	tg.TraceAPI(ctx, p.log, "getStarTransactions", start)
-	if err != nil {
-		return nil, tg.PrivateAPIError("getStarTransactions", err)
-	}
-	return page.Transactions, nil
-}
-
 // reconcilePage applies one page with one lookup of its charges and keeps
 // nothing of it, so a pass holds one page at a time. Refunds go first and
 // a purchase refunded on the same page is skipped: the refund's marker
 // blocks it, and a refund that failed must not leave it granted. A purchase
 // refunded on a later page is granted and then retracted in the same pass.
-func (p Payments) reconcilePage(ctx context.Context, d Reconciliation, page []models.StarTransaction, pass *Pass) error {
+func (p Payments) reconcilePage(ctx context.Context, d Reconciliation, page []stars.Charge, pass *Pass) error {
 	var refunds, purchases []stickerbot.Payment
-	for _, tx := range page {
-		if refund, ok := chargeRefund(tx); ok {
-			refunds = append(refunds, refund)
-		} else if payment, ok := invoiceCharge(tx); ok {
-			purchases = append(purchases, payment)
+	for _, c := range page {
+		if c.Refund {
+			refunds = append(refunds, paymentOf(c))
+		} else {
+			purchases = append(purchases, paymentOf(c))
 		}
 	}
 	if len(refunds)+len(purchases) == 0 {
@@ -148,36 +134,20 @@ func (d Reconciliation) recorded(ctx context.Context, charges []stickerbot.Payme
 	return byCharge, nil
 }
 
-// chargeRefund reads the bot's refund of a charge: the transaction keeps the
-// charge's id, and the payer is its receiver.
-func chargeRefund(tx models.StarTransaction) (stickerbot.Payment, bool) {
-	if tx.ID == "" || tx.Receiver == nil || tx.Receiver.User == nil {
-		return stickerbot.Payment{}, false
+// paymentOf reads a charge as the bot records it: a purchase of one of its
+// invoices, or the refund of one (then only the charge id and the payer
+// count). Every purchase is settled, so one the bot cannot have priced is
+// recorded for support rather than skipped: the bot sells only one-time
+// charges in whole Stars, and without a currency settlement records any other
+// as an unknown offer.
+func paymentOf(c stars.Charge) stickerbot.Payment {
+	p := stickerbot.Payment{
+		TgUserID: c.Payer, ChargeID: c.ID, Payload: c.Payload, Currency: c.Currency, Amount: c.Amount,
 	}
-	return stickerbot.Payment{ChargeID: tx.ID, TgUserID: tx.Receiver.User.User.ID}, true
-}
-
-// invoiceCharge reads a user's payment of one of the bot's invoices. Every one
-// is settled, so a charge that matches no offer is recorded for support rather
-// than skipped.
-func invoiceCharge(tx models.StarTransaction) (stickerbot.Payment, bool) {
-	if tx.Source == nil || tx.Source.User == nil || tx.Receiver != nil || tx.ID == "" {
-		return stickerbot.Payment{}, false
+	if c.Fractional || c.SubscriptionPeriod != 0 || c.Recurring {
+		p.Currency = ""
 	}
-	source := tx.Source.User
-	if source.TransactionType != "invoice_payment" || source.User.ID <= 0 {
-		return stickerbot.Payment{}, false
-	}
-	payment := stickerbot.Payment{
-		TgUserID: source.User.ID, ChargeID: tx.ID, Payload: source.InvoicePayload,
-		Currency: stickerbot.StarsCurrency, Amount: tx.Amount,
-	}
-	if tx.NanostarAmount != 0 || source.SubscriptionPeriod != 0 {
-		// The bot sells only one-time charges in whole Stars. Without a
-		// currency, settlement records this one as an unknown offer.
-		payment.Currency = ""
-	}
-	return payment, true
+	return p
 }
 
 // applyRefund records a refund through the one idempotent refund path. A

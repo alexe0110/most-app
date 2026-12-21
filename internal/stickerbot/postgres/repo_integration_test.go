@@ -178,7 +178,7 @@ func TestDeleteUserData(t *testing.T) {
 		require.NoError(t, err)
 	}
 	paid := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7),
+		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	_, err = f.repo.AddPayment(ctx, paid, stickerbot.ProPeriod, time.Now())

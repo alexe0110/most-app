@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -18,6 +19,7 @@ import (
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/stars/starstest"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
@@ -45,7 +47,7 @@ type env struct {
 // Handlers run synchronously, so a test asserts right after an update.
 func newEnv(t *testing.T, conv stickerbottest.FakeConverter) *env {
 	t.Helper()
-	e := &env{t: t, api: &api{}, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	e := &env{t: t, api: &api{}, now: starstest.Now()}
 	ts := httptest.NewServer(e.api)
 	t.Cleanup(ts.Close)
 	t.Cleanup(e.api.releaseAll) // runs first: a held call would keep Close waiting
@@ -154,11 +156,8 @@ type ledger struct {
 	reads int
 }
 
-// ledgerFailureBody is what a ledger page that fails to load answers; it
-// must never reach an error.
-const ledgerFailureBody = "invalid response with private text"
-
-// ledgerAPI serves the pages; a page it lacks fails to load.
+// ledgerAPI serves the pages; a page it lacks fails to load with an uncertain
+// response, which must never reach an error.
 func ledgerAPI(t *testing.T, pages map[int][]ledgerRow) *ledger {
 	t.Helper()
 	l := &ledger{api: &api{}, pages: map[int][]ledgerRow{}}
@@ -174,7 +173,7 @@ func ledgerAPI(t *testing.T, pages map[int][]ledgerRow) *ledger {
 		offset, _ := strconv.Atoi(r.FormValue("offset")) // offset 0 is omitted by the SDK.
 		page, found := l.page(offset)
 		if !found {
-			if _, err := io.WriteString(w, ledgerFailureBody); err != nil {
+			if _, err := io.WriteString(w, starstest.UncertainBody); err != nil {
 				t.Error(err)
 			}
 			return
@@ -230,35 +229,37 @@ func (l *ledger) delivered(t *testing.T) map[int64]string {
 	return out
 }
 
+// ledgerRow is a transaction as the Bot API sends it.
 type ledgerRow map[string]any
 
-func invoicePayment(charge string, payer int) ledgerRow {
-	return ledgerRow{
-		"id": charge, "amount": stickerbot.ProPrice,
-		"source": map[string]any{
-			"type": "user", "transaction_type": "invoice_payment", "invoice_payload": stickerbot.InvoicePayload(int64(payer)),
-			"user": map[string]int{"id": payer},
-		},
+// row renders a fixture as the fake ledger serves it.
+func row(tx models.StarTransaction) ledgerRow { return ledgerRow(starstest.Wire(tx)) }
+
+// pageOf renders fixtures as the fake ledger serves them.
+func pageOf(txs []models.StarTransaction) []ledgerRow {
+	page := make([]ledgerRow, len(txs))
+	for i, tx := range txs {
+		page[i] = row(tx)
 	}
+	return page
+}
+
+// proRef is the reference of the invoice /pro issued to payer at ledgerNow.
+func proRef(payer int64) string { return stickerbot.InvoicePayload(payer, ledgerNow()) }
+
+func invoicePayment(charge string, payer int) ledgerRow {
+	return row(starstest.LedgerPayment(charge, proRef(int64(payer)), int64(payer), stickerbot.ProPrice))
 }
 
 func invoiceRefund(charge string, payer int) ledgerRow {
-	return ledgerRow{
-		"id": charge,
-		"receiver": map[string]any{
-			"type": "user", "transaction_type": "invoice_payment", "user": map[string]int{"id": payer},
-		},
-	}
+	return row(starstest.LedgerRefund(charge, int64(payer)))
 }
 
 // ledgerPage is a page of n transactions: rows, then ones that are not Pro
 // purchases.
 func ledgerPage(n int, rows ...ledgerRow) []ledgerRow {
-	page := make([]ledgerRow, n)
+	page := pageOf(starstest.Page(n))
 	copy(page, rows)
-	for i := len(rows); i < n; i++ {
-		page[i] = ledgerRow{"id": "other", "source": map[string]string{"type": "fragment"}}
-	}
 	return page
 }
 
@@ -266,7 +267,7 @@ func ledgerPage(n int, rows ...ledgerRow) []ledgerRow {
 func fullPage(rows ...ledgerRow) []ledgerRow { return ledgerPage(100, rows...) }
 
 // ledgerNow is the clock of reconciliation.
-func ledgerNow() time.Time { return time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC) }
+func ledgerNow() time.Time { return starstest.Now() }
 
 // ledgerDeps reconciles into repo, with the use cases at ledgerNow.
 func ledgerDeps(l *ledger, repo stickerbot.Repo, users ledgerUsers) telegram.Reconciliation {
@@ -322,4 +323,38 @@ func dbOf(r *stickerbottest.FakeRepo) ledgerDB {
 		db.pro[user] = s.ProUntil
 	}
 	return db
+}
+
+// ledgerRepo is the database as reconciliation sees it, with events keyed to
+// the lookups of ledger charges, one per page.
+type ledgerRepo struct {
+	*stickerbottest.FakeRepo
+	concurrent stickerbot.Payment // recorded by another request right after the first lookup answers, if set
+	failSecond error              // fails the second lookup, if set
+	failCharge string             // the charge whose write fails with failErr, if that is set
+	failErr    error
+	lookups    int
+}
+
+func (r *ledgerRepo) Payments(ctx context.Context, chargeIDs []string) ([]stickerbot.Payment, error) {
+	r.lookups++
+	if r.lookups == 2 && r.failSecond != nil {
+		return nil, r.failSecond
+	}
+	rows, err := r.FakeRepo.Payments(ctx, chargeIDs)
+	if err == nil && r.lookups == 1 && r.concurrent.ChargeID != "" {
+		if _, err := r.AddPayment(ctx, r.concurrent, stickerbot.ProPeriod, r.Now()); err != nil {
+			return nil, fmt.Errorf("record concurrent payment: %w", err)
+		}
+	}
+	return rows, err
+}
+
+func (r *ledgerRepo) AddPayment(
+	ctx context.Context, p stickerbot.Payment, period time.Duration, at time.Time,
+) (stickerbot.Settlement, error) {
+	if r.failErr != nil && p.ChargeID == r.failCharge {
+		return stickerbot.Settlement{}, r.failErr
+	}
+	return r.FakeRepo.AddPayment(ctx, p, period, at)
 }

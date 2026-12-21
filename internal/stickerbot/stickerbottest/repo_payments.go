@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
@@ -109,7 +110,7 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 	defer r.mu.Unlock()
 	p, ok := r.PaymentsByCharge[chargeID]
 	if !ok {
-		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stickerbot.StarsCurrency}
+		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stars.Currency}
 	}
 	if !p.RefundedAt.IsZero() {
 		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded

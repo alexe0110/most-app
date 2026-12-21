@@ -6,40 +6,51 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
 func TestCheckCheckout(t *testing.T) {
 	t.Parallel()
-	bound := stickerbot.InvoicePayload(alice.TgID)
+	now := clockStart
+	bound := stickerbot.InvoicePayload(alice.TgID, now)
+	ref := func(bot, product string, payer int64) string {
+		return stars.OrderRef{Bot: bot, Product: product, Payer: payer, Expires: now.Add(time.Hour)}.String()
+	}
 	tests := []struct {
 		name     string
 		payload  string
 		currency string
 		amount   int
-		ok       bool
+		cause    error // the protocol's refusal under ErrBadOrder; nil: passes
 	}{
-		{"current offer bound to the payer", bound, "XTR", stickerbot.ProPrice, true},
-		{"legacy unbound invoice", stickerbot.ProProduct, "XTR", stickerbot.ProPrice, false},
-		{"another payer's invoice", stickerbot.InvoicePayload(alice.TgID + 1), "XTR", stickerbot.ProPrice, false},
-		{"wrong currency", bound, "USD", stickerbot.ProPrice, false},
-		{"wrong amount", bound, "XTR", 1, false},
-		{"unknown product", "pro60:101", "XTR", stickerbot.ProPrice, false},
-		{"payer is not a number", "pro30:abc", "XTR", stickerbot.ProPrice, false},
-		{"extra part", bound + ":1", "XTR", stickerbot.ProPrice, false},
-		{"empty", "", "XTR", stickerbot.ProPrice, false},
+		{"current offer bound to the payer", bound, "XTR", stickerbot.ProPrice, nil},
+		{"issued a second short of the offer's life", stickerbot.InvoicePayload(alice.TgID, now.Add(time.Second-stickerbot.OfferTTL)), "XTR", stickerbot.ProPrice, nil},
+		{"expired offer", stickerbot.InvoicePayload(alice.TgID, now.Add(-stickerbot.OfferTTL)), "XTR", stickerbot.ProPrice, stars.ErrExpired},
+		{"legacy unbound invoice", stickerbot.ProProduct, "XTR", stickerbot.ProPrice, stars.ErrMalformed},
+		{"legacy bound invoice", "pro30:101", "XTR", stickerbot.ProPrice, stars.ErrMalformed},
+		{"another payer's invoice", stickerbot.InvoicePayload(alice.TgID+1, now), "XTR", stickerbot.ProPrice, stars.ErrNotPayer},
+		{"another bot's offer for the same payer and product", ref("tools", stickerbot.ProProduct, alice.TgID), "XTR", stickerbot.ProPrice, stars.ErrForeignBot},
+		{"wrong currency", bound, "USD", stickerbot.ProPrice, stars.ErrPrice},
+		{"wrong amount", bound, "XTR", 1, stars.ErrPrice},
+		{"unknown product", ref(stickerbot.OrderBot, "pro60", alice.TgID), "XTR", stickerbot.ProPrice, stars.ErrNotOnSale},
+		{"legacy unknown product", "pro60:101", "XTR", stickerbot.ProPrice, stars.ErrMalformed},
+		{"payer is not a number", "pro30:abc", "XTR", stickerbot.ProPrice, stars.ErrMalformed},
+		{"extra part", bound + ":1", "XTR", stickerbot.ProPrice, stars.ErrMalformed},
+		{"empty", "", "XTR", stickerbot.ProPrice, stars.ErrMalformed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			err := stickerbot.CheckCheckout(stickerbot.Checkout{
 				Payload: tt.payload, Currency: tt.currency, Amount: tt.amount, Payer: alice.TgID,
-			})
-			if tt.ok {
+			}, now)
+			if tt.cause == nil {
 				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, stickerbot.ErrBadOrder)
+				return
 			}
+			require.ErrorIs(t, err, stickerbot.ErrBadOrder)
+			require.ErrorIs(t, err, tt.cause)
 		})
 	}
 }
@@ -50,6 +61,10 @@ func TestSettle(t *testing.T) {
 	charge := func(payload, currency string, amount int) stickerbot.Payment {
 		return stickerbot.Payment{TgUserID: alice.TgID, Payload: payload, Currency: currency, Amount: amount}
 	}
+	bound := stickerbot.InvoicePayload(alice.TgID, clockStart)
+	ref := func(bot, product string) string {
+		return stars.OrderRef{Bot: bot, Product: product, Payer: alice.TgID, Expires: clockStart}.String()
+	}
 	tests := []struct {
 		name   string
 		charge stickerbot.Payment
@@ -57,12 +72,18 @@ func TestSettle(t *testing.T) {
 		issue  stickerbot.PaymentIssue
 	}{
 		{"legacy unbound pro30 on its own terms", charge("pro30", "XTR", 99), pro, ""},
-		{"bound to the payer", charge(stickerbot.InvoicePayload(alice.TgID), "XTR", 99), pro, ""},
-		{"bound to another payer", charge(stickerbot.InvoicePayload(alice.TgID+1), "XTR", 99), pro, stickerbot.IssuePayerMismatch},
-		{"amount off the offer", charge(stickerbot.InvoicePayload(alice.TgID), "XTR", 149), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
-		{"not a plain Stars charge", charge(stickerbot.InvoicePayload(alice.TgID), "", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
+		{"legacy bound to the payer", charge("pro30:101", "XTR", 99), pro, ""},
+		{"legacy bound to another payer", charge("pro30:102", "XTR", 99), pro, stickerbot.IssuePayerMismatch},
+		{"bound to the payer", charge(bound, "XTR", 99), pro, ""},
+		{"offer expired before the charge: the Stars are taken", charge(stickerbot.InvoicePayload(alice.TgID, clockStart.Add(-48*time.Hour)), "XTR", 99), pro, ""},
+		{"bound to another payer", charge(stickerbot.InvoicePayload(alice.TgID+1, clockStart), "XTR", 99), pro, stickerbot.IssuePayerMismatch},
+		{"another bot's reference", charge(ref("tools", stickerbot.ProProduct), "XTR", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
+		{"reference to an unknown product", charge(ref(stickerbot.OrderBot, "pro60"), "XTR", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
+		{"amount off the offer", charge(bound, "XTR", 149), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
+		{"not a plain Stars charge", charge(bound, "", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
 		{"unknown product", charge("pro60:101", "XTR", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
 		{"malformed payload", charge("pro30:", "XTR", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
+		{"malformed reference", charge("m1:stickers:pro30:abc:1", "XTR", 99), stickerbot.Offer{}, stickerbot.IssueUnknownOffer},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

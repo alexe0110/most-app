@@ -1,6 +1,10 @@
 package stickerbot
 
-import "github.com/alexe0110/most-app/internal/platform/admission"
+import (
+	"time"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
+)
 
 // MaxImageJobs exposes the image slot count to the external test package.
 const MaxImageJobs = admission.DefaultSlots
@@ -9,4 +13,4 @@ const MaxImageJobs = admission.DefaultSlots
 func Settle(p Payment) (Offer, PaymentIssue) { return settle(p) }
 
 // CheckCheckout exposes the invoice check of a pre-checkout query.
-func CheckCheckout(c Checkout) error { return checkCheckout(c) }
+func CheckCheckout(c Checkout, now time.Time) error { return checkCheckout(c, now) }

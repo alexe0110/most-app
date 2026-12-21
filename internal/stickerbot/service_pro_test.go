@@ -69,7 +69,7 @@ func TestCompletePaymentGrantsNothing(t *testing.T) {
 		},
 		{
 			name:  "invoice of another payer",
-			pay:   pay(func(p *stickerbot.Payment) { p.Payload = stickerbot.InvoicePayload(alice.TgID + 1) }),
+			pay:   pay(func(p *stickerbot.Payment) { p.Payload = stickerbot.InvoicePayload(alice.TgID+1, clockStart) }),
 			added: true, issue: stickerbot.IssuePayerMismatch,
 		},
 		{

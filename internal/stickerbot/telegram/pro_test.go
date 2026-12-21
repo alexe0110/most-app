@@ -11,6 +11,8 @@ import (
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
+	"github.com/alexe0110/most-app/internal/platform/stars/starstest"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
@@ -28,11 +30,10 @@ func (e *env) preCheckout(payload, currency string, amount int) call {
 }
 
 func payment(charge string) *models.Update {
-	return &models.Update{Message: &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: private(),
-		SuccessfulPayment: &models.SuccessfulPayment{
-			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
-			InvoicePayload: stickerbot.InvoicePayload(userTg), TelegramPaymentChargeID: charge,
-		}}}
+	sp := starstest.Payment(charge, stickerbot.InvoicePayload(userTg, starstest.Now()), stickerbot.ProPrice)
+	return &models.Update{Message: &models.Message{
+		ID: 1, From: &models.User{ID: userTg}, Chat: private(), SuccessfulPayment: &sp,
+	}}
 }
 
 func (e *env) paid(charge string) { e.send(payment(charge)) }
@@ -46,7 +47,12 @@ func TestBuyPro(t *testing.T) {
 
 	inv := e.api.last(t, "sendInvoice")
 	require.Equal(t, "XTR", inv.form["currency"])
-	require.Equal(t, stickerbot.InvoicePayload(userTg), inv.form["payload"], "the invoice is bound to the buyer")
+	ref, ok := stars.ParseOrderRef(inv.form["payload"])
+	require.True(t, ok, "the invoice carries an order reference")
+	require.Equal(t, stars.OrderRef{
+		Bot: stickerbot.OrderBot, Product: stickerbot.ProProduct, Payer: userTg, Expires: ref.Expires,
+	}, ref, "the invoice is bound to the buyer")
+	require.WithinDuration(t, time.Now().Add(stickerbot.OfferTTL), ref.Expires, time.Minute, "the offer goes stale in a day")
 	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to the bot, not to paying")
 	require.Empty(t, inv.form["provider_token"])
 	var prices []models.LabeledPrice
@@ -77,7 +83,9 @@ func TestPreCheckoutRefuses(t *testing.T) {
 		stale = "Это предложение устарело. Открой /pro ещё раз."
 		busy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
 	)
-	bound := stickerbot.InvoicePayload(userTg)
+	now := starstest.Now()
+	bound := stickerbot.InvoicePayload(userTg, now)
+	otherBot, _ := starstest.TwoBots("tools", stickerbot.OrderBot, stickerbot.ProProduct, userTg, now.Add(time.Hour))
 	tests := []struct {
 		name    string
 		payload string
@@ -87,7 +95,11 @@ func TestPreCheckoutRefuses(t *testing.T) {
 		want    string
 	}{
 		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, false, false, stale},
-		{"another payer's invoice", stickerbot.InvoicePayload(userTg + 1), stickerbot.ProPrice, false, false, stale},
+		{"legacy bound invoice", "pro30:100", stickerbot.ProPrice, false, false, stale},
+		{"another payer's invoice", stickerbot.InvoicePayload(userTg+1, now), stickerbot.ProPrice, false, false, stale},
+		{"expired offer", starstest.StaleRef(stickerbot.OrderBot, stickerbot.ProProduct, userTg, now), stickerbot.ProPrice, false, false, stale},
+		{"another bot's offer", otherBot, stickerbot.ProPrice, false, false, stale},
+		{"old product", starstest.Ref(stickerbot.OrderBot, starstest.RetiredProduct, userTg, now.Add(time.Hour)), stickerbot.ProPrice, false, false, stale},
 		{"unknown payload", "old", stickerbot.ProPrice, false, false, stale},
 		{"price changed", bound, 1, false, false, stale},
 		{"database down", bound, stickerbot.ProPrice, true, false, busy},
@@ -155,6 +167,25 @@ func TestPaymentReplies(t *testing.T) {
 			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
 		},
 		{
+			name:    "legacy bound invoice",
+			payment: func(m *models.Message) { m.SuccessfulPayment.InvoicePayload = "pro30:100" },
+			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+		{
+			name: "offer expired before the charge: the Stars are taken",
+			payment: func(m *models.Message) {
+				m.SuccessfulPayment.InvoicePayload = starstest.StaleRef(stickerbot.OrderBot, stickerbot.ProProduct, userTg, starstest.Now())
+			},
+			want: "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+		{
+			name: "another bot's reference waits for support",
+			payment: func(m *models.Message) {
+				_, m.SuccessfulPayment.InvoicePayload = starstest.TwoBots(stickerbot.OrderBot, "tools", stickerbot.ProProduct, userTg, starstest.Now())
+			},
+			want: "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды.",
+		},
+		{
 			name:    "charge off the offer waits for support",
 			payment: func(m *models.Message) { m.SuccessfulPayment.TotalAmount = 149 },
 			want:    "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды.",
@@ -215,8 +246,8 @@ func requireOnlyPrivate(t *testing.T, e *env) {
 func refunded(charge string) *models.Update {
 	return &models.Update{Message: &models.Message{ID: 2, From: &models.User{ID: userTg}, Chat: private(),
 		RefundedPayment: &models.RefundedPayment{
-			Currency: stickerbot.StarsCurrency, TotalAmount: stickerbot.ProPrice,
-			InvoicePayload: stickerbot.InvoicePayload(userTg), TelegramPaymentChargeID: charge,
+			Currency: stars.Currency, TotalAmount: stickerbot.ProPrice,
+			InvoicePayload: stickerbot.InvoicePayload(userTg, starstest.Now()), TelegramPaymentChargeID: charge,
 		}}}
 }
 

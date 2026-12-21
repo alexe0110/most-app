@@ -22,7 +22,7 @@ func TestPaymentsAndPro(t *testing.T) {
 	u := f.user(t)
 	charge := uniqueName("ch")
 	p := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(1),
+		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(1, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	at := time.Now().Truncate(time.Microsecond) // what Postgres keeps
@@ -97,21 +97,21 @@ func TestPaymentWithoutGrant(t *testing.T) {
 		{
 			name: "support case, recorded as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: 149,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "amount beyond 32 bits: a case, stored as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: math.MaxInt32 + 1,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: math.MaxInt32 + 1,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "unlinked charge",
 			p: stickerbot.Payment{
-				TgUserID: 1, Payload: stickerbot.InvoicePayload(1), Amount: stickerbot.ProPrice,
+				TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: stickerbot.ProPrice,
 				Product: stickerbot.ProProduct,
 			},
 			period: stickerbot.ProPeriod,
@@ -147,7 +147,7 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.True(t, set.ProUntil.IsZero(), "no Pro")
 
 	refunded := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1), Amount: 149,
+		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
 		Issue: stickerbot.IssueUnknownOffer,
 	}
 	_, err = f.repo.AddPayment(ctx, refunded, 0, time.Now())
@@ -177,7 +177,7 @@ func TestConcurrentRefundAndPayment(t *testing.T) {
 		first, second := base+"1", base+"2"
 		pay := func(charge string) error {
 			_, err := f.repo.AddPayment(ctx, stickerbot.Payment{
-				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(7),
+				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(7, time.Now()),
 				Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 			}, stickerbot.ProPeriod, time.Now())
 			return err
@@ -243,7 +243,7 @@ func TestPaymentWritesRollBack(t *testing.T) {
 	ctx := t.Context()
 	u := f.user(t)
 	p := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7),
+		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	paid, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, time.Now())

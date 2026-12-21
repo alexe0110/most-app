@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/stars"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
@@ -15,6 +16,9 @@ import (
 const bot = "most_stickers_bot"
 
 var alice = stickerbot.User{ID: "user-1", TgID: 101}
+
+// clockStart is the env's clock when a test begins.
+var clockStart = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
 // env is a service over fakes with a movable clock.
 type env struct {
@@ -27,7 +31,7 @@ type env struct {
 }
 
 func newEnv(conv stickerbottest.FakeConverter) *env {
-	e := &env{now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	e := &env{now: clockStart}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
@@ -69,8 +73,8 @@ func parallel(n int, fn func(i int)) {
 
 func proPayment(u stickerbot.User, charge string) stickerbot.Payment {
 	return stickerbot.Payment{
-		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID),
-		Currency: stickerbot.StarsCurrency, Amount: stickerbot.ProPrice,
+		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID, clockStart),
+		Currency: stars.Currency, Amount: stickerbot.ProPrice,
 	}
 }
 
