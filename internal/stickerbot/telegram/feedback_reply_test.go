@@ -57,6 +57,12 @@ func TestFeedbackReply_deliveredByCopy(t *testing.T) {
 		{"a text reply to the copy", func(_, c int) int { return c }, withText("Починили")},
 		{"a photo reply", func(h, _ int) int { return h }, withPhoto("")},
 		{"a document reply", func(h, _ int) int { return h }, withDocument},
+		{"a sticker reply", func(h, _ int) int { return h }, withSticker},
+		{"a voice reply", func(h, _ int) int { return h }, func(m *models.Message) { m.Voice = &models.Voice{FileID: "v"} }},
+		{"a forwarded message as the reply: the copy carries no forward", func(h, _ int) int { return h }, func(m *models.Message) {
+			m.Text = "переслано"
+			m.ForwardOrigin = &models.MessageOrigin{Type: models.MessageOriginTypeUser}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

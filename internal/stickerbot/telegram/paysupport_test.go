@@ -44,8 +44,10 @@ func TestPaySupport_straightToPrompt(t *testing.T) {
 		name       string
 		readFails  bool
 		wantSource string
+		album      bool
 	}{
 		{name: "no payments", wantSource: "Источник: команда /paysupport; платежей нет"},
+		{name: "an album, as one request", album: true, wantSource: "Источник: команда /paysupport; платежей нет"},
 		{name: "payments not read", readFails: true, wantSource: "Источник: команда /paysupport; платежи не прочитались"},
 	}
 	for _, tt := range tests {
@@ -60,9 +62,17 @@ func TestPaySupport_straightToPrompt(t *testing.T) {
 			prompt := e.api.last(t, "sendMessage")
 			require.Contains(t, prompt.form["text"], payPrompt)
 			require.Equal(t, []string{"st:fbx"}, prompt.data(t))
-			e.send(userMessage(55, withPhoto("")))
+			wantCopy := "-1001<-100:55"
+			if tt.album {
+				e.send(userMessage(61, withPhoto("g1")))
+				e.send(userMessage(62, withPhoto("g1")))
+				e.timer.fire()
+				wantCopy = "-1001<-100:[61,62]"
+			} else {
+				e.send(userMessage(55, withPhoto("")))
+			}
 
-			require.Equal(t, []string{"-1001<-100:55"}, e.copies())
+			require.Equal(t, []string{wantCopy}, e.copies())
 			require.Contains(t, e.header(), tt.wantSource)
 			require.NotContains(t, e.header(), "ch1")
 			require.Contains(t, e.api.lastText(t).form["text"], thanks)
@@ -142,7 +152,19 @@ func TestPaySupport_pickRefused(t *testing.T) {
 		name    string
 		press   func(e *env, buttons []string)
 		prompts int // payment prompts sent on the way
+		copies  int // requests the next message becomes: a press that armed the mode before
 	}{
+		{name: "a double tap: the second press is stale, the first one's mode stays", prompts: 1, copies: 1, press: func(e *env, b []string) {
+			e.press(b[0])
+			e.press(b[0])
+		}},
+		{name: "the picker of an earlier /paysupport", press: func(e *env, b []string) {
+			e.text("/paysupport")
+			e.press(b[0])
+		}},
+		{name: "a press that is not a number", press: func(e *env, b []string) { e.press(strings.TrimSuffix(b[0], "0") + "x") }},
+		{name: "a negative index", press: func(e *env, b []string) { e.press(strings.TrimSuffix(b[0], "0") + "-1") }},
+		{name: "no index", press: func(e *env, b []string) { e.press(strings.TrimSuffix(b[0], ":0")) }},
 		{name: "another user's press", press: func(e *env, b []string) { e.send(strangerPress(b[0])) }},
 		{name: "an index out of the pick", press: func(e *env, b []string) { e.press(strings.TrimSuffix(b[0], "0") + "7") }},
 		{name: "a pick that is gone", press: func(e *env, _ []string) { e.press("st:ps:0123456789abcdef:0") }},
@@ -168,7 +190,7 @@ func TestPaySupport_pickRefused(t *testing.T) {
 
 			require.Contains(t, e.lastToast(), payStale)
 			require.Equal(t, prompts+tt.prompts, strings.Count(strings.Join(e.sentTo(userTg), "\n"), payPrompt))
-			require.Empty(t, e.copies(), "nothing is armed")
+			require.Len(t, e.copies(), tt.copies)
 		})
 	}
 }

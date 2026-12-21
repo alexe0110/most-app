@@ -207,6 +207,16 @@ func TestPaymentReplies(t *testing.T) {
 			want: "Этот платёж уже учтён.", pro: true, // the lapsed end stays stored
 		},
 		{
+			name:   "paid while writing to support: still a payment, not a request",
+			before: func(e *env) { e.text("/feedback") },
+			want:   "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
+		},
+		{
+			name:   "paid while picking a payment for support",
+			before: func(e *env) { e.paid("ch0"); e.text("/paysupport") },
+			want:   "⭐ Спасибо! Pro активен до 11.02.2027.", pro: true,
+		},
+		{
 			name:    "paid in a group: the payer is answered privately",
 			payment: func(m *models.Message) { m.Chat = models.Chat{ID: -500, Type: models.ChatTypeGroup} },
 			want:    "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
@@ -271,6 +281,11 @@ func TestRefundedPayment(t *testing.T) {
 	}{
 		{name: "running grant: the next one moves back", before: func(e *env) { e.paid("ch1"); e.paid("ch2") }, want: withPro, days: 30},
 		{name: "only grant: Pro over", before: func(e *env) { e.paid("ch1") }, want: noPro},
+		{
+			name:   "while writing to support: still a refund, not a request",
+			before: func(e *env) { e.paid("ch1"); e.paid("ch2"); e.text("/feedback") },
+			want:   withPro, days: 30,
+		},
 		{
 			name:   "after the admin's /refund: applied once",
 			before: func(e *env) { e.paid("ch1"); e.paid("ch2"); e.textFrom(adminTg, "/refund ch1") },
