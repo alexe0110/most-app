@@ -292,3 +292,7 @@ func TestUploadWorker_resultBranches(t *testing.T) {
 		})
 	}
 }
+
+func (*revokedBackuper) LockCloudWork(ctx context.Context, _ docsbot.UserID, _ docsbot.DocumentID) (context.Context, func(), error) {
+	return ctx, func() {}, nil
+}

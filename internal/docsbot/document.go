@@ -57,6 +57,7 @@ const ProviderYandex Provider = "yandex"
 // BackedUp is the result of a finished cloud upload, as Syncs.MarkBackedUp
 // records it.
 type BackedUp struct {
+	ExpectedStatus BackupStatus
 	// Provider is the cloud the file was uploaded to.
 	Provider Provider
 	// RemoteID is the file's id in that cloud.
@@ -87,12 +88,16 @@ const (
 	BackupReasonUnavailable BackupReason = "unavailable"
 	// BackupReasonManual requires the user to inspect Yandex Disk before taking action.
 	BackupReasonManual BackupReason = "manual"
+	// BackupReasonUncertain marks an unconfirmed upload whose remote copy may exist.
+	BackupReasonUncertain BackupReason = "uncertain"
 	// BackupReasonIndependent records Yandex acknowledging a separate copy.
 	BackupReasonIndependent BackupReason = "independent"
 )
 
 // Manual reports that a backup cannot be recovered automatically on Yandex Disk.
-func (r BackupReason) Manual() bool { return r == BackupReasonManual || r == BackupReasonIndependent }
+func (r BackupReason) Manual() bool {
+	return r == BackupReasonManual || r == BackupReasonIndependent || r == BackupReasonUncertain
+}
 
 // SyncStatus tracks whether the remote file matches the document's title, category
 // and content. It only matters for a backed-up document.
@@ -112,6 +117,13 @@ const SyncReasonRevoked = "revoked"
 
 // SyncReasonManual means the copy or intended change needs manual verification.
 const SyncReasonManual = "manual"
+
+// SyncReasonInFlight marks a committed remote-write claim. If its session
+// disappears, neither retrying the old write nor starting a new one is safe.
+const SyncReasonInFlight = "in_flight"
+
+// SyncReasonUncertain requires the user to inspect a possibly applied write.
+const SyncReasonUncertain = "uncertain"
 
 // Kind records how the file was sent, so it can be resent with the right method.
 type Kind string
@@ -163,6 +175,7 @@ type Document struct {
 	// StatusMessageID is the status-message group the document belongs to, "" if none.
 	StatusMessageID StatusMessageID
 	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // StatusMessage is the single Telegram message that tracks a batch of uploads.

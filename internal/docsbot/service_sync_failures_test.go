@@ -31,22 +31,20 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 			wantMissing: true, wantSync: docsbot.SyncMissing, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
-			name: "replace revoked is terminal for the worker",
+			name: "replace revoked is committed as terminal",
 			storage: func(c *[]string) docsbottest.FakeStorage {
 				return docsbottest.FakeStorage{Calls: c, ReplaceErr: docsbot.ErrStorageRevoked}
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			wantErr:  docsbot.ErrStorageRevoked,
-			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:doc-1:remote-1"},
+			wantSync: docsbot.SyncFailed, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
-			name: "replace transient error is retried and nothing else runs",
+			name: "ambiguous replace requires manual recovery",
 			storage: func(c *[]string) docsbottest.FakeStorage {
 				return docsbottest.FakeStorage{Calls: c, ReplaceErr: errors.New("429")}
 			},
 			files:    docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
-			wantErr:  errors.New("429"),
-			wantSync: docsbot.SyncPending, wantCalls: []string{"replace:doc-1:remote-1"},
+			wantSync: docsbot.SyncFailed, wantCalls: []string{"replace:doc-1:remote-1"},
 		},
 		{
 			name:     "download error does not touch drive",
@@ -81,15 +79,16 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 	}
 }
 
-func TestService_SyncRemote_cancelledContextKeepsPending(t *testing.T) {
+func TestService_SyncRemote_cancelledRemoteOutcomeIsUncertain(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
 	svc, _ := syncService(repo, docsbottest.FakeStorage{PlaceErr: context.Canceled}, docsbottest.FakeFiles{})
 
 	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, docsbot.SyncPending, repo.Docs[doc.ID].SyncStatus)
+	require.NoError(t, err)
+	require.Equal(t, docsbot.SyncFailed, repo.Docs[doc.ID].SyncStatus)
+	require.Equal(t, docsbot.SyncReasonUncertain, repo.Docs[doc.ID].SyncReason)
 }
 
 func TestService_RetrySync_notFailedStates(t *testing.T) {
@@ -152,6 +151,6 @@ func TestService_race_deleteDuringSync(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, res.Noop, "the sync finishes silently once the row is gone")
-	require.Equal(t, []string{"remote-1"}, syncs.Trashes)
+	require.Empty(t, syncs.Trashes, "a cloud write in flight leaves the remote copy for manual review")
 	require.Empty(t, syncs.Jobs, "no follow-up sync for a deleted document")
 }

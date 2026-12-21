@@ -189,14 +189,14 @@ func TestService_SyncRemote(t *testing.T) {
 			wantRemote: "remote-2",
 		},
 		{
-			name: "empty id from place is retried, the row keeps its id",
+			name: "empty id from place requires manual recovery and keeps previous id",
 			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
 			storage: func(c *[]string) docsbottest.FakeStorage {
 				return docsbottest.FakeStorage{Calls: c, PlaceNoID: true}
 			},
-			wantErr:   errors.New("place remote file: empty remote id"),
-			wantSync:  docsbot.SyncPending,
-			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
+			wantSync:   docsbot.SyncFailed,
+			wantReason: docsbot.SyncReasonUncertain,
+			wantCalls:  []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name:      "dirty content is replaced first",
@@ -232,13 +232,12 @@ func TestService_SyncRemote(t *testing.T) {
 			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
-			name: "revoked is returned for the worker",
+			name: "revoked is committed for the worker",
 			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
 			storage: func(c *[]string) docsbottest.FakeStorage {
 				return docsbottest.FakeStorage{Calls: c, PlaceErr: docsbot.ErrStorageRevoked}
 			},
-			wantErr:  docsbot.ErrStorageRevoked,
-			wantSync: docsbot.SyncPending, wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
+			wantSync: docsbot.SyncFailed, wantReason: docsbot.SyncReasonRevoked, wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 		{
 			name: "disconnected marks failed without a reason",
@@ -256,13 +255,12 @@ func TestService_SyncRemote(t *testing.T) {
 			wantNoop: true, wantSync: docsbot.SyncFailed,
 		},
 		{
-			name: "transient error is returned for retry",
+			name: "ambiguous move requires manual recovery",
 			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
 			storage: func(c *[]string) docsbottest.FakeStorage {
 				return docsbottest.FakeStorage{Calls: c, PlaceErr: errors.New("503")}
 			},
-			wantErr:   errors.New("503"),
-			wantSync:  docsbot.SyncPending,
+			wantSync: docsbot.SyncFailed, wantReason: docsbot.SyncReasonUncertain,
 			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
 		},
 	}
@@ -349,6 +347,12 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 			res, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
 			require.NoError(t, err)
+			if tt.provider != "" {
+				require.True(t, res.Noop)
+				require.Empty(t, syncs.Jobs)
+				require.Equal(t, tt.wantRemote, repo.Docs[doc.ID].RemoteID)
+				return
+			}
 			require.False(t, res.Noop)
 			require.Equal(t, []docsbot.DocumentID{doc.ID}, syncs.Jobs, "follow-up sync queued")
 			require.Equal(t, docsbot.SyncPending, repo.Docs[doc.ID].SyncStatus)
@@ -358,28 +362,35 @@ func TestService_SyncRemote_changeDuringSyncQueuesFollowUp(t *testing.T) {
 	}
 }
 
-// failingSetRemoteID fails the follow-up id write that runs when MarkSynced lost.
-type failingSetRemoteID struct {
-	*docsbottest.FakeRepo
+// failingCompletion emulates losing the local result after a successful move.
+type failingCompletion struct {
+	*docsbottest.FakeSyncs
 	err error
 }
 
-func (r failingSetRemoteID) SetRemoteID(context.Context, docsbot.UserID, docsbot.DocumentID, docsbot.Provider, string) error {
-	return r.err
+func (r failingCompletion) CompleteRemoteSync(context.Context, docsbot.UserID, docsbot.Document, docsbot.RemoteSyncOutcome) (docsbot.Document, error) {
+	return docsbot.Document{}, r.err
 }
 
-func TestService_SyncRemote_setRemoteIDErrorIsReturned(t *testing.T) {
+func TestService_SyncRemote_completionErrorIsReturned(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
 	syncs := &docsbottest.FakeSyncs{Repo: repo}
 	storage := movedDuringSync{FakeStorage: docsbottest.FakeStorage{PlaceID: "remote-2"}, repo: repo, id: doc.ID}
 	boom := errors.New("db down")
-	svc := docsbottest.NewService(failingSetRemoteID{FakeRepo: repo, err: boom}, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	svc := docsbottest.NewService(repo, storage, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), failingCompletion{FakeSyncs: syncs, err: boom})
 
 	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
 
-	require.ErrorIs(t, err, boom, "the worker retries; the id must not be dropped silently")
+	require.ErrorIs(t, err, boom)
 	require.Empty(t, syncs.Jobs, "no follow-up before the id is stored")
+	require.Equal(t, docsbot.SyncReasonInFlight, repo.Docs[doc.ID].SyncReason)
+	// Restart sees the durable marker, so the old mutation is never repeated.
+	restarted := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	result, err := restarted.SyncRemote(t.Context(), user, doc.ID)
+	require.NoError(t, err)
+	require.True(t, result.Manual)
+	require.Equal(t, docsbot.SyncReasonUncertain, repo.Docs[doc.ID].SyncReason)
 }
 
 func TestService_RetrySync(t *testing.T) {
@@ -595,7 +606,7 @@ func TestService_SyncRemote_staleManualOutcomeKeepsNewerEditPending(t *testing.T
 	require.Equal(t, doc.MetaVersion+1, got.MetaVersion)
 	require.Equal(t, docsbot.SyncPending, got.SyncStatus)
 	require.Empty(t, got.SyncReason)
-	require.Len(t, syncs.Jobs, 1)
+	require.Len(t, syncs.Jobs, 2) // the edit and atomically settled follow-up
 }
 
 type inspectingStore struct {
@@ -605,4 +616,14 @@ type inspectingStore struct {
 
 func (s inspectingStore) Place(_ context.Context, _ docsbot.UserID, _ docsbot.Placement) (string, error) {
 	return "", s.inspect()
+}
+
+func TestService_TrashRemote_legacyQueuedPayloadDoesNotTouchCloud(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	var calls []string
+	svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true, Calls: &calls}, docsbottest.FakeFiles{})
+	ctx := docsbot.WithQueuedCloud(t.Context(), nil)
+	err := svc.TrashRemote(ctx, user, docsbot.ProviderGoogle, docsbot.RemoteRef{DocID: "doc-1", RemoteID: "remote-1"})
+	require.ErrorIs(t, err, docsbot.ErrStorageDisconnected)
+	require.Empty(t, calls)
 }

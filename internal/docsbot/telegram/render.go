@@ -261,7 +261,7 @@ func activeCloud(p docsbot.Provider, account docsbot.AccountKey) docsbot.Binding
 func storageIcon(doc docsbot.Document, active docsbot.Binding) string {
 	inCloud := doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing
 	switch {
-	case doc.BackupReason == docsbot.BackupReasonManual:
+	case doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonUncertain:
 		return "⚠️"
 	case doc.BackupReason == docsbot.BackupReasonIndependent:
 		if active.Provider != "" && (active.Provider != docsbot.ProviderYandex || active.Classify(docsbot.ProviderYandex, doc.BackupAccount) == docsbot.CopyOtherAccount) {

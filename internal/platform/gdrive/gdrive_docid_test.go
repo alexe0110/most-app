@@ -217,3 +217,32 @@ func TestUpload_docIDIsEscapedInQuery(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, d.lastFileQ, `value='x\' or trashed=true or name=\''`)
 }
+
+func TestUpload_reconciliationOnlyReads(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		found bool
+	}{{"missing", false}, {"found", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &fakeDrive{}
+			if tt.found {
+				d.stored = []storedFile{{id: "previous", docID: "doc-1", parent: "old-folder", name: "old.pdf"}}
+			}
+			svc := newService(t, d, fakeClients{}, newFakeCache())
+			up := testUpload()
+			up.DocID = "doc-1"
+			up.Reconcile = true
+			got, err := svc.Upload(t.Context(), "user-1", up)
+			if tt.found {
+				require.NoError(t, err)
+				require.Equal(t, "previous", got.ID)
+			} else {
+				require.ErrorIs(t, err, ErrNotOwner)
+			}
+			require.Contains(t, d.lastFileQ, "value='doc-1'")
+			require.Zero(t, d.uploads)
+			require.Empty(t, d.created)
+			require.Empty(t, d.patches)
+		})
+	}
+}

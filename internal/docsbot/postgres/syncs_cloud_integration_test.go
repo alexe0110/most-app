@@ -125,40 +125,20 @@ func TestSyncs_deleteInAnotherCloud(t *testing.T) {
 	}
 }
 
-func TestSyncs_setRemoteIDOnlyOnTheSameProvider(t *testing.T) {
-	tests := []struct {
-		name         string
-		backup       string
-		provider     string // overrides the seeded backup_provider when set
-		wantRemote   string
-		wantProvider string
-	}{
-		{name: "same provider is updated", backup: "backed_up", wantRemote: "remote-new", wantProvider: "google"},
-		{name: "another provider is left", backup: "backed_up", provider: "yandex", wantRemote: "remote-a", wantProvider: "yandex"},
-		{name: "no provider is left", backup: "none"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newSyncEnv(t)
-			ctx := t.Context()
-			id := e.seed(t, e.user, "a", tt.backup, "ok")
-			if tt.provider != "" {
-				_, err := e.pool.Exec(ctx, `update documents set backup_provider = $2 where id = $1::uuid`, string(id), tt.provider)
-				require.NoError(t, err)
-			}
-			_, err := e.with(&marker{pool: e.pool}).SetTitle(ctx, e.user, id, "Новое", active(docsbot.ProviderGoogle))
-			require.NoError(t, err)
-			before := e.row(t, id)
-
-			require.NoError(t, e.repo.SetRemoteID(ctx, e.user, id, docsbot.ProviderGoogle, "remote-new"))
-
-			r := e.row(t, id)
-			require.Equal(t, tt.wantRemote, r.Remote)
-			require.Equal(t, tt.wantProvider, r.Provider)
-			require.Equal(t, before.Meta, r.Meta, "meta_version is not checked nor bumped")
-			require.Equal(t, before.Sync, r.Sync)
-		})
-	}
+func TestSyncs_completeOnlyOnClaimedCopy(t *testing.T) {
+	e := newSyncEnv(t)
+	ctx := t.Context()
+	id := e.seed(t, e.user, "a", "backed_up", "pending")
+	doc := backupOf(t, e.repo, e.user, id)
+	won, err := e.repo.ClaimRemoteSync(ctx, e.user, doc)
+	require.NoError(t, err)
+	require.True(t, won)
+	_, err = e.pool.Exec(ctx, `update documents set backup_provider = 'yandex' where id = $1::uuid`, string(id))
+	require.NoError(t, err)
+	_, err = e.repo.CompleteRemoteSync(ctx, e.user, doc, docsbot.RemoteSyncOutcome{RemoteID: "remote-new", Status: docsbot.SyncOK})
+	require.ErrorIs(t, err, docsbot.ErrNotFound)
+	require.Equal(t, "remote-a", e.row(t, id).Remote)
+	require.Equal(t, "yandex", e.row(t, id).Provider)
 }
 
 // connect stores the user's connection to provider with account ("" unknown) at
@@ -357,11 +337,14 @@ func TestSyncs_staleCompletionAndSweeperCannotWrite(t *testing.T) {
 	require.NoError(t, err)
 	id := e.seed(t, e.user, "a", "backed_up", "pending")
 	stale := docsbot.WithBinding(ctx, docsbot.Binding{Provider: docsbot.ProviderGoogle, Active: true, Account: "a", Generation: 1})
-	won, err := e.repo.MarkSynced(stale, e.user, id, 0, "new-id")
+	doc := backupOf(t, e.repo, e.user, id)
+	won, err := e.repo.ClaimRemoteSync(stale, e.user, doc)
 	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
 	require.False(t, won)
-	require.ErrorIs(t, e.repo.SetRemoteID(stale, e.user, id, docsbot.ProviderGoogle, "new-id"), docsbot.ErrBindingChanged)
-	require.ErrorIs(t, e.repo.SetSyncStatus(stale, e.user, id, docsbot.SyncFailed, ""), docsbot.ErrBindingChanged)
+	_, err = e.repo.CompleteRemoteSync(stale, e.user, doc, docsbot.RemoteSyncOutcome{RemoteID: "new-id", Status: docsbot.SyncOK})
+	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
+	_, err = e.repo.TransitionSyncStatus(stale, e.user, id, docsbot.SyncTransition{RemoteID: doc.RemoteID, From: docsbot.SyncPending, To: docsbot.SyncFailed})
+	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
 	require.ErrorIs(t, e.repo.FailBackup(stale, e.user, id, docsbot.BackupReasonUnavailable), docsbot.ErrBindingChanged)
 	require.ErrorIs(t, e.repo.RequeueUpload(stale, e.user, id), docsbot.ErrBindingChanged)
 	require.Equal(t, "pending", e.row(t, id).Sync)

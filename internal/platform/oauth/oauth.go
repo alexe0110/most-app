@@ -59,6 +59,18 @@ type Service struct {
 	provider     Provider
 	httpClient   *http.Client
 	tokens       *tokenCache
+	grantLocker  GrantLocker
+}
+
+// GrantLocker coordinates refresh, revoke and finalization across processes.
+type GrantLocker interface {
+	Acquire(context.Context, string) (context.Context, func(), error)
+	AcquireWait(context.Context, string, time.Duration) (context.Context, func(), error)
+}
+
+// WithGrantLocker serializes token refresh for one grant across processes.
+func WithGrantLocker(locker GrantLocker) Option {
+	return func(s *Service) { s.grantLocker = locker }
 }
 
 // Option overrides a Service default.
@@ -189,4 +201,23 @@ func (s *Service) Cancel(ctx context.Context, userID, bot, provider, cancellatio
 		return nil
 	}
 	return s.store.CancelState(ctx, userID, bot, provider, cancellationID)
+}
+
+// lockGrant obtains the cross-process lock before proceeding to the local token
+// cache. The independent session makes token rotation atomic against another
+// process's refresh attempt, without a database transaction during HTTP.
+func (s *Service) lockGrant(ctx context.Context, userID, bot string) (context.Context, func(), error) {
+	if s.grantLocker == nil {
+		return ctx, func() {}, nil
+	}
+	return s.grantLocker.Acquire(ctx, "oauth:"+bot+":"+s.provider.Name+":"+userID)
+}
+
+// waitGrant is used for user actions that cannot be automatically retried
+// with their original consent or disconnect request.
+func (s *Service) waitGrant(ctx context.Context, userID, bot string) (context.Context, func(), error) {
+	if s.grantLocker == nil {
+		return ctx, func() {}, nil
+	}
+	return s.grantLocker.AcquireWait(ctx, "oauth:"+bot+":"+s.provider.Name+":"+userID, requestTimeout)
 }

@@ -68,6 +68,9 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 	}
 	s.track(ctx, Event{User: user, Name: EventDocOpened})
 	doc := card.Doc
+	if doc.SyncReason == SyncReasonUncertain || doc.SyncReason == SyncReasonInFlight {
+		return card, nil
+	}
 	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
 		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
 	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing && !recoverable) {

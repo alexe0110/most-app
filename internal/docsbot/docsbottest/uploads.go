@@ -161,9 +161,12 @@ func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud doc
 	}
 	fn(&d)
 	d.MetaVersion++
-	queued := inCloud(d, cloud) && d.SyncStatus != docsbot.SyncMissing
+	queued := inCloud(d, cloud) && d.SyncStatus != docsbot.SyncMissing && d.SyncReason != docsbot.SyncReasonUncertain
 	if queued {
-		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
+		d.SyncStatus = docsbot.SyncPending
+		if d.SyncReason != docsbot.SyncReasonInFlight {
+			d.SyncReason = ""
+		}
 	}
 	s.Repo.Docs[id] = d
 	if queued {
@@ -274,7 +277,7 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	defer s.Repo.mu.Unlock()
 	d, ok := s.Repo.Docs[id]
 	if !ok || d.UserID != user || d.BackupStatus != docsbot.BackupBackedUp || d.SyncStatus != docsbot.SyncFailed ||
-		d.SyncReason == docsbot.SyncReasonManual {
+		(d.SyncReason == docsbot.SyncReasonManual || d.SyncReason == docsbot.SyncReasonUncertain) {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
@@ -294,6 +297,10 @@ func (s *FakeSyncs) DeleteDocument(_ context.Context, user docsbot.UserID, id do
 		return docsbot.Deleted{}, docsbot.ErrNotFound
 	}
 	delete(s.Repo.Docs, id)
+	if d.SyncReason == docsbot.SyncReasonInFlight || d.SyncReason == docsbot.SyncReasonUncertain ||
+		d.BackupStatus == docsbot.BackupUploading || d.BackupReason == docsbot.BackupReasonUncertain {
+		return docsbot.Deleted{RemoteKept: true, Provider: d.BackupProvider, Unconfirmed: true}, nil
+	}
 	if d.BackupReason.Manual() {
 		return docsbot.Deleted{RemoteKept: true, Provider: docsbot.ProviderYandex}, nil
 	}
@@ -316,4 +323,48 @@ func (s *FakeSyncs) RequeueSync(_ context.Context, _ docsbot.UserID, id docsbot.
 	}
 	s.addJob(id)
 	return nil
+}
+
+func (s *FakeSyncs) ClaimRemoteSync(_ context.Context, user docsbot.UserID, doc docsbot.Document) (bool, error) {
+	if s.Err != nil {
+		return false, s.Err
+	}
+	s.Repo.mu.Lock()
+	defer s.Repo.mu.Unlock()
+	d, ok := s.Repo.Docs[doc.ID]
+	if !ok || d.UserID != user || d.MetaVersion != doc.MetaVersion || d.RemoteID != doc.RemoteID ||
+		d.SyncStatus != doc.SyncStatus || d.SyncStatus != docsbot.SyncPending || d.SyncReason != doc.SyncReason || d.BackupAccount != doc.BackupAccount ||
+		d.BackupProvider != doc.BackupProvider || d.BackupStatus != docsbot.BackupBackedUp {
+		return false, nil
+	}
+	d.SyncStatus, d.SyncReason = docsbot.SyncPending, docsbot.SyncReasonInFlight
+	s.Repo.Docs[doc.ID] = d
+	return true, nil
+}
+
+func (s *FakeSyncs) CompleteRemoteSync(ctx context.Context, user docsbot.UserID, doc docsbot.Document, outcome docsbot.RemoteSyncOutcome) (docsbot.Document, error) {
+	if s.Err != nil {
+		return docsbot.Document{}, s.Err
+	}
+	s.Repo.mu.Lock()
+	defer s.Repo.mu.Unlock()
+	if b, ok := docsbot.ExpectedBinding(ctx); ok && (b.Generation != s.Repo.Generation || b.Provider != s.Repo.Chosen) {
+		return docsbot.Document{}, docsbot.ErrBindingChanged
+	}
+	d, ok := s.Repo.Docs[doc.ID]
+	if !ok || d.UserID != user || d.SyncReason != docsbot.SyncReasonInFlight ||
+		d.RemoteID != doc.RemoteID || d.BackupAccount != doc.BackupAccount || d.BackupProvider != doc.BackupProvider {
+		return docsbot.Document{}, docsbot.ErrNotFound
+	}
+	d.RemoteID, d.SyncStatus, d.SyncReason = outcome.RemoteID, outcome.Status, outcome.Reason
+	if d.MetaVersion != doc.MetaVersion && outcome.Reason != docsbot.SyncReasonUncertain {
+		d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
+		if outcome.Status != docsbot.SyncPending {
+			s.addJob(doc.ID)
+		}
+	} else if outcome.Status == docsbot.SyncOK {
+		d.ContentDirty = false
+	}
+	s.Repo.Docs[d.ID] = d
+	return d, nil
 }

@@ -67,6 +67,8 @@ func storageLine(doc docsbot.Document, chosen docsbot.Provider, otherAccount boo
 		return fmt.Sprintf(textStorageSyncing, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked:
 		return fmt.Sprintf(textStorageSyncRevoked, cloud.Loc)
+	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonUncertain:
+		return fmt.Sprintf(textStorageSyncUncertain, cloud.Loc)
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonManual:
 		return textStorageSyncManual
 	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed:
@@ -75,6 +77,8 @@ func storageLine(doc docsbot.Document, chosen docsbot.Provider, otherAccount boo
 		return fmt.Sprintf(textStorageMissing, cloud.Loc)
 	case doc.InDrive():
 		return fmt.Sprintf(textStorageInDrive, cloud.Title)
+	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason == docsbot.BackupReasonUncertain:
+		return textStorageUploadUncertain
 	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual():
 		if otherAccount {
 			return yandexManualCopyText(doc) + " " + textIndependentOtherAccount
@@ -144,7 +148,7 @@ func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKe
 // Disk, to the folder that holds it. It is decided by the document's own cloud,
 // not the chosen one: the file stays where it was uploaded.
 func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
-	if doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual() {
+	if doc.BackupStatus == docsbot.BackupFailed && (doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonIndependent) {
 		url := yandexURL(yandexFolder)
 		if doc.RemoteID != "" {
 			url = yandexFolderURL(yandexFolder, doc.RemoteID)
@@ -191,7 +195,7 @@ func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string
 		switch doc.SyncStatus {
 		case docsbot.SyncFailed:
 			switch {
-			case doc.SyncReason == docsbot.SyncReasonManual:
+			case doc.SyncReason == docsbot.SyncReasonManual || doc.SyncReason == docsbot.SyncReasonUncertain:
 			case !revoked(doc):
 				rows = append(rows, []models.InlineKeyboardButton{{Text: btnRetryBackup, CallbackData: docCB(actRetrySync, doc.ID)}})
 			case reconnectURL != "":

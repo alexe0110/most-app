@@ -33,12 +33,15 @@ const testAccount = "account-a"
 // account finds nothing, stores nothing and is recorded in foreign.
 type fakeCache struct {
 	ids     map[string]string
+	pending map[string]bool
 	saved   []string
 	deleted []string
 	foreign []string
 }
 
-func newFakeCache() *fakeCache { return &fakeCache{ids: map[string]string{}} }
+func newFakeCache() *fakeCache {
+	return &fakeCache{ids: map[string]string{}, pending: map[string]bool{}}
+}
 
 func (c *fakeCache) mine(op, account, key string) bool {
 	if account == testAccount {
@@ -512,4 +515,16 @@ func TestUpload_disconnectedByUser(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrAccessDisconnected)
 	require.NotErrorIs(t, err, ErrAccessRevoked)
+}
+
+func (c *fakeCache) FolderPending(_ context.Context, account, key string) (bool, error) {
+	return c.pending[account+key], nil
+}
+func (c *fakeCache) ReserveFolder(_ context.Context, _, account, key string) error {
+	c.pending[account+key] = true
+	return nil
+}
+func (c *fakeCache) ClearFolderPending(_ context.Context, _, account, key string) error {
+	delete(c.pending, account+key)
+	return nil
 }

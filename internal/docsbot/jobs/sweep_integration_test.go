@@ -55,10 +55,13 @@ func TestDisconnect_resetsQueuedAndUploading(t *testing.T) {
 	start()
 	awaitQueueDrained(t, pool) // a job left behind by Disconnect would have uploaded by now
 
-	for _, d := range []docsbot.DocumentID{id, docsbot.DocumentID(uploadingID)} {
-		status, _ := backupState(t, pool, d)
-		require.Equal(t, "none", status)
-	}
+	status, _ := backupState(t, pool, id)
+	require.Equal(t, "none", status)
+	status, _ = backupState(t, pool, docsbot.DocumentID(uploadingID))
+	var reason string
+	require.NoError(t, pool.QueryRow(t.Context(), "select backup_reason from documents where id = $1::uuid", uploadingID).Scan(&reason))
+	require.Equal(t, "failed", status)
+	require.Equal(t, "uncertain", reason)
 	require.Zero(t, storage.count())
 	require.Empty(t, spy.seen())
 }
@@ -147,7 +150,9 @@ func TestPeriodicJobs_runOnStart(t *testing.T) {
 	pool := dbtest.New(t)
 	log := slog.New(slog.DiscardHandler)
 	workers := river.NewWorkers()
-	sweep := jobs.RegisterSweepUploads(workers, log, idleSweeper{}, &spyNotifier{})
+	inserter, err := pjobs.NewInserter(pool, log)
+	require.NoError(t, err)
+	sweep := jobs.RegisterSweepUploads(workers, log, idleSweeper{}, &spyNotifier{}, inserter)
 	purge := jobs.RegisterPurgePending(workers, log, idlePurger{})
 	queue, err := pjobs.New(pool, log, workers, nil, sweep, purge)
 	require.NoError(t, err)
@@ -161,4 +166,36 @@ func TestPeriodicJobs_runOnStart(t *testing.T) {
 			return err == nil && n == 1
 		}, 10*time.Second, 50*time.Millisecond, kind)
 	}
+}
+
+func TestCloudQueueOldestWaitingJobAge(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	inserter, err := pjobs.NewInserter(pool, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	age, err := inserter.OldestWaitingJobAge(ctx, jobs.UploadQueue)
+	require.NoError(t, err)
+	require.Zero(t, age)
+
+	// Creation time is deliberately out of ID and scheduling order.
+	now := time.Now().UTC()
+	for _, tt := range []struct {
+		args      river.JobArgs
+		queue     string
+		created   time.Time
+		scheduled time.Time
+	}{
+		{jobs.StorageSyncArgs{DocumentID: "newer"}, jobs.UploadQueue, now.Add(-2 * time.Minute), now},
+		{jobs.StorageTrashArgs{DocumentID: "older"}, jobs.UploadQueue, now.Add(-time.Hour), now.Add(time.Hour)},
+		{jobs.SweepUploadsArgs{}, river.QueueDefault, now.Add(-2 * time.Hour), now},
+	} {
+		res, err := inserter.Insert(ctx, tt.args, &river.InsertOpts{Queue: tt.queue, ScheduledAt: tt.scheduled})
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "update river_job set created_at = $2 where id = $1", res.Job.ID, tt.created)
+		require.NoError(t, err)
+	}
+
+	age, err = inserter.OldestWaitingJobAge(ctx, jobs.UploadQueue)
+	require.NoError(t, err)
+	require.InDelta(t, time.Hour.Seconds(), age.Seconds(), 5, "scheduled trash is the oldest pending cloud job")
 }

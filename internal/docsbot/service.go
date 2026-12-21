@@ -1,6 +1,7 @@
 package docsbot
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -191,4 +192,9 @@ func defaultLocation() *time.Location {
 		return loc
 	}
 	return time.FixedZone("UTC+5", 5*60*60)
+}
+
+// LockCloudWork serializes worker actions and their terminal notifications.
+func (s *Service) LockCloudWork(ctx context.Context, user UserID, id DocumentID) (context.Context, func(), error) {
+	return s.repo.LockCloudWork(ctx, user, id)
 }

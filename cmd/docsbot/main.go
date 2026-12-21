@@ -131,7 +131,7 @@ func wire(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, log *slog.
 		return application{}, err
 	}
 
-	queue, err := wireQueue(pool, log, connections)
+	queue, err := wireQueue(pool, log, connections, inserter)
 	if err != nil {
 		return application{}, err
 	}
@@ -179,6 +179,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	folders := postgres.NewFolderCache(d.pool)
 	cl, err := newClouds(cfg, cloudDeps{
 		store:   postgres.NewOAuthStore(d.pool, d.queue),
+		locker:  d.documents.CloudLocks(),
 		folders: folders,
 		onConnected: func(ctx context.Context, notice oauth.Notice) error {
 			return telegram.NotifyConnected(d.bot, d.users, svc, d.log,
@@ -199,7 +200,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
 	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
-	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames)}
+	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierLocker(d.documents.CloudLocks())}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
@@ -210,14 +211,14 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil
 }
 
-func wireQueue(pool *pgxpool.Pool, log *slog.Logger, c telegramConnections) (*jobs.Client, error) {
+func wireQueue(pool *pgxpool.Pool, log *slog.Logger, c telegramConnections, inserter *jobs.Inserter) (*jobs.Client, error) {
 	workers := river.NewWorkers()
 	purge := jobs.RegisterPurgeUsers(workers, pool, log)
 	purgeStates := jobs.RegisterPurgeOAuthStates(workers, pool, log)
 	docjobs.RegisterUploadDocument(workers, log, c.svc, c.notifier)
 	docjobs.RegisterStorageSync(workers, log, c.svc, c.notifier)
 	docjobs.RegisterStorageTrash(workers, log, c.svc, c.notifier)
-	sweepPeriodic := docjobs.RegisterSweepUploads(workers, log, c.svc, c.notifier)
+	sweepPeriodic := docjobs.RegisterSweepUploads(workers, log, c.svc, c.notifier, inserter)
 	purgePendingPeriodic := docjobs.RegisterPurgePending(workers, log, c.svc)
 	return jobs.New(pool, log, workers, map[string]river.QueueConfig{docjobs.UploadQueue: {MaxWorkers: 1}}, purge, purgeStates, sweepPeriodic, purgePendingPeriodic)
 }

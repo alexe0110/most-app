@@ -148,7 +148,7 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 		return fmt.Sprintf(textReasonQuota, cloud.Loc)
 	case docsbot.BackupReasonRevoked:
 		return textReasonRevoked
-	case docsbot.BackupReasonManual:
+	case docsbot.BackupReasonManual, docsbot.BackupReasonUncertain:
 		return textReasonManual
 	default:
 		return fmt.Sprintf(textReasonUnavailable, cloud.Nom)
@@ -158,7 +158,7 @@ func failureText(d docsbot.Document, cloud cloudName) string {
 // failReason normalizes a stored backup reason; unknown and empty read as unavailable.
 func failReason(r docsbot.BackupReason) docsbot.BackupReason {
 	switch r {
-	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonManual:
+	case docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonManual, docsbot.BackupReasonUncertain:
 		return r
 	}
 	return docsbot.BackupReasonUnavailable

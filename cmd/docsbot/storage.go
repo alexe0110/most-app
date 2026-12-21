@@ -49,6 +49,7 @@ type gdriveStorage struct {
 
 func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
+		Reconcile:  in.Reconcile,
 		Account:    string(in.Account),
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -60,7 +61,7 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 	if err != nil {
 		return docsbot.RemoteFile{}, storageErr(err)
 	}
-	return docsbot.RemoteFile{ID: f.ID}, nil
+	return docsbot.RemoteFile{ID: f.ID, NeedsPlacement: in.Reconcile}, nil
 }
 
 func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {

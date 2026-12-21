@@ -71,15 +71,23 @@ func (q *Queue) InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, 
 // InsertTrash enqueues moving the cloud file remoteID to provider's trash in tx.
 func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error {
 	args := StorageTrashArgs{
-		UserID: string(user), RemoteID: file.RemoteID, Provider: string(provider), DocumentID: string(file.DocID),
+		UserID: string(user), RemoteID: file.RemoteID, Provider: string(provider), DocumentID: string(file.DocID), OwnedDeletion: true,
 	}
 	if b, ok := docsbot.ExpectedBinding(ctx); ok {
 		args.Generation = &b.Generation
 	}
-	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: UploadQueue}); err != nil {
+	if _, err := q.client.InsertTx(ctx, tx, args, trashInsertOpts()); err != nil {
 		return fmt.Errorf("insert trash job: %w", err)
 	}
 	return nil
+}
+
+// A document is deleted once. Keep terminal trash jobs as deduplication
+// evidence for as long as River retains them.
+func trashInsertOpts() *river.InsertOpts {
+	opts := uploadInsertOpts()
+	opts.UniqueOpts.ByState = append(opts.UniqueOpts.ByState, rivertype.JobStateCompleted, rivertype.JobStateCancelled, rivertype.JobStateDiscarded)
+	return opts
 }
 
 // CancelUploadsTx removes queued uploads as part of the same local disconnect.

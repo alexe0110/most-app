@@ -68,7 +68,18 @@ type Service struct {
 	baseURL string
 	log     *slog.Logger
 
-	rootFolder string // Drive root folder name
+	folderLocker FolderLocker
+	rootFolder   string // Drive root folder name
+}
+
+// FolderLocker coordinates root/category creation across processes.
+type FolderLocker interface {
+	Acquire(context.Context, string) (context.Context, func(), error)
+}
+
+// WithFolderLocker serializes folder creation across processes.
+func WithFolderLocker(locker FolderLocker) Option {
+	return func(s *Service) { s.folderLocker = locker }
 }
 
 // Option overrides a Service default.
@@ -104,6 +115,7 @@ func New(clients Clients, cache FolderCache, opts ...Option) *Service {
 
 // Upload is a file to put into "<root>/<FolderName>".
 type Upload struct {
+	Reconcile  bool
 	Account    string // opaque key of the connection's account for FolderCache ("" skips it)
 	CacheKey   string // stable key for FolderCache (the category slug)
 	FolderName string // human folder name under the root folder (e.g. "Паспорт и ID")
@@ -125,6 +137,16 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 		return File{}, err
 	}
 
+	if up.Reconcile {
+		f, found, err := s.findFileByDocID(ctx, httpc, up.DocID)
+		if err != nil {
+			return File{}, err
+		}
+		if !found || !f.OwnedByMe {
+			return File{}, ErrNotOwner
+		}
+		return File{ID: f.ID}, nil
+	}
 	f, err := s.resolveAndUpload(ctx, httpc, userID, up)
 	if errors.Is(err, errNotFound) {
 		// A cached folder passed the alive-check but vanished before use (race):
@@ -225,19 +247,24 @@ func hasOther(ids []string, excludeID string) bool {
 func (s *Service) list(ctx context.Context, httpc *http.Client, q, orderBy string) ([]string, error) {
 	v := url.Values{}
 	v.Set("q", q)
-	v.Set("fields", "files(id,name)")
+	v.Set("fields", "nextPageToken,incompleteSearch,files(id,name)")
 	v.Set("spaces", "drive")
 	if orderBy != "" {
 		v.Set("orderBy", orderBy)
 	}
 
 	var out struct {
-		Files []struct {
+		NextPageToken    string `json:"nextPageToken"`
+		IncompleteSearch bool   `json:"incompleteSearch"`
+		Files            []struct {
 			ID string `json:"id"`
 		} `json:"files"`
 	}
 	if err := s.do(ctx, "files.list", httpc, http.MethodGet, s.baseURL+"/drive/v3/files?"+v.Encode(), "", nil, &out); err != nil {
 		return nil, err
+	}
+	if out.NextPageToken != "" || out.IncompleteSearch {
+		return nil, ErrNotOwner
 	}
 	ids := make([]string, 0, len(out.Files))
 	for _, f := range out.Files {
@@ -262,17 +289,25 @@ func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, docID
 		docIDProperty, escapeQuery(docID))
 	v := url.Values{}
 	v.Set("q", q)
-	v.Set("fields", "files(id,name,parents,ownedByMe)")
+	v.Set("fields", "nextPageToken,incompleteSearch,files(id,name,parents,ownedByMe)")
 	v.Set("spaces", "drive")
 
 	var out struct {
-		Files []listedFile `json:"files"`
+		NextPageToken    string       `json:"nextPageToken"`
+		IncompleteSearch bool         `json:"incompleteSearch"`
+		Files            []listedFile `json:"files"`
 	}
 	if err := s.do(ctx, "files.list", httpc, http.MethodGet, s.baseURL+"/drive/v3/files?"+v.Encode(), "", nil, &out); err != nil {
 		return listedFile{}, false, fmt.Errorf("drive find by doc id: %w", err)
 	}
+	if out.NextPageToken != "" || out.IncompleteSearch {
+		return listedFile{}, false, ErrNotOwner
+	}
 	if len(out.Files) == 0 {
 		return listedFile{}, false, nil
+	}
+	if len(out.Files) > 1 {
+		return listedFile{}, false, ErrNotOwner
 	}
 	return out.Files[0], true, nil
 }

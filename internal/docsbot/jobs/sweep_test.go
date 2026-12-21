@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -13,6 +14,12 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
+
+type fakeWaitingReader struct{}
+
+func (fakeWaitingReader) OldestWaitingJobAge(context.Context, string) (time.Duration, error) {
+	return 42 * time.Second, nil
+}
 
 type fakeSweeper struct {
 	res docsbot.SweepResult
@@ -53,7 +60,7 @@ func TestSweepWorker_notifiesEveryFailedUpload(t *testing.T) {
 		Found: 3, Requeued: 1, SyncsRequeued: 4, SyncsFailed: 2,
 		Failed: []docsbot.StuckUpload{{User: "u1", ID: "d1"}, {User: "u2", ID: "d2"}},
 	}
-	w := &sweepWorker{svc: fakeSweeper{res: res}, notify: notify, log: log}
+	w := &sweepWorker{svc: fakeSweeper{res: res}, notify: notify, log: log, waiting: fakeWaitingReader{}}
 
 	require.NoError(t, w.Work(t.Context(), sweepJob()))
 
@@ -61,7 +68,7 @@ func TestSweepWorker_notifiesEveryFailedUpload(t *testing.T) {
 	require.Zero(t, notify.reconnect, "a stuck upload does not ask to reconnect")
 	out := buf.String()
 	require.Contains(t, out, `"level":"INFO","msg":"sweep uploads finished"`)
-	for _, attr := range []string{`"found":3`, `"requeued":1`, `"failed":2`, `"syncs_requeued":4`, `"syncs_failed":2`} {
+	for _, attr := range []string{`"oldest_waiting_job_age_seconds":42`, `"found":3`, `"requeued":1`, `"failed":2`, `"syncs_requeued":4`, `"syncs_failed":2`} {
 		require.Contains(t, out, attr)
 	}
 	requireNoLeaks(t, out)
@@ -99,7 +106,7 @@ func TestSweepWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 func TestRegisterSweepUploads_returnsPeriodicJob(t *testing.T) {
 	workers := river.NewWorkers()
 
-	periodic := RegisterSweepUploads(workers, slog.New(slog.DiscardHandler), fakeSweeper{}, &spyReconnect{})
+	periodic := RegisterSweepUploads(workers, slog.New(slog.DiscardHandler), fakeSweeper{}, &spyReconnect{}, fakeWaitingReader{})
 
 	require.NotNil(t, periodic)
 }

@@ -75,11 +75,11 @@ func TestNotifier_RemoteKept(t *testing.T) {
 		wantText  string
 	}{
 		{name: "tells the file stayed in Drive", provider: docsbot.ProviderGoogle, wantSends: 1,
-			wantText: "Документ удалён. Файл остался на Google Диске — удали его вручную."},
+			wantText: "Документ удалён. Не удалось подтвердить удаление файла на Google Диске. Проверь облако."},
 		{name: "names Yandex Disk", provider: docsbot.ProviderYandex, wantSends: 1,
-			wantText: "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."},
+			wantText: "Документ удалён. Не удалось подтвердить удаление файла на Яндекс Диске. Проверь облако."},
 		{name: "blocked bot is not an error", provider: docsbot.ProviderGoogle, blocked: true, wantSends: 1,
-			wantText: fmt.Sprintf(telegram.TextDeletedRemoteKept, telegram.CloudGoogleLoc)},
+			wantText: "Документ удалён. Не удалось подтвердить удаление файла на Google Диске. Проверь облако."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

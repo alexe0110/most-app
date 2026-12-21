@@ -117,6 +117,30 @@ func (i *Inserter) InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, 
 	return res, nil
 }
 
+// OldestWaitingJobAge measures the time since the oldest unfinished queued
+// job was created. Waiting includes scheduled and retryable jobs.
+func (i *Inserter) OldestWaitingJobAge(ctx context.Context, queue string) (time.Duration, error) {
+	// River exposes ordering by scheduled_at and ID, but neither represents
+	// creation order after snoozes or concurrent inserts in long transactions.
+	params := river.NewJobListParams().
+		Queues(queue).
+		States(rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+		Where(`not exists (
+			select 1 from river_job older
+			where older.queue = river_job.queue
+			  and older.state in ('available', 'pending', 'scheduled', 'retryable')
+			  and older.created_at < river_job.created_at)`).
+		First(1)
+	res, err := i.river.JobList(ctx, params)
+	if err != nil {
+		return 0, fmt.Errorf("list oldest waiting job: %w", err)
+	}
+	if len(res.Jobs) == 0 {
+		return 0, nil
+	}
+	return max(0, time.Since(res.Jobs[0].CreatedAt)), nil
+}
+
 // DeleteJobsByArg removes queued (not yet running) jobs of the given kind whose
 // JSON argument argKey equals argVal, returning how many were deleted. Running
 // jobs are left to finish. argKey must be a trusted constant (a job-args field

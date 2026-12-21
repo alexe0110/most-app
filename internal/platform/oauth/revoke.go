@@ -17,6 +17,11 @@ func (s *Service) Revoke(ctx context.Context, userID, bot string) error {
 // revokeWithStatus holds the per-user lock through provider HTTP and the local
 // write so a refresh or successful consent cannot interleave in this process.
 func (s *Service) revokeWithStatus(ctx context.Context, userID, bot, finalStatus string, bestEffort bool) error {
+	ctx, release, err := s.waitGrant(ctx, userID, bot)
+	if err != nil {
+		return fmt.Errorf("lock grant: %w", err)
+	}
+	defer release()
 	key := tokenKey(userID, bot)
 	unlock, err := s.tokens.lock(ctx, key)
 	if err != nil {

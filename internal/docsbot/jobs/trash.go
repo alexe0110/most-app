@@ -16,11 +16,12 @@ import (
 // generation that held the copy (absent for jobs queued before accounts
 // were known).
 type StorageTrashArgs struct {
-	UserID     string
-	RemoteID   string
-	Provider   string
-	DocumentID string `json:",omitempty"`
-	Generation *int64 `json:",omitempty"`
+	UserID        string
+	RemoteID      string
+	Provider      string
+	DocumentID    string `json:",omitempty"`
+	OwnedDeletion bool   `json:",omitempty"`
+	Generation    *int64 `json:",omitempty"`
 }
 
 // Kind implements river.JobArgs.
@@ -28,6 +29,7 @@ func (StorageTrashArgs) Kind() string { return "storage_trash" }
 
 // Trasher is the subset of docsbot.Service the trash worker needs.
 type Trasher interface {
+	cloudLocker
 	TrashRemote(ctx context.Context, user docsbot.UserID, provider docsbot.Provider, file docsbot.RemoteRef) error
 }
 
@@ -49,6 +51,13 @@ type trashWorker struct {
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
 	user, provider := docsbot.UserID(job.Args.UserID), docsbot.Provider(job.Args.Provider)
 
+	id := docsbot.DocumentID(job.Args.DocumentID)
+	if id == "" || !job.Args.OwnedDeletion || job.Args.Generation == nil {
+		// A legacy payload cannot share the document lock with the old operation.
+		w.log.DebugContext(ctx, "legacy trash skipped", "job_id", job.ID)
+		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
+		return nil
+	}
 	file := docsbot.RemoteRef{
 		DocID: docsbot.DocumentID(job.Args.DocumentID), RemoteID: job.Args.RemoteID,
 	}
@@ -57,6 +66,18 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 		target.Generation = *job.Args.Generation
 	} else {
 		target = nil
+	}
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer release()
+	if job.Attempt > 1 {
+		// River may have rescued a worker that dispatched trash before dying.
+		// The deleted document has no durable row to fence a second mutation.
+		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
+		w.log.InfoContext(ctx, "remote trash requires manual recovery", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
+		return nil
 	}
 	err := w.svc.TrashRemote(docsbot.WithQueuedCloud(ctx, target), user, provider, file)
 	switch {

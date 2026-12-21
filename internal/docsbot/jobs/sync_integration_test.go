@@ -131,6 +131,7 @@ func setupSync(t *testing.T, storage docsbot.Storage) syncEnv {
 	jq := jobs.NewQueue(inserter)
 	svc := newService(pool, postgres.NewDocuments(pool, jq), jq, storage)
 	workers := river.NewWorkers()
+	jobs.RegisterUploadDocument(workers, log, svc, &spyNotifier{})
 	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{})
 	kept := &keptNotifier{}
 	jobs.RegisterStorageTrash(workers, log, svc, kept)

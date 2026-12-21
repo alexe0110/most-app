@@ -186,8 +186,9 @@ func TestDocuments_resetPendingUploads(t *testing.T) {
 	require.NoError(t, connectGrant(t, repo, oauth.State{UserID: string(user), Bot: docsbot.BotName, Provider: "google"}, []byte("grant")))
 	require.NoError(t, disconnectGrant(ctx, repo, string(user), docsbot.BotName, "google"))
 
+	// An upload cut off mid-flight has an unknown outcome, so it is failed, not reset.
 	want := []docsbot.BackupStatus{
-		docsbot.BackupNone, docsbot.BackupNone, docsbot.BackupBackedUp,
+		docsbot.BackupNone, docsbot.BackupFailed, docsbot.BackupBackedUp,
 		docsbot.BackupTooLarge, docsbot.BackupFailed, docsbot.BackupNone,
 	}
 	for i, id := range ids {
@@ -220,7 +221,7 @@ func TestDocuments_markUploadingKeepsUpdatedAt(t *testing.T) {
 		return status, at
 	}
 
-	require.NoError(t, repo.MarkUploading(ctx, user, doc.ID))
+	require.NoError(t, repo.MarkUploading(ctx, user, doc.ID, docsbot.BackupPending))
 	status, at := state()
 	require.Equal(t, "uploading", status)
 	require.True(t, old.Equal(at), "updated_at must not change, got %s", at)

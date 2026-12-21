@@ -247,7 +247,7 @@ func TestService_Backup(t *testing.T) {
 		{
 			name:    "transient download error is retryable",
 			files:   docsbottest.FakeFiles{Err: errBoom},
-			wantErr: errBoom, wantStatus: docsbot.BackupUploading, wantDownload: 1,
+			wantErr: errBoom, wantStatus: docsbot.BackupNone, wantDownload: 1,
 		},
 		{
 			name:       "already backed up is a no-op",
@@ -372,7 +372,7 @@ func TestService_SweepStuckUploads(t *testing.T) {
 				require.Empty(t, uploads.Requeued)
 			}
 			if tt.wantFailed {
-				require.Equal(t, docsbot.BackupReasonUnavailable, repo.Docs[doc.ID].BackupReason)
+				require.Equal(t, docsbot.BackupReasonUncertain, repo.Docs[doc.ID].BackupReason)
 				require.Equal(t, doc.ID, res.Failed[0].ID)
 				require.Equal(t, user, res.Failed[0].User)
 			}

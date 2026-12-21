@@ -46,39 +46,38 @@ where id = @id
 returning title;
 
 -- name: UpdateDocumentBackupStatus :exec
--- Unconditional on purpose: correct only while the upload queue runs one worker
--- (MaxWorkers: 1), so no other writer races this status. Callers set it from any
--- state (a retry, a reset after a disconnect, too_large).
+-- A terminal upload is never reset by a delayed job.
 update documents
 set backup_status = @backup_status,
     backup_reason = null,
     updated_at    = now()
 where id = @id
   and user_id = @user_id
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status in ('none', 'pending', 'uploading', 'failed');
 
 -- name: FailDocumentBackup :exec
--- Unconditional on purpose: correct only while the upload queue runs one worker
--- (MaxWorkers: 1). Not guarded by the current status: the worker also fails a
--- document that was reset to none or already failed by the sweeper meanwhile.
+-- A terminal upload is never failed by a delayed job.
 update documents
 set backup_status = 'failed',
     backup_reason = @backup_reason,
     updated_at    = now()
 where id = @id
   and user_id = @user_id
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status in ('none', 'pending', 'uploading', 'failed');
 
--- name: MarkDocumentUploading :exec
--- Unconditional on purpose: correct only while the upload queue runs one worker
--- (MaxWorkers: 1). Not guarded by the current status: a worker that outlived the
--- sweeper's failing of its document still claims it (see Service.Backup).
+-- name: MarkDocumentUploading :execrows
+-- Only an upload that is still queued or recovering can own this operation.
 update documents
 set backup_status = 'uploading',
     backup_reason = null
 where id = @id
   and user_id = @user_id
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and backup_status = @from_status
+  and backup_status in ('none', 'pending', 'uploading', 'failed')
+  and status = 'saved';
 
 -- name: ReserveIndependentUpload :execrows
 -- A crash at any point after this commits must leave an ambiguous attempt.
@@ -94,7 +93,7 @@ where id = @id
   and status = 'saved'
   and meta_version = @version::integer
   and backup_status in ('none', 'pending', 'uploading', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
   and remote_id is null;
 
 -- name: FinishIndependentUpload :execrows
@@ -134,7 +133,7 @@ set backup_status   = 'pending',
 where id = @id
   and documents.user_id = @user_id::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain');
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
@@ -145,10 +144,10 @@ where id = @id
 update documents
 set title        = @title,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
-        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then null else sync_reason end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
@@ -160,10 +159,10 @@ returning coalesce(backup_provider = @cloud::text and backup_status = 'backed_up
 update documents
 set category     = @category,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing'
-        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then null else sync_reason end,
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+        and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
   and user_id = @user_id
@@ -177,7 +176,7 @@ delete
 from documents
 where id = @id
   and user_id = @user_id
-returning backup_status, sync_status, remote_id, backup_provider, backup_account, backup_reason;
+returning backup_status, sync_status, sync_reason, remote_id, backup_provider, backup_account, backup_reason;
 
 -- name: CountSavedDocuments :one
 select count(*)
@@ -191,7 +190,7 @@ from documents
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status not in ('backed_up', 'too_large')
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain');
 
 -- name: DocumentCategoryCounts :many
 select category, count(*) as n
@@ -246,8 +245,7 @@ limit @lim offset @off;
 -- name: MarkDocumentBackedUpSync :one
 -- Marks the document backed up and, in the same statement, queues a sync when the
 -- title or category changed since the upload started (meta_version differs).
--- Unconditional on purpose: correct only while the upload queue runs one worker
--- (MaxWorkers: 1), so no second upload of the same document races this one.
+-- The document must still be uploading under the owning session.
 -- The copy's account is the connection's at @generation, null when unknown.
 -- generation returns the connection's current one, read in the same snapshot:
 -- the caller rolls back when it moved on, as the account then may be another's.
@@ -268,6 +266,7 @@ set backup_status   = 'backed_up',
     updated_at      = now()
 where documents.id = @id
   and documents.user_id = @user_id
+  and backup_status = @expected_status
 returning meta_version,
     coalesce((select i.generation
               from integrations i
@@ -302,11 +301,12 @@ where id = @id
   and user_id = @user_id
   and backup_status not in ('pending', 'uploading')
   and sync_status not in ('pending', 'missing')
+  and coalesce(sync_reason, '') <> 'uncertain'
 returning content_dirty as queued;
 
 -- name: MarkSyncPending :execrows
 -- 0 rows: the document is gone, not backed up, or its Drive file is missing.
--- meta_version moves on, so a stale parallel MarkSynced (older version) loses.
+-- meta_version moves on, so a stale remote completion cannot settle the edit.
 update documents
 set sync_status  = 'pending',
     sync_reason  = null,
@@ -315,7 +315,8 @@ set sync_status  = 'pending',
 where id = @id
   and user_id = @user_id
   and backup_status = 'backed_up'
-  and sync_status <> 'missing';
+  and sync_status <> 'missing'
+  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain');
 
 -- name: ClaimSyncFailed :execrows
 -- Atomically takes a failed sync for retry; 0 rows means it is not failed.
@@ -327,50 +328,13 @@ where id = @id
   and user_id = @user_id
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and sync_reason is distinct from 'manual';
-
--- name: MarkSynced :execrows
--- Succeeds only if nothing changed since the worker read the document
--- (meta_version) and the sync is still pending. remote_id is the file's current
--- id: on a path-based cloud a rename or move changes it.
-update documents
-set sync_status   = 'ok',
-    sync_reason   = null,
-    content_dirty = false,
-    remote_id     = @remote_id
-where id = @id
-  and user_id = @user_id
-  and meta_version = @meta_version
-  and sync_status = 'pending';
-
--- name: SetRemoteID :exec
--- Used when MarkSynced lost: the file was moved anyway, so the row must never
--- point at a stale path. Unconditional on meta_version on purpose: correct only
--- while the upload queue, which also runs the sync workers, has one worker
--- (MaxWorkers: 1). Guarded by the provider, so an id of one cloud never lands on
--- a row backed up to another.
-update documents
-set remote_id = @remote_id
-where id = @id
-  and user_id = @user_id
-  and backup_provider = @backup_provider;
-
--- name: SetSyncStatus :exec
--- Unconditional on purpose: correct only while the upload queue, which also runs
--- the sync workers, has one worker (MaxWorkers: 1). A check that must not overwrite
--- a newer state uses TransitionSyncStatus instead.
-update documents
-set sync_status = @sync_status,
-    sync_reason = @sync_reason
-where id = @id
-  and user_id = @user_id;
+  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight');
 
 -- name: TransitionSyncStatus :execrows
 -- Conditional: a concurrent edit that queued a sync (pending), a re-upload that
 -- gave the row another Drive file, or a new consent to the copy's cloud since
 -- the check started (@generation) is never overwritten. A cloud without an
--- integration row is at generation 0, as GetCloudBinding reads it. Like
--- SetSyncStatus it leaves updated_at alone (that clock belongs to uploads and
+-- integration row is at generation 0, as GetCloudBinding reads it. It leaves updated_at alone (that clock belongs to uploads and
 -- the sweeper).
 update documents
 set sync_status = @to_status,
@@ -378,6 +342,7 @@ set sync_status = @to_status,
 where documents.id = @id
   and documents.user_id = @user_id
   and documents.sync_status = @from_status
+  and sync_reason is not distinct from sqlc.narg(from_reason)::text
   and documents.backup_status = 'backed_up'
   and documents.remote_id = @remote_id
   and documents.meta_version = @meta_version
@@ -415,7 +380,7 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
@@ -440,7 +405,7 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many
@@ -471,8 +436,8 @@ where user_id = @user_id;
 
 -- name: ResetPendingUploads :exec
 update documents
-set backup_status = case when @provider::text = 'yandex' and backup_status = 'uploading' then 'failed' else 'none' end,
-    backup_reason = case when @provider::text = 'yandex' and backup_status = 'uploading' then 'manual' else null end,
+set backup_status = case when backup_status = 'uploading' then 'failed' else 'none' end,
+    backup_reason = case when backup_status = 'uploading' and @provider::text = 'yandex' then 'manual' when backup_status = 'uploading' then 'uncertain' else null end,
     updated_at    = now()
 where user_id = @user_id
   and status = 'saved'
@@ -561,3 +526,32 @@ delete
 from documents
 where status = 'pending'
   and created_at < @older_than;
+
+-- name: ClaimRemoteSync :execrows
+update documents
+set sync_status = 'pending', sync_reason = 'in_flight'
+where id = @id and user_id = @user_id
+  and backup_status = 'backed_up'
+  and remote_id = @old_remote_id
+  and backup_provider = @provider
+  and backup_account is not distinct from sqlc.narg(account)::text
+  and meta_version = @version
+  and sync_status = @from_status
+  and sync_status = 'pending'
+  and sync_reason is not distinct from sqlc.narg(from_reason)::text
+  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain');
+
+-- name: CompleteRemoteSync :one
+-- The owning session is also the session of this transaction. New metadata
+-- may arrive during the remote call. Only the same copy may adopt its locator.
+update documents
+set remote_id = @new_remote_id,
+    sync_status = case when meta_version <> @version and coalesce(sqlc.narg(reason)::text, '') <> 'uncertain' then 'pending' else @to_status::text end,
+    sync_reason = case when meta_version <> @version and coalesce(sqlc.narg(reason)::text, '') <> 'uncertain' then null else sqlc.narg(reason)::text end,
+    content_dirty = case when @to_status::text = 'ok' and meta_version = @version then false else content_dirty end
+where id = @id and user_id = @user_id
+  and backup_status = 'backed_up' and sync_status = 'pending' and sync_reason = 'in_flight'
+  and remote_id = @old_remote_id
+  and backup_provider = @provider
+  and backup_account is not distinct from sqlc.narg(account)::text
+returning *;

@@ -149,7 +149,7 @@ func TestYandexSyncKeepsLocatorVerifiedAgainstReplacementBytes(t *testing.T) {
 	defer server.Close()
 	st := yadiskStorage{yd: yadisk.New(staticTokens{}, yadisk.WithBaseURL(server.URL))}
 	svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderYandex: st},
-		docsbottest.Ports{Files: docsbottest.FakeFiles{Data: content, MIME: doc.MIME}})
+		docsbottest.Ports{Files: docsbottest.FakeFiles{Data: content, MIME: doc.MIME}, Syncs: &docsbottest.FakeSyncs{Repo: repo}})
 
 	result, err := svc.SyncRemote(t.Context(), doc.UserID, doc.ID)
 

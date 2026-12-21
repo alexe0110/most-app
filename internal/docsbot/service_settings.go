@@ -22,6 +22,11 @@ func (s *Service) ChosenStorage(ctx context.Context, user UserID) (Provider, err
 	return b.Provider, err
 }
 
+// NotificationBinding returns the live connection for fencing delayed notices.
+func (s *Service) NotificationBinding(ctx context.Context, user UserID) (Binding, error) {
+	return s.repo.CloudBinding(ctx, user)
+}
+
 // Settings reports the storage connection and the user's document counts for /settings.
 func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, error) {
 	b, _, err := s.binding(ctx, user)
@@ -59,7 +64,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 			default:
 				view.InDrive += c.Count
 			}
-		case c.Reason == BackupReasonManual || c.Status == BackupUploading && active == ProviderYandex:
+		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && active == ProviderYandex:
 			view.Unknown += c.Count
 		default:
 			view.OnlyTelegram += c.Count

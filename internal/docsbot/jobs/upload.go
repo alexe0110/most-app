@@ -13,12 +13,8 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
-// UploadQueue is the one River queue for the cloud jobs of every cloud: uploads,
-// syncs and trashes. It runs one worker, so parallel uploads cannot race on
-// creating the same remote folders, and the unconditional writes of a job
-// (SetSyncStatus, SetRemoteID) never race another job on the same document, even
-// one for another cloud. meta_version still guards stale syncs. The name predates
-// the second cloud; renaming it would mean moving queued River jobs in a migration.
+// UploadQueue contains all cloud mutations. Job ownership is coordinated
+// across processes; production keeps one worker during the rollout.
 const UploadQueue = "drive_upload"
 
 // UploadDocumentArgs is the River job that backs a saved document up to the cloud.
@@ -33,6 +29,7 @@ func (UploadDocumentArgs) Kind() string { return "upload_document" }
 
 // Backuper is the subset of docsbot.Service the worker needs.
 type Backuper interface {
+	cloudLocker
 	Backup(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (docsbot.BackupResult, error)
 	MarkBackupFailed(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, reason docsbot.BackupReason) error
 }
@@ -73,6 +70,11 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	user := docsbot.UserID(job.Args.UserID)
 	id := docsbot.DocumentID(job.Args.DocumentID)
 
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer release()
 	start := time.Now()
 	w.log.InfoContext(ctx, "upload started", "job_id", job.ID, "attempt", job.Attempt, "user_id", user, "doc_id", id)
 
@@ -81,12 +83,16 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		ctx = docsbot.WithBinding(ctx, *res.Binding)
 	}
 	switch {
-	case errors.Is(err, docsbot.ErrBindingChanged), errors.Is(err, docsbot.ErrUploadChanged):
-		return river.JobSnooze(5 * time.Second)
-	case admission.Rejected(err):
+	case errors.Is(err, docsbot.ErrBindingChanged):
+		w.log.DebugContext(ctx, "stale cloud operation skipped", "job_id", job.ID)
+		return nil
+	case admission.Rejected(err), errors.Is(err, docsbot.ErrCloudBusy), errors.Is(err, docsbot.ErrUploadChanged):
 		return river.JobSnooze(5 * time.Second)
 	case errors.Is(err, docsbot.ErrStorageManual), errors.Is(err, docsbot.ErrIndependentCopy):
 		reason := docsbot.BackupReasonManual
+		if res.Binding != nil && res.Binding.Provider == docsbot.ProviderGoogle {
+			reason = docsbot.BackupReasonUncertain
+		}
 		if errors.Is(err, docsbot.ErrIndependentCopy) {
 			reason = docsbot.BackupReasonIndependent
 		}
@@ -107,6 +113,9 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	case errors.Is(err, docsbot.ErrStorageRevoked):
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonRevoked); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
+			if errors.Is(err, docsbot.ErrBindingChanged) {
+				return nil
+			}
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 		notifyWarn(ctx, w.log, "Reconnect", w.notify.Reconnect(ctx, user), user)
@@ -117,15 +126,21 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		// Terminal at once, like a revoked grant, but there is nothing to reconnect.
 		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonQuota); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
+			if errors.Is(err, docsbot.ErrBindingChanged) {
+				return nil
+			}
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 		w.log.WarnContext(ctx, "storage upload: no space left", "job_id", job.ID, "attempt", job.Attempt,
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
 	case err != nil:
-		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
+		if job.Attempt >= job.MaxAttempts && res.Binding != nil && res.Doc.BackupStatus != docsbot.BackupUploading {
 			if markErr := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonUnavailable); markErr != nil {
 				w.log.ErrorContext(ctx, "mark backup failed", "err", markErr, "user_id", user, "doc_id", id)
+				if errors.Is(markErr, docsbot.ErrBindingChanged) {
+					return nil
+				}
 			}
 			notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 			w.log.ErrorContext(ctx, "storage upload failed permanently", "job_id", job.ID, "attempt", job.Attempt,
