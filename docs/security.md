@@ -93,5 +93,6 @@ flowchart LR
 - `internal/platform/yadisk` — `redactURL`.
 - `internal/platform/logging` — JSON-логгер.
 - `internal/platform/jobs` — `purge.go` (`purge_users`), `purge_oauth.go`.
+- `internal/platform/feedback` — `send.go` (`header`: в шапке нет текста пользователя), `reply.go` (ответ команды копируется, не пересылается; удалённый пользователь не восстанавливается).
 - `internal/docsbot` — `event.go` (`EventProps`), `feedback.go`, `service_settings.go` (`DeleteAllData`).
 - `internal/docsbot/postgres` — `settings.go` (`DeleteUserData`).

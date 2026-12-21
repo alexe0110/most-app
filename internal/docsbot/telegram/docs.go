@@ -12,6 +12,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -44,16 +45,11 @@ type docs struct {
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
 	settingsMsgs *tg.TTLMap[int64, int]
 	albums       *albumBuffer
-	// feedbackChat is where feedback goes and replies come from; zero: feedback is off.
+	// feedbackChat is where feedback goes and replies come from; zero: feedback is
+	// off. Set by WithFeedbackChat; the desk is built from it once all options apply.
 	feedbackChat int64
-	// feedbackPending: users whose next message is feedback. A lost entry (restart,
-	// TTL) only means the next message is handled as usual.
-	feedbackPending *tg.TTLMap[int64, feedbackEntry]
-	// feedbackGroups: albums being sent as feedback, keyed by feedbackGroupKey, so
-	// the parts after the first find the mode that the first one took.
-	feedbackGroups *tg.TTLMap[string, feedbackEntry]
-	feedbackClaim  sync.Mutex // makes taking the mode for an album atomic
-	feedbackAlbums *feedbackBuffer
+	// feedback is the support desk; its mode lives there.
+	feedback *feedback.Desk
 	// driveFolder is the Drive root folder name shown in /start and /settings.
 	driveFolder string
 	// botUsername is the bot's @username (without @), for the inline-mode hints; may be empty.
@@ -83,10 +79,6 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		settingsMsgs: tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now),
 		albums:       newAlbumBuffer(),
 
-		feedbackPending: tg.NewTTLMap[int64, feedbackEntry](feedbackTTL, tg.MaxStoreEntries, time.Now),
-		feedbackGroups:  tg.NewTTLMap[string, feedbackEntry](feedbackGroupTTL, tg.MaxStoreEntries, time.Now),
-		feedbackAlbums:  newFeedbackBuffer(),
-
 		driveFolder: gdrive.DefaultRootFolder,
 
 		pauseFile: exportPause, pauseAlbum: exportPerFilePause,
@@ -97,6 +89,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 	for _, opt := range opts {
 		opt(d)
 	}
+	d.feedback = newFeedbackDesk(svc, d.feedbackChat, d.albums.after, log)
 	return d
 }
 
@@ -122,7 +115,8 @@ func (d *docs) ownsUnsupported(u *models.Update) bool {
 	return u.Message != nil && unsupportedMedia(u.Message)
 }
 
-// unsupportedMedia reports media the bot neither stores nor takes as feedback.
+// unsupportedMedia reports media the bot does not store. The feedback desk
+// refuses the same list on its own (platform/feedback otherMedia).
 func unsupportedMedia(m *models.Message) bool {
 	return m.Voice != nil || m.Video != nil || m.VideoNote != nil || m.Audio != nil ||
 		m.Sticker != nil || m.Animation != nil || m.Contact != nil || m.Location != nil || m.Poll != nil
@@ -194,7 +188,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if p.data.action != actFeedback && p.data.action != actFeedbackCancel {
-		d.feedbackPending.Delete(p.tgUser) // any other button abandons the feedback prompt
+		d.DropFeedback(p.tgUser) // any other button abandons the feedback prompt
 	}
 	if p.data.action != actRenameCancel {
 		// Any other button abandons a rename prompt that sits on another message.

@@ -67,7 +67,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
 | Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter` для конвертера файлов), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Реализация портов поверх `sqlc` (`Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`) |
-| Платформа | `internal/platform/*` | Общее для всех ботов; `platform/stars` — протокол платежей Stars без I/O, фикстуры к нему — `platform/stars/starstest` |
+| Платформа | `internal/platform/*` | Общее для всех ботов; `platform/stars` — протокол платежей Stars без I/O, фикстуры к нему — `platform/stars/starstest`; `platform/feedback` — поток обратной связи поверх `platform/tg` (маршрутизация, хранение ссылок, тексты и источники остаются у бота) |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest` | Фейки портов, только для `_test.go` |
 
@@ -88,7 +88,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 Платежи Stars: домен бота проверяет заказ и читает факты платежа через `platform/stars` (правила `stickerdomain` и `stars`), транспорт — `tg.Stars` и `tg.PaymentCharge` в `platform/tg`, фикстуры — `starstest` (правило `starstest`). Протокол — [flows.md](flows.md#платежи-stars-общий-протокол).
 
-Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
+Интерфейс объявляет потребитель: `docsbot.Repo`, `Storage`, `FileSource` — в домене; `tg.Users` — в `platform/tg`; `feedback.Store`, `feedback.Tracker` — в `platform/feedback`; `telegram.Authorizer` — в адаптере Telegram; `postgres.JobInserter` — в `postgres`.
 
 ### Путь апдейта
 
@@ -125,7 +125,7 @@ flowchart TD
 
 ### Состояние в памяти
 
-Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go` и тесты конвертера.
+Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потеря при рестарте безвредна; это проверяют `telegram/restart_test.go`, `platform/feedback/restart_test.go` и тесты конвертера.
 
 | Что | Где | TTL | Что теряется при рестарте |
 |---|---|---|---|
@@ -134,7 +134,7 @@ flowchart TD
 | Последний поиск | `searches` | 10 мин | «Назад» из карточки не вернёт к результатам |
 | Откуда открыта карточка | `origins` | 30 мин | «Назад» теряет путь |
 | Сообщение /settings | `settingsMsgs` | 24 ч | после OAuth экран не перерисуется, придёт только сообщение |
-| Режим обратной связи | `feedbackPending`, `feedbackGroups` | 10 мин, 1 мин | следующее сообщение обработается как обычно |
+| Режим обратной связи и альбом обращения | `platform/feedback` `Desk`: `pending`, `groups`, `albums` | 10 мин, 1 мин, 1,5 с после последней части | следующее сообщение обработается как обычно; несобранный альбом не уйдёт |
 | Сборка альбома | `albumBuffer` | 1,5 с после последней части | вопрос о категории не придёт; документы уже в БД |
 | Сессии конвертера, токены кнопок | `converter` `sessionStore`, `tokenMap` | 15 мин | `/convert` нужно начать заново |
 | Access token облака | `platform/oauth` `tokenCache` | до истечения токена минус минута, 1000 записей | один лишний refresh |

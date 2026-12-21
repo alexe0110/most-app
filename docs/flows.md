@@ -266,22 +266,22 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     participant U as Пользователь
-    participant T as telegram
+    participant T as telegram + feedback.Desk
     participant FC as Чат обратной связи
     participant DB as Postgres
     U->>T: /feedback или кнопка, затем сообщение
-    T->>DB: CheckFeedback: лимит обращений
+    T->>DB: Store.CountSince: лимит обращений
     T->>FC: шапка + копия сообщения
-    T->>DB: RecordFeedback: id сообщений → пользователь
+    T->>DB: Store.Record: id сообщений → пользователь
     FC->>T: реплай команды
-    T->>DB: FeedbackAuthor
+    T->>DB: Store.Author
     T->>U: «Ответ от команды Most:» + копия
     T->>FC: «Доставлено» или причина
 ```
 
 Текст и файлы не проходят через базу: бот копирует сообщения (`copyMessage`, альбом — `copyMessages`). Альбом — одно обращение.
 
-**Если процесс упал после копирования, до `RecordFeedback`:** команда видит сообщение, но ответ на него не найдёт пользователя (`textFeedbackNotFound`).
+**Если процесс упал после копирования, до `Store.Record`:** команда видит сообщение, но ответ на него не найдёт пользователя (`textFeedbackNotFound`).
 
 ## Платежи Stars: общий протокол
 
@@ -327,5 +327,5 @@ sequenceDiagram
 - Транзакции строка + задача: `docsbot/postgres/documents_sync.go`, `documents_upload.go`, `jobs/queue.go`.
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `account.go` (ключ аккаунта, `Admit`), `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`Disconnect`, `DeleteAllData`); `telegram/connect.go`.
-- Обратная связь: `telegram/feedback.go`, `feedback_send.go`, `feedback_reply.go`; `docsbot/service_feedback.go`.
+- Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`).
 - Платежи Stars: `platform/stars` (`OrderRef`, `Catalog.Check`, `Classify`, `Subscription`), `platform/tg/stars.go`, `stars_charge.go`; фикстуры — `platform/stars/starstest`; Stickers — `stickerbot/payment.go`, `stickerbot/telegram/pro.go`, `reconciliation.go`.

@@ -48,8 +48,6 @@ var (
 	// ErrRevokeIncomplete means the user's data was removed locally but revoking
 	// cloud storage access failed; callers treat it as success and only log it.
 	ErrRevokeIncomplete = errors.New("storage revoke incomplete")
-	// ErrFeedbackLimit means the user made MaxFeedbackPerHour feedback requests within the last hour.
-	ErrFeedbackLimit = errors.New("feedback limit reached")
 	// ErrFeedbackNotFound means no feedback message of a known user sits under that id.
 	ErrFeedbackNotFound = errors.New("feedback message not found")
 )

@@ -3,20 +3,17 @@ package docsbot
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
-// CheckFeedback fails with ErrFeedbackLimit when the user has already made
-// MaxFeedbackPerHour requests within the last hour. It runs before anything is
-// sent to the feedback chat, so a refused request costs nothing there.
-func (s *Service) CheckFeedback(ctx context.Context, user UserID) error {
-	n, err := s.feedback.CountFeedbackSince(ctx, user, s.now().Add(-feedbackWindow))
+// CountFeedbackSince counts the user's feedback requests (an album is one) made
+// since the given time; the feedback desk holds the limit.
+func (s *Service) CountFeedbackSince(ctx context.Context, user UserID, since time.Time) (int, error) {
+	n, err := s.feedback.CountFeedbackSince(ctx, user, since)
 	if err != nil {
-		return fmt.Errorf("count feedback: %w", err)
+		return 0, fmt.Errorf("count feedback: %w", err)
 	}
-	if n >= MaxFeedbackPerHour {
-		return ErrFeedbackLimit
-	}
-	return nil
+	return n, nil
 }
 
 // RecordFeedback stores the link between the messages a request left in the

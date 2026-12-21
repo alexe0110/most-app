@@ -23,6 +23,7 @@ flowchart LR
         p_platform_config["platform/config"]
         p_platform_convert["platform/convert"]
         p_platform_db["platform/db"]
+        p_platform_feedback["platform/feedback"]
         p_platform_gdrive["platform/gdrive"]
         p_platform_jobs["platform/jobs"]
         p_platform_logging["platform/logging"]
@@ -77,6 +78,7 @@ flowchart LR
     p_docsbot_telegram --> p_docsbot
     p_docsbot_telegram --> p_docsbot_telegram_converter
     p_docsbot_telegram --> p_platform_admission
+    p_docsbot_telegram --> p_platform_feedback
     p_docsbot_telegram --> p_platform_gdrive
     p_docsbot_telegram --> p_platform_oauth
     p_docsbot_telegram --> p_platform_tg
@@ -88,6 +90,7 @@ flowchart LR
     p_platform_config --> p_platform_admission
     p_platform_config --> p_platform_gdrive
     p_platform_convert --> p_platform_admission
+    p_platform_feedback --> p_platform_tg
     p_platform_gdrive --> p_platform_oauth
     p_platform_stars_starstest --> p_platform_stars
     p_platform_tg --> p_platform_stars
@@ -121,6 +124,7 @@ flowchart LR
 | `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
 | `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
 | `internal/platform/db` | Package db provides the Postgres connection pool and the goose migration runner shared by every bot in the series. |
+| `internal/platform/feedback` | Package feedback is the support desk the bots share: a user writes to the team from their private chat, and the team answers by replying in the support chat. |
 | `internal/platform/gdrive` | Package gdrive is a minimal Google Drive client (scope drive.file) built on the REST API — no SDK. |
 | `internal/platform/jobs` | Package jobs wraps the Postgres-backed River job queue shared by every bot. |
 | `internal/platform/logging` | Package logging builds the application logger: JSON slog to stdout at the configured level. |
