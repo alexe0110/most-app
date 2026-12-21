@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 func TestPhotoAsksEmojiThenAdds(t *testing.T) {
@@ -176,21 +178,25 @@ func TestStatusMessageFailures(t *testing.T) {
 			name: "status sent but its answer lost: both are visible", method: "sendMessage", ans: lostAnswer(),
 			shown: "Создал пак", shownBy: "sendMessage", statusSent: true, sends: 2, created: true,
 		},
-		// TODO(#172): in the three rows below the outcome stays invisible. The
-		// bot honors retry_after within the deadline, otherwise sends the
-		// outcome once as a new message; the sticker is never made twice.
+		// Telegram rejected the edit: it is retried after retry_after when
+		// that fits the reply budget, otherwise the outcome comes once as a
+		// new message. The sticker is never made twice.
 		{
-			name: "429 on the result edit", method: "editMessageText", ans: tooManyRequests(3),
-			shown: "⏳ Делаю стикер…", shownBy: "sendMessage", statusSent: true, sends: 1, edits: 1, created: true,
+			name: "429 on the result edit is waited out", method: "editMessageText", ans: tooManyRequests(1),
+			shown: "Создал пак", shownBy: "editMessageText", statusSent: true, sends: 1, edits: 2, created: true,
 		},
 		{
-			name: "5xx on the result edit", method: "editMessageText", ans: serverError(),
-			shown: "⏳ Делаю стикер…", shownBy: "sendMessage", statusSent: true, sends: 1, edits: 1, created: true,
+			name: "429 longer than the reply budget: the result is sent anew", method: "editMessageText", ans: tooManyRequests(60),
+			shown: "Создал пак", shownBy: "sendMessage", statusSent: true, sends: 2, edits: 1, created: true,
 		},
 		{
-			name: "5xx on the failure edit", method: "editMessageText", ans: serverError(),
+			name: "5xx on the result edit: the result is sent anew", method: "editMessageText", ans: serverError(),
+			shown: "Создал пак", shownBy: "sendMessage", statusSent: true, sends: 2, edits: 1, created: true,
+		},
+		{
+			name: "5xx on the failure edit: the failure is sent anew", method: "editMessageText", ans: serverError(),
 			setup: func(e *env) { e.sets.Fail("Create", errors.New("telegram is down")) },
-			shown: "⏳ Делаю стикер…", shownBy: "sendMessage", statusSent: true, sends: 1, edits: 1,
+			shown: "Что-то пошло не так", shownBy: "sendMessage", statusSent: true, sends: 2, edits: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -223,12 +229,77 @@ func TestStatusMessageFailures(t *testing.T) {
 	}
 }
 
+func TestExpiredUpdateStillShowsTheOutcome(t *testing.T) {
+	tests := []struct {
+		name   string
+		before int    // stickers made before
+		method string // the FakeRepo call the update expires in
+		shown  string
+		sets   []int // stickers in each set in Telegram
+	}{
+		{name: "count not stored", before: 1, method: "SetPackCount", shown: "Добавил в пак «Мои стикеры» (2 из 120)", sets: []int{2}},
+		{name: "pack not stored: the set is cleaned up", method: "CreatePack", shown: "Что-то пошло не так"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			for range tt.before {
+				e.photo("before", "🙂")
+			}
+			gate := e.repo.Block(tt.method)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			returned := make(chan error, 1)
+			go func() {
+				e.sendCtx(ctx, &models.Update{Message: &models.Message{
+					ID: 1, From: &models.User{ID: userTg}, Chat: private(), Caption: "😎",
+					Photo: []models.PhotoSize{{FileID: "ph1"}},
+				}})
+				returned <- nil // an update reports no error; only its return matters
+			}()
+			gate.RequireEntered(t)
+
+			cancel()
+
+			require.NoError(t, stickerbottest.RequireReturn(t, returned))
+			shown := e.api.lastText(t)
+			require.Contains(t, shown.form["text"], tt.shown)
+			require.Equal(t, "editMessageText", shown.method)
+			require.Equal(t, tt.sets, e.sets.Sizes())
+		})
+	}
+}
+
 func TestFailureWithoutRetry(t *testing.T) {
-	e := newEnv(t, stickerbottestConverterErr())
-	e.photo("ph1", "😎")
-	failed := e.api.last(t, "editMessageText")
-	require.Contains(t, failed.form["text"], "Не смог прочитать картинку")
-	require.Empty(t, failed.data(t))
+	tests := []struct {
+		name  string
+		conv  stickerbottest.FakeConverter
+		setup func(e *env)
+		want  string
+		sets  []int // stickers in each set in Telegram
+	}{
+		{name: "unreadable image", conv: stickerbottestConverterErr(), setup: func(*env) {}, want: "Не смог прочитать картинку"},
+		{
+			name: "telegram outcome unknown", conv: stickerbottest.FakeConverter{W: 800, H: 600},
+			setup: func(e *env) {
+				e.sets.Lose("Create", errors.New("telegram is down"))
+				e.sets.Fail("Get", errors.New("telegram is down"))
+			},
+			want: "не знаю, получилось ли", sets: []int{1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, tt.conv)
+			tt.setup(e)
+			e.photo("ph1", "😎")
+			failed := e.api.last(t, "editMessageText")
+			require.Contains(t, failed.form["text"], tt.want)
+			require.Empty(t, failed.data(t), "no retry buttons")
+			require.Equal(t, tt.sets, e.sets.Sizes())
+			require.Empty(t, e.repo.Live(userID))
+		})
+	}
 }
 
 func TestForeignStickerIsCopied(t *testing.T) {

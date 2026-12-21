@@ -72,7 +72,7 @@ func (h *handlers) onEmojiButton(ctx context.Context, b *bot.Bot, q *models.Call
 	}
 	out.Answer(ctx, q.ID)
 	d.chat, d.msg = where(q)
-	h.show(ctx, b, d.chat, d.msg, textWorking)
+	d.msg = h.show(ctx, b, d.chat, d.msg, textWorking)
 	h.addSticker(ctx, b, tok, d, []string{emoji})
 }
 

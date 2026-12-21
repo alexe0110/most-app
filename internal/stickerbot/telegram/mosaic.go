@@ -82,7 +82,7 @@ func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 		return
 	}
 	d.chat, d.msg = where(q)
-	h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicWork, g.Tiles()))
+	d.msg = h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicWork, g.Tiles()))
 	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, g)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
