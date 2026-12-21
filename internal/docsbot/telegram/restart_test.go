@@ -150,3 +150,18 @@ func TestRestart_exportInaccessibleStartOffersFreshCommand(t *testing.T) {
 	require.Empty(t, sent.exportAttempts)
 	require.Contains(t, sent.texts[len(sent.texts)-1], "Начни заново командой /export")
 }
+
+func TestReacquiredIntakeDoesNotForwardDocumentAfterCancel(t *testing.T) {
+	a := newFeedbackEnv(t, feedbackChat)
+	b := newFeedbackEnv(t, feedbackChat)
+	a.send(commandUpdate("feedback"))
+	b.send(dataCallback("d:fbx"))
+	require.Equal(t, []string{telegram.TextFeedbackCanceled}, b.sent.edits)
+
+	a.sent.resetDialogs()
+	doc := albumDocument("private", "private.pdf")
+	doc.Message.MediaGroupID = ""
+	a.send(doc)
+	require.Empty(t, a.sent.copies)
+	require.Len(t, a.repo.Docs, 1)
+}

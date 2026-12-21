@@ -37,14 +37,15 @@ const (
 )
 
 type env struct {
-	t     *testing.T
-	b     *bot.Bot
-	api   *api
-	repo  *stickerbottest.FakeRepo
-	sets  *stickerbottest.FakeSets
-	pay   *stickerbottest.FakePayments
-	timer *albumTimer
-	now   time.Time
+	resetDialogs func()
+	t            *testing.T
+	b            *bot.Bot
+	api          *api
+	repo         *stickerbottest.FakeRepo
+	sets         *stickerbottest.FakeSets
+	pay          *stickerbottest.FakePayments
+	timer        *albumTimer
+	now          time.Time
 }
 
 // newEnv runs the adapter over the fake API and the domain over fakes, with
@@ -72,7 +73,7 @@ func newEnvChat(t *testing.T, conv stickerbottest.FakeConverter, chat int64) *en
 	svc := stickerbot.NewService(stickerbot.Ports{
 		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
 	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic}, stickerbot.WithClock(clock))
-	telegram.Register(b, telegram.Deps{
+	e.resetDialogs = telegram.Register(b, telegram.Deps{
 		Log: slog.New(slog.DiscardHandler), Svc: svc, Support: fallback, FeedbackChatID: chat, AlbumTimer: e.timer.after,
 		AdminTgID: adminTg, MosaicMessage: true,
 	})

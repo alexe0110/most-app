@@ -350,3 +350,11 @@ func messageUser(update *models.Update) (int64, bool) {
 	}
 	return update.Message.From.ID, true
 }
+
+// Reset discards dialogue state after all updates and album callbacks have returned.
+func (c *Converter) Reset() {
+	c.sessions = newSessionStore(c.now)
+	c.results.m.Clear()
+	c.albums.m.Clear()
+	c.cleaned.m.Clear()
+}

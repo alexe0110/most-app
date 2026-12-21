@@ -30,6 +30,19 @@ func TestRestart_oldButtons(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "не начинаю")
 }
 
+func TestReacquiredIntakeForgetsSupportPrompt(t *testing.T) {
+	for _, cmd := range []string{"/feedback", "/paysupport"} {
+		t.Run(cmd, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.text(cmd)
+			e.resetDialogs()
+			e.text("привет")
+			require.Empty(t, e.copies())
+			require.Empty(t, e.sentTo(supportChat))
+		})
+	}
+}
+
 // Payment picks and the support mode live in memory. After a restart a pick's
 // button tells the user to send /paysupport again and arms nothing, a lost
 // prompt's cancel only says so, and the next message is ordinary.

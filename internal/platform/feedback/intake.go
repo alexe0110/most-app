@@ -94,7 +94,7 @@ func (d *Desk) onAlbumPart(ctx context.Context, b *bot.Bot, m *models.Message, u
 	}
 	req := request{user: user, from: m.From, chatID: m.Chat.ID, entry: entry}
 	accepted := accepts(m)
-	detached := context.WithoutCancel(ctx) // the flush outlives this update
+	detached := tg.AlbumContext(ctx) // the flush outlives this update
 	d.albums.add(groupKey(m.From.ID, m.MediaGroupID), func(a *album) {
 		a.req = req
 		if len(a.ids) < maxParts {

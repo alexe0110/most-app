@@ -122,10 +122,11 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Feedback:  postgres.NewFeedback(pool),
 	}, username, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		stickerbot.WithLogger(log))
-	telegram.Register(api, telegram.Deps{
-		Log: log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
+	tgbot.OnIntakeStart(telegram.Register(api, telegram.Deps{
+		AlbumTimer: tgbot.AfterFunc,
+		Log:        log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
 		AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
-	})
+	}))
 	stars := starsLedger{payments: payments, deps: telegram.Reconciliation{Users: users, Repo: repo, Service: svc}}
 	pass, err := payments.Reconcile(ctx, stars.deps, 0)
 	if err != nil {

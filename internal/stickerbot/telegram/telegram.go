@@ -45,12 +45,13 @@ type handlers struct {
 	feedback *feedback.Desk
 }
 
-// Register wires the handlers onto b. Order matters, the first match wins:
+// Register returns a reset to run between drained intake leases.
+// It wires the handlers onto b. Order matters, the first match wins:
 // commands, payment updates, then a user in the support mode, whose next
 // message is a request and nothing else, and the team's replies in the support
 // chat; then buttons, messages by what they carry, and plain text last. route
 // repeats the order of the last handlers: keep the two in sync.
-func Register(b *bot.Bot, deps Deps) {
+func Register(b *bot.Bot, deps Deps) func() {
 	h := &handlers{Deps: deps, st: newStores(), feedback: newFeedbackDesk(deps)}
 	for cmd, fn := range map[string]bot.HandlerFunc{
 		"start": h.start, "help": h.help, "packs": h.packs, "newpack": h.newPack,
@@ -71,6 +72,10 @@ func Register(b *bot.Bot, deps Deps) {
 	b.RegisterHandlerMatchFunc(ownsOtherMedia, h.onOtherMedia) // before images: an animation also carries a document
 	b.RegisterHandlerMatchFunc(ownsImage, h.onImage)
 	b.RegisterHandlerMatchFunc(ownsText, h.onText)
+	return func() {
+		h.feedback.Reset()
+		h.st = newStores()
+	}
 }
 
 // GroupNotice is the text sent to a group before the bot leaves it.

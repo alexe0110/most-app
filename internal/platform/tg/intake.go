@@ -37,6 +37,7 @@ type intakeGuard struct {
 	log  *slog.Logger
 
 	mu     sync.Mutex
+	inbox  *updateInbox
 	lease  <-chan struct{} // closes when the current lease ends; nil when not the owner
 	held   bool
 	closed bool // release ran; a lock acquired after it is given back at once
@@ -51,22 +52,22 @@ func newIntakeGuard(lock IntakeLock, log *slog.Logger) *intakeGuard {
 
 // owner returns a channel that closes when the current lease ends, or nil
 // while another process owns intake.
-func (g *intakeGuard) owner() <-chan struct{} {
+func (g *intakeGuard) owner() (<-chan struct{}, *updateInbox) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.lease
+	return g.lease, g.inbox
 }
 
-func (g *intakeGuard) setOwner(lease <-chan struct{}) {
+func (g *intakeGuard) setOwner(lease <-chan struct{}, inbox *updateInbox) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.lease = lease
+	g.lease, g.inbox = lease, inbox
 }
 
 func (g *intakeGuard) clearOwner() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.lease = nil
+	g.lease, g.inbox = nil, nil
 }
 
 // run acquires the lock, runs start under it until the lock is lost or ctx
@@ -142,7 +143,6 @@ func (g *intakeGuard) hold(ctx context.Context) bool {
 func (g *intakeGuard) serve(ctx context.Context, lost <-chan struct{}, start func(context.Context) <-chan struct{}) bool {
 	lease, cancel := context.WithCancel(ctx)
 	defer cancel()
-	g.setOwner(lease.Done())
 	stopped := start(lease)
 	select {
 	case <-lost:
@@ -186,9 +186,9 @@ func (g *intakeGuard) giveUp(ctx context.Context, closing bool) error {
 
 // ownedWebhook answers 503 while another process owns intake, so Telegram
 // retries the update until the owner takes it.
-func (b *Bot) ownedWebhook(intakeCtx context.Context, g *intakeGuard, inbox *updateInbox) http.HandlerFunc {
+func (b *Bot) ownedWebhook(intakeCtx context.Context, g *intakeGuard) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		lease := g.owner()
+		lease, inbox := g.owner()
 		if lease == nil {
 			http.Error(w, "update intake unavailable", http.StatusServiceUnavailable)
 			return
@@ -220,13 +220,62 @@ func withLease(ctx context.Context, lease <-chan struct{}) (context.Context, con
 	return ctx, cancel
 }
 
-// startIntake starts polling, or nothing in webhook mode, directly or under
-// the intake lock when one is configured.
-func (b *Bot) startIntake(ctx context.Context, inbox *updateInbox, guard *intakeGuard) <-chan struct{} {
+// Each lease has its own queue so a slow webhook cannot cross a handover.
+func (b *Bot) startIntake(ctx, work context.Context, inbox *updateInbox, guard *intakeGuard) <-chan struct{} {
 	if guard == nil {
-		return b.startPolling(ctx, inbox)
+		return b.runLease(ctx, work, inbox)
 	}
 	return guard.run(ctx, func(lease context.Context) <-chan struct{} {
-		return b.startPolling(lease, inbox)
+		if b.resetDialogs != nil {
+			b.resetDialogs()
+		}
+		q := newUpdateInbox()
+		guard.setOwner(lease.Done(), q)
+		return b.runLease(lease, work, q)
 	})
+}
+
+type workContextKey struct{}
+
+// AlbumContext outlives the individual update but respects forced shutdown.
+func AlbumContext(ctx context.Context) context.Context {
+	if work, ok := ctx.Value(workContextKey{}).(context.Context); ok {
+		return work
+	}
+	return context.WithoutCancel(ctx)
+}
+
+func (b *Bot) runLease(lease, work context.Context, inbox *updateInbox) <-chan struct{} {
+	done := make(chan struct{})
+	updates := inbox.start(context.WithValue(work, workContextKey{}, work), b.api.ProcessUpdate)
+	poll := b.startPolling(lease, inbox)
+	go func() {
+		defer close(done)
+		<-lease.Done()
+		inbox.close()
+		<-poll
+		<-updates
+		// Only update handlers arm timers. Once they return no new Add can race Wait.
+		b.albums.Wait()
+	}()
+	return done
+}
+
+// OnIntakeStart registers the adapter's dialogue reset before publishing each lease.
+func (b *Bot) OnIntakeStart(reset func()) { b.resetDialogs = reset }
+
+// AfterFunc tracks album timers through cancellation and callback completion.
+func (b *Bot) AfterFunc(delay time.Duration, f func()) func() bool {
+	b.albums.Add(1)
+	timer := time.AfterFunc(delay, func() {
+		defer b.albums.Done()
+		f()
+	})
+	return func() bool {
+		if !timer.Stop() {
+			return false
+		}
+		b.albums.Done()
+		return true
+	}
 }

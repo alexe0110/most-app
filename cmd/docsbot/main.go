@@ -209,7 +209,8 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
 	}
-	telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...)
+	tgOpts = append(tgOpts, telegram.WithAlbumTimer(d.bot.AfterFunc))
+	d.bot.OnIntakeStart(telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...))
 	notifier := telegram.NewNotifier(d.bot, d.users, auth, svc, d.log, notifierOpts...)
 
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil

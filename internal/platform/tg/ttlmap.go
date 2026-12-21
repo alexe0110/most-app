@@ -33,6 +33,13 @@ func NewTTLMap[K comparable, V any](ttl time.Duration, limit int, now func() tim
 	return &TTLMap[K, V]{m: map[K]ttlEntry[V]{}, ttl: ttl, limit: limit, now: now}
 }
 
+// Clear forgets all entries while keeping the store shared with other adapters.
+func (t *TTLMap[K, V]) Clear() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.m)
+}
+
 // Set stores v under k, renewing its TTL. It first drops the expired entries and,
 // when a new key finds the map full, the oldest one.
 func (t *TTLMap[K, V]) Set(k K, v V) {

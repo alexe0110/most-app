@@ -273,15 +273,15 @@ func TestOwnedWebhook(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &Bot{cfg: Config{Mode: ModeWebhook, WebhookSecret: testWebhookSecret}, log: discardLog()}
 			g := newIntakeGuard((&fakeCoordinator{}).newLock(), discardLog())
+			inbox := newUpdateInbox()
 			if tt.owner {
 				lease, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				g.setOwner(lease.Done())
+				g.setOwner(lease.Done(), inbox)
 				if tt.lostLease {
 					cancel()
 				}
 			}
-			inbox := newUpdateInbox()
 			srv := b.server(t.Context(), ServerConfig{}, inbox, g)
 
 			rec := httptest.NewRecorder()
@@ -346,11 +346,19 @@ func TestServeReleasesIntakeLockAfterDrain(t *testing.T) {
 	}, discardLog())
 	started := make(chan struct{})
 	release := make(chan struct{})
+	albumStarted := make(chan struct{})
+	finishAlbum := make(chan struct{})
+	releaseAlbum := sync.OnceFunc(func() { close(finishAlbum) })
+	t.Cleanup(releaseAlbum)
 	releaseHandler := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseHandler)
 	b.Client().RegisterHandlerMatchFunc(func(u *models.Update) bool { return u.Message != nil }, func(context.Context, *bot.Bot, *models.Update) {
 		close(started)
 		<-release
+		b.AfterFunc(0, func() {
+			close(albumStarted)
+			<-finishAlbum
+		})
 	})
 	coord := &fakeCoordinator{}
 	lock := coord.newLock()
@@ -377,6 +385,9 @@ func TestServeReleasesIntakeLockAfterDrain(t *testing.T) {
 	require.Zero(t, lock.releaseCount())
 
 	releaseHandler()
+	waitSignal(t, albumStarted)
+	require.Zero(t, lock.releaseCount(), "the album callback is still running")
+	releaseAlbum()
 	select {
 	case err := <-finished:
 		require.NoError(t, err)
@@ -402,4 +413,46 @@ func webhookStatus(ctx context.Context, addr net.Addr, body string) (int, error)
 		return 0, err
 	}
 	return resp.StatusCode, resp.Body.Close()
+}
+
+func TestIntakeDrainsAlbumsBeforeReacquiring(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		coord := &fakeCoordinator{}
+		a, other := coord.newLock(), coord.newLock()
+		guard := newIntakeGuard(a, discardLog())
+		b, err := New(Config{Token: testToken, Mode: ModeWebhook}, &fakeUsers{}, discardLog())
+		require.NoError(t, err)
+		resets := 0
+		b.OnIntakeStart(func() { resets++ })
+		done := b.startIntake(ctx, t.Context(), nil, guard)
+		synctest.Wait()
+		_, first := guard.owner()
+		require.NotNil(t, first)
+		stop := b.AfterFunc(time.Second, func() { t.Error("replaced timer ran") })
+		require.True(t, stop())
+		finished := false
+		b.AfterFunc(time.Second, func() { finished = true })
+		coord.lose()
+		synctest.Wait()
+		_, ok, err := other.TryAcquire(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, 1, resets)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.True(t, finished)
+		require.NoError(t, other.Release(ctx))
+		time.Sleep(acquireRetryMax)
+		synctest.Wait()
+		_, second := guard.owner()
+		require.NotNil(t, second)
+		require.NotSame(t, first, second)
+		require.Equal(t, 2, resets)
+		require.False(t, first.submit(ctx, ctx, &models.Update{}))
+		cancel()
+		<-done
+		require.NoError(t, guard.release(t.Context()))
+	})
 }

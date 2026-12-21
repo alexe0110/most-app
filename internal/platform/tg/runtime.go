@@ -104,11 +104,13 @@ func startQueue(ctx, workCtx context.Context, queue workQueue, cancelWork contex
 func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener net.Listener, cancelWork context.CancelFunc) error {
 	intakeCtx, cancelIntake := context.WithCancel(ctx)
 	defer cancelIntake()
-	inbox := newUpdateInbox()
+	var inbox *updateInbox
+	if cfg.Intake == nil {
+		inbox = newUpdateInbox()
+	}
 	guard := newIntakeGuard(cfg.Intake, b.log)
 	srv := b.server(intakeCtx, cfg, inbox, guard)
-	pollDone := b.startIntake(intakeCtx, inbox, guard)
-	updatesDone := inbox.start(workCtx, b.api.ProcessUpdate)
+	updatesDone := b.startIntake(intakeCtx, workCtx, inbox, guard)
 
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- srv.Serve(listener) }()
@@ -122,11 +124,10 @@ func (b *Bot) runServer(ctx, workCtx context.Context, cfg ServerConfig, listener
 	case <-ctx.Done():
 	}
 	cancelIntake()
-	inbox.close()
 	b.log.InfoContext(workCtx, "shutting down")
 
 	shutdownErr := shutdown(workCtx, shutdownTasks{
-		server: srv, pollDone: pollDone, updatesDone: updatesDone, queue: cfg.Queue, intake: guard,
+		server: srv, updatesDone: updatesDone, queue: cfg.Queue, intake: guard,
 	}, cancelWork)
 	if !serveReturned {
 		serveErr = <-serverDone
@@ -148,7 +149,7 @@ func (b *Bot) server(intakeCtx context.Context, cfg ServerConfig, inbox *updateI
 	if b.cfg.Mode == ModeWebhook {
 		receive := b.receiveWebhook(intakeCtx, inbox)
 		if guard != nil {
-			receive = b.ownedWebhook(intakeCtx, guard, inbox)
+			receive = b.ownedWebhook(intakeCtx, guard)
 		}
 		mux.HandleFunc("POST "+webhookPath, webhookHandler(b.cfg.WebhookSecret, receive))
 	}
@@ -217,7 +218,6 @@ func listenerError(err error) error {
 
 type shutdownTasks struct {
 	server      *http.Server
-	pollDone    <-chan struct{}
 	updatesDone <-chan struct{}
 	queue       workQueue
 	intake      *intakeGuard
@@ -237,7 +237,11 @@ func shutdown(ctx context.Context, tasks shutdownTasks, cancelWork context.Cance
 		httpDone <- err
 	}()
 
-	err := errors.Join(waitDone(ctx, tasks.pollDone), waitDone(ctx, tasks.updatesDone))
+	err := waitDone(ctx, tasks.updatesDone)
+	if err != nil {
+		// The timeout callback may still be scheduled when we release the lock.
+		cancelWork()
+	}
 	if tasks.intake != nil {
 		// Only now may a successor take updates: the accepted ones are handled.
 		err = errors.Join(err, tasks.intake.release(ctx))

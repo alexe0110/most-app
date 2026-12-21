@@ -31,6 +31,7 @@ func (c *capture) snapshot(bucket *[]string) []string {
 
 // capture records what the bot sent to the fake Bot API, split by method.
 type capture struct {
+	resetDialogs   func()
 	mu             sync.Mutex
 	texts          []string            // sendMessage
 	edits          []string            // editMessageText
@@ -261,7 +262,7 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 	require.NoError(t, err)
 
 	svc, repo := docsbottest.NewCloudsDeps(storages)
-	telegram.Register(b, telegram.Deps{Log: log, Svc: svc, Auth: docsbottest.FakeAuth{}, Files: docsbottest.NoFiles{}}, opts...)
+	sent.resetDialogs = telegram.Register(b, telegram.Deps{Log: log, Svc: svc, Auth: docsbottest.FakeAuth{}, Files: docsbottest.NoFiles{}}, opts...)
 	return b, sent, repo
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -51,10 +52,12 @@ type Config struct {
 // middleware, command menu) and file downloads. A bot adapter adds its handlers
 // and sends messages with the client from Client.
 type Bot struct {
-	api  *bot.Bot
-	cfg  Config
-	http *http.Client
-	log  *slog.Logger
+	albums       sync.WaitGroup
+	resetDialogs func()
+	api          *bot.Bot
+	cfg          Config
+	http         *http.Client
+	log          *slog.Logger
 }
 
 // New builds the bot, installs the common middleware (panic recovery, private-only

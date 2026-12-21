@@ -72,6 +72,7 @@ func TestIntakeLockRefusesSecondAcquireInProcess(t *testing.T) {
 func TestIntakeLockLostWhenSessionEnds(t *testing.T) {
 	pool := dbtest.New(t)
 	holder := db.NewIntakeLock(pool, "docs", "prod")
+	t.Cleanup(func() { require.NoError(t, holder.Release(context.Background())) })
 	next := db.NewIntakeLock(pool, "docs", "prod")
 	t.Cleanup(func() { require.NoError(t, next.Release(context.Background())) })
 
@@ -113,6 +114,7 @@ func TestIntakeLockReleaseFreesLock(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(lockPool.Close)
 			lock := db.NewIntakeLock(lockPool, "docs", "prod")
+			t.Cleanup(func() { require.NoError(t, lock.Release(context.Background())) })
 			next := db.NewIntakeLock(pool, "docs", "prod")
 			t.Cleanup(func() { require.NoError(t, next.Release(context.Background())) })
 
