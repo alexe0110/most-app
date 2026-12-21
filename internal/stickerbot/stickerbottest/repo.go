@@ -155,6 +155,11 @@ func (r *FakeRepo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stick
 			return stickerbot.Pack{}, fmt.Errorf("duplicate pack name %q", np.Name)
 		}
 	}
+	var replaced *packRow
+	if np.Replaces != "" {
+		// A pack already forgotten stays so, as in Postgres: no error.
+		replaced, _ = r.find(np.User, func(p stickerbot.Pack) bool { return p.ID == np.Replaces })
+	}
 	r.seq++
 	p := stickerbot.Pack{
 		ID: stickerbot.PackID(fmt.Sprintf("pack-%d", r.seq)), User: np.User, Kind: np.Kind,
@@ -170,6 +175,9 @@ func (r *FakeRepo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stick
 		s := r.SettingsByUser[np.User]
 		s.NextTitle = ""
 		r.SettingsByUser[np.User] = s
+	}
+	if replaced != nil {
+		replaced.deleted, replaced.Current = true, false
 	}
 	r.packs = append(r.packs, packRow{Pack: p})
 	if err := r.after("CreatePack"); err != nil {

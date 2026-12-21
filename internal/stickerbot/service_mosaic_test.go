@@ -2,6 +2,7 @@ package stickerbot_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -101,4 +102,66 @@ func TestMosaicWithoutEmojiIDs(t *testing.T) {
 	m, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1})
 	require.NoError(t, err, "the set exists; only the message can't be assembled")
 	require.Nil(t, m.EmojiIDs)
+}
+
+func TestMakeMosaicSettlesTheSet(t *testing.T) {
+	t.Parallel()
+	g := stickerbot.Grid{Cols: 2, Rows: 1}
+	tests := []struct {
+		name  string
+		setup func(e *env)
+		want  error
+		sets  []int // tiles in each set in Telegram
+	}{
+		{
+			name:  "telegram created but the answer was lost",
+			setup: func(e *env) { e.sets.Lose("Create", context.DeadlineExceeded) },
+			sets:  []int{2},
+		},
+		{
+			name:  "mosaic not stored after telegram created",
+			setup: func(e *env) { e.repo.Fail("CreatePack", context.DeadlineExceeded) },
+			want:  context.DeadlineExceeded,
+		},
+		{
+			name: "telegram created, the answer was lost and the set cannot be read",
+			setup: func(e *env) {
+				e.sets.Lose("Create", context.DeadlineExceeded)
+				e.sets.Fail("Get", errors.New("telegram is down"))
+			},
+			want: stickerbot.ErrSetUnconfirmed,
+			sets: []int{2},
+		},
+		{
+			name: "mosaic not stored and the cleanup fails",
+			setup: func(e *env) {
+				e.repo.Fail("CreatePack", errors.New("db down"))
+				e.sets.Fail("DeleteSet", errors.New("cleanup failed"))
+			},
+			want: stickerbot.ErrOrphanSet,
+			sets: []int{2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			tt.setup(e)
+
+			m, err := e.svc.MakeMosaic(context.Background(), alice, "p", g)
+
+			require.ErrorIs(t, err, tt.want)
+			require.Equal(t, tt.sets, e.sets.Sizes())
+			require.Equal(t, 1, e.sets.Count("Create"))
+			if tt.want == nil {
+				require.Len(t, m.EmojiIDs, g.Tiles())
+				require.Len(t, e.repo.Live(alice.ID), 1)
+				return
+			}
+			// Nothing is stored, so the free mosaic is not used up.
+			st, err := e.svc.Status(context.Background(), alice)
+			require.NoError(t, err)
+			require.Equal(t, stickerbot.FreeMosaics, st.FreeLeft)
+		})
+	}
 }

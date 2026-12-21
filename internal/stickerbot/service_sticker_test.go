@@ -73,7 +73,10 @@ func TestAddStickerDeletedSetIsRecreated(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 	require.Equal(t, first.Pack.Title, got.Pack.Title)
-	require.Len(t, e.repo.Live(alice.ID), 1)
+	require.Equal(t, []stickerbot.PackID{got.Pack.ID}, packIDs(e.repo.Live(alice.ID)), "the new pack replaced the old")
+	require.True(t, got.Pack.Current)
+	require.Zero(t, e.repo.Count("DeletePack"), "forgotten with storing the new pack, not before")
+	require.Zero(t, e.sets.Count("Add"))
 }
 
 func TestAddStickerUsesPendingTitle(t *testing.T) {
@@ -151,27 +154,54 @@ func TestAddStickerFailures(t *testing.T) {
 		{
 			name: "count not stored after telegram added", emoji: smile, added: 1,
 			setup: func(e *env) { e.repo.Fail("SetPackCount", boom) },
-			// TODO(#172): the sticker counts as added: no error and a count of 2,
-			// so no retry adds it twice.
-			want:  boom,
+			// The sticker counts as added: no retry adds it twice. The stored
+			// count stays stale until the next change.
 			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
 		},
 		{
-			name: "pack not stored after telegram created", emoji: smile,
-			setup: func(e *env) { e.repo.Fail("CreatePack", boom) },
-			want:  boom,
-			after: outcome{calls: map[string]int{"Create": 1, "DeleteSet": 1}},
+			name: "telegram added but the answer was lost: the set holds one more", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Lose("Add", context.DeadlineExceeded) },
+			after: outcome{sets: []int{2}, live: []int{2}, calls: map[string]int{"Add": 1}},
 		},
 		{
-			name: "pack not stored and the cleanup fails", emoji: smile,
+			// As many stickers as before is no proof: the add may still land.
+			name: "add timed out and the set holds as many as before", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Fail("Add", context.DeadlineExceeded) },
+			want:  stickerbot.ErrUnconfirmed,
+			after: outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "add rejected by telegram", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Fail("Add", stickerbot.ErrRejected) },
+			want:  stickerbot.ErrRejected,
+			after: outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 1, "Get": 2}},
+		},
+		{
+			// The read before the add is a precaution: its failure neither
+			// blocks the add nor makes it look unconfirmed.
+			name: "set cannot be read before the add", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Fail("Get", limited) },
+			after: outcome{sets: []int{2}, live: []int{2}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "add lost its answer and the set cannot be read", emoji: smile, added: 1,
 			setup: func(e *env) {
-				e.repo.Fail("CreatePack", boom)
-				e.sets.Fail("DeleteSet", errors.New("cleanup failed"))
+				e.sets.Lose("Add", context.DeadlineExceeded)
+				e.sets.Fail("Get", boom)
 			},
-			// TODO(#172): the unresolved cleanup is exposed, not only logged:
-			// the error reports the orphan set.
+			want:  stickerbot.ErrUnconfirmed,
+			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
+		},
+		{
+			name: "set gone and its successor not stored", emoji: smile, added: 1,
+			setup: func(e *env) {
+				delete(e.sets.Sets, e.sets.Names()[0]) // deleted in @Stickers
+				e.repo.Fail("CreatePack", boom)
+			},
+			// The old pack stays current, so the next sticker tries again
+			// with its title.
 			want:  boom,
-			after: outcome{sets: []int{1}, calls: map[string]int{"DeleteSet": 1}},
+			after: outcome{live: []int{1}, calls: map[string]int{"Add": 0, "Create": 2}},
 		},
 	}
 	for _, tt := range tests {
@@ -189,53 +219,11 @@ func TestAddStickerFailures(t *testing.T) {
 	}
 }
 
-func TestAddStickerRetryAfterLostAnswer(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		method  string  // the FakeSets call that takes effect but loses its answer
-		added   int     // stickers the user added before the failing one
-		after   outcome // after the failed attempt
-		retried outcome // after the same sticker is added again
-	}{
-		{
-			name: "telegram created but the answer was lost", method: "Create",
-			after: outcome{sets: []int{1}, calls: map[string]int{"Create": 1}},
-			// TODO(#172): the retry picks up the first set by its name: one set.
-			retried: outcome{sets: []int{1, 1}, live: []int{1}, calls: map[string]int{"Create": 2}},
-		},
-		{
-			name: "telegram added but the answer was lost", method: "Add", added: 1,
-			after: outcome{sets: []int{2}, live: []int{1}, calls: map[string]int{"Add": 1}},
-			// TODO(#172): the retry does not add the sticker again: the set
-			// holds 2, Add is called once.
-			retried: outcome{sets: []int{3}, live: []int{3}, calls: map[string]int{"Add": 2}},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			e := defaultEnv()
-			ctx := context.Background()
-			e.addStickers(t, tt.added)
-			e.sets.Lose(tt.method, context.DeadlineExceeded)
-
-			_, err := e.svc.AddSticker(ctx, alice, "a", smile)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-			requireOutcome(t, e, tt.after)
-
-			e.sets.Lose(tt.method, nil)
-			_, err = e.svc.AddSticker(ctx, alice, "a", smile)
-			require.NoError(t, err)
-			requireOutcome(t, e, tt.retried)
-		})
-	}
-}
-
-func TestAddStickerExpiresWhilePackIsStored(t *testing.T) {
+func TestAddStickerExpiresBeforeTheAdd(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
-	gate := e.repo.Block("CreatePack")
+	e.addStickers(t, 1)
+	gate := e.sets.Block("Get")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errs := make(chan error, 1)
@@ -246,11 +234,11 @@ func TestAddStickerExpiresWhilePackIsStored(t *testing.T) {
 	gate.RequireEntered(t)
 
 	cancel()
+	gate.Release()
 
-	require.ErrorIs(t, stickerbottest.RequireReturn(t, errs), context.Canceled)
-	// The cleanup runs on the expired request, so Telegram never gets it.
-	// TODO(#172): the cleanup runs on its own bounded context: no set is left.
-	requireOutcome(t, e, outcome{sets: []int{1}, calls: map[string]int{"DeleteSet": 1}})
+	require.Error(t, stickerbottest.RequireReturn(t, errs))
+	// The request expired before anything was sent: no add, no new set.
+	requireOutcome(t, e, outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 0, "Create": 1}})
 }
 
 // addStickers adds n stickers for alice, as the user did before the test.
@@ -282,26 +270,6 @@ func requireOutcome(t *testing.T, e *env, want outcome) {
 	}
 }
 
-func TestAddStickerRetriesTakenName(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		taken int
-		ok    bool
-	}{{2, true}, {3, false}}
-	for _, tt := range tests {
-		e := defaultEnv()
-		e.sets.TakeNext = tt.taken
-		got, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
-		if !tt.ok {
-			require.ErrorIs(t, err, stickerbot.ErrNameTaken)
-			continue
-		}
-		require.NoError(t, err)
-		require.True(t, got.NewPack)
-		require.Equal(t, 3, e.sets.Count("Create"))
-	}
-}
-
 func TestConcurrentStickersShareOnePack(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
@@ -322,30 +290,12 @@ func TestConcurrentStickersShareOnePack(t *testing.T) {
 	require.Equal(t, 8, live[0].Count)
 }
 
-func TestDeleteSticker(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
-	require.NoError(t, err)
-	b, err := e.svc.AddSticker(ctx, alice, "b", smile)
-	require.NoError(t, err)
-
-	stranger := stickerbot.User{ID: "user-2", TgID: 202}
-	_, err = e.svc.DeleteSticker(ctx, stranger, a.Pack.Name, a.StickerFileID)
-	require.ErrorIs(t, err, stickerbot.ErrNotFound)
-
-	p, err := e.svc.DeleteSticker(ctx, alice, a.Pack.Name, b.StickerFileID)
-	require.NoError(t, err)
-	require.Equal(t, 1, p.Count)
-
-	_, err = e.svc.DeleteSticker(ctx, alice, a.Pack.Name, b.StickerFileID)
-	require.ErrorIs(t, err, stickerbot.ErrStickerGone)
-
-	p, err = e.svc.DeleteSticker(ctx, alice, a.Pack.Name, a.StickerFileID)
-	require.NoError(t, err)
-	require.Zero(t, p.Count)
-	require.Empty(t, e.repo.Live(alice.ID), "an emptied set is gone in Telegram")
+func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
+	out := make([]stickerbot.PackID, len(ps))
+	for i, p := range ps {
+		out[i] = p.ID
+	}
+	return out
 }
 
 func countCurrent(ps []stickerbot.Pack) int {

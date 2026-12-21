@@ -185,6 +185,20 @@ commit;
 - **Закрыть.** Админ (`STICKER_ADMIN_TG_ID`) пишет боту в личку `/refund <charge_id>`: бот возвращает звёзды и записывает возврат. Платёж, который есть только в логе, а в базе нет: `/refund <charge_id> <tg_user_id>`.
 - **«Оплатил, а Pro нет» в /paysupport.** Обращение приходит в [чат поддержки](#поддержка-most-stickers); если пользователь выбрал платёж, в шапке его charge id и статус. Подожди ближайший проход сверки. Если платёж стал обращением, закрой его, как описано выше. Если его нет ни в базе, ни в логе, ищи в логе ошибки `stars reconcile failed` и `record payment`.
 
+### Наборы Most Stickers без пака
+
+Как они появляются — [flows.md](flows.md#стикеры-telegram-и-база).
+
+- **Найти.** Лог Error `add sticker` или `make mosaic` с `sticker set left without a pack`: база не приняла пак, а набор удалить не удалось. Лог Error с `outcome of creating a sticker set is unknown`: неизвестно, создан ли набор (`create sticker set <имя>`) или записан ли его пак (`store pack of set <имя>`). Имя набора — в ошибке. Неясное добавление стикера (Warn, `add sticker to <имя>`) ничего не требует: следующее изменение пака перечитает набор, лишний стикер пользователь удалит сам. После падения процесса лога нет, сирота видна только владельцу в @Stickers.
+- **Проверить.** Убирать можно только набор из такого лога, и только если у него нет строки:
+
+  ```sql
+  SELECT id, user_id, deleted_at FROM stickers.packs WHERE name = '<имя>';
+  ```
+
+  Есть строка — набор принадлежит паку, не трогать. Набора нет (`getStickerSet` — «not found») после неясного создания — проверь ещё раз позже: запрос мог дойти до Telegram с опозданием. Набор без строки, о котором нет такого лога, не трогать тоже: после «Удалить мои данные» паки остаются у пользователя в Telegram без строк.
+- **Убрать.** Вызов Bot API `deleteStickerSet` с токеном бота Most Stickers (`TELEGRAM_TOKEN` его сервиса, [env.md](generated/env.md)): `curl -s "https://api.telegram.org/bot$TELEGRAM_TOKEN/deleteStickerSet" -d name=<имя>`. Ответ «not found» — набора уже нет.
+
 ### Поддержка Most Stickers
 
 `/feedback` и `/paysupport` пишут в чат `FEEDBACK_CHAT_ID` сервиса Most Stickers ([env.md](generated/env.md)); у каждого бота своя переменная. Как идёт обращение — [продукт](products/most-stickers.md#поддержка).

@@ -67,12 +67,15 @@ func (s Sets) Upload(ctx context.Context, user int64, png []byte) (string, error
 	return f.FileID, nil
 }
 
+// customEmojiType is the Bot API sticker type of a custom-emoji set.
+const customEmojiType = "custom_emoji"
+
 // Create makes a set. Stickers given as PNG are attached to the request, each
 // under its own part name.
 func (s Sets) Create(ctx context.Context, set stickerbot.NewSet) error {
 	params := &bot.CreateNewStickerSetParams{UserID: set.User, Name: set.Name, Title: set.Title}
 	if set.Kind == stickerbot.KindMosaic {
-		params.StickerType = "custom_emoji"
+		params.StickerType = customEmojiType
 	}
 	for i, st := range set.Stickers {
 		params.Stickers = append(params.Stickers, inputSticker(st, "tile"+strconv.Itoa(i)))
@@ -113,7 +116,10 @@ func (s Sets) Get(ctx context.Context, name string) (stickerbot.Set, error) {
 	if err != nil {
 		return stickerbot.Set{}, stickerErr("getStickerSet", err)
 	}
-	out := stickerbot.Set{Stickers: make([]stickerbot.SetSticker, len(set.Stickers))}
+	out := stickerbot.Set{Title: set.Title, Kind: stickerbot.KindStickers, Stickers: make([]stickerbot.SetSticker, len(set.Stickers))}
+	if set.StickerType == customEmojiType {
+		out.Kind = stickerbot.KindMosaic
+	}
 	for i, st := range set.Stickers {
 		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, CustomEmojiID: st.CustomEmojiID}
 	}
@@ -188,10 +194,20 @@ func stickerErr(op string, err error) error {
 		domain = stickerbot.ErrStickerGone
 	case mentions(err, "STICKER_PNG", "STICKER_FILE_INVALID", "IMAGE_PROCESS_FAILED", "wrong file"):
 		domain = stickerbot.ErrUnsupportedImage
+	case rejected(err):
+		return fmt.Errorf("%w: %w", tg.APIError(op, err), stickerbot.ErrRejected)
 	default:
+		// A 5xx, a transport or a context error: Telegram may have acted.
 		return tg.APIError(op, err)
 	}
 	return fmt.Errorf("%s: %w", op, domain)
+}
+
+// rejected reports a 4xx answer of the Bot API: Telegram read the request
+// and refused it, so it changed nothing.
+func rejected(err error) bool {
+	return errors.Is(err, bot.ErrorBadRequest) || errors.Is(err, bot.ErrorForbidden) ||
+		errors.Is(err, bot.ErrorNotFound) || errors.Is(err, bot.ErrorConflict) || errors.Is(err, bot.ErrorUnauthorized)
 }
 
 func mentions(err error, texts ...string) bool {

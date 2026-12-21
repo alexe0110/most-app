@@ -61,49 +61,93 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	if err != nil {
 		return Added{}, fmt.Errorf("settings: %w", err)
 	}
+	pro := settings.Pro(s.now())
 	if settings.NextTitle != "" {
-		return s.startPack(ctx, u, st, settings.NextTitle, settings)
+		return s.startPack(ctx, u, st, s.packTitle(settings.NextTitle, pro), "")
 	}
 	cur, err := s.repo.CurrentPack(ctx, u.ID)
 	if errors.Is(err, ErrNotFound) {
-		return s.startPack(ctx, u, st, s.titles.Stickers, settings)
+		return s.startPack(ctx, u, st, s.packTitle(s.titles.Stickers, pro), "")
 	}
 	if err != nil {
 		return Added{}, fmt.Errorf("current pack: %w", err)
 	}
-
-	err = s.sets.Add(ctx, u.TgID, cur.Name, st)
-	switch {
-	case errors.Is(err, ErrSetFull):
-		return s.startPack(ctx, u, st, nextTitle(s.baseTitle(cur.Title)), settings)
-	case errors.Is(err, ErrSetGone):
-		// The user deleted the set in @Stickers: forget it, keep its title.
-		if err := s.repo.DeletePack(ctx, u.ID, cur.ID); err != nil {
-			return Added{}, fmt.Errorf("forget deleted pack: %w", err)
-		}
-		return s.startPack(ctx, u, st, s.baseTitle(cur.Title), settings)
-	case err != nil:
-		return Added{}, fmt.Errorf("add sticker: %w", err)
-	}
-	cur, last, _, err := s.syncCount(ctx, u, cur, cur.Count+1)
-	return Added{Pack: cur, StickerFileID: last}, err
+	return s.addToCurrent(ctx, u, cur, st, pro)
 }
 
-// startPack creates a sticker set with the first sticker and makes it current.
-func (s *Service) startPack(ctx context.Context, u User, st InputSticker, base string, set Settings) (Added, error) {
-	title := s.packTitle(base, set.Pro(s.now()))
-	name, err := s.createSet(ctx, NewSet{
-		User: u.TgID, Kind: KindStickers, Title: title, Stickers: []InputSticker{st},
-	})
+// addToCurrent appends the sticker to the current pack, or starts the next
+// pack when it is full or gone. The set is read first, so an add that loses
+// its answer is settled by the number of stickers instead of repeated.
+func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSticker, pro bool) (Added, error) {
+	before := -1 // stickers in the set before the add; -1 if unknown
+	set, err := s.sets.Get(ctx, cur.Name)
+	switch {
+	case errors.Is(err, ErrSetGone): // nothing to add to: a new set below
+	case ctx.Err() != nil: // the request expired before the add was sent
+		return Added{}, fmt.Errorf("add sticker: %w", ctx.Err())
+	case err == nil:
+		before = len(set.Stickers)
+		err = s.sets.Add(ctx, u.TgID, cur.Name, st)
+	default:
+		s.log.WarnContext(ctx, "read sticker set before add", "set", cur.Name, "err", err)
+		err = s.sets.Add(ctx, u.TgID, cur.Name, st)
+	}
+	switch {
+	case errors.Is(err, ErrSetFull):
+		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title)), pro), "")
+	case errors.Is(err, ErrSetGone):
+		// The user deleted the set in @Stickers: the new set keeps its title
+		// and its pack replaces this one.
+		return s.startPack(ctx, u, st, s.packTitle(s.baseTitle(cur.Title), pro), cur.ID)
+	case err != nil && definitive(err):
+		return Added{}, fmt.Errorf("add sticker: %w", err)
+	case err != nil:
+		if err := s.settleAdd(ctx, cur.Name, before, err); err != nil {
+			return Added{}, err
+		}
+	}
+	guess := cur.Count + 1
+	if before >= 0 {
+		guess = before + 1
+	}
+	cur, last, _ := s.syncCount(ctx, u, cur, guess)
+	return Added{Pack: cur, StickerFileID: last}, nil
+}
+
+// settleAdd reads the set back after an add that got no clear answer. Only
+// one sticker more than before counts: Telegram added it. Anything else is
+// ErrUnconfirmed: as many as before, or no set, is no proof, since the
+// request may still land in Telegram. The stored count is no reference
+// either: the user may have edited the set in @Stickers since.
+func (s *Service) settleAdd(ctx context.Context, name string, before int, addErr error) error {
+	if before < 0 {
+		return fmt.Errorf("add sticker to %s: %w: %w", name, ErrUnconfirmed, addErr)
+	}
+	ctx, cancel := settleCtx(ctx)
+	defer cancel()
+	set, err := s.sets.Get(ctx, name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("add sticker to %s: %w: %w; read back: %w", name, ErrUnconfirmed, addErr, err)
+	case len(set.Stickers) != before+1:
+		return fmt.Errorf("add sticker to %s: %w: %w; %d stickers, %d before",
+			name, ErrUnconfirmed, addErr, len(set.Stickers), before)
+	}
+	s.log.WarnContext(ctx, "sticker added despite an error", "set", name, "err", addErr)
+	return nil
+}
+
+// startPack creates a sticker set with the first sticker and makes its pack
+// current. replaces is the pack whose set is gone, "" if none: it is
+// forgotten together with storing the new one.
+func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title string, replaces PackID) (Added, error) {
+	p, err := s.createPack(ctx,
+		NewSet{User: u.TgID, Kind: KindStickers, Title: title, Stickers: []InputSticker{st}},
+		NewPack{User: u.ID, Replaces: replaces})
 	if err != nil {
 		return Added{}, err
 	}
-	p, err := s.repo.CreatePack(ctx, NewPack{User: u.ID, Kind: KindStickers, Name: name, Title: title, Count: 1})
-	if err != nil {
-		s.dropSet(ctx, name)
-		return Added{}, fmt.Errorf("store pack: %w", err)
-	}
-	return Added{Pack: p, NewPack: true, StickerFileID: lastSticker(ctx, s, name)}, nil
+	return Added{Pack: p, NewPack: true, StickerFileID: lastSticker(ctx, s, p.Name)}, nil
 }
 
 // syncCount stores the number of stickers Telegram has in the set: the user
@@ -111,10 +155,10 @@ func (s *Service) startPack(ctx context.Context, u User, st InputSticker, base s
 // It returns the pack with the count, the newest sticker's file id ("" if
 // unknown) and whether the set is gone or empty. guess is stored if Telegram
 // does not answer.
-func (s *Service) syncCount(ctx context.Context, u User, p Pack, guess int) (Pack, string, bool, error) {
+func (s *Service) syncCount(ctx context.Context, u User, p Pack, guess int) (Pack, string, bool) {
 	set, err := s.sets.Get(ctx, p.Name)
 	if errors.Is(err, ErrSetGone) || (err == nil && len(set.Stickers) == 0) {
-		return p, "", true, nil
+		return p, "", true
 	}
 	p.Count = guess
 	last := ""
@@ -125,9 +169,11 @@ func (s *Service) syncCount(ctx context.Context, u User, p Pack, guess int) (Pac
 		last = set.Stickers[len(set.Stickers)-1].FileID
 	}
 	if err := s.repo.SetPackCount(ctx, u.ID, p.ID, p.Count); err != nil {
-		return p, last, false, fmt.Errorf("store sticker count: %w", err)
+		// The count is a cache of Telegram's, fixed by the next change. An
+		// error here would make the user repeat what Telegram already did.
+		s.log.WarnContext(ctx, "store sticker count", "err", err)
 	}
-	return p, last, false, nil
+	return p, last, false
 }
 
 // lastSticker is the file id of the set's newest sticker, "" if unknown.
@@ -137,49 +183,4 @@ func lastSticker(ctx context.Context, s *Service, name string) string {
 		return ""
 	}
 	return set.Stickers[len(set.Stickers)-1].FileID
-}
-
-// dropSet deletes a set the database does not know about, best effort.
-func (s *Service) dropSet(ctx context.Context, name string) {
-	if err := s.sets.DeleteSet(ctx, name); err != nil && !errors.Is(err, ErrSetGone) {
-		s.log.WarnContext(ctx, "delete orphan sticker set", "err", err)
-	}
-}
-
-// OwnPack finds the user's pack by its set name: a sticker the user sends from
-// it gets a delete button instead of "add to my pack". ErrNotFound otherwise.
-func (s *Service) OwnPack(ctx context.Context, u User, setName string) (Pack, error) {
-	p, err := s.repo.PackByName(ctx, u.ID, setName)
-	if err != nil {
-		return Pack{}, fmt.Errorf("pack by name: %w", err)
-	}
-	return p, nil
-}
-
-// DeleteSticker removes a sticker from one of the user's packs and returns the
-// pack with its new count. Removing the last sticker deletes the set in
-// Telegram, so the pack is forgotten then.
-func (s *Service) DeleteSticker(ctx context.Context, u User, setName, fileID string) (Pack, error) {
-	unlock, err := s.locks.lock(ctx, u.ID)
-	if err != nil {
-		return Pack{}, err
-	}
-	defer unlock()
-
-	p, err := s.repo.PackByName(ctx, u.ID, setName)
-	if err != nil {
-		return Pack{}, fmt.Errorf("pack by name: %w", err)
-	}
-	if err := s.sets.DeleteSticker(ctx, fileID); err != nil {
-		return Pack{}, fmt.Errorf("delete sticker: %w", err)
-	}
-	p, _, gone, err := s.syncCount(ctx, u, p, p.Count-1)
-	if err != nil || !gone {
-		return p, err
-	}
-	if err := s.repo.DeletePack(ctx, u.ID, p.ID); err != nil {
-		return Pack{}, fmt.Errorf("forget empty pack: %w", err)
-	}
-	p.Count = 0
-	return p, nil
 }

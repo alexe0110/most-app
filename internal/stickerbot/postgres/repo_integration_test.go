@@ -153,6 +153,37 @@ func TestPacksLifecycle(t *testing.T) {
 	require.Zero(t, n)
 }
 
+// A pack whose set is gone is forgotten in the transaction that stores its
+// successor, so a failed store keeps it current.
+func TestCreatePackReplaces(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u := f.user(t)
+	gone, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: u, Kind: stickerbot.KindStickers, Name: uniqueName("g"), Title: "Коты", Count: 3})
+	require.NoError(t, err)
+
+	_, err = f.repo.CreatePack(ctx, stickerbot.NewPack{
+		User: u, Kind: stickerbot.KindStickers, Name: gone.Name, Title: "Коты", Count: 1, Replaces: gone.ID,
+	})
+	require.Error(t, err, "the name is taken: the insert fails")
+	cur, err := f.repo.CurrentPack(ctx, u)
+	require.NoError(t, err)
+	require.Equal(t, gone.ID, cur.ID, "a failed store keeps the pack it would replace")
+
+	next, err := f.repo.CreatePack(ctx, stickerbot.NewPack{
+		User: u, Kind: stickerbot.KindStickers, Name: uniqueName("n"), Title: "Коты", Count: 1, Replaces: gone.ID,
+	})
+	require.NoError(t, err)
+	cur, err = f.repo.CurrentPack(ctx, u)
+	require.NoError(t, err)
+	require.Equal(t, next.ID, cur.ID)
+	list, err := f.repo.Packs(ctx, u, 10)
+	require.NoError(t, err)
+	require.Equal(t, []stickerbot.PackID{next.ID}, packIDs(list))
+	_, err = f.repo.PackByName(ctx, u, gone.Name)
+	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+}
+
 func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
 	out := make([]stickerbot.PackID, len(ps))
 	for i, p := range ps {

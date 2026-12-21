@@ -66,6 +66,9 @@ type NewPack struct {
 	Title string
 	Count int
 	Grid  Grid
+	// Replaces is the user's pack whose set is gone, "" if none: it is
+	// forgotten with the new pack stored, so a failure keeps both as they were.
+	Replaces PackID
 }
 
 // Settings are the user's settings in the bot; the zero value is a user without

@@ -123,17 +123,50 @@ func TestSetsErrorsBecomeDomainErrors(t *testing.T) {
 	require.True(t, errors.As(err, &rl), "%v", err)
 	require.Equal(t, 7.0, rl.RetryAfter.Seconds())
 
-	_, b = newRawAPI(t, 400, `{"ok":false,"error_code":400,"description":"Bad Request: something new"}`)
-	err = telegram.NewSets(b, slog.New(slog.DiscardHandler)).DeleteSet(t.Context(), "s")
-	require.Error(t, err)
-	require.True(t, strings.HasPrefix(err.Error(), "deleteStickerSet"), err.Error())
+	// Any other refusal is still a refusal; a 5xx may come after Telegram acted.
+	for _, tc := range []struct {
+		status   int
+		desc     string
+		rejected bool
+	}{
+		{400, "Bad Request: something new", true},
+		{403, "Forbidden: bot was blocked by the user", true},
+		{500, "Internal Server Error", false},
+	} {
+		_, b = newRawAPI(t, tc.status, fmt.Sprintf(`{"ok":false,"error_code":%d,"description":%q}`, tc.status, tc.desc))
+		err = telegram.NewSets(b, slog.New(slog.DiscardHandler)).DeleteSet(t.Context(), "s")
+		require.Error(t, err)
+		require.True(t, strings.HasPrefix(err.Error(), "deleteStickerSet"), err.Error())
+		require.Equal(t, tc.rejected, errors.Is(err, stickerbot.ErrRejected), tc.desc)
+	}
 }
 
 func TestSetsGet(t *testing.T) {
-	_, b := newRawAPI(t, 200, `{"ok":true,"result":{"name":"e","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`)
-	set, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "e")
-	require.NoError(t, err)
-	require.Equal(t, []stickerbot.SetSticker{{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"}}, set.Stickers)
+	tests := []struct {
+		name, body string
+		want       stickerbot.Set
+	}{
+		{
+			name: "custom emoji",
+			body: `{"ok":true,"result":{"name":"e","title":"M","sticker_type":"custom_emoji","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`,
+			want: stickerbot.Set{Title: "M", Kind: stickerbot.KindMosaic, Stickers: []stickerbot.SetSticker{
+				{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"},
+			}},
+		},
+		{
+			name: "regular",
+			body: `{"ok":true,"result":{"name":"s","title":"S","sticker_type":"regular","stickers":[{"file_id":"F1"}]}}`,
+			want: stickerbot.Set{Title: "S", Kind: stickerbot.KindStickers, Stickers: []stickerbot.SetSticker{{FileID: "F1"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, b := newRawAPI(t, 200, tt.body)
+			set, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "x")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, set)
+		})
+	}
 }
 
 func TestPaymentsRefund(t *testing.T) {

@@ -69,6 +69,18 @@ func (f *FakeSets) Sizes() []int {
 	return out
 }
 
+// Names lists the names of the sets, sorted.
+func (f *FakeSets) Names() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.Sets))
+	for name := range f.Sets {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (f *FakeSets) Upload(ctx context.Context, _ int64, png []byte) (string, error) {
 	if err := f.before(ctx, "Upload"); err != nil {
 		return "", err
@@ -156,7 +168,9 @@ func (f *FakeSets) Get(ctx context.Context, name string) (stickerbot.Set, error)
 	if err := f.after("Get"); err != nil {
 		return stickerbot.Set{}, err
 	}
-	return stickerbot.Set{Stickers: append([]stickerbot.SetSticker(nil), set.Stickers...)}, nil
+	return stickerbot.Set{
+		Title: set.Title, Kind: set.Kind, Stickers: append([]stickerbot.SetSticker(nil), set.Stickers...),
+	}, nil
 }
 
 func (f *FakeSets) DeleteSticker(ctx context.Context, fileID string) error {

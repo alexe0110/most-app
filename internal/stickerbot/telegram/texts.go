@@ -123,6 +123,10 @@ const (
 	textBadEmojiTg   = "Telegram не принял этот эмодзи. Выбери другой."
 	textRateLimited  = "Telegram просит подождать %d с. Попробуй чуть позже." // seconds
 	textFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже."
+	textUnconfirmed  = "⚠️ Telegram не дал ясного ответа, и я не знаю, добавился ли стикер. Открой пак через /packs и посмотри последний стикер, прежде чем отправлять снова."
+	// textSetUnconfirmed covers a set Telegram did not confirm and a pack the
+	// database did not confirm, so it names neither.
+	textSetUnconfirmed = "⚠️ Не получил ясного ответа и не знаю, создался ли пак. Загляни в /packs: если его там нет, пришли картинку ещё раз. Если что-то не так — напиши в /feedback."
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."

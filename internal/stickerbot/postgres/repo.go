@@ -96,15 +96,26 @@ func (r *Repo) PackByName(ctx context.Context, user stickerbot.UserID, name stri
 }
 
 // CreatePack stores a pack; a sticker pack becomes current and uses up the
-// pending title, in one transaction.
+// pending title, and the pack it replaces is soft-deleted, in one transaction.
 func (r *Repo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stickerbot.Pack, error) {
 	uid, err := parseUUID(string(np.User))
 	if err != nil {
 		return stickerbot.Pack{}, err
 	}
+	var replaced pgtype.UUID
+	if np.Replaces != "" {
+		if replaced, err = parseUUID(string(np.Replaces)); err != nil {
+			return stickerbot.Pack{}, err
+		}
+	}
 	stickers := np.Kind == stickerbot.KindStickers
 	var out StickersPack
 	err = inTx(ctx, r.pool, func(q *Queries) error {
+		if replaced.Valid {
+			if err := q.SoftDeletePack(ctx, SoftDeletePackParams{UserID: uid, ID: replaced}); err != nil {
+				return fmt.Errorf("delete replaced pack: %w", err)
+			}
+		}
 		if stickers {
 			if err := q.ClearCurrentPack(ctx, uid); err != nil {
 				return fmt.Errorf("clear current pack: %w", err)

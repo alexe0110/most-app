@@ -16,7 +16,8 @@ type Repo interface {
 	Pack(ctx context.Context, user UserID, id PackID) (Pack, error)
 	PackByName(ctx context.Context, user UserID, name string) (Pack, error)
 	// CreatePack stores a pack. A sticker pack replaces the current one and
-	// clears the pending title, in one transaction.
+	// clears the pending title, and the pack in Replaces is forgotten, in one
+	// transaction.
 	CreatePack(ctx context.Context, p NewPack) (Pack, error)
 	SetPackCount(ctx context.Context, user UserID, id PackID, count int) error
 	// SetCurrentPack makes a live sticker pack current and clears the pending
@@ -96,9 +97,12 @@ type Converter interface {
 type Sets interface {
 	// Upload stores a static sticker file for later use in a set and returns its file id.
 	Upload(ctx context.Context, user int64, png []byte) (fileID string, err error)
-	// Create makes a set; ErrNameTaken if the name is in use.
+	// Create makes a set; ErrNameTaken if the name is in use. Its domain
+	// errors, ErrRejected and *RateLimitedError are Telegram's refusals; any
+	// other error may come before or after Telegram created the set.
 	Create(ctx context.Context, s NewSet) error
-	// Add appends a sticker; ErrSetFull, ErrSetGone, ErrBadEmoji.
+	// Add appends a sticker; ErrSetFull, ErrSetGone, ErrBadEmoji, ErrRejected.
+	// Any other error, but a rate limit, may come after Telegram added it.
 	Add(ctx context.Context, user int64, name string, st InputSticker) error
 	// Get reads a set; ErrSetGone if it no longer exists.
 	Get(ctx context.Context, name string) (Set, error)
@@ -132,6 +136,8 @@ type InputSticker struct {
 
 // Set is a sticker set as Telegram has it, stickers in order.
 type Set struct {
+	Title    string
+	Kind     Kind
 	Stickers []SetSticker
 }
 

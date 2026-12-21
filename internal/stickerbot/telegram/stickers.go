@@ -56,7 +56,7 @@ func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	}
 	h.out(b).Answer(ctx, q.ID)
 	d.chat, d.msg = where(q)
-	h.show(ctx, b, d.chat, d.msg, textWorking)
+	d.msg = h.show(ctx, b, d.chat, d.msg, textWorking)
 	emoji, err := stickerbot.ParseEmoji(d.emoji)
 	if err != nil {
 		emoji = []string{defaultEmoji}
