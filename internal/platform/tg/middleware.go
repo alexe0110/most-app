@@ -104,7 +104,7 @@ func privateOnly(feedbackChat int64, leave leaveFunc, log *slog.Logger) bot.Midd
 				next(ctx, b, update)
 				return
 			}
-			if isPaymentService(update) {
+			if IsPaymentService(update.Message) {
 				next(ctx, b, update)
 				return
 			}
@@ -234,7 +234,7 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 				next(ctx, b, update)
 				return
 			}
-			payment := isPaymentService(update)
+			payment := IsPaymentService(update.Message)
 			if chat := chatOf(update); !payment && chat != nil && (chat.Type == models.ChatTypeGroup || chat.Type == models.ChatTypeSupergroup) {
 				// Only the feedback group gets here (privateOnly drops the rest): its
 				// members are the team, not users of the bot, and get no account.
@@ -259,13 +259,6 @@ func ensureUser(users Users, log *slog.Logger) bot.Middleware {
 			next(context.WithValue(ctx, userIDKey, id), b, update)
 		}
 	}
-}
-
-// isPaymentService reports a service message about money already moved: a
-// successful payment or a refund.
-func isPaymentService(update *models.Update) bool {
-	m := update.Message
-	return m != nil && (m.SuccessfulPayment != nil || m.RefundedPayment != nil)
 }
 
 // isInline reports an update that comes from inline mode.

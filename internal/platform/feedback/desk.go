@@ -17,6 +17,10 @@ import (
 // script cannot flood the support chat. An album counts as one.
 const MaxPerHour = 5
 
+// DefaultAlbumDebounce is how long after the last part a Telegram album is
+// taken as whole: its parts come as separate updates, close together.
+const DefaultAlbumDebounce = 1500 * time.Millisecond
+
 const (
 	// limitWindow is the hour of MaxPerHour.
 	limitWindow = time.Hour
@@ -94,8 +98,8 @@ type Config struct {
 	// After times the end of an album: the bot passes the timer of its other
 	// albums, so one test hook drives both. Nil: time.AfterFunc.
 	After AfterFunc
-	// AlbumDebounce is how long after the last part an album is sent; the bot
-	// passes the wait of its own albums. It must be positive.
+	// AlbumDebounce is how long after the last part an album is sent; zero:
+	// DefaultAlbumDebounce.
 	AlbumDebounce time.Duration
 	Log           *slog.Logger
 	// Now is the clock; nil: time.Now.
@@ -141,19 +145,22 @@ type Desk struct {
 
 // New makes the desk of one bot.
 func New(cfg Config) *Desk {
-	now, after := cfg.Now, cfg.After
+	now, after, debounce := cfg.Now, cfg.After, cfg.AlbumDebounce
 	if now == nil {
 		now = time.Now
 	}
 	if after == nil {
 		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	}
+	if debounce <= 0 {
+		debounce = DefaultAlbumDebounce
+	}
 	return &Desk{
 		chat: cfg.Chat, store: cfg.Store, tracker: cfg.Tracker, texts: cfg.Texts, cancelData: cfg.CancelData,
 		log: cfg.Log, now: now,
 		pending: tg.NewTTLMap[int64, Entry](pendingTTL, tg.MaxStoreEntries, now),
 		groups:  tg.NewTTLMap[string, Entry](groupTTL, tg.MaxStoreEntries, now),
-		albums:  newBuffer(after, cfg.AlbumDebounce),
+		albums:  newBuffer(after, debounce),
 	}
 }
 

@@ -6,6 +6,10 @@ import "time"
 // subscription.
 const SubscriptionPeriod = 30 * 24 * time.Hour
 
+// TxInvoicePayment is the ledger's transaction type of a user's payment of an
+// invoice and of its refund.
+const TxInvoicePayment = "invoice_payment"
+
 // Source is where the facts of a charge were read. The two carry different
 // facts of the same charge.
 type Source int

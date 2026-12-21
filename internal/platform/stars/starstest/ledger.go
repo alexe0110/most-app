@@ -15,11 +15,6 @@ import (
 // stands in for private data that must reach no error and no log.
 const UncertainBody = "<html>502 Bad Gateway: private text</html>"
 
-// invoicePayment is the transaction type of an invoice charge and its refund.
-// A copy of the value platform/tg reads: the tests of tg import this package,
-// so it cannot import tg.
-const invoicePayment = "invoice_payment"
-
 // LedgerPayment is a user's payment of one of the bot's one-time invoices as
 // the ledger lists it.
 func LedgerPayment(charge, payload string, payer int64, amount int) models.StarTransaction {
@@ -52,7 +47,7 @@ func LedgerOther(id string) models.StarTransaction {
 // userPartner is the user side of an invoice charge or of its refund.
 func userPartner(payer int64, payload string) *models.TransactionPartner {
 	return &models.TransactionPartner{Type: models.TransactionPartnerTypeUser, User: &models.TransactionPartnerUser{
-		Type: models.TransactionPartnerTypeUser, TransactionType: invoicePayment, User: models.User{ID: payer},
+		Type: models.TransactionPartnerTypeUser, TransactionType: stars.TxInvoicePayment, User: models.User{ID: payer},
 		InvoicePayload: payload,
 	}}
 }

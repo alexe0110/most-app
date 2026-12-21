@@ -42,7 +42,7 @@ func ledgerCharge(tx models.StarTransaction) (stars.Charge, bool) {
 		return stars.Charge{}, false
 	}
 	source := tx.Source.User
-	if source.TransactionType != "invoice_payment" || source.User.ID <= 0 {
+	if source.TransactionType != stars.TxInvoicePayment || source.User.ID <= 0 {
 		return stars.Charge{}, false
 	}
 	return stars.Charge{

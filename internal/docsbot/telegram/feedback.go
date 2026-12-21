@@ -37,8 +37,7 @@ func newFeedbackDesk(svc *docsbot.Service, chat int64, after AfterFunc, log *slo
 	return feedback.New(feedback.Config{
 		Chat: chat, Store: feedbackLinks{svc: svc}, Tracker: feedbackLinks{svc: svc},
 		CancelData: feedbackCancelData,
-		After:      feedback.AfterFunc(after), AlbumDebounce: albumDebounce,
-		Log: log, Now: time.Now,
+		After:      feedback.AfterFunc(after), Log: log, Now: time.Now,
 		Texts: feedback.Texts{
 			Prompt: textFeedbackPrompt, Cancel: btnCancel, Canceled: textFeedbackCanceled,
 			Unavailable: textFeedbackUnavailable, Unsupported: textFeedbackUnsupported, Limit: textFeedbackLimit,

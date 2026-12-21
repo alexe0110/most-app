@@ -130,6 +130,10 @@ func TestDesk_Owns(t *testing.T) {
 	inGroup.Message.Chat = models.Chat{ID: supportChat, Type: models.ChatTypeSupergroup}
 	noSender := userText(55, "hi")
 	noSender.Message.From = nil
+	payment := userText(55, "")
+	payment.Message.SuccessfulPayment = &models.SuccessfulPayment{TelegramPaymentChargeID: "ch1"}
+	refund := userText(55, "")
+	refund.Message.RefundedPayment = &models.RefundedPayment{TelegramPaymentChargeID: "ch1"}
 	tests := []struct {
 		name   string
 		armed  bool
@@ -142,6 +146,8 @@ func TestDesk_Owns(t *testing.T) {
 		{"a command leaves it to the bot", true, command, false},
 		{"a message outside the private chat", true, inGroup, false},
 		{"a message without a sender", true, noSender, false},
+		{"a payment of a user in the mode goes to the payment handler", true, payment, false},
+		{"a refund of a user in the mode goes to the payment handler", true, refund, false},
 		{"a user not in the mode", false, userText(55, "hi"), false},
 		{"a button press", true, &models.Update{CallbackQuery: &models.CallbackQuery{From: models.User{ID: userChat}}}, false},
 	}
@@ -153,6 +159,23 @@ func TestDesk_Owns(t *testing.T) {
 			}
 
 			require.Equal(t, tt.want, e.desk.Owns(tt.update))
+		})
+	}
+}
+
+func TestNew_albumDebounce(t *testing.T) {
+	tests := []struct {
+		name     string
+		debounce time.Duration
+		want     time.Duration
+	}{
+		{"zero is the default", 0, DefaultAlbumDebounce},
+		{"negative is the default", -time.Second, DefaultAlbumDebounce},
+		{"a set wait is kept", time.Second, time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, New(Config{AlbumDebounce: tt.debounce}).albums.debounce)
 		})
 	}
 }

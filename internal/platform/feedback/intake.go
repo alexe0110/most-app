@@ -13,10 +13,13 @@ import (
 
 // Owns matches a message that is feedback: any non-command message of a user in
 // the mode, and the later parts of an album that started it. The bot registers
-// it before the handlers that would save or search a message.
+// it before the handlers that would save or search a message. A payment
+// service message is never feedback, so no handler order can make the desk
+// swallow money already moved.
 func (d *Desk) Owns(u *models.Update) bool {
 	m := u.Message
-	if m == nil || m.From == nil || m.Chat.Type != models.ChatTypePrivate || strings.HasPrefix(m.Text, "/") {
+	if m == nil || m.From == nil || m.Chat.Type != models.ChatTypePrivate || strings.HasPrefix(m.Text, "/") ||
+		tg.IsPaymentService(m) {
 		return false
 	}
 	if _, ok := d.pending.Get(m.From.ID); ok {
@@ -54,16 +57,7 @@ func (d *Desk) OnMessage(ctx context.Context, b *bot.Bot, u *models.Update) {
 
 // accepts reports a message the team can read: text, a photo or a file.
 func accepts(m *models.Message) bool {
-	return !otherMedia(m) && (m.Text != "" || len(m.Photo) > 0 || m.Document != nil)
-}
-
-// otherMedia reports media the desk does not take. An animation also carries a
-// document, so it must be refused by name. Most Files refuses to store the same
-// list (docsbot/telegram unsupportedMedia); platform never imports a bot, hence
-// the copy.
-func otherMedia(m *models.Message) bool {
-	return m.Voice != nil || m.Video != nil || m.VideoNote != nil || m.Audio != nil ||
-		m.Sticker != nil || m.Animation != nil || m.Contact != nil || m.Location != nil || m.Poll != nil
+	return !tg.OtherMedia(m) && (m.Text != "" || len(m.Photo) > 0 || m.Document != nil)
 }
 
 // groupKey identifies an album of one user.

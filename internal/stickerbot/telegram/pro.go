@@ -58,7 +58,7 @@ func (h *handlers) pro(ctx context.Context, b *bot.Bot, upd *models.Update) {
 func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, _ string) {
 	out := h.out(b)
 	err := out.TrySendStarsInvoice(ctx, q.From.ID, tg.StarsInvoice{
-		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: stickerbot.InvoicePayload(q.From.ID, time.Now()),
+		Title: textInvoiceTitle, Description: textInvoiceDesc, Payload: h.Svc.InvoicePayload(q.From.ID),
 		Label: textInvoiceLabel, Amount: stickerbot.ProPrice, StartParameter: startPro,
 	})
 	if err != nil {

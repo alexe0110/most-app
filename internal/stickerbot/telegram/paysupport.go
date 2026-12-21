@@ -83,7 +83,8 @@ func receiptKeyboard(tok string, rs []stickerbot.Receipt) *models.InlineKeyboard
 
 // onReceipt starts the payment request with the payment the user picked. The
 // pick must be the presser's own and the payment is read again, linked to
-// them: the header gets only what the database says now.
+// them: the header gets only what the database says now. The pick is taken at
+// once, so a double tap acts once; a failed read gives it back.
 func (h *handlers) onReceipt(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	tok, idx, _ := strings.Cut(rest, ":")
 	pick, ok := h.st.receipts.TakeIf(tok, func(p receiptPick) bool { return p.owner == q.From.ID })
@@ -105,7 +106,7 @@ func (h *handlers) onReceipt(ctx context.Context, b *bot.Bot, q *models.Callback
 	}
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
-		h.out(b).Answer(ctx, q.ID, tg.WithToast(textFailed))
+		h.receiptFailed(ctx, b, q, tok, pick)
 		return
 	}
 	r, err := h.Svc.Receipt(ctx, u, pick.charges[i])
@@ -115,12 +116,19 @@ func (h *handlers) onReceipt(ctx context.Context, b *bot.Bot, q *models.Callback
 		return
 	case err != nil:
 		h.logFailure(ctx, "read receipt", err)
-		h.out(b).Answer(ctx, q.ID, tg.WithToast(textFailed))
+		h.receiptFailed(ctx, b, q, tok, pick)
 		return
 	}
 	h.out(b).Answer(ctx, q.ID)
 	h.show(ctx, b, chat, msg, fmt.Sprintf(textPayPicked, receiptLabel(r)))
 	h.startFeedback(ctx, b, q.From.ID, q.From.ID, payEntry(receiptContext(r)))
+}
+
+// receiptFailed puts the pick back after a failure that says nothing about the
+// payment, so the next press tries again instead of finding the list stale.
+func (h *handlers) receiptFailed(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string, pick receiptPick) {
+	h.st.receipts.Set(tok, pick)
+	h.out(b).Answer(ctx, q.ID, tg.WithToast(textFailed))
 }
 
 // staleReceipts answers a button of a pick that is gone (used, expired,

@@ -5,6 +5,10 @@ import (
 	"fmt"
 )
 
+// InvoicePayload is the order reference of a Pro invoice issued to payer now,
+// on the clock Checkout later checks its expiry with.
+func (s *Service) InvoicePayload(payer int64) string { return InvoicePayload(payer, s.now()) }
+
 // Checkout answers a pre-checkout query: the invoice must be the current offer
 // issued to this payer and not yet expired (ErrBadOrder otherwise), and the
 // storage must take queries now. Passing is not a settlement: it only says the

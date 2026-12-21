@@ -19,10 +19,6 @@ const (
 	fbSourcePayment = "payment" // /paysupport
 )
 
-// feedbackAlbumDebounce is how long after the last part a support album is
-// sent: the wait of Most Files' albums. Stickers takes no albums of its own.
-const feedbackAlbumDebounce = 1500 * time.Millisecond
-
 // newFeedbackDesk is the support desk of the bot: the shared flow with the
 // bot's texts and links. The fallback contact closes the texts of a request
 // that did not reach the team, and only those.
@@ -30,8 +26,7 @@ func newFeedbackDesk(d Deps) *feedback.Desk {
 	return feedback.New(feedback.Config{
 		Chat: d.FeedbackChatID, Store: feedbackLinks{svc: d.Svc},
 		CancelData: cbFeedbackCancel,
-		After:      d.AlbumTimer, AlbumDebounce: feedbackAlbumDebounce,
-		Log: d.Log, Now: time.Now,
+		After:      d.AlbumTimer, Log: d.Log, Now: time.Now,
 		Texts: feedback.Texts{
 			Prompt: textFeedbackPrompt, Cancel: btnCancel, Canceled: textFeedbackCanceled,
 			Unavailable: fmt.Sprintf(textFeedbackUnavailable, d.Support),
@@ -98,28 +93,4 @@ func (h *handlers) onFeedbackCancel(ctx context.Context, b *bot.Bot, q *models.C
 	h.out(b).Answer(ctx, q.ID)
 	h.st.dropPicks(q.From.ID)
 	h.feedback.Cancel(ctx, b, q.From.ID, q.Message.Message)
-}
-
-// onFeedbackReply sends the team's reply to its author. A reply that answers no
-// request is an ordinary message of the owner when the support chat is their
-// private chat: it is handled as usual.
-func (h *handlers) onFeedbackReply(ctx context.Context, b *bot.Bot, u *models.Update) {
-	if h.feedback.Reply(ctx, b, u) {
-		h.route(ctx, b, u)
-	}
-}
-
-// route handles a message the way the handlers registered after the support
-// ones would (Register): keep the two in sync.
-func (h *handlers) route(ctx context.Context, b *bot.Bot, u *models.Update) {
-	switch {
-	case ownsSticker(u):
-		h.onSticker(ctx, b, u)
-	case ownsOtherMedia(u):
-		h.onOtherMedia(ctx, b, u)
-	case ownsImage(u):
-		h.onImage(ctx, b, u)
-	case ownsText(u):
-		h.onText(ctx, b, u)
-	}
 }

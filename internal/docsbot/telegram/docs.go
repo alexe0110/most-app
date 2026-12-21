@@ -112,14 +112,7 @@ func (d *docs) ownsFile(u *models.Update) bool {
 // ownsUnsupported matches messages with media the bot does not store (and
 // would otherwise misread as a search query).
 func (d *docs) ownsUnsupported(u *models.Update) bool {
-	return u.Message != nil && unsupportedMedia(u.Message)
-}
-
-// unsupportedMedia reports media the bot does not store. The feedback desk
-// refuses the same list on its own (platform/feedback otherMedia).
-func unsupportedMedia(m *models.Message) bool {
-	return m.Voice != nil || m.Video != nil || m.VideoNote != nil || m.Audio != nil ||
-		m.Sticker != nil || m.Animation != nil || m.Contact != nil || m.Location != nil || m.Poll != nil
+	return u.Message != nil && tg.OtherMedia(u.Message)
 }
 
 // route handles an update the way the registered handlers would after the

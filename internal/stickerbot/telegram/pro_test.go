@@ -50,9 +50,8 @@ func TestBuyPro(t *testing.T) {
 	ref, ok := stars.ParseOrderRef(inv.form["payload"])
 	require.True(t, ok, "the invoice carries an order reference")
 	require.Equal(t, stars.OrderRef{
-		Bot: stickerbot.OrderBot, Product: stickerbot.ProProduct, Payer: userTg, Expires: ref.Expires,
-	}, ref, "the invoice is bound to the buyer")
-	require.WithinDuration(t, time.Now().Add(stickerbot.OfferTTL), ref.Expires, time.Minute, "the offer goes stale in a day")
+		Bot: stickerbot.OrderBot, Product: stickerbot.ProProduct, Payer: userTg, Expires: e.now.Add(stickerbot.OfferTTL),
+	}, ref, "the invoice is bound to the buyer and goes stale a day after it was issued")
 	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to the bot, not to paying")
 	require.Empty(t, inv.form["provider_token"])
 	var prices []models.LabeledPrice

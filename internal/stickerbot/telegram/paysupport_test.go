@@ -84,10 +84,11 @@ func TestPaySupport_straightToPrompt(t *testing.T) {
 // has it now.
 func TestPaySupport_pick(t *testing.T) {
 	tests := []struct {
-		name    string
-		button  int // in the picker: the payments newest first, then "without a payment"
-		want    []string
-		without []string
+		name      string
+		button    int  // in the picker: the payments newest first, then "without a payment"
+		readFails bool // the first press fails to read the payment, the second one reads it
+		want      []string
+		without   []string
 	}{
 		{
 			name: "the newest", button: 0,
@@ -95,6 +96,11 @@ func TestPaySupport_pick(t *testing.T) {
 				"Источник: команда /paysupport", "Платёж: pro30, 99 ⭐, оплачен 13.12.2026",
 				"Статус: Pro до 12.01.2027", "Charge id: ch-new",
 			},
+			without: []string{"ch-old", "ch-other"},
+		},
+		{
+			name: "a press again after a failed read", button: 0, readFails: true,
+			want:    []string{"Платёж: pro30, 99 ⭐, оплачен 13.12.2026", "Charge id: ch-new"},
 			without: []string{"ch-old", "ch-other"},
 		},
 		{
@@ -115,6 +121,12 @@ func TestPaySupport_pick(t *testing.T) {
 			buttons := picker(t, e)
 			require.Len(t, buttons, 4, "two payments, without one, cancel: %v", buttons)
 			require.Equal(t, "st:fbx", buttons[3])
+			if tt.readFails {
+				e.repo.Fail("Receipt", errors.New("db down"))
+				e.press(buttons[tt.button])
+				require.Contains(t, e.lastToast(), "Что-то пошло не так")
+				e.repo.Fail("Receipt", nil)
+			}
 
 			e.press(buttons[tt.button])
 			require.Contains(t, e.api.last(t, "sendMessage").form["text"], payPrompt)
