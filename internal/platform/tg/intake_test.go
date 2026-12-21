@@ -1,8 +1,11 @@
 package tg
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,9 +27,12 @@ type fakeCoordinator struct {
 }
 
 type fakeIntakeLock struct {
-	c        *fakeCoordinator
-	lost     chan struct{}
-	releases int
+	c           *fakeCoordinator
+	lost        chan struct{}
+	tries       int
+	releases    int
+	tryErrs     int // TryAcquire calls left that fail
+	releaseErrs int // Release calls left that fail after giving the lock up
 }
 
 func (c *fakeCoordinator) newLock() *fakeIntakeLock { return &fakeIntakeLock{c: c} }
@@ -48,6 +54,11 @@ func (c *fakeCoordinator) lose() {
 func (l *fakeIntakeLock) TryAcquire(context.Context) (<-chan struct{}, bool, error) {
 	l.c.mu.Lock()
 	defer l.c.mu.Unlock()
+	l.tries++
+	if l.tryErrs > 0 {
+		l.tryErrs--
+		return nil, false, errors.New("database unavailable")
+	}
 	if l.c.holder != nil {
 		return nil, false, nil
 	}
@@ -63,6 +74,10 @@ func (l *fakeIntakeLock) Release(context.Context) error {
 		l.c.holder = nil
 	}
 	l.releases++
+	if l.releaseErrs > 0 {
+		l.releaseErrs--
+		return errors.New("database unavailable")
+	}
 	return nil
 }
 
@@ -70,6 +85,12 @@ func (l *fakeIntakeLock) releaseCount() int {
 	l.c.mu.Lock()
 	defer l.c.mu.Unlock()
 	return l.releases
+}
+
+func (l *fakeIntakeLock) tryCount() int {
+	l.c.mu.Lock()
+	defer l.c.mu.Unlock()
+	return l.tries
 }
 
 // pollers records which processes are taking updates.
@@ -107,25 +128,42 @@ func (p *pollers) snapshot() (active, starts, maxActive int) {
 
 func TestIntakeGuardOnePollerAcrossLoss(t *testing.T) {
 	tests := []struct {
-		name      string
-		instances int
+		name        string
+		instances   int
+		tryErrs     int // TryAcquire calls failing before the first success
+		releaseErrs int // Release calls failing after giving the lock up
+		wantLog     string
 	}{
-		{"one process reacquires", 1},
-		{"two processes, one poller", 2},
+		{"one process reacquires", 1, 0, 0, ""},
+		{"two processes, one poller", 2, 0, 0, ""},
+		{"acquire error is logged and retried with backoff", 1, 2, 0, "acquire intake lock"},
+		{"release error after a loss still reacquires", 1, 0, 1, "release intake lock"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				coord := &fakeCoordinator{}
 				p := &pollers{active: map[int]bool{}}
+				var logs bytes.Buffer
+				log := slog.New(slog.NewJSONHandler(&logs, nil))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
+				locks := make([]*fakeIntakeLock, tt.instances)
 				guards := make([]*intakeGuard, tt.instances)
 				dones := make([]<-chan struct{}, tt.instances)
 				for i := range tt.instances {
-					guards[i] = newIntakeGuard(coord.newLock(), discardLog())
+					locks[i] = coord.newLock()
+					locks[i].tryErrs, locks[i].releaseErrs = tt.tryErrs, tt.releaseErrs
+					guards[i] = newIntakeGuard(locks[i], log)
 					dones[i] = guards[i].run(ctx, p.start(i))
 				}
+				synctest.Wait()
+				tries := 0
+				for _, l := range locks {
+					tries += l.tryCount()
+				}
+				require.Equal(t, tt.instances, tries, "every process tries once, then waits out a backoff")
+				time.Sleep(acquireRetryMax)
 				synctest.Wait()
 				active, starts, _ := p.snapshot()
 				require.Equal(t, 1, active, "simultaneous starts: exactly one process polls")
@@ -153,6 +191,7 @@ func TestIntakeGuardOnePollerAcrossLoss(t *testing.T) {
 					require.NoError(t, g.release(t.Context()))
 				}
 				require.Nil(t, coord.owner())
+				require.Contains(t, logs.String(), tt.wantLog)
 			})
 		})
 	}
