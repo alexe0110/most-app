@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -225,6 +226,31 @@ func TestStatusMessageFailures(t *testing.T) {
 			p := e.repo.Live(userID)[0]
 			require.Len(t, e.sets.Set(p.Name).Stickers, 1, "the sticker is made once")
 			require.Len(t, e.api.all("sendSticker"), 1)
+		})
+	}
+}
+
+// An edit Telegram answers without showing the result must not be followed by
+// a second message when the user already has the text or cannot be written to.
+func TestResultEditNeedsNoFallback(t *testing.T) {
+	tests := []struct {
+		name string
+		ans  answer
+	}{
+		{name: "message is not modified", ans: answer{code: http.StatusBadRequest, desc: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same"}},
+		{name: "user blocked the bot", ans: answer{code: http.StatusForbidden, desc: "Forbidden: bot was blocked by the user"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.api.script("editMessageText", tt.ans)
+
+			e.photo("ph1", "😎")
+
+			require.Len(t, e.api.all("sendMessage"), 1, "only the status message, no fallback")
+			require.Len(t, e.api.all("editMessageText"), 1, "the edit is not repeated")
+			p := e.repo.Live(userID)[0]
+			require.Len(t, e.sets.Set(p.Name).Stickers, 1, "the sticker is made once")
 		})
 	}
 }

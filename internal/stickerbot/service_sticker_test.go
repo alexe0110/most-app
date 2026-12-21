@@ -165,6 +165,13 @@ func TestAddStickerFailures(t *testing.T) {
 			after: outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 1}},
 		},
 		{
+			// The read before the add is a precaution: its failure neither
+			// blocks the add nor makes it look unconfirmed.
+			name: "set cannot be read before the add", emoji: smile, added: 1,
+			setup: func(e *env) { e.sets.Fail("Get", limited) },
+			after: outcome{sets: []int{2}, live: []int{2}, calls: map[string]int{"Add": 1}},
+		},
+		{
 			name: "add lost its answer and the set cannot be read", emoji: smile, added: 1,
 			setup: func(e *env) {
 				e.sets.Lose("Add", context.DeadlineExceeded)
@@ -307,6 +314,28 @@ func TestAddStickerExpiresWhilePackIsStored(t *testing.T) {
 	require.ErrorIs(t, stickerbottest.RequireReturn(t, errs), context.Canceled)
 	// The cleanup outlives the expired request: no set is left.
 	requireOutcome(t, e, outcome{calls: map[string]int{"DeleteSet": 1}})
+}
+
+func TestAddStickerExpiresBeforeTheAdd(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	e.addStickers(t, 1)
+	gate := e.sets.Block("Get")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() {
+		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		errs <- err
+	}()
+	gate.RequireEntered(t)
+
+	cancel()
+	gate.Release()
+
+	require.Error(t, stickerbottest.RequireReturn(t, errs))
+	// The request expired before anything was sent: no add, no new set.
+	requireOutcome(t, e, outcome{sets: []int{1}, live: []int{1}, calls: map[string]int{"Add": 0, "Create": 1}})
 }
 
 // addStickers adds n stickers for alice, as the user did before the test.

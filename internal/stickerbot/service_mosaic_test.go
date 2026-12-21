@@ -2,6 +2,7 @@ package stickerbot_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -122,6 +123,24 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			setup: func(e *env) { e.repo.Fail("CreatePack", context.DeadlineExceeded) },
 			want:  context.DeadlineExceeded,
 		},
+		{
+			name: "telegram created, the answer was lost and the set cannot be read",
+			setup: func(e *env) {
+				e.sets.Lose("Create", context.DeadlineExceeded)
+				e.sets.Fail("Get", errors.New("telegram is down"))
+			},
+			want: stickerbot.ErrUnconfirmed,
+			sets: []int{2},
+		},
+		{
+			name: "mosaic not stored and the cleanup fails",
+			setup: func(e *env) {
+				e.repo.Fail("CreatePack", errors.New("db down"))
+				e.sets.Fail("DeleteSet", errors.New("cleanup failed"))
+			},
+			want: stickerbot.ErrOrphanSet,
+			sets: []int{2},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,7 +156,12 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			if tt.want == nil {
 				require.Len(t, m.EmojiIDs, g.Tiles())
 				require.Len(t, e.repo.Live(alice.ID), 1)
+				return
 			}
+			// Nothing is stored, so the free mosaic is not used up.
+			st, err := e.svc.Status(context.Background(), alice)
+			require.NoError(t, err)
+			require.Equal(t, stickerbot.FreeMosaics, st.FreeLeft)
 		})
 	}
 }
