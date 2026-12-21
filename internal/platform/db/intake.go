@@ -177,7 +177,15 @@ func closeSession(ctx context.Context, conn *pgxpool.Conn) error {
 	// The close must happen even when the caller has given up waiting.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeBudget(ctx))
 	defer cancel()
-	if err := conn.Hijack().Close(ctx); err != nil {
+	raw := conn.Hijack()
+	err := raw.Close(ctx)
+	// After a cancelled query pgx closes the socket in the background and first
+	// waits up to 15 s for the server to hang up. On a stalled network the
+	// server never does, so the lock would outlive Release by that long. Closing
+	// the socket here ends the session on the server at once; the second close
+	// is a no-op for pgx.
+	_ = raw.PgConn().Conn().Close() // the error only says pgx has already closed it
+	if err != nil {
 		return fmt.Errorf("intake lock: close session: %w", err)
 	}
 	return nil
