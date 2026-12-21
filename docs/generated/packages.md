@@ -124,7 +124,7 @@ flowchart LR
 | `internal/platform/admission` | Package admission bounds expensive media work before inputs are downloaded. |
 | `internal/platform/config` | Package config loads application settings from environment variables: Load reads them, applies defaults and validates them into Config. |
 | `internal/platform/convert` | Package convert makes a PDF from images, shrinks images under a size limit, merges, trims and rotates PDFs, and reads and strips file metadata (Inspect, Strip). |
-| `internal/platform/db` | Package db provides the Postgres connection pool and the goose migration runner shared by every bot in the series. |
+| `internal/platform/db` | Package db provides the Postgres connection pool, the goose migration runner and the intake lock shared by every bot in the series. |
 | `internal/platform/feedback` | Package feedback is the support desk the bots share: a user writes to the team from their private chat, and the team answers by replying in the support chat. |
 | `internal/platform/gdrive` | Package gdrive is a minimal Google Drive client (scope drive.file) built on the REST API — no SDK. |
 | `internal/platform/jobs` | Package jobs wraps the Postgres-backed River job queue shared by every bot. |

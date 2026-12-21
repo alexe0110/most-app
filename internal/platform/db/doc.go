@@ -1,3 +1,3 @@
-// Package db provides the Postgres connection pool and the goose migration
-// runner shared by every bot in the series.
+// Package db provides the Postgres connection pool, the goose migration runner
+// and the intake lock shared by every bot in the series.
 package db

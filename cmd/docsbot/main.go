@@ -76,7 +76,11 @@ func run() error {
 		log.Error("set bot commands", "err", err) // not fatal
 	}
 
-	return app.bot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue})
+	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool, Mux: app.mux, Queue: app.queue}
+	if cfg.IntakeGuard {
+		srv.Intake = db.NewIntakeLock(pool, docsbot.BotName, cfg.Env)
+	}
+	return app.bot.Serve(ctx, srv)
 }
 
 func migrate(ctx context.Context, databaseURL string, pool *pgxpool.Pool) error {
@@ -205,7 +209,8 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))
 	}
-	telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...)
+	tgOpts = append(tgOpts, telegram.WithAlbumTimer(d.bot.AfterFunc))
+	d.bot.OnIntakeStart(telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...))
 	notifier := telegram.NewNotifier(d.bot, d.users, auth, svc, d.log, notifierOpts...)
 
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil

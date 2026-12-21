@@ -19,12 +19,9 @@ const (
 	ProPeriod  = 30 * 24 * time.Hour
 )
 
-// Invoices: the bot's code in its order references, and how long an invoice
-// can be paid. After OfferTTL checkout calls it stale and /pro issues a new one.
-const (
-	OrderBot = "stickers"
-	OfferTTL = 24 * time.Hour
-)
+// OfferTTL is how long an invoice can be paid. After it checkout calls the
+// invoice stale and /pro issues a new one.
+const OfferTTL = 24 * time.Hour
 
 // Free plan: mosaics made within FreeWindow, deleted ones included.
 const (
@@ -56,12 +53,12 @@ func offerOf(product string) (Offer, bool) {
 // issued to payer at now: the charge says what it bought and for whom, and
 // checkout refuses it once OfferTTL is over.
 func InvoicePayload(payer int64, now time.Time) string {
-	return stars.OrderRef{Bot: OrderBot, Product: ProProduct, Payer: payer, Expires: now.Add(OfferTTL)}.String()
+	return stars.OrderRef{Bot: BotName, Product: ProProduct, Payer: payer, Expires: now.Add(OfferTTL)}.String()
 }
 
 // catalog is what checkout accepts: the current offer only.
 func catalog() stars.Catalog {
-	return stars.Catalog{Bot: OrderBot, Prices: map[string]int{ProProduct: ProPrice}}
+	return stars.Catalog{Bot: BotName, Prices: map[string]int{ProProduct: ProPrice}}
 }
 
 // parsePayload reads an invoice payload: the offer and the payer it is bound
@@ -73,7 +70,7 @@ func catalog() stars.Catalog {
 func parsePayload(payload string) (offer Offer, payer int64, ok bool) {
 	if ref, isRef := stars.ParseOrderRef(payload); isRef {
 		offer, ok = offerOf(ref.Product)
-		if ref.Bot != OrderBot || !ok {
+		if ref.Bot != BotName || !ok {
 			return Offer{}, 0, false
 		}
 		return offer, ref.Payer, true

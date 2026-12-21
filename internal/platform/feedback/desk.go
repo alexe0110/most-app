@@ -220,3 +220,9 @@ func (d *Desk) cancelKeyboard() *models.InlineKeyboardMarkup {
 
 // out is the one way the desk talks to Telegram's message API.
 func (d *Desk) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, d.log) }
+
+// Reset forgets prompts and album routing after the previous intake has drained.
+func (d *Desk) Reset() {
+	d.pending.Clear()
+	d.groups.Clear()
+}

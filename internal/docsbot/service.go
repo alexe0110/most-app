@@ -9,7 +9,8 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
-// BotName identifies this bot in the shared integrations/oauth tables.
+// BotName identifies this bot in the shared integrations/oauth tables and in
+// the intake lock.
 const BotName = "docs"
 
 const (

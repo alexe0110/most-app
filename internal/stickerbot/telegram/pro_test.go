@@ -50,7 +50,7 @@ func TestBuyPro(t *testing.T) {
 	ref, ok := stars.ParseOrderRef(inv.form["payload"])
 	require.True(t, ok, "the invoice carries an order reference")
 	require.Equal(t, stars.OrderRef{
-		Bot: stickerbot.OrderBot, Product: stickerbot.ProProduct, Payer: userTg, Expires: e.now.Add(stickerbot.OfferTTL),
+		Bot: stickerbot.BotName, Product: stickerbot.ProProduct, Payer: userTg, Expires: e.now.Add(stickerbot.OfferTTL),
 	}, ref, "the invoice is bound to the buyer and goes stale a day after it was issued")
 	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to the bot, not to paying")
 	require.Empty(t, inv.form["provider_token"])
@@ -84,7 +84,7 @@ func TestPreCheckoutRefuses(t *testing.T) {
 	)
 	now := starstest.Now()
 	bound := stickerbot.InvoicePayload(userTg, now)
-	otherBot, _ := starstest.TwoBots("tools", stickerbot.OrderBot, stickerbot.ProProduct, userTg, now.Add(time.Hour))
+	otherBot, _ := starstest.TwoBots("tools", stickerbot.BotName, stickerbot.ProProduct, userTg, now.Add(time.Hour))
 	tests := []struct {
 		name    string
 		payload string
@@ -96,9 +96,9 @@ func TestPreCheckoutRefuses(t *testing.T) {
 		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, false, false, stale},
 		{"legacy bound invoice", "pro30:100", stickerbot.ProPrice, false, false, stale},
 		{"another payer's invoice", stickerbot.InvoicePayload(userTg+1, now), stickerbot.ProPrice, false, false, stale},
-		{"expired offer", starstest.StaleRef(stickerbot.OrderBot, stickerbot.ProProduct, userTg, now), stickerbot.ProPrice, false, false, stale},
+		{"expired offer", starstest.StaleRef(stickerbot.BotName, stickerbot.ProProduct, userTg, now), stickerbot.ProPrice, false, false, stale},
 		{"another bot's offer", otherBot, stickerbot.ProPrice, false, false, stale},
-		{"old product", starstest.Ref(stickerbot.OrderBot, starstest.RetiredProduct, userTg, now.Add(time.Hour)), stickerbot.ProPrice, false, false, stale},
+		{"old product", starstest.Ref(stickerbot.BotName, starstest.RetiredProduct, userTg, now.Add(time.Hour)), stickerbot.ProPrice, false, false, stale},
 		{"unknown payload", "old", stickerbot.ProPrice, false, false, stale},
 		{"price changed", bound, 1, false, false, stale},
 		{"database down", bound, stickerbot.ProPrice, true, false, busy},
@@ -173,14 +173,14 @@ func TestPaymentReplies(t *testing.T) {
 		{
 			name: "offer expired before the charge: the Stars are taken",
 			payment: func(m *models.Message) {
-				m.SuccessfulPayment.InvoicePayload = starstest.StaleRef(stickerbot.OrderBot, stickerbot.ProProduct, userTg, starstest.Now())
+				m.SuccessfulPayment.InvoicePayload = starstest.StaleRef(stickerbot.BotName, stickerbot.ProProduct, userTg, starstest.Now())
 			},
 			want: "⭐ Спасибо! Pro активен до 12.01.2027.", pro: true,
 		},
 		{
 			name: "another bot's reference waits for support",
 			payment: func(m *models.Message) {
-				_, m.SuccessfulPayment.InvoicePayload = starstest.TwoBots(stickerbot.OrderBot, "tools", stickerbot.ProProduct, userTg, starstest.Now())
+				_, m.SuccessfulPayment.InvoicePayload = starstest.TwoBots(stickerbot.BotName, "tools", stickerbot.ProProduct, userTg, starstest.Now())
 			},
 			want: "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды.",
 		},

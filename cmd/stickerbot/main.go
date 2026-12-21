@@ -76,7 +76,11 @@ func run() error {
 	defer stopWatch()
 	watch.Go(func() { stars.payments.Watch(watchCtx, stars.deps, stars.next, telegram.ReconcileSchedule()) })
 
-	return tgbot.Serve(ctx, tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool})
+	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool}
+	if cfg.IntakeGuard {
+		srv.Intake = db.NewIntakeLock(pool, stickerbot.BotName, cfg.Env)
+	}
+	return tgbot.Serve(ctx, srv)
 }
 
 // starsLedger is what the uptime reconciliation needs to go on from where the
@@ -118,10 +122,11 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Feedback:  postgres.NewFeedback(pool),
 	}, username, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		stickerbot.WithLogger(log))
-	telegram.Register(api, telegram.Deps{
-		Log: log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
+	tgbot.OnIntakeStart(telegram.Register(api, telegram.Deps{
+		AlbumTimer: tgbot.AfterFunc,
+		Log:        log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
 		AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
-	})
+	}))
 	stars := starsLedger{payments: payments, deps: telegram.Reconciliation{Users: users, Repo: repo, Service: svc}}
 	pass, err := payments.Reconcile(ctx, stars.deps, 0)
 	if err != nil {

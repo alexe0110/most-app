@@ -15,7 +15,8 @@ import (
 )
 
 // The in-memory stores (renames, searches, origins, sessions) are empty after
-// a restart. These tests press old buttons against empty stores.
+// a restart or when another replica takes over intake, which the new owner
+// sees the same way. These tests press old buttons against empty stores.
 
 func TestRestart_renameTextWithoutArmedRenameIsASearch(t *testing.T) {
 	b, sent, repo := newBot(t)
@@ -148,4 +149,19 @@ func TestRestart_exportInaccessibleStartOffersFreshCommand(t *testing.T) {
 	b.ProcessUpdate(ctx, inaccessible(dataCallback("d:exp")))
 	require.Empty(t, sent.exportAttempts)
 	require.Contains(t, sent.texts[len(sent.texts)-1], "Начни заново командой /export")
+}
+
+func TestReacquiredIntakeDoesNotForwardDocumentAfterCancel(t *testing.T) {
+	a := newFeedbackEnv(t, feedbackChat)
+	b := newFeedbackEnv(t, feedbackChat)
+	a.send(commandUpdate("feedback"))
+	b.send(dataCallback("d:fbx"))
+	require.Equal(t, []string{telegram.TextFeedbackCanceled}, b.sent.edits)
+
+	a.sent.resetDialogs()
+	doc := albumDocument("private", "private.pdf")
+	doc.Message.MediaGroupID = ""
+	a.send(doc)
+	require.Empty(t, a.sent.copies)
+	require.Len(t, a.repo.Docs, 1)
 }

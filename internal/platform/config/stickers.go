@@ -15,6 +15,7 @@ type Stickers struct {
 	HTTPAddr    string // listen address, ":" + PORT
 	DatabaseURL string // Postgres DSN
 	MediaSlots  int    // heavy media operations per process
+	IntakeGuard bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
 
 	TelegramToken         string // bot API token, required
 	TelegramMode          string // polling | webhook
@@ -61,12 +62,17 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
+	guard, err := intakeGuard(getenv("INTAKE_GUARD", intakeGuardOff))
+	if err != nil {
+		return Stickers{}, err
+	}
 	feedbackChatID, err := parseFeedbackChatID(os.Getenv("FEEDBACK_CHAT_ID"))
 	if err != nil {
 		return Stickers{}, err
 	}
 	cfg := Stickers{
 		MediaSlots:  slots,
+		IntakeGuard: guard,
 		Env:         env,
 		LogLevel:    getenv("LOG_LEVEL", defaultLogLevel),
 		HTTPAddr:    ":" + getenv("PORT", defaultPort),

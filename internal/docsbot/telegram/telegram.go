@@ -30,7 +30,8 @@ type Deps struct {
 	Media *admission.Budget
 }
 
-// Register wires the docsbot handlers onto b. Order matters: the first matching
+// Register returns a reset to run between drained intake leases.
+// It wires the docsbot handlers onto b. Order matters: the first matching
 // handler wins. Commands come first so they always work; then a user in the
 // feedback mode, whose next message is feedback and nothing else; then the
 // team's replies in the feedback chat, so no live /convert session can swallow
@@ -38,7 +39,7 @@ type Deps struct {
 // callbacks, unsupported media and files; the catch-all text handler (search) is
 // last. docs.route repeats the order of the last handlers for a reply that turns
 // out to be an ordinary message: keep the two in sync.
-func Register(b *bot.Bot, deps Deps, opts ...Option) {
+func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	d := newDocs(deps.Svc, deps.Auth, deps.Log, opts...)
 	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d})
 	d.albumPDFs = conv
@@ -58,6 +59,17 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) {
 	b.RegisterHandlerMatchFunc(d.ownsUnsupported, d.onUnsupported) // before files: an animation also carries a document
 	b.RegisterHandlerMatchFunc(d.ownsFile, d.receive)
 	b.RegisterHandler(bot.HandlerTypeMessageText, "", bot.MatchTypePrefix, d.onText)
+	return func() {
+		d.feedback.Reset()
+		conv.Reset()
+		d.renames.Clear()
+		d.confirms.Clear()
+		d.searches.Clear()
+		d.origins.Clear()
+		d.settingsMsgs.Clear()
+		d.exportProgress.Clear()
+		d.exportStarts.Clear()
+	}
 }
 
 // GroupNotice is the text sent to a group before the bot leaves it.

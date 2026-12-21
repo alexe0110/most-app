@@ -87,7 +87,7 @@ func (d *docs) collectAlbum(ctx context.Context, b *bot.Bot, m *models.Message, 
 		tgUser = m.From.ID
 	}
 	caption := captionTitle(m.Caption)
-	detached := context.WithoutCancel(ctx) // the flush outlives this update's request
+	detached := tg.AlbumContext(ctx) // the flush outlives this update's request
 	isImage := in.Kind == docsbot.KindPhoto || converter.SupportedImageMIME(in.MIME)
 	d.albums.add(fmt.Sprintf("%s:%s", user, group), func(st *albumState) {
 		st.chatID, st.user, st.tgUser, st.group = chatID, user, tgUser, group
