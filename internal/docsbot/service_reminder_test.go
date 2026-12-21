@@ -63,6 +63,10 @@ func TestService_ReminderOptions(t *testing.T) {
 		{"in two weeks: the month has passed", local(2026, 12, 22, 12, 0), day(2027, 1, 5), []int{7, 1, 0}, nil},
 		{"the week opened this morning", local(2026, 12, 22, 12, 0), day(2026, 12, 29), []int{1, 0}, nil},
 		{"the week opens at 10:00 today", local(2026, 12, 22, 9, 59), day(2026, 12, 29), []int{7, 1, 0}, nil},
+		{"the week opens exactly now: not ahead, no longer offered", local(2026, 12, 22, 10, 0), day(2026, 12, 29), []int{1, 0}, nil},
+		{"the day itself exactly now: still the only one left", local(2026, 12, 23, 10, 0), day(2026, 12, 24), []int{0}, nil},
+		{"evening in UTC is the next day in the zone", time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC), day(2026, 12, 24), []int{1, 0}, nil},
+		{"29 February is offered as such", local(2028, 1, 1, 12, 0), day(2028, 2, 29), []int{30, 7, 1, 0}, nil},
 		{"tomorrow, after 10:00: the day only", local(2026, 12, 22, 12, 0), day(2026, 12, 23), []int{0}, nil},
 		{"tomorrow, before 10:00: a day ahead too", local(2026, 12, 22, 9, 0), day(2026, 12, 23), []int{1, 0}, nil},
 		{"today", local(2026, 12, 22, 9, 0), day(2026, 12, 22), nil, docsbot.ErrExpiryPast},
@@ -104,6 +108,8 @@ func TestService_SetReminder(t *testing.T) {
 		{"on the day of a leap day", nil, day(2028, 2, 29), 0, nil, local(2028, 2, 29, 10, 0)},
 		{"a week before 1 March of a leap year", nil, day(2028, 3, 1), 7, nil, local(2028, 2, 23, 10, 0)},
 		{"the window already opened", nil, day(2026, 12, 29), 7, docsbot.ErrLeadUnavailable, time.Time{}},
+		{"a negative lead", nil, day(2027, 12, 31), -1, docsbot.ErrLeadUnavailable, time.Time{}},
+		{"a date too far", nil, day(2057, 1, 1), 0, docsbot.ErrExpiryTooFar, time.Time{}},
 		{"a lead that is not offered", nil, day(2027, 12, 31), 5, docsbot.ErrLeadUnavailable, time.Time{}},
 		{"a date that is today now", nil, day(2026, 12, 22), 0, docsbot.ErrExpiryPast, time.Time{}},
 		{"another user's document", func(e *reminderEnv) docsbot.DocumentID {
@@ -271,4 +277,30 @@ func TestService_UpcomingReminders(t *testing.T) {
 	catalog, err := e.svc.Catalog(t.Context(), user)
 	require.NoError(t, err)
 	require.Equal(t, 12, catalog.Expiries)
+}
+
+// A reminder whose instant is exactly now is not ahead: it is refused, so no
+// job is scheduled for the past, and a minute earlier it is accepted.
+func TestService_SetReminder_instantEqualToNow(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		now     time.Time
+		wantErr error
+	}{
+		{"exactly at the instant", local(2026, 12, 29, 10, 0), docsbot.ErrLeadUnavailable},
+		{"a minute before", local(2026, 12, 29, 9, 59), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReminderEnv(t, tt.now)
+
+			_, err := e.svc.SetReminder(t.Context(), user, e.doc.ID, day(2027, 1, 5), 7)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Empty(t, e.rem.Scheduled())
+		})
+	}
 }

@@ -1,11 +1,14 @@
 package telegram_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -232,4 +235,44 @@ func TestReminder_upcomingList(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":u"))
 	require.Contains(t, last(sent.editMarkups), `"callback_data":"d:rmu"`, "back to the expiries")
+}
+
+// A title is user text: it reaches the reminder screen as plain text, with no
+// parse mode that could read its tags, and the upcoming list shows it as a
+// bounded button label.
+func TestReminder_titleWithMarkupStaysPlain(t *testing.T) {
+	b, sent, repo := newBot(t)
+	title := "<b>Паспорт</b> & <i>\x07" + strings.Repeat("я", 300)
+	doc := seedPassport(repo, title, "u1")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	expires := serviceToday().AddDate(1, 0, 0)
+
+	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires.Format("20060102")+":0"))
+	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
+	require.Contains(t, last(sent.edits), "<b>Паспорт</b>")
+	require.Empty(t, last(sent.editModes), "plain text: tags are not parsed")
+
+	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
+	var kb models.InlineKeyboardMarkup
+	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))
+	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 64)
+	require.Empty(t, last(sent.editModes))
+}
+
+// Pressing a leads button twice, or one for a document deleted meanwhile,
+// schedules once and never fails the chat.
+func TestReminder_doublePressSchedulesOnce(t *testing.T) {
+	b, sent, repo, doc := reminderBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	expires := serviceToday().AddDate(1, 0, 0)
+	set := "d:rms:" + string(doc.ID) + ":" + expires.Format("20060102") + ":30"
+
+	b.ProcessUpdate(ctx, dataCallback(set))
+	b.ProcessUpdate(ctx, dataCallback(set))
+
+	first, ok := repo.Reminders.Get(doc.ID)
+	require.True(t, ok)
+	require.Equal(t, expires.Day(), first.ExpiresOn.Day)
+	require.NotEmpty(t, sent.edits)
+	require.NotContains(t, last(sent.edits), "Что-то пошло не так")
 }

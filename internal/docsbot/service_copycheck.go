@@ -212,6 +212,7 @@ func (s *Service) checkExists(ctx context.Context, user UserID, card Card, b Bin
 		card, err := s.moveCardSync(ctx, user, card, b, SyncFailed, SyncReasonManual)
 		return copyCheck{card: card, outcome: checkUnknown, cause: ErrStorageManual}, err
 	case err != nil:
+		s.unanswered(ctx, card.Doc.ID, b)
 		return copyCheck{card: card, outcome: checkUnknown, cause: err}, nil
 	case exists && card.Doc.ContentDirty:
 		return copyCheck{card: card, outcome: checkPresent}, nil
@@ -236,6 +237,7 @@ func (s *Service) checkOwner(ctx context.Context, user UserID, card Card, b Bind
 		card, err := s.moveCardSync(ctx, user, card, b, SyncMissing, "")
 		return copyCheck{card: card, outcome: checkMissing}, err
 	case err != nil:
+		s.unanswered(ctx, card.Doc.ID, b)
 		return copyCheck{card: card, outcome: checkUnknown, cause: err}, nil
 	case !own:
 		card.Unverified = false
@@ -314,4 +316,18 @@ func (s *Service) allowRemoteCheck(id DocumentID, b Binding) bool {
 	}
 	s.checks[key] = now
 	return true
+}
+
+// unanswered forgets the throttle entry of a lookup the caller stopped (user
+// stop or the CopyCheckBudget) before the cloud answered, so the next check
+// looks the copy up at once instead of reporting its old status as recent.
+// ctx is the caller's, not the per-call one: a cloud slower than
+// remoteCheckTimeout is a non-answer of the cloud and stays throttled.
+func (s *Service) unanswered(ctx context.Context, id DocumentID, b Binding) {
+	if ctx.Err() == nil {
+		return
+	}
+	s.checksMu.Lock()
+	defer s.checksMu.Unlock()
+	delete(s.checks, remoteCheckKey{id: id, binding: b})
 }

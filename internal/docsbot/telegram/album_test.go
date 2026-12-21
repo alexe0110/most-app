@@ -404,6 +404,38 @@ func TestAlbum_pickerDoubleTapOpensOneStatus(t *testing.T) {
 	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 2)
 }
 
+// A second tap on an album picker, a different button included, changes nothing:
+// the album stays where the first tap put it.
+func TestAlbum_secondPickerTapKeepsFirstChoice(t *testing.T) {
+	tests := []struct{ first, second docsbot.Category }{
+		{docsbot.CatInbox, docsbot.CatReceipts},
+		{docsbot.CatReceipts, docsbot.CatInbox},
+		{docsbot.CatInbox, docsbot.CatInbox},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.first)+" then "+string(tt.second), func(t *testing.T) {
+			_, send, _, repo := albumBot(t, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+			var anchor docsbot.DocumentID
+			for _, uid := range []string{"p1", "p2"} {
+				anchor = repo.Seed(docsbot.Document{
+					UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, Kind: docsbot.KindPhoto, MediaGroupID: "alb",
+					TgFileID: "f-" + uid, TgFileUniqueID: uid, CreatedAt: time.Now(),
+				}).ID
+			}
+
+			send(dataCallback("d:ga:" + string(anchor) + ":" + string(tt.first)))
+			send(dataCallback("d:ga:" + string(anchor) + ":" + string(tt.second)))
+
+			saved := repo.SavedFor(docsbottest.TestUserID)
+			require.Len(t, saved, 2)
+			for _, d := range saved {
+				require.Equal(t, tt.first, d.Category)
+			}
+			require.Zero(t, pendingCount(repo))
+		})
+	}
+}
+
 // The pending cap (20 files) keeps an album below the plural boundary of 21.
 func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 	tests := []struct {

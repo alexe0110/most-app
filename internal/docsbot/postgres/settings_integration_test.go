@@ -253,13 +253,15 @@ func TestRepo_SavedForExport(t *testing.T) {
 	// Created newest first, so the expected order differs from insertion order.
 	newest := titled(t, repo, user, "new", "d")
 	oldest := titled(t, repo, user, "old", "d")
-	middle := titled(t, repo, user, "mid", "d")
+	middle, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "d", FileID: "f-mid", FileUniqueID: "mid"})
+	require.NoError(t, err)
+	mustSave(t, repo, user, middle.ID, docsbot.CatInbox) // Inbox is exported like any category
 	for id, age := range map[docsbot.DocumentID]string{oldest.ID: "3 days", middle.ID: "2 days", newest.ID: "1 day"} {
 		_, err := pool.Exec(ctx, "update documents set created_at = now() - $2::interval where id = $1::uuid", string(id), age)
 		require.NoError(t, err)
 	}
 	foreign := titled(t, repo, otherUser, "foreign", "d")
-	_, err := createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
+	_, err = createDoc(ctx, repo, docsbot.IncomingFile{UserID: user, Kind: docsbot.KindDocument, Title: "t", FileID: "f-p", FileUniqueID: "pending"})
 	require.NoError(t, err)
 	removed := titled(t, repo, user, "removed", "d")
 	_, err = repo.DeleteDocument(ctx, user, removed.ID, docsbot.Binding{})

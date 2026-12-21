@@ -1,6 +1,7 @@
 package docsbot_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,25 @@ func TestParseExpiry(t *testing.T) {
 		{"empty", "", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
 		{"three-digit day", "031.12.2027", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
 		{"sign", "+1.12.2027", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"day zero of a single digit", "0.1.2027", midday, docsbot.Date{}, docsbot.ErrExpiryNoSuchDate},
+		{"month zero", "01.00.2027", midday, docsbot.Date{}, docsbot.ErrExpiryNoSuchDate},
+		{"31 April", "31.04.2027", midday, docsbot.Date{}, docsbot.ErrExpiryNoSuchDate},
+		{"29 February 2100 is not a date, before it is too far", "29.02.2100", midday, docsbot.Date{}, docsbot.ErrExpiryNoSuchDate},
+		{"1.1.2030", "1.1.2030", midday, day(2030, 1, 1), nil},
+		{"year zero", "01.01.0000", midday, docsbot.Date{}, docsbot.ErrExpiryPast},
+		{"year beyond the horizon", "01.01.9999", midday, docsbot.Date{}, docsbot.ErrExpiryTooFar},
+		{"spaces inside", "1. 1. 2030", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"newline and tab around", "\t31.12.2027\n", midday, day(2027, 12, 31), nil},
+		{"a second line", "31.12.2027\n1.1.2028", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"html", "<b>31.12.2027</b>", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"control characters", "31.12.2027\x00", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"non-ASCII digits", "٣١.12.2027", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"full-width digits", "３１.１２.２０２７", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"dot only", "..", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"four parts", "1.1.2030.", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"very long input", strings.Repeat("1.", 50000) + "2030", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"very long digits", strings.Repeat("1", 100000) + ".1.2030", midday, docsbot.Date{}, docsbot.ErrExpiryFormat},
+		{"the first moment of the zone's tomorrow", "23.12.2026", time.Date(2026, 12, 22, 19, 0, 0, 0, time.UTC), docsbot.Date{}, docsbot.ErrExpiryPast},
 		{"yesterday", "21.12.2026", midday, docsbot.Date{}, docsbot.ErrExpiryPast},
 		{"today", "22.12.2026", midday, docsbot.Date{}, docsbot.ErrExpiryPast},
 		{"tomorrow", "23.12.2026", midday, day(2026, 12, 23), nil},

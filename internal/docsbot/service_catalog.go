@@ -3,6 +3,7 @@ package docsbot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -100,9 +101,11 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 // Recategorize moves a document to another category. The file of a document
 // backed up to the active cloud is moved by the sync worker; a file in no active
 // cloud or another one stays in its old folder and the card says so. Moving a
-// document out of CatInbox records doc_organized.
+// document out of CatInbox records doc_organized. The target is a regular
+// category: CatInbox only receives new files, so a stale or forged button
+// never puts a sorted document back there.
 func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, cat Category) (Card, error) {
-	if !cat.Valid() {
+	if !slices.Contains(AllCategories, cat) {
 		return Card{}, ErrUnknownCategory
 	}
 	old, err := s.repo.DocumentByID(ctx, user, id)
@@ -116,7 +119,7 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	if _, err = s.syncs.SetCategory(ctx, user, id, cat, b); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
 	}
-	if old.Category == CatInbox && cat != CatInbox {
+	if old.Category == CatInbox {
 		s.track(ctx, Event{User: user, Name: EventDocOrganized, Props: EventProps{Category: cat}})
 	}
 	card, err := s.Card(ctx, user, id)

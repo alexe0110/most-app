@@ -346,3 +346,18 @@ func TestChangeCategory_anotherUsersDocumentIsGone(t *testing.T) {
 		})
 	}
 }
+
+// The picker on a card never offers Inbox, so a button for it comes from an
+// old or forged message; it must not pull a sorted document back into Inbox.
+func TestSetCategory_staleInboxButtonKeepsSortedDocument(t *testing.T) {
+	b, _, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	doc := repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument,
+		Category: docsbot.CatPassport, Title: "Паспорт РК", TgFileID: "f", TgFileUniqueID: "u",
+	})
+
+	b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(doc.ID)+":"+string(docsbot.CatInbox)))
+
+	require.Equal(t, docsbot.CatPassport, repo.Docs[doc.ID].Category)
+}

@@ -135,10 +135,11 @@ func eventScenarios() []struct {
 			{User: user, Name: docsbot.EventDocSaved, Props: docsbot.EventProps{Category: docsbot.CatInbox, Kind: docsbot.KindPhoto}},
 			{User: user, Name: docsbot.EventDocOrganized, Props: docsbot.EventProps{Category: docsbot.CatAuto}},
 		}},
-		{"Inbox to Inbox is not organizing", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+		{"Inbox to Inbox is refused, not organizing", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatInbox, Title: "Секретное название"})
 			_, err := svc.Recategorize(t.Context(), user, doc.ID, docsbot.CatInbox)
-			return err
+			require.ErrorIs(t, err, docsbot.ErrUnknownCategory)
+			return nil
 		}, nil},
 		{"card opened", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "Секретное название"})

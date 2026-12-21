@@ -97,6 +97,8 @@ func TestService_Recategorize_sync(t *testing.T) {
 		{"not connected leaves the file in the old folder", false, nil, docsbot.SyncOK, 0, true},
 		{"file in another cloud stays in the old folder", true, inYandex, docsbot.SyncOK, 0, true},
 		{"sorted out of Inbox: the copy moves, no second upload", true, inInbox, docsbot.SyncPending, 1, false},
+		{"sorted out of Inbox, cloud disconnected: the file stays in the Inbox folder", false, inInbox, docsbot.SyncOK, 0, true},
+		{"sorted out of Inbox, copy in another cloud: no move", true, func(d *docsbot.Document) { inInbox(d); inYandex(d) }, docsbot.SyncOK, 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

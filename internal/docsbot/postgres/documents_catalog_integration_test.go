@@ -96,6 +96,30 @@ func TestSearch_ranking(t *testing.T) {
 			[]string{`C:\scans`},
 		},
 		{
+			"emoji query is a literal substring",
+			[]seed{doc("Чек 🧾 магазин"), doc("Чек магазин")},
+			docsbot.SearchQuery{Text: "🧾"},
+			[]string{"Чек 🧾 магазин"},
+		},
+		{
+			"upper-case Cyrillic query matches a lower-case title",
+			[]seed{doc("договор аренды")},
+			docsbot.SearchQuery{Text: "ДОГОВОР"},
+			[]string{"договор аренды"},
+		},
+		{
+			"HTML in a query is plain text",
+			[]seed{doc("<b>счёт</b>"), doc("счёт")},
+			docsbot.SearchQuery{Text: "<b>"},
+			[]string{"<b>счёт</b>"},
+		},
+		{
+			"offset past the end is empty",
+			[]seed{doc("Чек 1"), doc("Чек 2")},
+			docsbot.SearchQuery{Text: "чек", Offset: 5},
+			nil,
+		},
+		{
 			"Inbox is found by its label",
 			[]seed{{title: "scan", cat: docsbot.CatInbox}, doc("other")},
 			docsbot.SearchQuery{Text: "входящ", Cats: []docsbot.Category{docsbot.CatInbox}, Fuzzy: true},

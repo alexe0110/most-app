@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,4 +176,51 @@ func TestCheckCopies_stopsForTheRightReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A cursor that is garbled, foreign or stale never fails the check: it starts
+// from the oldest copy, as the plain «Проверить» does.
+func TestCheckCopies_garbledCursorStartsOver(t *testing.T) {
+	for _, tt := range []struct{ name, data string }{
+		{"not a uuid", "d:ck:nope:abc"},
+		{"time out of range", "d:ck:00000000-0000-4000-8000-000000000001:zzzzzzzzzzzzzzzz"},
+		{"negative time", "d:ck:00000000-0000-4000-8000-000000000001:-5"},
+		{"extra argument", "d:ck:00000000-0000-4000-8000-000000000001:abc:def"},
+		{"a document that is gone", "d:ck:00000000-0000-4000-8000-0000000000ff:abc"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, ctx, _ := checkBot(t, &checkCloud{}, 2)
+
+			b.ProcessUpdate(ctx, dataCallback(tt.data))
+
+			require.Contains(t, last(sent.edits), "🔎 Проверил")
+			require.NotContains(t, last(sent.edits), "Осталось")
+		})
+	}
+}
+
+// Titles are user text: the button label is plain text, so HTML and control
+// characters in it neither break the screen nor leak into the body.
+func TestCheckCopies_missingDocumentTitleIsPlainButtonText(t *testing.T) {
+	cloud := &checkCloud{gone: map[string]bool{"r0": true}}
+	cloud.IsConnected = true
+	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.Google(cloud))
+	title := "<b>Паспорт</b> & <script>\x07 " + strings.Repeat("я", 500)
+	repo.Seed(docsbot.Document{
+		ID: "00000000-0000-4000-8000-000000000001", UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved,
+		Kind: docsbot.KindDocument, Category: docsbot.CatOther, Title: title, TgFileID: "f", TgFileUniqueID: "u",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "r0", SyncStatus: docsbot.SyncOK,
+	})
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+	b.ProcessUpdate(ctx, dataCallback("d:ck"))
+
+	require.Contains(t, last(sent.edits), "Нет в облаке: 1")
+	require.NotContains(t, last(sent.edits), "Паспорт", "the title is not in the body")
+	var kb models.InlineKeyboardMarkup
+	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))
+	btn := kb.InlineKeyboard[0][0]
+	require.Contains(t, btn.Text, "<b>Паспорт</b>")
+	require.LessOrEqual(t, len([]rune(btn.Text)), 64, "a bounded label")
+	require.LessOrEqual(t, len(btn.CallbackData), 64)
 }

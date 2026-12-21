@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -176,4 +177,125 @@ func TestLogStartedCarriesQueueMeasurements(t *testing.T) {
 	require.EqualValues(t, backlogPriority, entry["priority"])
 	require.GreaterOrEqual(t, entry["queue_wait_ms"], float64(2000))
 	require.Equal(t, "d", entry["doc_id"])
+}
+
+// slotLocker is a fleet of slots shared by concurrent callers.
+type slotLocker struct {
+	mu          sync.Mutex
+	free        int
+	held, peak  int
+	lockedByDoc map[docsbot.DocumentID]bool
+}
+
+func (l *slotLocker) LockCloudWork(ctx context.Context, _ docsbot.UserID, id docsbot.DocumentID) (context.Context, func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lockedByDoc[id] {
+		return ctx, nil, docsbot.ErrCloudBusy
+	}
+	l.lockedByDoc[id] = true
+	return ctx, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		delete(l.lockedByDoc, id)
+	}, nil
+}
+
+func (l *slotLocker) TryOwnerSlot(context.Context, docsbot.UserID, int) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.free == 0 {
+		return false, nil
+	}
+	l.free--
+	l.held++
+	l.peak = max(l.peak, l.held)
+	return true, nil
+}
+
+func (l *slotLocker) giveBack() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.free++
+	l.held--
+}
+
+func TestAcquireCloudWorkConcurrentNeverExceedsOwnerShare(t *testing.T) {
+	const perOwner, callers = 2, 48
+	locker := &slotLocker{free: perOwner, lockedByDoc: make(map[docsbot.DocumentID]bool)}
+	gate := NewOwnerGate(locker, perOwner)
+	var inside, peak atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range callers {
+		wg.Go(func() {
+			<-start
+			id := docsbot.DocumentID(fmt.Sprintf("d%d", i))
+			_, release, err := acquireCloudWork(t.Context(), locker, gate, slog.New(slog.DiscardHandler), "u", id)
+			if err != nil {
+				var snooze *river.JobSnoozeError
+				if !errors.As(err, &snooze) {
+					t.Errorf("refusal must be a snooze, got %v", err)
+				}
+				return
+			}
+			n := inside.Add(1)
+			for {
+				p := peak.Load()
+				if n <= p || peak.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			inside.Add(-1)
+			locker.giveBack()
+			release()
+		})
+	}
+	close(start)
+	wg.Wait()
+	require.LessOrEqual(t, peak.Load(), int32(perOwner))
+	require.LessOrEqual(t, locker.peak, perOwner)
+	require.Empty(t, gate.running, "no entry outlives its job")
+	require.Empty(t, locker.lockedByDoc, "every document lock is released")
+}
+
+// A job that releases twice frees only its own place: the owner's other job
+// keeps its count and its document lock.
+func TestAcquireCloudWorkReleaseTwiceUndoesOnlyItsOwnPlace(t *testing.T) {
+	locker := countingLocker{slotsWon: true}
+	gate := NewOwnerGate(&locker, 2)
+	log := slog.New(slog.DiscardHandler)
+	_, first, err := acquireCloudWork(t.Context(), &locker, gate, log, "u", "d1")
+	require.NoError(t, err)
+	_, second, err := acquireCloudWork(t.Context(), &locker, gate, log, "u", "d2")
+	require.NoError(t, err)
+
+	first()
+	first()
+
+	require.Equal(t, 1, gate.running["u"], "the other job keeps its place")
+	require.Equal(t, 1, locker.held, "the other job keeps its document lock")
+	second()
+	require.Empty(t, gate.running)
+	require.Zero(t, locker.held)
+}
+
+func TestOwnerGateLeaveWithoutEnterNeverGoesNegative(t *testing.T) {
+	gate := NewOwnerGate(nil, 1)
+	gate.leave("u")
+	gate.leave("u")
+	require.Empty(t, gate.running)
+	require.True(t, gate.enter("u"), "a stray leave does not eat the owner's share")
+	require.False(t, gate.enter("u"))
+}
+
+func TestOwnerGateNilCapsNothing(t *testing.T) {
+	var gate *OwnerGate
+	for range 10 {
+		require.True(t, gate.enter("u"))
+	}
+	gate.leave("u")
+	ok, err := gate.takeSlot(t.Context(), "u")
+	require.NoError(t, err)
+	require.True(t, ok)
 }

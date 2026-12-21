@@ -343,3 +343,69 @@ func TestService_CheckCopies_withoutActiveCloud(t *testing.T) {
 	require.Equal(t, docsbot.CopyCheckNotConnected, res.Stop)
 	require.Empty(t, cloud.Calls())
 }
+
+// The list changes between pages: a copy deleted after the cursor leaves the
+// remainder, one added later (newer than the cursor) joins it.
+func TestService_CheckCopies_listChangedBetweenPages(t *testing.T) {
+	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
+	docs := e.seed(7, nil)
+	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	require.NoError(t, err)
+
+	require.NoError(t, e.repo.DeleteDocument(t.Context(), user, docs[6].ID))
+	e.repo.Seed(docsbot.Document{
+		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "новый",
+		BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "rNew", SyncStatus: docsbot.SyncOK,
+	})
+	second, err := e.svc.CheckCopies(t.Context(), user, first.Next)
+
+	require.NoError(t, err)
+	require.Equal(t, 2, second.Present)
+	require.Zero(t, second.Remaining)
+	require.Equal(t, 7, second.Total, "6 left + 1 new")
+}
+
+// A lookup that never got an answer must not be reported from its row on the
+// very next press: stopping, a timeout or a 429 leaves the copy unchecked, so
+// «Проверить ещё» within the throttle window has to look it up, not report
+// the old status as a fresh result.
+func TestService_CheckCopies_unansweredCopyIsLookedUpAgainAtOnce(t *testing.T) {
+	cloud := &copyCloud{gone: map[string]bool{"r1": true}}
+	e := newCheckEnv(t, docsbot.ProviderGoogle, cloud)
+	docs := e.seed(3, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cloud.onCall = func(_ context.Context, n int) {
+		if n == 2 {
+			cancel()
+		}
+	}
+	res, err := e.svc.CheckCopies(ctx, user, docsbot.ExportCursor{})
+	require.NoError(t, err)
+	require.Equal(t, docsbot.CopyCheckInterrupted, res.Stop)
+
+	cloud.onCall = nil
+	next, err := e.svc.CheckCopies(t.Context(), user, res.Next) // no clock move
+
+	require.NoError(t, err)
+	require.Zero(t, next.Recent, "the interrupted copy was never answered")
+	require.Equal(t, 1, next.Missing)
+	require.Equal(t, docs[1].ID, next.MissingDocs[0].ID)
+}
+
+// A cloud slower than the per-copy timeout gave no answer, but the caller did
+// not stop the check: the copy stays throttled, so the cloud is not asked again.
+func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
+	cloud := &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}}
+	e := newCheckEnv(t, docsbot.ProviderGoogle, cloud)
+	e.seed(1, nil)
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Unknown)
+
+	cloud.errs = nil
+	next, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{}) // no clock move
+
+	require.NoError(t, err)
+	require.Equal(t, 1, next.Recent)
+	require.Len(t, cloud.Calls(), 1, "not looked up again within the minute")
+}

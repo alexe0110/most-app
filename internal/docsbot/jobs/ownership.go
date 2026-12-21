@@ -89,7 +89,8 @@ func (g *OwnerGate) takeSlot(ctx context.Context, user docsbot.UserID) (bool, er
 
 // acquireCloudWork takes, in order, the owner's place in this process, the
 // document lock and one of the owner's fleet-wide slots. A refusal at any step
-// snoozes the job, which costs no attempt. The returned release frees all three.
+// snoozes the job, which costs no attempt. The returned release frees all three
+// and is idempotent: a second call must not undo another job's place.
 func acquireCloudWork(ctx context.Context, svc cloudLocker, gate *OwnerGate, log *slog.Logger, user docsbot.UserID, id docsbot.DocumentID) (context.Context, func(), error) {
 	if !gate.enter(user) {
 		log.DebugContext(ctx, "owner cloud slots busy", "user_id", user, "doc_id", id, "scope", "process")
@@ -114,10 +115,10 @@ func acquireCloudWork(ctx context.Context, svc cloudLocker, gate *OwnerGate, log
 		log.DebugContext(ctx, "owner cloud slots busy", "user_id", user, "doc_id", id, "scope", "fleet")
 		return ctx, nil, ownerSnooze()
 	}
-	return workCtx, func() {
+	return workCtx, sync.OnceFunc(func() {
 		release()
 		gate.leave(user)
-	}, nil
+	}), nil
 }
 
 func ownerSnooze() error {
