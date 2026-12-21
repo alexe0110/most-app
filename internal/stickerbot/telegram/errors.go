@@ -27,10 +27,12 @@ type problem struct {
 func explain(err error) problem {
 	var rl *stickerbot.RateLimitedError
 	switch {
+	// The unconfirmed errors go first: they also wrap the call's own failure.
+	// Repeating could make the sticker or the set twice, so no retry buttons.
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
-		// First: the error also wraps the call's own failure. Repeating could
-		// make the sticker or the set twice, so no retry buttons.
 		return problem{textUnconfirmed, false}
+	case errors.Is(err, stickerbot.ErrSetUnconfirmed):
+		return problem{textSetUnconfirmed, false}
 	case errors.As(err, &rl):
 		return problem{fmt.Sprintf(textRateLimited, max(1, int(math.Ceil(rl.RetryAfter.Seconds())))), true}
 	case admission.Rejected(err):
@@ -59,14 +61,15 @@ func explain(err error) problem {
 // Telegram limit, not a failure worth an error log.
 func known(err error) bool { return explain(err).text != textFailed }
 
-// logFailure logs a failed use case once: an unknown error or a set left
-// without a pack (it needs a person, whatever the cause) at Error, an
-// unconfirmed Telegram call at Warn, the rest at Info. Content and file ids
-// are never logged.
+// logFailure logs a failed use case once: an unknown error, a set left
+// without a pack or a set whose outcome is unknown (they need a person,
+// whatever the cause) at Error, an unconfirmed sticker add at Warn, the rest
+// at Info. Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
 	switch {
-	case errors.Is(err, stickerbot.ErrOrphanSet) || (!known(err) && !errors.Is(err, context.Canceled)):
+	case errors.Is(err, stickerbot.ErrOrphanSet), errors.Is(err, stickerbot.ErrSetUnconfirmed),
+		!known(err) && !errors.Is(err, context.Canceled):
 		level = slog.LevelError
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
 		level = slog.LevelWarn
@@ -109,7 +112,8 @@ func (h *handlers) show(ctx context.Context, b *bot.Bot, chat int64, msg int, te
 // editWaiting edits a message and, if Telegram answers 429, waits the
 // retry_after it asks for and edits once more, when that fits ctx's deadline.
 // Telegram rejected the first edit, so the second one cannot apply it twice.
-// Like retryOnRateLimit in Most Files, which bots may not share.
+// Most Files has a similar helper (retryOnRateLimit); a shared one in
+// platform/tg is a separate change.
 func editWaiting(ctx context.Context, out tg.Sender, chat int64, msg int, text string, opts ...tg.MsgOpt) error {
 	err := out.TryEdit(ctx, chat, msg, text, opts...)
 	var limited *bot.TooManyRequestsError

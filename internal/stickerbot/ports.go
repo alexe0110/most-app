@@ -98,11 +98,11 @@ type Sets interface {
 	// Upload stores a static sticker file for later use in a set and returns its file id.
 	Upload(ctx context.Context, user int64, png []byte) (fileID string, err error)
 	// Create makes a set; ErrNameTaken if the name is in use. Its domain
-	// errors are Telegram's refusals; any other error may come after Telegram
-	// created the set.
+	// errors, ErrRejected and *RateLimitedError are Telegram's refusals; any
+	// other error may come before or after Telegram created the set.
 	Create(ctx context.Context, s NewSet) error
-	// Add appends a sticker; ErrSetFull, ErrSetGone, ErrBadEmoji. Any other
-	// error may come after Telegram added it.
+	// Add appends a sticker; ErrSetFull, ErrSetGone, ErrBadEmoji, ErrRejected.
+	// Any other error, but a rate limit, may come after Telegram added it.
 	Add(ctx context.Context, user int64, name string, st InputSticker) error
 	// Get reads a set; ErrSetGone if it no longer exists.
 	Get(ctx context.Context, name string) (Set, error)

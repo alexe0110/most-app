@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -97,16 +98,26 @@ func TestOtherMedia(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "без анимации")
 }
 
+// errRejected is Telegram refusing to create a set: nothing was made, a retry is safe.
+var errRejected = fmt.Errorf("createNewStickerSet: %w", stickerbot.ErrRejected)
+
 func TestFailureKeepsTheDraftForRetry(t *testing.T) {
+	limited := &stickerbot.RateLimitedError{RetryAfter: 5 * time.Second}
 	tests := []struct {
-		name string
-		err  error  // Telegram's answer to creating the pack
-		want string // the failure the user sees
+		name   string
+		script func(e *env, failing bool) // makes the pack fail, or not
+		want   string                     // the failure the user sees
 	}{
-		{name: "telegram down", err: errors.New("telegram is down"), want: "Что-то пошло не так"},
+		{name: "telegram refused", script: createFails(errRejected), want: "Что-то пошло не так"},
+		{name: "rate limited", script: createFails(limited), want: "Telegram просит подождать 5 с."},
 		{
-			name: "rate limited", err: &stickerbot.RateLimitedError{RetryAfter: 5 * time.Second},
-			want: "Telegram просит подождать 5 с.",
+			// The cleanup's rate limit is not the user's: they may retry now.
+			name: "pack not stored and the cleanup rate limited",
+			script: func(e *env, failing bool) {
+				e.repo.Fail("CreatePack", iff(failing, errors.New("db down")))
+				e.sets.Fail("DeleteSet", iff(failing, error(limited)))
+			},
+			want: "Что-то пошло не так",
 		},
 	}
 	for _, tt := range tests {
@@ -115,13 +126,14 @@ func TestFailureKeepsTheDraftForRetry(t *testing.T) {
 			e.photo("ph1", "")
 			btn := e.api.last(t, "sendMessage").button(t, "st:e:")
 
-			e.sets.Fail("Create", tt.err)
+			tt.script(e, true)
 			e.press(btn)
 			failed := e.api.last(t, "editMessageText")
 			require.Contains(t, failed.form["text"], tt.want)
 			require.Contains(t, failed.data(t), btn, "the same buttons come back")
+			require.Empty(t, e.repo.Live(userID))
 
-			e.sets.Fail("Create", nil)
+			tt.script(e, false)
 			e.press(btn)
 			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
 			packs := e.repo.Live(userID)
@@ -129,6 +141,19 @@ func TestFailureKeepsTheDraftForRetry(t *testing.T) {
 			require.Len(t, e.sets.Set(packs[0].Name).Stickers, 1)
 		})
 	}
+}
+
+// createFails makes creating a set fail with err, or succeed.
+func createFails(err error) func(e *env, failing bool) {
+	return func(e *env, failing bool) { e.sets.Fail("Create", iff(failing, err)) }
+}
+
+// iff is err when on, nil otherwise.
+func iff(on bool, err error) error {
+	if on {
+		return err
+	}
+	return nil
 }
 
 func TestStickerAddedButCountNotStored(t *testing.T) {
@@ -196,7 +221,7 @@ func TestStatusMessageFailures(t *testing.T) {
 		},
 		{
 			name: "5xx on the failure edit: the failure is sent anew", method: "editMessageText", ans: serverError(),
-			setup: func(e *env) { e.sets.Fail("Create", errors.New("telegram is down")) },
+			setup: func(e *env) { e.sets.Fail("Create", errRejected) },
 			shown: "Что-то пошло не так", shownBy: "sendMessage", statusSent: true, sends: 2, edits: 1,
 		},
 	}
@@ -264,7 +289,7 @@ func TestExpiredUpdateStillShowsTheOutcome(t *testing.T) {
 		sets   []int // stickers in each set in Telegram
 	}{
 		{name: "count not stored", before: 1, method: "SetPackCount", shown: "Добавил в пак «Мои стикеры» (2 из 120)", sets: []int{2}},
-		{name: "pack not stored: the set is cleaned up", method: "CreatePack", shown: "Что-то пошло не так"},
+		{name: "pack stored after the update expired", method: "CreatePack", shown: "Создал пак", sets: []int{1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -286,6 +311,7 @@ func TestExpiredUpdateStillShowsTheOutcome(t *testing.T) {
 			gate.RequireEntered(t)
 
 			cancel()
+			gate.Release()
 
 			require.NoError(t, stickerbottest.RequireReturn(t, returned))
 			shown := e.api.lastText(t)
@@ -303,15 +329,25 @@ func TestFailureWithoutRetry(t *testing.T) {
 		setup func(e *env)
 		want  string
 		sets  []int // stickers in each set in Telegram
+		live  int   // packs stored
 	}{
 		{name: "unreadable image", conv: stickerbottestConverterErr(), setup: func(*env) {}, want: "Не смог прочитать картинку"},
 		{
-			name: "telegram outcome unknown", conv: stickerbottest.FakeConverter{W: 800, H: 600},
+			name: "set creation unconfirmed", conv: stickerbottest.FakeConverter{W: 800, H: 600},
 			setup: func(e *env) {
 				e.sets.Lose("Create", errors.New("telegram is down"))
 				e.sets.Fail("Get", errors.New("telegram is down"))
 			},
-			want: "не знаю, получилось ли", sets: []int{1},
+			want: "не знаю, создался ли пак", sets: []int{1},
+		},
+		{
+			name: "sticker add unconfirmed", conv: stickerbottest.FakeConverter{W: 800, H: 600},
+			setup: func(e *env) {
+				e.photo("before", "🙂")
+				e.sets.Lose("Add", errors.New("telegram is down"))
+				e.sets.Fail("Get", errors.New("telegram is down"))
+			},
+			want: "не знаю, добавился ли стикер", sets: []int{2}, live: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -323,7 +359,7 @@ func TestFailureWithoutRetry(t *testing.T) {
 			require.Contains(t, failed.form["text"], tt.want)
 			require.Empty(t, failed.data(t), "no retry buttons")
 			require.Equal(t, tt.sets, e.sets.Sizes())
-			require.Empty(t, e.repo.Live(userID))
+			require.Len(t, e.repo.Live(userID), tt.live)
 		})
 	}
 }

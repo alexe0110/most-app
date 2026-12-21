@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -93,4 +94,6 @@ func TestExplain(t *testing.T) {
 	require.False(t, known(fmt.Errorf("boom")))
 	unconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrUnconfirmed, &stickerbot.RateLimitedError{RetryAfter: 1e9})
 	require.Equal(t, problem{textUnconfirmed, false}, explain(unconfirmed), "never offered as a retry")
+	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
+	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
 }

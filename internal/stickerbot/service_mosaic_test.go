@@ -129,7 +129,7 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 				e.sets.Lose("Create", context.DeadlineExceeded)
 				e.sets.Fail("Get", errors.New("telegram is down"))
 			},
-			want: stickerbot.ErrUnconfirmed,
+			want: stickerbot.ErrSetUnconfirmed,
 			sets: []int{2},
 		},
 		{

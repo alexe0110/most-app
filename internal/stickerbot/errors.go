@@ -23,10 +23,16 @@ var (
 	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
-	// ErrUnconfirmed means Telegram may or may not have done what it was
-	// asked and reading the set back did not tell which: repeating the call
-	// blindly could do it twice.
-	ErrUnconfirmed = errors.New("stickerbot: outcome of a Telegram call is unknown")
+	// ErrRejected means Telegram answered a sticker call with a refusal the
+	// bot has no closer error for: nothing changed in Telegram.
+	ErrRejected = errors.New("stickerbot: Telegram refused the request")
+	// ErrUnconfirmed means Telegram may or may not have added a sticker and
+	// reading the set back did not confirm it: adding again could make it twice.
+	ErrUnconfirmed = errors.New("stickerbot: outcome of adding a sticker is unknown")
+	// ErrSetUnconfirmed means a new set may or may not exist, or may or may
+	// not be stored as a pack, and the bot could not confirm which: it is
+	// neither adopted nor deleted, a person settles it.
+	ErrSetUnconfirmed = errors.New("stickerbot: outcome of creating a sticker set is unknown")
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
@@ -46,10 +52,11 @@ func (e *RateLimitedError) Error() string {
 
 // definitive reports a Telegram answer that refused a sticker call: nothing
 // changed in Telegram. Any other error (a timeout, a 5xx, a dropped
-// connection, an expired request) leaves the outcome unknown.
+// connection, an expired request) leaves the outcome unknown: the request may
+// still land in Telegram later.
 func definitive(err error) bool {
 	var rl *RateLimitedError
-	return errors.As(err, &rl) ||
+	return errors.As(err, &rl) || errors.Is(err, ErrRejected) ||
 		errors.Is(err, ErrSetFull) || errors.Is(err, ErrSetGone) || errors.Is(err, ErrNameTaken) ||
 		errors.Is(err, ErrBadEmoji) || errors.Is(err, ErrStickerGone) || errors.Is(err, ErrUnsupportedImage) ||
 		errors.Is(err, ErrFileTooLarge) || errors.Is(err, ErrImageTooLarge)

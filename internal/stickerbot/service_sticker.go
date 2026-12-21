@@ -82,12 +82,12 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 	before := -1 // stickers in the set before the add; -1 if unknown
 	set, err := s.sets.Get(ctx, cur.Name)
 	switch {
+	case errors.Is(err, ErrSetGone): // nothing to add to: a new set below
+	case ctx.Err() != nil: // the request expired before the add was sent
+		return Added{}, fmt.Errorf("add sticker: %w", ctx.Err())
 	case err == nil:
 		before = len(set.Stickers)
 		err = s.sets.Add(ctx, u.TgID, cur.Name, st)
-	case errors.Is(err, ErrSetGone): // nothing to add to: a new set below
-	case ctx.Err() != nil: // the request expired before the add was sent
-		return Added{}, fmt.Errorf("read sticker set: %w", err)
 	default:
 		s.log.WarnContext(ctx, "read sticker set before add", "set", cur.Name, "err", err)
 		err = s.sets.Add(ctx, u.TgID, cur.Name, st)
@@ -114,12 +114,11 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 	return Added{Pack: cur, StickerFileID: last}, nil
 }
 
-// settleAdd reads the set back after an add that got no clear answer. One
-// sticker more than before: Telegram added it. As many as before, or no set
-// at all: it did not, and addErr stands, so the user may retry. Without the
-// count from before, or with any other count, the outcome is ErrUnconfirmed.
-// The stored count is no reference: the user may have edited the set in
-// @Stickers since.
+// settleAdd reads the set back after an add that got no clear answer. Only
+// one sticker more than before counts: Telegram added it. Anything else is
+// ErrUnconfirmed: as many as before, or no set, is no proof, since the
+// request may still land in Telegram. The stored count is no reference
+// either: the user may have edited the set in @Stickers since.
 func (s *Service) settleAdd(ctx context.Context, name string, before int, addErr error) error {
 	if before < 0 {
 		return fmt.Errorf("add sticker to %s: %w: %w", name, ErrUnconfirmed, addErr)
@@ -128,8 +127,6 @@ func (s *Service) settleAdd(ctx context.Context, name string, before int, addErr
 	defer cancel()
 	set, err := s.sets.Get(ctx, name)
 	switch {
-	case errors.Is(err, ErrSetGone) || (err == nil && len(set.Stickers) == before):
-		return fmt.Errorf("add sticker: %w", addErr)
 	case err != nil:
 		return fmt.Errorf("add sticker to %s: %w: %w; read back: %w", name, ErrUnconfirmed, addErr, err)
 	case len(set.Stickers) != before+1:
