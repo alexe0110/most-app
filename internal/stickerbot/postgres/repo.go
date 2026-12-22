@@ -167,6 +167,36 @@ func (r *Repo) SetPackCount(ctx context.Context, user stickerbot.UserID, id stic
 	return nil
 }
 
+// SetPackTitle stores the title of one of the user's live packs.
+func (r *Repo) SetPackTitle(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID, title string) error {
+	uid, pid, err := ids(user, id)
+	if err != nil {
+		return err
+	}
+	n, err := r.q.SetPackTitle(ctx, SetPackTitleParams{UserID: uid, ID: pid, Title: title})
+	if err != nil {
+		return fmt.Errorf("set pack title: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("set pack title: %w", stickerbot.ErrNotFound)
+	}
+	return nil
+}
+
+// OtherStickerTitles lists the titles of the user's sticker packs but one,
+// deleted packs included.
+func (r *Repo) OtherStickerTitles(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) ([]string, error) {
+	uid, pid, err := ids(user, id)
+	if err != nil {
+		return nil, err
+	}
+	titles, err := r.q.ListOtherStickerTitles(ctx, ListOtherStickerTitlesParams{UserID: uid, ID: pid})
+	if err != nil {
+		return nil, fmt.Errorf("list sticker pack titles: %w", err)
+	}
+	return titles, nil
+}
+
 // SetCurrentPack moves "current" to a live sticker pack and clears the pending
 // title, in one transaction.
 func (r *Repo) SetCurrentPack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) error {

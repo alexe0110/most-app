@@ -193,6 +193,61 @@ func TestCreatePackReplaces(t *testing.T) {
 	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 }
 
+// A rename touches one live pack of its owner; the titles that prove a
+// continuation's number are the owner's other sticker packs, deleted ones too.
+func TestPackTitles(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u, other := f.user(t), f.user(t)
+	create := func(owner stickerbot.UserID, kind stickerbot.Kind, title string) stickerbot.Pack {
+		p, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: owner, Kind: kind, Name: uniqueName("t"), Title: title, Count: 3})
+		require.NoError(t, err)
+		return p
+	}
+	deleted := create(u, stickerbot.KindStickers, "Коты")
+	require.NoError(t, f.repo.DeletePack(ctx, u, deleted.ID))
+	create(u, stickerbot.KindStickers, "Псы")
+	create(u, stickerbot.KindStickers, "Псы")
+	create(u, stickerbot.KindMosaic, "Мозаика")
+	create(other, stickerbot.KindStickers, "Чужой")
+	pack := create(u, stickerbot.KindStickers, "Коты 2")
+
+	titles, err := f.repo.OtherStickerTitles(ctx, u, pack.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"Коты", "Псы"}, titles)
+
+	require.NoError(t, f.repo.SetNextTitle(ctx, u, "Следующий"))
+	tests := []struct {
+		name string
+		user stickerbot.UserID
+		id   stickerbot.PackID
+		want error
+	}{
+		{"another user", other, pack.ID, stickerbot.ErrNotFound},
+		{"deleted pack", u, deleted.ID, stickerbot.ErrNotFound},
+		{"not an id", u, "nope", stickerbot.ErrNotFound},
+		{"the owner", u, pack.ID, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.ErrorIs(t, f.repo.SetPackTitle(ctx, tt.user, tt.id, "Ежи"), tt.want)
+			got, err := f.repo.Pack(ctx, u, pack.ID)
+			require.NoError(t, err)
+			want := pack
+			if tt.want == nil {
+				want.Title = "Ежи"
+			}
+			require.Equal(t, want, got, "nothing but the title")
+		})
+	}
+	titles, err = f.repo.OtherStickerTitles(ctx, u, pack.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"Коты", "Псы"}, titles, "the deleted pack keeps its title")
+	set, err := f.repo.Settings(ctx, u)
+	require.NoError(t, err)
+	require.Equal(t, "Следующий", set.NextTitle)
+}
+
 // listed is the ids of the user's packs of a kind as /packs lists them, up to 100.
 func (f fixture) listed(t *testing.T, u stickerbot.UserID, kind stickerbot.Kind) []stickerbot.PackID {
 	t.Helper()

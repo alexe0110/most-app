@@ -23,6 +23,7 @@ import (
 // rawAPI answers every call with body and status, recording the multipart form.
 type rawAPI struct {
 	mu     sync.Mutex
+	method string
 	status int
 	body   string
 	form   map[string]string
@@ -33,6 +34,7 @@ func (a *rawAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(1 << 20)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.method = r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	a.form, a.files = map[string]string{}, map[string]string{}
 	for k, v := range r.Form {
 		a.form[k] = v[0]
@@ -91,6 +93,54 @@ func TestSetsUploadAndAdd(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(a.form["sticker"]), &st))
 	require.Equal(t, models.InputSticker{Sticker: "F1", Format: "static", EmojiList: []string{"😎"}}, st)
 	require.Error(t, sets.Add(t.Context(), 7, "s_by_bot", stickerbot.InputSticker{PNG: []byte("x")}), "add takes uploaded files only")
+}
+
+func TestSetsChange(t *testing.T) {
+	none := map[string]string{}
+	tests := []struct {
+		name, method string
+		call         func(telegram.Sets) error
+		form, files  map[string]string // the whole request: a field left out resets
+	}{
+		{
+			"title", "setStickerSetTitle",
+			func(s telegram.Sets) error { return s.SetTitle(t.Context(), "s_by_bot", "Коты @bot") },
+			map[string]string{"name": "s_by_bot", "title": "Коты @bot"}, none,
+		},
+		{
+			"sticker cover", "setStickerSetThumbnail",
+			func(s telegram.Sets) error { return s.SetStickerCover(t.Context(), 7, "s_by_bot", []byte("png")) },
+			map[string]string{"name": "s_by_bot", "user_id": "7", "format": "static"}, map[string]string{"thumbnail": "png"},
+		},
+		{
+			"sticker cover reset", "setStickerSetThumbnail",
+			func(s telegram.Sets) error { return s.SetStickerCover(t.Context(), 7, "s_by_bot", nil) },
+			map[string]string{"name": "s_by_bot", "user_id": "7", "format": "static"}, none,
+		},
+		{
+			"emoji cover", "setCustomEmojiStickerSetThumbnail",
+			func(s telegram.Sets) error { return s.SetEmojiCover(t.Context(), "e_by_bot", "C1") },
+			map[string]string{"name": "e_by_bot", "custom_emoji_id": "C1"}, none,
+		},
+		{
+			"emoji cover reset", "setCustomEmojiStickerSetThumbnail",
+			func(s telegram.Sets) error { return s.SetEmojiCover(t.Context(), "e_by_bot", "") },
+			map[string]string{"name": "e_by_bot"}, none,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, b := newRawAPI(t, 200, `{"ok":true,"result":true}`)
+			sets := telegram.NewSets(b, slog.New(slog.DiscardHandler))
+			require.NoError(t, tt.call(sets))
+			require.Equal(t, tt.method, a.method)
+			require.Equal(t, tt.form, a.form)
+			require.Equal(t, tt.files, a.files)
+
+			a.status, a.body = 400, `{"ok":false,"error_code":400,"description":"Bad Request: STICKERSET_INVALID"}`
+			require.ErrorIs(t, tt.call(sets), stickerbot.ErrSetGone)
+		})
+	}
 }
 
 // Simulated Bot API error responses follow the documented ok/error_code/

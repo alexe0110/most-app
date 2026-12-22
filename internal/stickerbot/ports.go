@@ -23,6 +23,12 @@ type Repo interface {
 	// transaction.
 	CreatePack(ctx context.Context, p NewPack) (Pack, error)
 	SetPackCount(ctx context.Context, user UserID, id PackID, count int) error
+	// SetPackTitle stores the title of a live pack; ErrNotFound if there is no
+	// such pack.
+	SetPackTitle(ctx context.Context, user UserID, id PackID, title string) error
+	// OtherStickerTitles lists the distinct titles of the user's sticker packs
+	// but id, deleted ones included.
+	OtherStickerTitles(ctx context.Context, user UserID, id PackID) ([]string, error)
 	// SetCurrentPack makes a live sticker pack current and clears the pending
 	// title, in one transaction; ErrNotFound if there is no such pack.
 	SetCurrentPack(ctx context.Context, user UserID, id PackID) error
@@ -94,6 +100,9 @@ type Converter interface {
 	// Tiles crops the image to the grid's proportions and cuts it into
 	// 100×100 PNG tiles, row by row.
 	Tiles(ctx context.Context, data []byte, g Grid) ([][]byte, error)
+	// Cover makes a sticker set's cover: the whole picture in the middle of a
+	// transparent PNG of CoverSide pixels a side, at most MaxCoverBytes.
+	Cover(ctx context.Context, data []byte) ([]byte, error)
 }
 
 // Sets is Telegram's sticker set API.
@@ -113,6 +122,17 @@ type Sets interface {
 	DeleteSticker(ctx context.Context, fileID string) error
 	// DeleteSet deletes a set; ErrSetGone if it no longer exists.
 	DeleteSet(ctx context.Context, name string) error
+	// SetTitle renames a set; ErrSetGone if it no longer exists. Repeating it
+	// is safe.
+	SetTitle(ctx context.Context, name, title string) error
+	// SetStickerCover makes a PNG from Converter.Cover the cover of a sticker
+	// pack; nil resets it to the first sticker. Its domain errors, ErrRejected
+	// and *RateLimitedError are refusals; any other error may come after
+	// Telegram changed the cover. Repeating it is safe.
+	SetStickerCover(ctx context.Context, user int64, name string, png []byte) error
+	// SetEmojiCover is SetStickerCover for a custom-emoji set: the cover is one
+	// of the set's own emoji; "" resets it.
+	SetEmojiCover(ctx context.Context, name, emojiID string) error
 }
 
 // Payments is Telegram's Stars API.

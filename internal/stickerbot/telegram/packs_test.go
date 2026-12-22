@@ -337,7 +337,7 @@ func TestPacks_doubleTap(t *testing.T) {
 
 func TestPacks_garbagePackID(t *testing.T) {
 	for _, id := range []string{"", "nope", "../x", "<b>\x00", strings.Repeat("9", 40)} {
-		for _, prefix := range []string{"st:p:", "st:cur:", "st:rm:", "st:rmy:"} {
+		for _, prefix := range []string{"st:p:", "st:cur:", "st:rm:", "st:rmy:", "st:rn:", "st:cv:"} {
 			t.Run(prefix+id, func(t *testing.T) {
 				e := defaultEnv(t)
 				e.seedPacks(stickerbot.KindStickers, 2)
@@ -380,7 +380,7 @@ func TestPacks_listReadFails(t *testing.T) {
 
 // Malformed data and another user's taps do nothing to a pack.
 func TestPacks_refusedButtons(t *testing.T) {
-	for _, prefix := range []string{"st:p:", "st:cur:", "st:rm:", "st:rmy:"} {
+	for _, prefix := range []string{"st:p:", "st:cur:", "st:rm:", "st:rmy:", "st:rn:", "st:cv:", "st:cvr:"} {
 		for _, suffix := range []string{":", ":s", ":s0", ":m-1", ":x1", ":s1:s1", ":s99999999999999999999"} {
 			t.Run("malformed "+prefix+suffix, func(t *testing.T) {
 				e := defaultEnv(t)

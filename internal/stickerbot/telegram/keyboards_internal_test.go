@@ -28,6 +28,7 @@ func TestKeyboardsFit(t *testing.T) {
 	from := listPage{stickerbot.KindMosaic, math.MaxInt} // the longest list page
 	require.Len(t, cbRemoveYes+string(id)+from.data(), 64, "the longest data")
 	short := func(s string) string { return s }
+	btn := packButton{id, from}
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok),
 		gridKeyboard(tok, stickerbot.Grids(800, 600)),
@@ -47,12 +48,16 @@ func TestKeyboardsFit(t *testing.T) {
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
 		titleCancelKeyboard(tok),
 		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
+		toPackKeyboard(btn), renameKeyboard(tok), draftKeyboard(tok, draft{setName: "s_by_bot", cover: true}),
+		coverResetKeyboard(btn), coverFailKeyboard(btn, cbCoverReset+string(id)+from.data(), stickerbot.ErrCoverUnconfirmed),
+		keyboard(coverNumbers(cbCoverRow, btn, stickerbot.MaxMosaicSide, 0)...),
+		keyboard(coverNumbers(cbCoverTile, btn, stickerbot.MaxMosaicSide, stickerbot.MaxMosaicTiles-stickerbot.MaxMosaicSide)...),
 		receiptKeyboard(tok, make([]stickerbot.Receipt, stickerbot.MaxReceipts)), // the longest pick, the last index
 		receiptKeyboard(tok, []stickerbot.Receipt{ // four-digit prices: a fifth digit needs a shorter label
 			{Product: stickerbot.ProProduct, Amount: 9999}, {Product: "old_offer", Amount: 9999},
 		}),
 	}
-	limits := map[int]int{1: 25, 2: 15, 3: 10, 4: 2}
+	limits := map[int]int{1: 25, 2: 15, 3: 10, 4: 2, coverRowLen: 2}
 	for _, kb := range kbs {
 		for _, row := range kb.InlineKeyboard {
 			for _, b := range row {
@@ -61,6 +66,66 @@ func TestKeyboardsFit(t *testing.T) {
 				require.True(t, b.CallbackData != "" || b.URL != "", b.Text)
 			}
 		}
+	}
+}
+
+// callback takes the first prefix that matches, so none may begin with another.
+func TestRoutesDoNotShadow(t *testing.T) {
+	routes := (&handlers{}).routes()
+	for i, a := range routes {
+		require.True(t, strings.HasPrefix(a.prefix, cbPrefix), a.prefix)
+		for j, b := range routes {
+			require.False(t, i != j && strings.HasPrefix(a.prefix, b.prefix), "%q is handled as %q", a.prefix, b.prefix)
+		}
+	}
+}
+
+func TestCoverScreen(t *testing.T) {
+	btn := packButton{"p", listPage{stickerbot.KindMosaic, 2}}
+	end := []string{"st:cvr:p:m2", "st:p:p:m2"}
+	tests := []struct {
+		name  string
+		pack  stickerbot.Pack
+		text  string
+		first string // the first number's data
+		rows  []int  // numbers per keyboard row
+	}{
+		{"stickers", stickerbot.Pack{Kind: stickerbot.KindStickers}, "Пришли сюда стикер", "", nil},
+		{"rows", stickerbot.Pack{Kind: stickerbot.KindMosaic, Grid: stickerbot.Grid{Cols: 7, Rows: 7}}, "Выбери строку", "st:cvl:p:m2:1", []int{5, 2}},
+		{"ten rows", stickerbot.Pack{Kind: stickerbot.KindMosaic, Grid: stickerbot.Grid{Cols: 5, Rows: 10}}, "Выбери строку", "st:cvl:p:m2:1", []int{5, 5}},
+		{"one row", stickerbot.Pack{Kind: stickerbot.KindMosaic, Grid: stickerbot.Grid{Cols: 6, Rows: 1}}, "Выбери столбец", "st:cvt:p:m2:1", []int{5, 1}},
+		{"one column", stickerbot.Pack{Kind: stickerbot.KindMosaic, Grid: stickerbot.Grid{Cols: 1, Rows: 4}}, "Выбери строку", "st:cvt:p:m2:1", []int{4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, kb := coverScreen(tt.pack, btn)
+			require.Contains(t, text, tt.text)
+			var rows []int
+			var tail []string
+			for _, row := range kb.InlineKeyboard {
+				if row[0].Text == btnCoverReset || row[0].Text == btnToPack {
+					tail = append(tail, row[0].CallbackData)
+				} else {
+					rows = append(rows, len(row))
+				}
+			}
+			require.Equal(t, tt.rows, rows)
+			require.Equal(t, end, tail)
+			if tt.first != "" {
+				require.Equal(t, tt.first, kb.InlineKeyboard[0][0].CallbackData)
+			}
+		})
+	}
+}
+
+func TestParseCoverButton(t *testing.T) {
+	btn, n, ok := parseCoverButton("p:m12:50")
+	require.True(t, ok)
+	require.Equal(t, packButton{"p", listPage{stickerbot.KindMosaic, 12}}, btn)
+	require.Equal(t, 50, n)
+	for _, bad := range []string{"", "p", "p:m1", "p:m1:", "p:m1:0", "p:m1:-1", "p:m1:+1", "p:m1:01", "p:m1:x", "p:x:1", "p:m0:1", "p:m1:1:1", "p:m1:99999999999999999999"} {
+		_, _, ok := parseCoverButton(bad)
+		require.False(t, ok, bad)
 	}
 }
 
@@ -137,6 +202,9 @@ func TestExplain(t *testing.T) {
 	require.False(t, known(fmt.Errorf("boom")))
 	unconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrUnconfirmed, &stickerbot.RateLimitedError{RetryAfter: 1e9})
 	require.Equal(t, problem{textUnconfirmed, false}, explain(unconfirmed), "never offered as a retry")
+	require.True(t, explain(fmt.Errorf("%w: %w", stickerbot.ErrCoverUnconfirmed, context.DeadlineExceeded)).retry)
+	require.True(t, explain(stickerbot.ErrCoverRejected).retry)
+	require.False(t, explain(stickerbot.ErrSetChanged).retry)
 	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
 	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
 }

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -34,7 +35,15 @@ const (
 	cbWipeNo      = "st:wn"
 	// cbFeedbackCancel cancels a support prompt or the payment picker.
 	cbFeedbackCancel = "st:fbx"
-	cbReceipt        = "st:ps:" // <tok>:<index in the pick, or receiptNone>
+	cbReceipt        = "st:ps:"  // <tok>:<index in the pick, or receiptNone>
+	cbRename         = "st:rn:"  // <pack id><list page>
+	cbRenameSave     = "st:rns:" // <tok>
+	cbRenameCancel   = "st:rnx:" // <tok>
+	cbCover          = "st:cv:"  // <pack id><list page>
+	cbCoverRow       = "st:cvl:" // <pack id><list page>:<row>
+	cbCoverTile      = "st:cvt:" // <pack id><list page>:<tile, row by row>
+	cbCoverReset     = "st:cvr:" // <pack id><list page>
+	cbCoverSticker   = "st:cvs:" // <tok>
 )
 
 func button(text, data string) models.InlineKeyboardButton {
@@ -207,6 +216,24 @@ func toListKeyboard(from listPage) *models.InlineKeyboardMarkup {
 	return oneButton(btnToList, cbList+from.data())
 }
 
+// toPackKeyboard leads back to the pack's card.
+func toPackKeyboard(btn packButton) *models.InlineKeyboardMarkup {
+	return oneButton(btnToPack, cbPack+string(btn.id)+btn.from.data())
+}
+
+// packFailKeyboard leads on from a failed action on a pack: to its card, or to
+// the list if the pack is gone.
+func packFailKeyboard(btn packButton, err error) *models.InlineKeyboardMarkup {
+	if errors.Is(err, stickerbot.ErrNotFound) || errors.Is(err, stickerbot.ErrSetGone) {
+		return toListKeyboard(btn.from)
+	}
+	return toPackKeyboard(btn)
+}
+
+func renameKeyboard(tok string) *models.InlineKeyboardMarkup {
+	return keyboard([]models.InlineKeyboardButton{button(btnSave, cbRenameSave+tok), button(btnCancel, cbRenameCancel+tok)})
+}
+
 // packKeyboard is the card of one pack opened from a page of /packs.
 func packKeyboard(p stickerbot.Pack, from listPage) *models.InlineKeyboardMarkup {
 	rows := openKeyboard(p).InlineKeyboard
@@ -215,6 +242,8 @@ func packKeyboard(p stickerbot.Pack, from listPage) *models.InlineKeyboardMarkup
 		rows = append(rows, []models.InlineKeyboardButton{button(btnMakeCur, cbMakeCur+data)})
 	}
 	rows = append(rows,
+		[]models.InlineKeyboardButton{button(btnRename, cbRename+data)},
+		[]models.InlineKeyboardButton{button(btnCover, cbCover+data)},
 		[]models.InlineKeyboardButton{button(btnRemovePack, cbRemove+data)},
 	)
 	return keyboard(append(rows, toListKeyboard(from).InlineKeyboard...)...)

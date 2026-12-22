@@ -52,6 +52,13 @@ func TestConverter(t *testing.T) {
 	tiles, err := c.Tiles(ctx, data, stickerbot.Grid{Cols: 4, Rows: 3})
 	require.NoError(t, err)
 	require.Len(t, tiles, 12)
+
+	cover, err := c.Cover(ctx, data)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(cover), stickerbot.MaxCoverBytes)
+	cfg, err = png.DecodeConfig(bytes.NewReader(cover))
+	require.NoError(t, err)
+	require.Equal(t, []int{100, 100}, []int{cfg.Width, cfg.Height})
 }
 
 func TestConverterErrors(t *testing.T) {
@@ -88,6 +95,8 @@ func TestConverterErrors(t *testing.T) {
 			_, err = c.Sticker(t.Context(), tt.data)
 			require.ErrorIs(t, err, tt.want)
 			_, err = c.Tiles(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
+			require.ErrorIs(t, err, tt.want)
+			_, err = c.Cover(t.Context(), tt.data)
 			require.ErrorIs(t, err, tt.want)
 		})
 	}

@@ -21,7 +21,7 @@ func TestRestart_oldButtons(t *testing.T) {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "устарела", data)
 	}
-	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok} {
+	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok, "st:cvs:" + tok, "st:rns:" + tok, "st:rnx:" + tok} {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "недоступно", data)
 	}
@@ -49,6 +49,35 @@ func TestRestart_packPages(t *testing.T) {
 	open := e.api.lastText(t).button(t, "st:p:"+string(packs[0])+":s2")
 	e.press(open)
 	require.Contains(t, e.api.lastText(t).data(t), "st:list:s2")
+}
+
+// A rename waits and is previewed in memory. After a restart the typed title is
+// ordinary text and the preview saves nothing; the card's buttons still work.
+func TestRestart_rename(t *testing.T) {
+	e := defaultEnv(t)
+	card := e.ownPack()
+	rename := card.named(t, "✏️ Переименовать")
+	e.press(rename)
+	cancel := e.api.lastText(t).named(t, "Отмена")
+	e.resetDialogs()
+	e.text("Псы")
+	require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку")
+	e.press(cancel)
+	require.Contains(t, e.lastToast(), "недоступно")
+
+	e.press(rename)
+	e.text("Псы")
+	preview := e.api.lastText(t)
+	e.resetDialogs()
+	for _, button := range []string{"Сохранить", "Отмена"} {
+		e.press(preview.named(t, button))
+		require.Contains(t, e.lastToast(), "недоступно", button)
+	}
+	require.Zero(t, e.sets.Count("SetTitle"))
+
+	e.press(card.named(t, "🖼 Обложка"))
+	e.press(e.api.lastText(t).named(t, "Сбросить обложку"))
+	require.Contains(t, e.api.lastText(t).form["text"], "Сбросил обложку")
 }
 
 func TestReacquiredIntakeForgetsSupportPrompt(t *testing.T) {

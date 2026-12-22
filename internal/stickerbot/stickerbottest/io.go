@@ -1,8 +1,11 @@
 package stickerbottest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"slices"
 	"sync"
 
@@ -51,6 +54,16 @@ func (c FakeConverter) Tiles(_ context.Context, _ []byte, g stickerbot.Grid) ([]
 		out[i] = fmt.Appendf(nil, "tile-%d", i)
 	}
 	return out, nil
+}
+
+// Cover returns an empty PNG of Telegram's size, which FakeSets accepts.
+func (c FakeConverter) Cover(context.Context, []byte) ([]byte, error) {
+	if c.Err != nil {
+		return nil, c.Err
+	}
+	var buf bytes.Buffer
+	err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, stickerbot.CoverSide, stickerbot.CoverSide)))
+	return buf.Bytes(), err
 }
 
 // FakePayments records refunds. Like Telegram, it refunds a charge once and

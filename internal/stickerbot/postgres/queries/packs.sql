@@ -55,6 +55,22 @@ set count = @count
 where user_id = @user_id
   and id = @id;
 
+-- name: SetPackTitle :execrows
+-- A deleted pack or another user's matches no row.
+update stickers.packs
+set title = @title
+where user_id = @user_id
+  and id = @id
+  and deleted_at is null;
+
+-- name: ListOtherStickerTitles :many
+-- Deleted packs too: a continuation keeps its number after its predecessor is gone.
+select distinct title
+from stickers.packs
+where user_id = @user_id
+  and kind = 'stickers'
+  and id <> @id;
+
 -- name: MakePackCurrent :execrows
 -- Only a live sticker pack can be current; a mosaic or a deleted pack matches no row.
 update stickers.packs

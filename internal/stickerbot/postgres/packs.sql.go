@@ -201,6 +201,40 @@ func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (Sticker
 	return i, err
 }
 
+const listOtherStickerTitles = `-- name: ListOtherStickerTitles :many
+select distinct title
+from stickers.packs
+where user_id = $1
+  and kind = 'stickers'
+  and id <> $2
+`
+
+type ListOtherStickerTitlesParams struct {
+	UserID pgtype.UUID
+	ID     pgtype.UUID
+}
+
+// Deleted packs too: a continuation keeps its number after its predecessor is gone.
+func (q *Queries) ListOtherStickerTitles(ctx context.Context, arg ListOtherStickerTitlesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listOtherStickerTitles, arg.UserID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		items = append(items, title)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPacksOfKind = `-- name: ListPacksOfKind :many
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
 from stickers.packs
@@ -296,6 +330,29 @@ type SetPackCountParams struct {
 func (q *Queries) SetPackCount(ctx context.Context, arg SetPackCountParams) error {
 	_, err := q.db.Exec(ctx, setPackCount, arg.Count, arg.UserID, arg.ID)
 	return err
+}
+
+const setPackTitle = `-- name: SetPackTitle :execrows
+update stickers.packs
+set title = $1
+where user_id = $2
+  and id = $3
+  and deleted_at is null
+`
+
+type SetPackTitleParams struct {
+	Title  string
+	UserID pgtype.UUID
+	ID     pgtype.UUID
+}
+
+// A deleted pack or another user's matches no row.
+func (q *Queries) SetPackTitle(ctx context.Context, arg SetPackTitleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPackTitle, arg.Title, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const softDeletePack = `-- name: SoftDeletePack :exec

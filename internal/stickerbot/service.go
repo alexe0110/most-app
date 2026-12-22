@@ -125,10 +125,10 @@ func (s *Service) baseTitle(title string) string {
 	return strings.TrimSuffix(title, " @"+s.bot)
 }
 
-// nextTitle increments only the counter of a pack marked as a continuation.
-// Older packs and titles supplied by the user have no such evidence.
-func nextTitle(title string, continued bool) string {
-	if continued {
+// nextTitle increments only a counter the bot put itself (generatedCounter).
+// A number supplied by the user is a part of the title.
+func nextTitle(title string, counted bool) string {
+	if counted {
 		if i := strings.LastIndexByte(title, ' '); i > 0 {
 			if n, err := strconv.Atoi(title[i+1:]); err == nil && n >= 2 && n < math.MaxInt {
 				return title[:i] + " " + strconv.Itoa(n+1)
