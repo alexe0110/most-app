@@ -61,6 +61,51 @@ func TestAddStickerFullPackContinuesNumbered(t *testing.T) {
 	require.Equal(t, 1, countCurrent(live))
 }
 
+func TestAddStickerContinuesUserTitleLiterally(t *testing.T) {
+	for _, title := range []string{"Отпуск 2024", "Агент 007", "Коты 2"} {
+		t.Run(title, func(t *testing.T) {
+			e := defaultEnv()
+			ctx := t.Context()
+			_, err := e.svc.StartNewPack(ctx, alice, title)
+			require.NoError(t, err)
+			first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+			require.NoError(t, err)
+			require.Equal(t, title+" @"+bot, first.Pack.Title)
+			e.sets.Fill(first.Pack.Name, stickerbot.MaxPackStickers-1)
+			second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+			require.NoError(t, err)
+			require.Equal(t, title+" 2 @"+bot, second.Pack.Title)
+			e.sets.Fill(second.Pack.Name, stickerbot.MaxPackStickers-1)
+			third, err := e.svc.AddSticker(ctx, alice, "c", smile)
+			require.NoError(t, err)
+			require.Equal(t, title+" 3 @"+bot, third.Pack.Title)
+		})
+	}
+}
+
+func TestContinuationSurvivesRestartAndRecreation(t *testing.T) {
+	e := defaultEnv()
+	ctx := t.Context()
+	_, err := e.svc.StartNewPack(ctx, alice, "Агент 007")
+	require.NoError(t, err)
+	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	require.NoError(t, err)
+	e.sets.Fill(first.Pack.Name, stickerbot.MaxPackStickers-1)
+	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	require.NoError(t, err)
+	restarted := stickerbot.NewService(stickerbot.Ports{
+		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Sets: e.sets,
+	}, bot, stickerbot.Titles{Stickers: "Мои стикеры"})
+	require.NoError(t, e.sets.DeleteSet(ctx, second.Pack.Name))
+	recreated, err := restarted.AddSticker(ctx, alice, "c", smile)
+	require.NoError(t, err)
+	require.Equal(t, "Агент 007 2 @"+bot, recreated.Pack.Title)
+	e.sets.Fill(recreated.Pack.Name, stickerbot.MaxPackStickers-1)
+	third, err := restarted.AddSticker(ctx, alice, "d", smile)
+	require.NoError(t, err)
+	require.Equal(t, "Агент 007 3 @"+bot, third.Pack.Title)
+}
+
 func TestAddStickerDeletedSetIsRecreated(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()

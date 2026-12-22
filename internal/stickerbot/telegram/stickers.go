@@ -49,11 +49,17 @@ func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update
 
 // onCopy adds a foreign sticker to the user's pack, with its own emoji.
 func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
-	d, ok := h.st.take(tok, q.From.ID)
-	if !ok {
-		h.staleButton(ctx, b, q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
 		return
 	}
+	d, ok := h.st.take(tok, q.From.ID, func(d draft) bool { return !d.image && d.setName == "" })
+	if !ok {
+		h.staleButton(ctx, b, q, tok, false)
+		unlock()
+		return
+	}
+	unlock()
 	h.out(b).Answer(ctx, q.ID)
 	d.chat, d.msg = where(q)
 	d.msg = h.show(ctx, b, d.chat, d.msg, textWorking)
@@ -69,11 +75,17 @@ func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 // edit, so the result then comes as a new message.
 func (h *handlers) onDeleteSticker(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
 	out := h.out(b)
-	d, ok := h.st.take(tok, q.From.ID)
-	if !ok {
-		h.staleButton(ctx, b, q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
 		return
 	}
+	d, ok := h.st.take(tok, q.From.ID, func(d draft) bool { return !d.image && d.setName != "" })
+	if !ok {
+		h.staleButton(ctx, b, q, tok, false)
+		unlock()
+		return
+	}
+	unlock()
 	out.Answer(ctx, q.ID)
 	d.chat, d.msg = where(q)
 	if m := q.Message.Message; m != nil && m.Sticker != nil {

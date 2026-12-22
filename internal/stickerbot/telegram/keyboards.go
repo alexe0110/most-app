@@ -15,6 +15,7 @@ import (
 // pack by its id. All of it fits Telegram's 64 bytes.
 const (
 	cbPrefix      = "st:"
+	cbRetryEmoji  = "st:re:"  // <tok>
 	cbEmoji       = "st:e:"   // <tok>:<index in stickerEmoji>
 	cbMosaic      = "st:m:"   // <tok>
 	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>
@@ -27,7 +28,7 @@ const (
 	cbRemoveYes   = "st:rmy:" // <pack id>
 	cbList        = "st:list"
 	cbBuy         = "st:buy"
-	cbTitleCancel = "st:tc"
+	cbTitleCancel = "st:tc" // :<tok>; without a token is an old button
 	cbWipeAsk     = "st:wa"
 	cbWipeYes     = "st:wy"
 	cbWipeNo      = "st:wn"
@@ -46,6 +47,10 @@ func urlButton(text, url string) models.InlineKeyboardButton {
 
 func keyboard(rows ...[]models.InlineKeyboardButton) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func titleCancelKeyboard(tok string) *models.InlineKeyboardMarkup {
+	return oneButton(btnCancel, cbTitleCancel+":"+tok)
 }
 
 // emojiKeyboard asks for the sticker's emoji and offers a mosaic instead.

@@ -91,8 +91,16 @@ func (h *handlers) onPack(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 }
 
 func (h *handlers) onMakeCurrent(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, id string) {
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	defer unlock()
 	h.packAction(ctx, b, q, "make pack current", func(u stickerbot.User) (string, *models.InlineKeyboardMarkup, error) {
 		p, err := h.Svc.MakeCurrent(ctx, u, stickerbot.PackID(id))
+		if err == nil {
+			h.st.titles.Delete(q.From.ID)
+		}
 		text := fmt.Sprintf(textMadeCur, h.Svc.ShortTitle(p.Title)) + "\n\n" + h.packCard(p)
 		return text, packKeyboard(p), err
 	})
@@ -119,13 +127,20 @@ func (h *handlers) newPack(ctx context.Context, b *bot.Bot, upd *models.Update) 
 	if m.From == nil {
 		return
 	}
+	unlock, locked := h.st.lock(ctx, m.From.ID)
+	if !locked {
+		return
+	}
+	defer unlock()
+	h.st.discardImage(m.From.ID)
+	h.st.titles.Delete(m.From.ID)
 	title := ""
 	if i := strings.IndexFunc(m.Text, unicode.IsSpace); i > 0 {
 		title = strings.TrimSpace(m.Text[i:])
 	}
 	if title == "" {
-		h.st.titles.Set(m.From.ID, struct{}{})
-		h.out(b).Send(ctx, m.Chat.ID, textAskTitle, tg.WithKeyboard(oneButton(btnCancel, cbTitleCancel)))
+		tok := h.st.askTitle(m.From.ID)
+		h.out(b).Send(ctx, m.Chat.ID, textAskTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
 		return
 	}
 	h.applyTitle(ctx, b, m.From, m.Chat.ID, title)
@@ -145,8 +160,8 @@ func (h *handlers) applyTitle(ctx context.Context, b *bot.Bot, from *models.User
 	title, err := h.Svc.StartNewPack(ctx, u, title)
 	switch {
 	case errors.Is(err, stickerbot.ErrBadTitle):
-		h.st.titles.Set(from.ID, struct{}{})
-		out.Send(ctx, chat, textBadTitle, tg.WithKeyboard(oneButton(btnCancel, cbTitleCancel)))
+		tok := h.st.askTitle(from.ID)
+		out.Send(ctx, chat, textBadTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
 	case err != nil:
 		h.logFailure(ctx, "start new pack", err)
 		out.Send(ctx, chat, explain(err).text)
@@ -155,9 +170,28 @@ func (h *handlers) applyTitle(ctx context.Context, b *bot.Bot, from *models.User
 	}
 }
 
-func (h *handlers) onTitleCancel(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, _ string) {
-	h.st.titles.Delete(q.From.ID)
+func (h *handlers) onTitleCancel(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	defer unlock()
+	tok, ok := h.st.titles.Get(q.From.ID)
+	if !ok || rest != ":"+tok {
+		h.out(b).Answer(ctx, q.ID, tg.WithToast(textActionGone))
+		return
+	}
 	h.out(b).Answer(ctx, q.ID)
+	u, ok := userOf(ctx, &q.From)
+	if !ok {
+		return
+	}
 	chat, msg := where(q)
+	if err := h.Svc.CancelNewPack(ctx, u); err != nil {
+		h.logFailure(ctx, "cancel new pack", err)
+		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(titleCancelKeyboard(tok)))
+		return
+	}
+	h.st.titles.Delete(q.From.ID)
 	h.show(ctx, b, chat, msg, textTitleCancel)
 }

@@ -35,7 +35,7 @@ func TestKeyboardsFit(t *testing.T) {
 		oneButton(fmt.Sprintf(btnBuy, stickerbot.ProPrice), cbBuy),
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), cbBuy),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
-		oneButton(btnCancel, cbTitleCancel), oneButton(btnToList, cbList),
+		titleCancelKeyboard(tok), oneButton(btnToList, cbList),
 		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
 		receiptKeyboard(tok, make([]stickerbot.Receipt, stickerbot.MaxReceipts)), // the longest pick, the last index
 		receiptKeyboard(tok, []stickerbot.Receipt{ // four-digit prices: a fifth digit needs a shorter label

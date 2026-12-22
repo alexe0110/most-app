@@ -112,7 +112,7 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	title := s.packTitle(s.titles.Mosaic, left < 0)
 	p, err := s.createPack(ctx,
 		NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers},
-		NewPack{User: u.ID, Grid: g})
+		NewPack{User: u.ID, Grid: g}, false)
 	if err != nil {
 		return Mosaic{}, err
 	}

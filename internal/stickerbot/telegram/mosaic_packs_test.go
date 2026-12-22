@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 // mosaic sends a photo, opens the mosaic and picks the smallest grid.
@@ -48,7 +50,7 @@ func TestMosaic(t *testing.T) {
 
 	// The picked size is used up with the draft.
 	e.press("st:g:" + tok + ":4x3")
-	require.Contains(t, e.lastToast(), "устарела")
+	require.Contains(t, e.lastToast(), "недоступно")
 }
 
 func TestMosaicFreeLimitOffersPro(t *testing.T) {
@@ -140,5 +142,78 @@ func TestNewPackAsksTitle(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку", "the title wait is over")
 
 	e.photo("ph1", "😎")
-	require.Equal(t, "Мемы @most_stickers_bot", e.repo.Live(userID)[0].Title)
+	require.Equal(t, "Мои стикеры @most_stickers_bot", e.repo.Live(userID)[0].Title)
+}
+
+func TestImageEndsTitleWait(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack")
+	e.text(strings.Repeat("🔥", stickerbot.MaxEmoji+1))
+	require.Contains(t, e.api.lastText(t).form["text"], "Как назвать")
+	e.text("🔥")
+	require.Contains(t, e.api.lastText(t).form["text"], "Как назвать")
+	require.Empty(t, e.repo.SettingsByUser[userID].NextTitle)
+	e.photo("ph1", "")
+	e.text("🔥")
+	require.Len(t, e.repo.Live(userID), 1)
+	require.Equal(t, "Мои стикеры @most_stickers_bot", e.repo.Live(userID)[0].Title)
+}
+
+func TestOldTitleCancelDoesNotClearNewTitle(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack")
+	oldCancel := e.api.last(t, "sendMessage").button(t, "st:tc")
+	e.text("/newpack Коты")
+	e.press(oldCancel)
+	require.Contains(t, e.lastToast(), "недоступно")
+	e.photo("ph1", "🔥")
+	require.Equal(t, "Коты @"+botName, e.repo.Live(userID)[0].Title)
+}
+
+func TestTitleCancelFailureCanBeRetried(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack Коты")
+	e.text("/newpack")
+	cancel := e.api.last(t, "sendMessage").button(t, "st:tc")
+	e.repo.Fail("SetNextTitle", errors.New("database unavailable"))
+	e.press(cancel)
+	require.Equal(t, "Коты", e.repo.SettingsByUser[userID].NextTitle)
+	require.Contains(t, e.api.last(t, "editMessageText").data(t), cancel)
+	e.repo.Fail("SetNextTitle", nil)
+	e.press(cancel)
+	e.resetDialogs()
+	e.photo("ph1", "🔥")
+	require.Equal(t, "Мои стикеры @"+botName, e.repo.Live(userID)[0].Title)
+}
+
+func TestLateGridOfferDoesNotOverwriteSticker(t *testing.T) {
+	e := defaultEnv(t)
+	e.photo("ph1", "")
+	ask := e.api.last(t, "sendMessage")
+	mosaic, emoji := ask.button(t, "st:m:"), ask.button(t, "st:e:")
+	gate := e.repo.Block("MosaicsSince")
+	defer gate.Release()
+	returned := make(chan error, 1)
+	go func() {
+		e.press(mosaic)
+		returned <- nil
+	}()
+	gate.RequireEntered(t)
+	e.press(emoji)
+	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
+	gate.Release()
+	require.NoError(t, stickerbottest.RequireReturn(t, returned))
+	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
+}
+
+func TestImageInvalidatesTitleCancel(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack Коты")
+	e.text("/newpack")
+	cancel := e.api.last(t, "sendMessage").button(t, "st:tc")
+	e.photo("ph1", "")
+	e.press(cancel)
+	require.Contains(t, e.lastToast(), "недоступно")
+	e.text("🔥")
+	require.Equal(t, "Коты @"+botName, e.repo.Live(userID)[0].Title)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,25 +95,19 @@ func (s *Service) packTitle(base string, pro bool) string {
 	return fitTitle(base, MaxTitleLen-len([]rune(suffix))) + suffix
 }
 
-// fitTitle cuts title to n characters, keeping the " N" counter of a
-// continued pack, so "Коты 2" never shortens to a second "Коты".
+// fitTitle preserves the spelling of a trailing number when trimming a title,
+// including a user-supplied year or number with leading zeroes.
 func fitTitle(title string, n int) string {
-	head, counter := splitCounter(title)
-	if counter == 0 {
-		return truncateRunes(title, n)
+	if len([]rune(title)) <= n {
+		return title
 	}
-	tail := " " + strconv.Itoa(counter)
-	return truncateRunes(head, n-len(tail)) + tail
-}
-
-// splitCounter splits "Коты 3" into "Коты" and 3; counter 0 means none.
-func splitCounter(title string) (string, int) {
 	if i := strings.LastIndexByte(title, ' '); i > 0 {
-		if n, err := strconv.Atoi(title[i+1:]); err == nil && n > 0 {
-			return title[:i], n
+		tail := title[i:]
+		if len(tail) < n && strings.Trim(tail[1:], "0123456789") == "" {
+			return fitTitle(title[:i], n-len(tail)) + tail
 		}
 	}
-	return title, 0
+	return truncateRunes(title, n)
 }
 
 // CleanTitle validates a title the user typed: one line, 1 to MaxTitleLen
@@ -130,14 +125,17 @@ func (s *Service) baseTitle(title string) string {
 	return strings.TrimSuffix(title, " @"+s.bot)
 }
 
-// nextTitle names the pack that continues a full one: "Коты" → "Коты 2",
-// "Коты 2" → "Коты 3".
-func nextTitle(title string) string {
-	head, n := splitCounter(title)
-	if n == 0 {
-		return title + " 2"
+// nextTitle increments only the counter of a pack marked as a continuation.
+// Older packs and titles supplied by the user have no such evidence.
+func nextTitle(title string, continued bool) string {
+	if continued {
+		if i := strings.LastIndexByte(title, ' '); i > 0 {
+			if n, err := strconv.Atoi(title[i+1:]); err == nil && n >= 2 && n < math.MaxInt {
+				return title[:i] + " " + strconv.Itoa(n+1)
+			}
+		}
 	}
-	return head + " " + strconv.Itoa(n+1)
+	return title + " 2"
 }
 
 func truncateRunes(s string, n int) string {

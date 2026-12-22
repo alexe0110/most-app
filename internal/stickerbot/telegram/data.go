@@ -41,6 +41,11 @@ func (h *handlers) onWipeYes(ctx context.Context, b *bot.Bot, q *models.Callback
 		return
 	}
 	chat, msg := where(q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	defer unlock()
 	if err := h.Svc.DeleteData(ctx, u); err != nil {
 		h.logFailure(ctx, "delete user data", err)
 		h.show(ctx, b, chat, msg, explain(err).text)
