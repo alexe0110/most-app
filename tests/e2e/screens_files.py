@@ -44,9 +44,13 @@ WORDS = BotWords(
         "Яндекс Диск не отвечает", "больше N МБ", "аккаунт копии не проверен", "копия в другом аккаунте",
         "копия в другом облаке", "только в Telegram",
     }),
+    between_titles=frozenset({
+        " в папке ", " и файл ", ". Ищу по названию и категории: попробуй часть названия, например ",
+    }),
 )
 
 
+ON_GOOGLE = "☁ Google Диск · копия в Telegram"
 NO_CLOUD = "Облако: не подключено"
 INLINE_ON = "🔗 Из любого чата: вкл"
 ALREADY_SAVED = "Этот документ у тебя уже есть:"
@@ -60,17 +64,17 @@ class Cloud:
     Attributes:
         connected: The start of /settings.
         stored: What the card of a loaded document says.
-        edited: What the bot says right after an edit of such a document.
+        edited: What the bot may say about the copy right after an edit, one of these. Errors are not here.
         edited_file: The name of the copy after the document got a new title.
         edited_folder: Its folder after the document moved from «Другое» to «Работа».
         delete_note: What the confirmation says about the copy.
-        check: What the owner checks for every copy after the run.
+        check: What the owner checks for every copy after the run, whether the document was deleted or not.
         check_large: The same for the file over the limit.
     """
 
     connected: str
     stored: tuple[str, ...]
-    edited: str
+    edited: tuple[str, ...]
     edited_file: str
     edited_folder: str
     delete_note: str
@@ -80,23 +84,22 @@ class Cloud:
 
 GOOGLE = Cloud(
     connected="Google Диск: подключён ✅",
-    stored=("☁ Google Диск · копия в Telegram",),
-    # The card says either that the copy is being updated or that it is in place.
-    edited="Google Диск",
+    stored=(ON_GOOGLE,),
+    edited=("⏳ Обновляю на Google Диске", ON_GOOGLE),
     edited_file="{new}.png",
     edited_folder="Работа",
     delete_note="Файл на Google Диске попадёт в корзину",
-    check="Google Диск: «{file}» лежит в корзине, до удаления был в папке «{folder}».",
+    check="Google Диск: «{file}» лежит в папке «{folder}», а если документ уже удалён через бота, то в корзине.",
     check_large="Google Диск: файла «{file}» нет ни в папках, ни в корзине, он больше 20 МБ.",
 )
 YANDEX = Cloud(
     connected="Яндекс Диск: подключён ✅",
     stored=("☁ Загружен на Яндекс Диск · копия в Telegram", "{file}", "{folder}"),
-    edited="вручную",
+    edited=("вручную",),
     edited_file="{old}.png",
     edited_folder="Другое",
     delete_note="Файл на Яндекс Диске я не меняю",
-    check="Яндекс Диск: «{file}» остался в папке «{folder}», удали его вручную.",
+    check="Яндекс Диск: «{file}» лежит в папке «{folder}», бот его не удаляет: удали вручную.",
     check_large="Яндекс Диск: файла «{file}» нет ни в одной папке, он больше 20 МБ.",
 )
 
@@ -147,6 +150,11 @@ def is_card(message: Message, title: str, category: str = "") -> bool:
 def is_stored(card: Message, cloud: Cloud, file: str, folder: str) -> bool:
     """True once the card says that the copy is in the cloud; Yandex Disk also names the file and its folder."""
     return all(part.format(file=file, folder=folder) in text_of(card) for part in cloud.stored)
+
+
+def is_edited(card: Message, cloud: Cloud) -> bool:
+    """True if the card says what is with the copy after an edit, and it is not an error."""
+    return any(part in text_of(card) for part in cloud.edited)
 
 
 def is_all_loaded(message: Message, titles: Iterable[str]) -> bool:

@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 
 from config import require
 from screens_files import (ALREADY_SAVED, GOOGLE, INLINE_ON, NO_CLOUD, TOO_LARGE, YANDEX, Cloud, Counts, category_count,
-                           counts, document_label, inline_result, is_all_loaded, is_card, is_saved, is_stored)
+                           counts, document_label, inline_result, is_all_loaded, is_card, is_edited, is_saved,
+                           is_stored)
 from steps_files import (change_category, delete_document, find, open_card, open_catalog, open_settings, pick_category,
                          read_counts, rename, reopen_until_stored, save_images_one_by_one, save_one, send_group,
                          send_inline_result, set_reminder)
@@ -175,27 +176,32 @@ async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
     chat.stage("Альбом")
     album, titles = await save_images_one_by_one(chat, [png(f"{images}-{i}") for i in range(3)], images)
     await chat.wait(album, lambda m: is_all_loaded(m, titles), "Итог загрузки альбома", UPLOAD_TIMEOUT)
+    for name in titles:
+        chat.dump.check_by_hand(cloud.check.format(file=f"{name}.png", folder="Другое"))
 
     chat.stage("Название и категория")
     card = await rename(chat, await open_card(chat, await find(chat, title), title), title, renamed)
     card = await change_category(chat, card, renamed, "Работа")
-    await chat.wait(card, lambda m: cloud.edited in text_of(m), "Что с копией после правки")
+    chat.dump.check_by_hand(cloud.check.format(file=edited_file, folder=cloud.edited_folder))
+    await chat.wait(card, lambda m: is_edited(m, cloud), "Что с копией после правки")
     await reopen_until_stored(chat, renamed, cloud, edited_file, cloud.edited_folder)
 
     chat.stage("Файл больше 20 МБ")
     await save_one(chat, large_pdf(large), large, timeout=LARGE_UPLOAD_TIMEOUT)
     # Soon after the album the file may get into the status of the album, which is above it in the chat.
     await chat.wait(album, lambda m: is_saved(m, large), "Большой файл сохранён")
+    chat.dump.check_by_hand(cloud.check_large.format(file=f"{large}.pdf"))
     card = await open_card(chat, await find(chat, large), large)
     require(TOO_LARGE in text_of(card), "Карточка не говорит, что файл больше 20 МБ только в Telegram.")
     expected = Counts(before.total + 5, before.in_cloud + 4, before.telegram_only + 1)
     require(await read_counts(chat, cloud.connected) == expected, "Не сошлись счётчики /settings.")
 
+    chat.stage("Копия после правки")
+    # Right after the edit the card may still be the old one, so an update that failed shows only now.
+    card = await open_card(chat, await find(chat, renamed), renamed)
+    require(is_stored(card, cloud, edited_file, cloud.edited_folder), "Копия в облаке не обновилась после правки.")
+
     chat.stage("Удаление")
-    chat.dump.check_by_hand(cloud.check.format(file=edited_file, folder=cloud.edited_folder))
-    for name in titles:
-        chat.dump.check_by_hand(cloud.check.format(file=f"{name}.png", folder="Другое"))
-    chat.dump.check_by_hand(cloud.check_large.format(file=f"{large}.pdf"))
     for name in (renamed, *titles):
         await delete_document(chat, name, cloud.delete_note)
     await delete_document(chat, large)

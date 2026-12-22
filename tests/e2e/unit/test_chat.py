@@ -1,5 +1,6 @@
 """Guards of BotChat against pressing the wrong button and against a person in the same chat."""
 
+import asyncio
 from io import BytesIO
 import json
 from pathlib import Path
@@ -123,6 +124,37 @@ async def test_click_guards(
     else:
         await chat.click(screen, label)
     assert client.pressed == ([] if reason else [f"{label}:{buttons.index(label)}".encode()])
+
+
+@pytest.mark.parametrize(("text", "buttons", "label", "first"), [
+    # In this bot the button confirms wiping all the data, so naming the run does not allow it.
+    (f"Удалить все данные? {RUN}", ("🗑 Удалить", "Отмена"), "🗑 Удалить", False),
+    # Which of two equal buttons deletes the own object cannot be told.
+    (f"📦 «{RUN}-a»", ("🗑 Удалить пак", "🗑 Удалить пак"), "🗑 Удалить пак", True),
+])
+async def test_destructive_clicks_that_are_never_made(
+    client: FakeClient, tmp_path: Path, text: str, buttons: tuple[str, ...], label: str, first: bool
+) -> None:
+    chat = await open_chat(client, tmp_path, screens_stickers.WORDS)
+    screen = client.put(make_message(20, text, buttons=buttons))
+    with pytest.raises(ScenarioFailure):
+        await chat.click(screen, label, first=first)
+    assert client.pressed == []
+
+
+async def test_an_interrupted_wait_keeps_the_screen(
+    chat: BotChat, client: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C cancels the running test; what the bot showed last must already be in the dump."""
+    async def interrupt(_: float) -> None:
+        raise asyncio.CancelledError
+
+    sent = await chat.send("/list")
+    client.put(make_message(21, "Твои документы:"))
+    monkeypatch.setattr(telegram_local.asyncio, "sleep", interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        await chat.wait(sent, lambda m: False, "Каталог")
+    assert steps(chat)[0]["answer"]["messages"] == [{"text": "Твои документы:"}]
 
 
 async def test_click_reads_the_screen_again(chat: BotChat, client: FakeClient) -> None:

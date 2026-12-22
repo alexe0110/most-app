@@ -1,6 +1,6 @@
 """Dump of one run for the owner: every step and a summary, without anybody's private data."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -15,14 +15,13 @@ HIDDEN = "<скрыто>"
 FOREIGN = "<чужой документ>"
 
 OWN_TITLE = re.compile(r"e2e-[a-z0-9-]+(?: \(\d+\))?(?:\.[a-z0-9]{2,5})?")
-# Without Pro the bot ends pack titles with its own name.
+# How Most Stickers ends pack titles without Pro.
 BOT_SUFFIX = re.compile(r" @\w*bot$", re.IGNORECASE)
 PACK_LINK = re.compile(r"https://t\.me/add(?:stickers|emoji)/\w+")
 # «☁ 📄 title» in lists, «31.12.2030 · title» among the reminders.
 TITLE_BUTTON = re.compile(r"(?:[^\w\s]+ )*(?:\d\d\.\d\d\.\d{4} · )?(.*)", re.DOTALL)
 CARD_LINE = re.compile(r"(\s*[📄🖼] )(.+)")
 STATUS_LINE = re.compile(r"(\s*• [^\w\s«]+ )(.+)")
-QUOTED = re.compile(r"«([^«»]*)»")
 # The first alternative keeps run names: their hex part may look like a long number.
 SENSITIVE = re.compile(
     r"(?P<run>e2e-[fs]\d-[0-9a-f]{8})"
@@ -45,6 +44,8 @@ class BotWords:
         clickable: The part of labels that scenarios press.
         captions: How the bot's own captions start; other captions are read as «title · category».
         reasons: What may follow a title in a status line.
+        between_titles: What may stand between two «titles» in one text.
+        signs_titles: The bot may add its own name to the end of a title.
     """
 
     titles: frozenset[str]
@@ -52,6 +53,8 @@ class BotWords:
     clickable: frozenset[str]
     captions: tuple[str, ...] = ()
     reasons: frozenset[str] = frozenset()
+    between_titles: frozenset[str] = frozenset()
+    signs_titles: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,10 +112,10 @@ class Redactor:
         return self.scrub(label) if own or self._known(button_title(label)) else FOREIGN
 
     def text(self, text: str) -> str:
-        return "\n".join(self._line(line) for line in text.splitlines())
+        return self._by_lines(text, self._line)
 
     def caption(self, text: str) -> str:
-        return "\n".join(self._caption_line(line) for line in text.splitlines())
+        return self._by_lines(text, self._caption_line)
 
     def screen(self, screen: Screen) -> dict[str, Any]:
         text = self.caption(screen.text) if screen.attachment else self.text(screen.text)
@@ -129,8 +132,12 @@ class Redactor:
         return {**name, "type": self.scrub(file.type), "size": file.size}
 
     def _known(self, title: str) -> bool:
-        bare = BOT_SUFFIX.sub("", title)
+        bare = BOT_SUFFIX.sub("", title) if self.words.signs_titles else title
         return bool(OWN_TITLE.fullmatch(bare)) or numberless(bare) in self.words.titles or bare in self.words.labels
+
+    def _by_lines(self, text: str, read: Callable[[str], str]) -> str:
+        # Not splitlines(): it also splits at control characters, which may be a part of a title.
+        return self.scrub(self._quotes("\n".join(read(line) for line in text.split("\n"))))
 
     def _line(self, line: str) -> str:
         if card := CARD_LINE.fullmatch(line):
@@ -141,7 +148,7 @@ class Redactor:
                 return status[1] + self.title(title)
             known = numberless(reason) in self.words.reasons
             return status[1] + self.title(title) + dash + (reason if known else FOREIGN)
-        return self.scrub(self._quotes(line))
+        return line
 
     def _caption_line(self, line: str) -> str:
         if not line or line.startswith(self.words.captions):
@@ -149,15 +156,22 @@ class Redactor:
         title, dot, category = line.rpartition(" · ")
         return f"{self.title(title)}{dot}{self.title(category)}" if dot else self.title(line)
 
-    def _quotes(self, line: str) -> str:
-        """Hides foreign «titles». They may contain quotes too, so more is cut than one pair."""
-        leftover = QUOTED.sub("", line)
-        if "«" in leftover or "»" in leftover:
-            # Nested or unpaired: no telling where the title ends. A » that comes first ends one from the line above.
-            before, opening, _ = line.partition("«")
-            return before + FOREIGN if opening and "»" not in before else FOREIGN
-        foreign = next((m for m in QUOTED.finditer(line) if not self._known(m[1])), None)
-        return f"{line[:foreign.start()]}«{FOREIGN}{line[line.rfind('»'):]}" if foreign else line
+    def _quotes(self, text: str) -> str:
+        """Hides everything between the first « and the last », unless all of it is known.
+
+        A title may have quotes and line breaks of its own, so there is no telling where it ends. Hence known
+        titles stay only if nothing but the bot's own words stands between them.
+        """
+        quotes = list(re.finditer("[«»]", text))
+        if not quotes:
+            return text
+        # If the outer quote is not there, the title may have begun or ended anywhere.
+        start = quotes[0].end() if quotes[0][0] == "«" else 0
+        end = quotes[-1].start() if quotes[-1][0] == "»" else len(text)
+        parts = re.split("[«»]", text[start:end])
+        known = (all(self._known(title) for title in parts[::2])
+                 and all(numberless(words) in self.words.between_titles for words in parts[1::2]))
+        return text if known else text[:start] + FOREIGN + text[end:]
 
 
 class Dump:

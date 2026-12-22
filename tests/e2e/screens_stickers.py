@@ -26,6 +26,9 @@ WORDS = BotWords(
     },
     clickable=CLICKABLE,
     captions=("Добавить этот стикер в пак?", "Эмодзи: ", "Прозрачные места здесь белые"),
+    # The preview of a new title, the result with the card of the pack under it, the packs of an album.
+    between_titles=frozenset({".\n\nСейчас: ", ".\n\n📦 ", " — N\n• "}),
+    signs_titles=True,
 )
 
 ADD_TO_MINE = "➕ В мой пак"

@@ -67,13 +67,16 @@ def test_buttons(files: Redactor, label: str, shown: bool) -> None:
     ("Освободи место и нажми «Повторить».", None),
     ("Удалить «Паспорт Иванова»? Вернуть его будет нельзя.", f"Удалить «{FOREIGN}»? Вернуть его будет нельзя."),
     ("Удалить «123456»?", f"Удалить «{FOREIGN}»?"),
-    (f"Файл «{RUN}.png» рядом с «Паспорт Иванова».", f"Файл «{RUN}.png» рядом с «{FOREIGN}»."),
-    ("Удалить «Договор «Ромашка» 2020»? Вернуть", f"Удалить {FOREIGN}"),
-    ("Удалить «Работа» Иванова»? Вернуть", f"Удалить {FOREIGN}"),
-    (f"Удалить «{RUN}» Иванова»? Вернуть", f"Удалить {FOREIGN}"),
+    (f"Файл «{RUN}.png» в папке «Другое».", None),
+    (f"Ничего не нашёл по «{RUN}». Ищу по названию и категории: попробуй часть названия, например «паспорт», "
+     "или открой /list.", None),
+    (f"«{RUN}» — срок до 01.12.2027.", None),
+    (f"Файл «{RUN}.png» в папке «Паспорт Иванова».", f"Файл «{FOREIGN}»."),
+    (f"Файл «{RUN}.png» рядом с «Работа».", f"Файл «{FOREIGN}»."),
+    ("Удалить «Договор «Ромашка» 2020»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
+    ("Удалить «Работа» Иванова»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
+    (f"Удалить «{RUN}» Иванова»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
     ("Удалить «Иванов» и «Петров»?", f"Удалить «{FOREIGN}»?"),
-    ("Удалить «Паспорт", f"Удалить {FOREIGN}"),
-    ("Иванова»?", FOREIGN),
     # The first line of a card.
     (f"📄 {RUN}", None),
     ("📄 Паспорт Иванова", f"📄 {FOREIGN}"),
@@ -101,6 +104,16 @@ def test_text(files: Redactor, line: str, expected: str | None) -> None:
     assert files.text(f"Начало\n{line}\nКонец") == f"Начало\n{expected or line}\nКонец"
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Удалить «Паспорт\nИванова", f"Удалить «{FOREIGN}"),
+    ("Паспорт\nИванова»? Вернуть", f"{FOREIGN}»? Вернуть"),
+    ("Удалить «Работа» и «Паспорт\nИванова", f"Удалить «{FOREIGN}"),
+    ("По «Работа»\nИванов\n«Другое» ничего", f"По «{FOREIGN}» ничего"),
+])
+def test_quotes_are_matched_over_the_whole_text(files: Redactor, text: str, expected: str) -> None:
+    assert files.text(text) == expected
+
+
 @pytest.mark.parametrize(("caption", "expected"), [
     (f"{RUN} · Другое", None),
     ("Паспорт Иванова · Паспорт и ID", f"{FOREIGN} · Паспорт и ID"),
@@ -111,6 +124,21 @@ def test_text(files: Redactor, line: str, expected: str | None) -> None:
 def test_captions(files: Redactor, caption: str, expected: str | None) -> None:
     shown = files.screen(Screen(caption, attachment=Attachment("image/png", 1)))
     assert shown["text"] == (expected or caption)
+
+
+@pytest.mark.parametrize("text", [
+    # The search echo repeats a query as it was typed, so a pair of quotes may span several lines.
+    "Ничего не нашёл по «пароль\nКарта Иванова\nконец». Ищу по названию и категории.",
+    # Titles keep control characters that are not spaces to the bot; they must not start a new, unguarded line.
+    "📄 Другое\x1cИванов\n🗂 Другое · PDF",
+    "• ✅ Другое\x1cИванов",
+    # A title with quotes of its own, placed so that they pair up into two known words.
+    "Удалить «Работа» Иванов «Другое»? Вернуть его будет нельзя.",
+    # Only pack titles of Most Stickers end with a bot name; here it is a part of the title.
+    "📄 Работа @ivanov_bot",
+])
+def test_no_part_of_a_foreign_title_survives(files: Redactor, text: str) -> None:
+    assert "ivanov" not in files.text(text).lower() and "Иванов" not in files.text(text)
 
 
 def test_file_names_and_inline_results(files: Redactor) -> None:
@@ -125,6 +153,10 @@ def test_file_names_and_inline_results(files: Redactor) -> None:
     (f"📦 «{RUN}-a @example_dev_bot»", None),
     ("📦 «Мемы про Ивана @example_dev_bot»", f"📦 «{FOREIGN}»"),
     ("• «Мемы про Ивана» — 4", f"• «{FOREIGN}» — 4"),
+    (f"• «{RUN}-a» — 4\n• «{RUN}-b» — 13", None),
+    (f"Пак будет называться «{RUN}-b».\n\nСейчас: «{RUN}-a».", None),
+    (f"Пак будет называться «{RUN}-b».\n\nСейчас: «Мемы».", f"Пак будет называться «{FOREIGN}»."),
+    (f"✅ Теперь новые стикеры попадают в «{RUN}-a».\n\n📦 «{RUN}-a»\nСтикеров: 2 из 120.", None),
 ])
 def test_pack_titles(stickers: Redactor, line: str, expected: str | None) -> None:
     assert stickers.text(line) == (expected or line)

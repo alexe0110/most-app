@@ -84,6 +84,19 @@ def test_is_stored(place: str, cloud: Cloud, expected: bool) -> None:
     assert screens_files.is_stored(screen(CARD + place), cloud, f"{RUN}.png", "Другое") is expected
 
 
+@pytest.mark.parametrize(("place", "cloud", "expected"), [
+    ("⏳ Обновляю на Google Диске…", GOOGLE, True),
+    ("☁️ Google Диск · копия в Telegram", GOOGLE, True),
+    ("⚠️ Не удалось обновить на Google Диске", GOOGLE, False),
+    ("⚠️ Не удалось обновить на Google Диске: нет доступа", GOOGLE, False),
+    ("📥 Файла нет на Google Диске, копия осталась в Telegram", GOOGLE, False),
+    (YANDEX_COPY, YANDEX, False),
+    (f"{YANDEX_COPY}\nЕсли копия есть на Яндекс Диске, проверь её вручную.", YANDEX, True),
+])
+def test_is_edited(place: str, cloud: Cloud, expected: bool) -> None:
+    assert screens_files.is_edited(screen(CARD + place), cloud) is expected
+
+
 def test_every_cloud_describes_the_copy_after_an_edit() -> None:
     names = [cloud.edited_file.format(old="old", new="new") for cloud in (GOOGLE, YANDEX)]
     assert names == ["new.png", "old.png"]
@@ -211,5 +224,5 @@ def test_is_same_mosaic() -> None:
 
 @pytest.mark.parametrize("words", [screens_files.WORDS, screens_stickers.WORDS])
 def test_vocabulary_is_written_the_way_it_is_compared(words: BotWords) -> None:
-    for word in words.titles | words.labels | words.reasons:
+    for word in words.titles | words.labels | words.reasons | words.between_titles:
         assert word == numberless(word) and "\ufe0f" not in word and "\xa0" not in word
