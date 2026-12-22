@@ -239,8 +239,7 @@ func TestPackPageChangedBetweenReads(t *testing.T) {
 }
 
 // A failure of any read is the page's failure, not an empty or partial page.
-// Each case starts to fail at the read it is held at: from there on reads calls
-// of that method are made, the last of them failing.
+// Each case starts to fail at the read it is held at, or from the start.
 func TestPackPageReadFails(t *testing.T) {
 	tests := []struct {
 		name   string
