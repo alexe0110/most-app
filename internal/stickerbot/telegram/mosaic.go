@@ -17,28 +17,49 @@ import (
 // mosaics are used up. The draft stays: the user may still go back to emoji.
 func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
 	out := h.out(b)
-	d, ok := h.st.peek(tok, q.From.ID)
-	if !ok || !d.image {
-		h.staleButton(ctx, b, q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
 		return
 	}
+	d, ok := h.st.peek(tok, q.From.ID)
+	if !ok || !d.image {
+		h.staleButton(ctx, b, q, tok, true)
+		unlock()
+		return
+	}
+	d.revision++
+	h.st.prompted(tok, d)
 	out.Answer(ctx, q.ID)
+	unlock()
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
 		return
 	}
-	chat, msg := where(q)
 	offer, err := h.Svc.OfferMosaic(ctx, u, d.fileID)
 	if err != nil {
 		h.logFailure(ctx, "offer mosaic", err)
-		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
+	}
+	unlock, locked = h.st.lock(ctx, q.From.ID)
+	if !locked {
 		return
 	}
-	text := textMosaicAsk
-	if offer.FreeLeft >= 0 {
-		text += fmt.Sprintf(textMosaicLeft, offer.FreeLeft, stickerbot.FreeMosaics)
+	defer unlock()
+	current, ok := h.st.peek(tok, q.From.ID)
+	if !ok || current.revision != d.revision {
+		return
 	}
-	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(gridKeyboard(tok, offer.Grids)))
+	chat, msg := d.chat, d.msg
+	if err != nil {
+		d.msg = h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
+	} else {
+		text := textMosaicAsk
+		if offer.FreeLeft >= 0 {
+			text += fmt.Sprintf(textMosaicLeft, offer.FreeLeft, stickerbot.FreeMosaics)
+		}
+		d.msg = h.show(ctx, b, chat, msg, text, tg.WithKeyboard(gridKeyboard(tok, offer.Grids)))
+	}
+	d.chat = chat
+	h.st.prompted(tok, d)
 }
 
 // mosaicFailKeyboard leads on from a failed mosaic: to Pro when the free
@@ -54,13 +75,20 @@ func mosaicFailKeyboard(tok string, err error) *models.InlineKeyboardMarkup {
 
 // onBackToEmoji returns the prompt to the emoji choice.
 func (h *handlers) onBackToEmoji(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
-	if _, ok := h.st.peek(tok, q.From.ID); !ok {
-		h.staleButton(ctx, b, q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	defer unlock()
+	d, ok := h.st.peek(tok, q.From.ID)
+	if !ok || !d.image {
+		h.staleButton(ctx, b, q, tok, true)
 		return
 	}
 	h.out(b).Answer(ctx, q.ID)
-	chat, msg := where(q)
-	h.show(ctx, b, chat, msg, textAskEmoji, tg.WithKeyboard(emojiKeyboard(tok)))
+	d.revision++
+	d.msg = h.show(ctx, b, d.chat, d.msg, textAskEmoji, tg.WithKeyboard(emojiKeyboard(tok)))
+	h.st.prompted(tok, d)
 }
 
 // onGrid makes the mosaic of the size the user picked.
@@ -71,28 +99,42 @@ func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 		out.Answer(ctx, q.ID)
 		return
 	}
-	d, ok := h.st.take(tok, q.From.ID)
-	if !ok || !d.image {
-		h.staleButton(ctx, b, q)
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	d, ok := h.st.takeImage(tok, q.From.ID)
+	if !ok {
+		h.staleButton(ctx, b, q, tok, true)
+		unlock()
 		return
 	}
 	out.Answer(ctx, q.ID)
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
+		unlock()
 		return
 	}
-	d.chat, d.msg = where(q)
 	d.msg = h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicWork, g.Tiles()))
+	unlock()
 	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, g)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
 		p := explain(err)
-		if !p.retry && !errors.Is(err, stickerbot.ErrMosaicLimit) {
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+		defer cancel()
+		unlock, locked := h.st.lock(waitCtx, d.owner)
+		if !locked {
 			h.show(ctx, b, d.chat, d.msg, p.text)
 			return
 		}
+		defer unlock()
+		if (!p.retry && !errors.Is(err, stickerbot.ErrMosaicLimit)) || !h.st.latest(tok, d.owner) {
+			h.show(ctx, b, d.chat, d.msg, p.text)
+			return
+		}
+		d.msg = h.show(ctx, b, d.chat, d.msg, p.text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
 		h.st.putBack(tok, d)
-		h.show(ctx, b, d.chat, d.msg, p.text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
 		return
 	}
 	h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicDone, g), tg.WithKeyboard(openKeyboard(res.Pack)))

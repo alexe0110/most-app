@@ -22,6 +22,7 @@ func TestParseEmoji(t *testing.T) {
 		{"zwj family", "👨‍👩‍👧", []string{"👨‍👩‍👧"}, false},
 		{"flag", "🇰🇿🇷🇺", []string{"🇰🇿", "🇷🇺"}, false},
 		{"keycap", "1️⃣", []string{"1️⃣"}, false},
+		{"special", "‼️ ⁉️ 〰️ 〽️ ℹ️", []string{"‼️", "⁉️", "〰️", "〽️", "ℹ️"}, false},
 		{"text", "привет", nil, true},
 		{"mixed", "😀 ok", nil, true},
 		{"digit", "1", nil, true},

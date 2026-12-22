@@ -45,7 +45,7 @@ func TestPhotoAsksEmojiThenAdds(t *testing.T) {
 
 	// A second tap on the same button acts once.
 	e.press(btn)
-	require.Contains(t, e.lastToast(), "устарела")
+	require.Contains(t, e.lastToast(), "недоступно")
 	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 1)
 }
 
@@ -201,7 +201,7 @@ func TestStickerAddedButCountNotStored(t *testing.T) {
 
 	e.repo.Fail("SetPackCount", nil)
 	e.press(btn)
-	require.Contains(t, e.lastToast(), "устарела", "a second tap adds nothing")
+	require.Contains(t, e.lastToast(), "недоступно", "a second tap adds nothing")
 	packs := e.repo.Live(userID)
 	require.Len(t, packs, 1)
 	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 2)
@@ -395,14 +395,17 @@ func TestFailureWithoutRetry(t *testing.T) {
 }
 
 func TestForeignStickerIsCopied(t *testing.T) {
-	e := defaultEnv(t)
-	e.sticker(models.Sticker{FileID: "foreign", Emoji: "🐱", SetName: "someone_else"})
-	offer := e.api.last(t, "sendMessage")
-	require.Contains(t, offer.form["text"], "Добавить этот стикер")
-
-	e.press(offer.button(t, "st:cp:"))
-	p := e.repo.Live(userID)[0]
-	require.Equal(t, [][]string{{"🐱"}}, e.sets.Set(p.Name).Emoji)
+	for _, emoji := range []string{"🐱", "‼️", "⁉️", "〰️", "〽️", "ℹ️"} {
+		t.Run(emoji, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.sticker(models.Sticker{FileID: "foreign", Emoji: emoji, SetName: "someone_else"})
+			offer := e.api.last(t, "sendMessage")
+			require.Contains(t, offer.form["text"], "Добавить этот стикер")
+			e.press(offer.button(t, "st:cp:"))
+			p := e.repo.Live(userID)[0]
+			require.Equal(t, [][]string{{emoji}}, e.sets.Set(p.Name).Emoji)
+		})
+	}
 }
 
 func TestAnimatedStickerIsRefused(t *testing.T) {

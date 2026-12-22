@@ -21,6 +21,21 @@ const MosaicEmoji = "🧩"
 // ZWJ joins the next character, variation selectors, skin tones, keycaps and
 // tags extend the current one, and regional indicators pair into flags.
 func ParseEmoji(text string) ([]string, error) {
+	emoji, err := splitEmoji(text)
+	if err != nil || len(emoji) > MaxEmoji {
+		return nil, ErrBadEmoji
+	}
+	return emoji, nil
+}
+
+// IsEmojiText identifies emoji-only text even if the number of emoji
+// exceeds the limit for a single sticker.
+func IsEmojiText(text string) bool {
+	_, err := splitEmoji(text)
+	return err == nil
+}
+
+func splitEmoji(text string) ([]string, error) {
 	text = strings.TrimSpace(text)
 	var out []string
 	var cur []rune
@@ -62,7 +77,7 @@ func ParseEmoji(text string) ([]string, error) {
 		cur = []rune{r}
 	}
 	flush()
-	if len(out) == 0 || len(out) > MaxEmoji {
+	if len(out) == 0 {
 		return nil, ErrBadEmoji
 	}
 	for _, e := range out {
@@ -96,6 +111,10 @@ func looksLikeEmoji(cluster string) bool {
 	}
 	if isRegional(first) {
 		return len(rs) == 2
+	}
+	switch first {
+	case '‼', '⁉', '〰', '〽', 'ℹ':
+		return true
 	}
 	return first >= 0x80 && !unicode.IsLetter(first) && !unicode.IsDigit(first) &&
 		!unicode.IsPunct(first) && !unicode.IsMark(first)

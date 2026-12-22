@@ -63,11 +63,11 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	}
 	pro := settings.Pro(s.now())
 	if settings.NextTitle != "" {
-		return s.startPack(ctx, u, st, s.packTitle(settings.NextTitle, pro), "")
+		return s.startPack(ctx, u, st, s.packTitle(settings.NextTitle, pro), packContinuation{})
 	}
 	cur, err := s.repo.CurrentPack(ctx, u.ID)
 	if errors.Is(err, ErrNotFound) {
-		return s.startPack(ctx, u, st, s.packTitle(s.titles.Stickers, pro), "")
+		return s.startPack(ctx, u, st, s.packTitle(s.titles.Stickers, pro), packContinuation{})
 	}
 	if err != nil {
 		return Added{}, fmt.Errorf("current pack: %w", err)
@@ -94,11 +94,11 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 	}
 	switch {
 	case errors.Is(err, ErrSetFull):
-		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title)), pro), "")
+		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title), s.continuedPack(cur)), pro), packContinuation{continued: true})
 	case errors.Is(err, ErrSetGone):
 		// The user deleted the set in @Stickers: the new set keeps its title
 		// and its pack replaces this one.
-		return s.startPack(ctx, u, st, s.packTitle(s.baseTitle(cur.Title), pro), cur.ID)
+		return s.startPack(ctx, u, st, s.packTitle(s.baseTitle(cur.Title), pro), packContinuation{continued: s.continuedPack(cur), replaces: cur.ID})
 	case err != nil && definitive(err):
 		return Added{}, fmt.Errorf("add sticker: %w", err)
 	case err != nil:
@@ -137,13 +137,18 @@ func (s *Service) settleAdd(ctx context.Context, name string, before int, addErr
 	return nil
 }
 
+type packContinuation struct {
+	continued bool
+	replaces  PackID
+}
+
 // startPack creates a sticker set with the first sticker and makes its pack
 // current. replaces is the pack whose set is gone, "" if none: it is
 // forgotten together with storing the new one.
-func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title string, replaces PackID) (Added, error) {
+func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title string, continuation packContinuation) (Added, error) {
 	p, err := s.createPack(ctx,
 		NewSet{User: u.TgID, Kind: KindStickers, Title: title, Stickers: []InputSticker{st}},
-		NewPack{User: u.ID, Replaces: replaces})
+		NewPack{User: u.ID, Replaces: continuation.replaces}, continuation.continued)
 	if err != nil {
 		return Added{}, err
 	}

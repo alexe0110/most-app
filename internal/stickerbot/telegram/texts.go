@@ -42,6 +42,7 @@ const (
 	textAskEmoji    = "Какой эмодзи у стикера? Выбери или пришли свой."
 	textNotEmoji    = "Это не эмодзи. Пришли эмодзи, например 😎, или выбери кнопкой."
 	textNoDraft     = "Пришли картинку — сделаю из неё стикер."
+	textActionGone  = "Это действие уже недоступно."
 	textDraftGone   = "Эта картинка устарела — пришли её ещё раз."
 	textWorking     = "⏳ Делаю стикер…"
 	textAdded       = "✅ Добавил в пак «%s» (%d из %d)."                                  // title, count, max
@@ -182,6 +183,7 @@ const (
 	btnMakeCur    = "✅ Сделать текущим"
 	btnRemovePack = "🗑 Удалить пак"
 	btnRemoveYes  = "🗑 Да, удалить"
+	btnRetry      = "Повторить"
 	btnCancel     = "Отмена"
 	btnWipe       = "🗑 Удалить мои данные"
 	btnWipeYes    = "🗑 Удалить"

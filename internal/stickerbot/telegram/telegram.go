@@ -140,7 +140,14 @@ func (h *handlers) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, h.Log) }
 
 // start greets the user; /start pro, from a forwarded invoice, opens /pro.
 func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.st.titles.Delete(u.Message.Chat.ID)
+	if u.Message.From != nil {
+		unlock, locked := h.st.lock(ctx, u.Message.From.ID)
+		if !locked {
+			return
+		}
+		h.st.titles.Delete(u.Message.From.ID)
+		unlock()
+	}
 	if _, arg, _ := strings.Cut(u.Message.Text, " "); strings.TrimSpace(arg) == startPro {
 		h.pro(ctx, b, u)
 		return
@@ -173,7 +180,7 @@ func (h *handlers) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		prefix string
 		fn     func(context.Context, *bot.Bot, *models.CallbackQuery, string)
 	}{
-		{cbEmoji, h.onEmojiButton}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
+		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -24,14 +25,23 @@ func settleCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // setName makes a fresh set name: a letter for the kind, random hex and the
 // required _by_<bot> suffix. Random, so a name says nothing about the user.
-func (s *Service) setName(kind Kind) string {
+func (s *Service) setName(kind Kind, continued bool) string {
 	var raw [6]byte
 	_, _ = rand.Read(raw[:]) // never fails on supported platforms
 	prefix := "s"
 	if kind == KindMosaic {
 		prefix = "e"
+	} else if continued {
+		prefix = "sc"
 	}
 	return prefix + hex.EncodeToString(raw[:]) + "_by_" + s.bot
+}
+
+// continuedPack recognizes the longer random name prefix reserved for
+// generated counters. Legacy names have one prefix letter and 12 hex digits.
+func (s *Service) continuedPack(p Pack) bool {
+	name, ok := strings.CutSuffix(p.Name, "_by_"+s.bot)
+	return ok && p.Kind == KindStickers && len(name) == 14 && strings.HasPrefix(name, "sc")
 }
 
 // createAttempts bounds the retries on a taken name; with 48 random bits a
@@ -42,8 +52,8 @@ const createAttempts = 3
 // pack's user, grid and the pack it replaces; its name, kind, title and count
 // come from set. Once the set exists the pack is stored on a settling
 // context: the request may expire, the set must not be left behind for it.
-func (s *Service) createPack(ctx context.Context, set NewSet, np NewPack) (Pack, error) {
-	name, err := s.createSet(ctx, set)
+func (s *Service) createPack(ctx context.Context, set NewSet, np NewPack, continued bool) (Pack, error) {
+	name, err := s.createSet(ctx, set, continued)
 	if err != nil {
 		return Pack{}, err
 	}
@@ -84,12 +94,12 @@ func (s *Service) settleStore(ctx context.Context, np NewPack, storeErr error) (
 // createSet creates a Telegram set and returns its name. A name is kept for
 // the attempt and replaced only when Telegram says it is taken, so a set
 // whose creation lost its answer is found by that name.
-func (s *Service) createSet(ctx context.Context, set NewSet) (string, error) {
+func (s *Service) createSet(ctx context.Context, set NewSet, continued bool) (string, error) {
 	for range createAttempts {
 		if err := ctx.Err(); err != nil {
 			return "", fmt.Errorf("create sticker set: %w", err) // nothing sent yet
 		}
-		set.Name = s.setName(set.Kind)
+		set.Name = s.setName(set.Kind, continued)
 		err := s.sets.Create(ctx, set)
 		switch {
 		case err == nil:

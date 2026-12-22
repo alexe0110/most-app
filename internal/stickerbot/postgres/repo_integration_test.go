@@ -73,6 +73,18 @@ func TestUsersEnsureLookup(t *testing.T) {
 	require.Zero(t, shared, "the bot keeps its users in its own schema")
 }
 
+func TestCancelNewPackClearsStoredTitle(t *testing.T) {
+	f := newFixture(t)
+	u := stickerbot.User{ID: f.user(t)}
+	svc := stickerbot.NewService(stickerbot.Ports{Repo: f.repo}, "bot", stickerbot.Titles{})
+	_, err := svc.StartNewPack(t.Context(), u, "Коты")
+	require.NoError(t, err)
+	require.NoError(t, svc.CancelNewPack(t.Context(), u))
+	settings, err := f.repo.Settings(t.Context(), u.ID)
+	require.NoError(t, err)
+	require.Empty(t, settings.NextTitle)
+}
+
 func TestPacksLifecycle(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()

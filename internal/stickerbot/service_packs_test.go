@@ -3,10 +3,12 @@ package stickerbot_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 func TestPacksCurrentAndDelete(t *testing.T) {
@@ -69,6 +71,31 @@ func TestStartNewPackBadTitle(t *testing.T) {
 	e := defaultEnv()
 	_, err := e.svc.StartNewPack(context.Background(), alice, "   ")
 	require.ErrorIs(t, err, stickerbot.ErrBadTitle)
+}
+
+func TestPendingTitleWaitsForPackCreation(t *testing.T) {
+	e := defaultEnv()
+	ctx := t.Context()
+	gate := e.repo.Block("CreatePack")
+	defer gate.Release()
+	returned := make(chan error, 1)
+	go func() {
+		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		returned <- err
+	}()
+	gate.RequireEntered(t)
+	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	_, err := e.svc.StartNewPack(waitCtx, alice, "Коты")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Zero(t, e.repo.Count("SetNextTitle"))
+	gate.Release()
+	require.NoError(t, stickerbottest.RequireReturn(t, returned))
+	_, err = e.svc.StartNewPack(ctx, alice, "Коты")
+	require.NoError(t, err)
+	next, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	require.NoError(t, err)
+	require.Equal(t, "Коты @"+bot, next.Pack.Title)
 }
 
 func ids(ps []stickerbot.Pack) []stickerbot.PackID {

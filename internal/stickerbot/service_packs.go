@@ -67,10 +67,27 @@ func (s *Service) StartNewPack(ctx context.Context, u User, title string) (strin
 	if err != nil {
 		return "", err
 	}
-	if err := s.repo.SetNextTitle(ctx, u.ID, title); err != nil {
-		return "", fmt.Errorf("store pending title: %w", err)
+	if err := s.setNextTitle(ctx, u, title); err != nil {
+		return "", err
 	}
 	return title, nil
+}
+
+// CancelNewPack clears the pending title without changing the current pack.
+func (s *Service) CancelNewPack(ctx context.Context, u User) error {
+	return s.setNextTitle(ctx, u, "")
+}
+
+func (s *Service) setNextTitle(ctx context.Context, u User, title string) error {
+	unlock, err := s.locks.lock(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.repo.SetNextTitle(ctx, u.ID, title); err != nil {
+		return fmt.Errorf("store pending title: %w", err)
+	}
+	return nil
 }
 
 // DeleteData forgets the user in this bot only: the pack list, the pending

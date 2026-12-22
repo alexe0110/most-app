@@ -16,18 +16,23 @@ func TestRestart_oldButtons(t *testing.T) {
 	const tok = "0123456789abcdef"
 	for _, data := range []string{
 		"st:e:" + tok + ":0", "st:m:" + tok, "st:g:" + tok + ":4x3", "st:b:" + tok,
-		"st:cp:" + tok, "st:del:" + tok,
 	} {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "устарела", data)
 	}
-	require.Len(t, e.api.all("editMessageReplyMarkup"), 6, "old buttons are cleared")
+	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok} {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "недоступно", data)
+	}
+	require.Empty(t, e.api.all("editMessageReplyMarkup"), "a stale action cannot clear a newer keyboard")
 	require.Empty(t, e.repo.Live(userID))
 
 	e.press("st:p:00000000-0000-0000-0000-000000000000")
 	require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
-	e.press("st:tc")
-	require.Contains(t, e.api.lastText(t).form["text"], "не начинаю")
+	for _, data := range []string{"st:tc", "st:tc:" + tok} {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "недоступно")
+	}
 }
 
 func TestReacquiredIntakeForgetsSupportPrompt(t *testing.T) {
@@ -91,7 +96,7 @@ func TestStrangerCannotUseDraft(t *testing.T) {
 	btn := e.api.last(t, "sendMessage").button(t, "st:e:")
 
 	e.send(strangerPress(btn))
-	require.Contains(t, e.lastToast(), "устарела")
+	require.Contains(t, e.lastToast(), "недоступно")
 	e.press(btn)
 	require.Len(t, e.repo.Live(userID), 1, "the owner's tap still works")
 }
@@ -103,4 +108,28 @@ func TestMalformedData(t *testing.T) {
 	}
 	require.Len(t, e.api.all("answerCallbackQuery"), 4)
 	require.Empty(t, e.api.all("editMessageText"))
+}
+
+func TestCanceledTitleStaysCanceledAfterRestart(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack Коты")
+	e.text("/newpack")
+	e.press(e.api.last(t, "sendMessage").button(t, "st:tc"))
+	e.resetDialogs()
+	e.photo("ph1", "🔥")
+	require.Equal(t, "Мои стикеры @"+botName, e.repo.Live(userID)[0].Title)
+}
+
+func TestTitleCancelBeforeRestartBecomesStale(t *testing.T) {
+	e := defaultEnv(t)
+	e.text("/newpack Коты")
+	e.text("/newpack")
+	cancel := e.api.last(t, "sendMessage").button(t, "st:tc")
+	e.resetDialogs()
+	e.press(cancel)
+	require.Contains(t, e.lastToast(), "недоступно")
+	require.Equal(t, "Коты", e.repo.SettingsByUser[userID].NextTitle)
+	e.text("/newpack")
+	e.press(e.api.last(t, "sendMessage").button(t, "st:tc"))
+	require.Empty(t, e.repo.SettingsByUser[userID].NextTitle)
 }

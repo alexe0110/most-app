@@ -83,7 +83,12 @@ func (h *handlers) feedbackCmd(ctx context.Context, b *bot.Bot, u *models.Update
 // over the user's next message, so a title wait ends: the user turned to support.
 func (h *handlers) startFeedback(ctx context.Context, b *bot.Bot, chat, tgUser int64, e feedback.Entry) {
 	if h.feedback.Enabled() {
+		unlock, locked := h.st.lock(ctx, tgUser)
+		if !locked {
+			return
+		}
 		h.st.titles.Delete(tgUser)
+		unlock()
 	}
 	h.feedback.Start(ctx, b, chat, tgUser, e)
 }
