@@ -136,7 +136,7 @@ func TestConvert_photosToPDF_realSizeOverLimitEndsSession(t *testing.T) {
 	require.Equal(t, converter.TextStale, h.lastText())
 }
 
-func testPDF(t *testing.T, pages int) []byte {
+func testPDF(t testing.TB, pages int) []byte {
 	t.Helper()
 	p := fpdf.New("P", "mm", "A4", "")
 	p.SetFont("Helvetica", "", 12)

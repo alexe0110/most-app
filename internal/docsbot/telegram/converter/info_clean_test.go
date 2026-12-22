@@ -163,6 +163,43 @@ func TestInfoFlow_keepCleanedReplacesTheFileThenCategorySavesIt(t *testing.T) {
 	require.Equal(t, "res-0", saved.TgFileID, "the cleaned copy is what is saved")
 }
 
+// The kept copy is stored with the facts of its own bytes.
+func TestInfoFlow_keepCleanedRecordsWhatTheCopyIs(t *testing.T) {
+	t.Parallel()
+	pages := pdfPages(t, fixtureFile(t, "word.pdf"))
+	size := func(file string) (int, int) {
+		w, h, ok := convert.ImageSize(fixtureFile(t, file))
+		require.True(t, ok)
+		return w, h
+	}
+	jpgW, jpgH := size("gps.jpg")
+	pngW, pngH := size("text.png")
+	webpW, webpH := size("exif.webp")
+	tests := []struct {
+		file, mime           string
+		pages, width, height int
+	}{
+		{"word.pdf", "application/pdf", pages, 0, 0},
+		{"gps.jpg", "image/jpeg", 0, jpgW, jpgH},
+		{"text.png", "image/png", 0, pngW, pngH},
+		{"exif.webp", "image/webp", 0, webpW, webpH},
+		{"author.docx", docxMIME, 0, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			seedFile(h, tt.mime, "Файл", fixtureFile(t, tt.file))
+
+			h.bot.ProcessUpdate(infoCtx(t), callbackOn("conv:kc:"+cleanFile(t, h), 60))
+
+			got := h.repo.Docs[infoDocID]
+			require.Equal(t, "res-0", got.TgFileID)
+			require.Equal(t, []int{tt.pages, tt.width, tt.height}, []int{got.PageCount, got.Width, got.Height})
+		})
+	}
+}
+
 func TestInfoFlow_keepOriginalLeavesTheFile(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

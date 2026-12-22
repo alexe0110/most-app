@@ -16,7 +16,7 @@ import (
 
 func TestRestart_convertCallbackWithoutSession(t *testing.T) {
 	t.Parallel()
-	for _, data := range []string{"conv:pdf", "conv:compress", "conv:done", "conv:cancel"} {
+	for _, data := range []string{"conv:pdf", "conv:compress", "conv:done", "conv:p:keep", "conv:cancel"} {
 		t.Run(data, func(t *testing.T) {
 			h := newConvHarness(t)
 
@@ -25,6 +25,17 @@ func TestRestart_convertCallbackWithoutSession(t *testing.T) {
 			require.Equal(t, converter.TextStale, h.lastText())
 		})
 	}
+}
+
+// The draft and its page count are gone: a range typed for it reads nothing.
+func TestRestart_typedPageRangeWithoutSession(t *testing.T) {
+	t.Parallel()
+	h := newConvHarness(t)
+
+	h.bot.ProcessUpdate(t.Context(), convText("1-3"))
+
+	require.Empty(t, h.downloads)
+	require.Empty(t, h.docs)
 }
 
 // The cleaned copy waits in memory for the choice. After a restart its buttons

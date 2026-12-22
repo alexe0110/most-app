@@ -91,15 +91,9 @@ func SelectPages(ctx context.Context, pdf []byte, sel string, keep bool) ([]byte
 		if err != nil {
 			return err
 		}
-		picked, err := ParsePageRange(sel, n)
+		picked, err := selectedPages(sel, n, keep)
 		if err != nil {
 			return err
-		}
-		if !keep {
-			picked = complement(picked, n)
-		}
-		if len(picked) == 0 {
-			return fmt.Errorf("%w: no pages would be left", ErrBadPageRange)
 		}
 		names := make([]string, len(picked))
 		for i, p := range picked {
@@ -111,6 +105,29 @@ func SelectPages(ctx context.Context, pdf []byte, sel string, keep bool) ([]byte
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// CheckPageSelection reports, without the file, whether SelectPages would refuse
+// sel for a document of pageCount pages: ErrBadPageRange, or nil when it fits.
+func CheckPageSelection(sel string, pageCount int, keep bool) error {
+	_, err := selectedPages(sel, pageCount, keep)
+	return err
+}
+
+// selectedPages lists the pages of 1..n that keeping or removing sel leaves; none
+// left is an error.
+func selectedPages(sel string, n int, keep bool) ([]int, error) {
+	picked, err := ParsePageRange(sel, n)
+	if err != nil {
+		return nil, err
+	}
+	if !keep {
+		picked = complement(picked, n)
+	}
+	if len(picked) == 0 {
+		return nil, fmt.Errorf("%w: no pages would be left", ErrBadPageRange)
+	}
+	return picked, nil
 }
 
 // RotatePDF turns every page clockwise by degrees (90, 180 or 270).

@@ -184,7 +184,7 @@ func (h *convHarness) serve(fileID string, data []byte) {
 	h.files[fileID] = data
 }
 
-func newConvHarness(t *testing.T, opts ...telegram.Option) *convHarness {
+func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 	t.Helper()
 	h := &convHarness{files: map[string][]byte{}, nextMsg: 100}
 
@@ -310,7 +310,7 @@ func (h *convHarness) captureMessage(r *http.Request) {
 }
 
 // captureDocument records an upload and returns its 0-based index.
-func (h *convHarness) captureDocument(t *testing.T, r *http.Request) int {
+func (h *convHarness) captureDocument(t testing.TB, r *http.Request) int {
 	t.Helper()
 	require.NoError(t, r.ParseMultipartForm(32<<20))
 	file, header, err := r.FormFile("document")

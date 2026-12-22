@@ -9,6 +9,9 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/convert"
 )
 
+// fieldPDFPages is the key of the page count in what Inspect found.
+const fieldPDFPages = "PDF:Pages"
+
 // cleanCopy removes the metadata of a file Inspect has read (before) and checks
 // the copy, so nothing is offered that the check did not pass. Cleaning and
 // the check each get their own timeout. The second result is what the check
@@ -68,7 +71,7 @@ func checkCleaned(before, after convert.FileInfo) error {
 	if !after.Clean() {
 		return fmt.Errorf("%w: %v", errStillDirty, after.Blocks)
 	}
-	for _, key := range [...]string{"PDF:Pages", "Image:Size"} {
+	for _, key := range [...]string{fieldPDFPages, "Image:Size"} {
 		was, ok := before.Field(key)
 		if !ok {
 			continue
@@ -79,4 +82,11 @@ func checkCleaned(before, after convert.FileInfo) error {
 		}
 	}
 	return nil
+}
+
+// pdfPageCount is the page count Inspect found, 0 when it found none.
+func pdfPageCount(info convert.FileInfo) int {
+	f, _ := info.Field(fieldPDFPages)
+	n, _ := f.Value.(int64)
+	return int(n)
 }

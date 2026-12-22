@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -146,7 +148,8 @@ func TestConvertPDFActions_fromCommand(t *testing.T) {
 		h.bot.ProcessUpdate(ctx, callbackOn("conv:p:keep", menu))
 		require.Contains(t, h.lastShown(), "Какие страницы")
 		h.bot.ProcessUpdate(ctx, callbackOn("conv:p:rot", menu))
-		require.Equal(t, converter.TextStale, h.lastText(), "the menu step is over")
+		require.Empty(t, h.docs, "the menu step is over")
+		require.Contains(t, h.lastShown(), "Какие страницы", "the prompt stays")
 
 		h.bot.ProcessUpdate(ctx, convText("1-2"))
 
@@ -179,6 +182,75 @@ func TestConvertPDFActions_fromCommand(t *testing.T) {
 		}
 		require.Contains(t, h.lastMarkup(), "d:cat:")
 	})
+}
+
+// A second tap on the menu reaches the message that already holds the next step:
+// it must neither take the step's buttons nor say anything. If Telegram refused to
+// show the step, the menu is still there and the second tap shows the step.
+func TestConvertPDFActions_secondTapKeepsTheStep(t *testing.T) {
+	t.Parallel()
+	finishMerge := []userTurn{sendPDF("add2"), press("conv:done")}
+	tests := []struct {
+		name          string
+		first, second string
+		concurrent    bool
+		firstUnseen   bool   // Telegram refuses everything the first tap shows
+		button        string // of the prompt
+		finish        []userTurn
+		pages         int
+	}{
+		{"keep twice", "keep", "keep", false, false, "conv:cancel", []userTurn{typed("1-2")}, 2},
+		{"drop twice", "drop", "drop", false, false, "conv:cancel", []userTurn{typed("1-2")}, 1},
+		{"merge twice", "merge", "merge", false, false, "conv:done", finishMerge, 5},
+		{"keep twice at once", "keep", "keep", true, false, "conv:cancel", []userTurn{typed("1-2")}, 2},
+		{"drop twice at once", "drop", "drop", true, false, "conv:cancel", []userTurn{typed("1-2")}, 1},
+		{"merge twice at once", "merge", "merge", true, false, "conv:done", finishMerge, 5},
+		{"keep after merge", "merge", "keep", false, false, "conv:done", finishMerge, 5},
+		{"rotate after merge", "merge", "rot", false, false, "conv:done", finishMerge, 5},
+		{"merge after drop", "drop", "merge", false, false, "conv:cancel", []userTurn{typed("1-2")}, 1},
+		{"keep, first prompt not shown", "keep", "keep", false, true, "conv:cancel", []userTurn{typed("1-2")}, 2},
+		{"merge, first prompt not shown", "merge", "merge", false, true, "conv:done", finishMerge, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			h.serve("in3", testPDF(t, 3))
+			h.serve("add2", testPDF(t, 2))
+			ctx := t.Context()
+			for _, turn := range fromConvert("in3") {
+				h.bot.ProcessUpdate(ctx, turn(h))
+			}
+			menu, cleared, shown := h.lastMsg(), h.edits, len(h.events)
+
+			var wg sync.WaitGroup
+			for i, op := range []string{tt.first, tt.second} {
+				h.mu.Lock()
+				h.failEdits, h.failSends = tt.firstUnseen && i == 0, tt.firstUnseen && i == 0
+				h.mu.Unlock()
+				wg.Go(func() { h.bot.ProcessUpdate(ctx, callbackOn("conv:p:"+op, menu)) })
+				if !tt.concurrent {
+					wg.Wait()
+				}
+			}
+			wg.Wait()
+
+			require.NotEmpty(t, h.events[shown:])
+			require.Len(t, slices.Compact(slices.Clone(h.events[shown:])), 1, "one prompt, at most repeated")
+			prompt := h.editMarkups[len(h.editMarkups)-1]
+			require.True(t, strings.HasPrefix(prompt, strconv.Itoa(menu)+":"), "on the menu message: %s", prompt)
+			require.Contains(t, prompt, tt.button)
+			require.Equal(t, menu, h.lastMsg(), "no other message")
+			require.Equal(t, cleared, h.edits, "the prompt keeps its buttons")
+			require.Equal(t, []string{"in3"}, h.downloads)
+
+			for _, turn := range tt.finish {
+				h.bot.ProcessUpdate(ctx, turn(h))
+			}
+			require.Len(t, h.docs, 1)
+			require.Equal(t, tt.pages, pdfPages(t, h.docs[0].data))
+		})
+	}
 }
 
 func TestConvertCompress_resultNameFollowsTheSentFile(t *testing.T) {
