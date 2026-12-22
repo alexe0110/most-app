@@ -157,6 +157,22 @@ func TestConvert_staleButtons(t *testing.T) {
 			wantDocs: 1,
 		},
 		{
+			name: "PDF menu of an earlier session",
+			run: func(h *convHarness) (func(), int) {
+				h.serve("in", testPDF(t, 3))
+				for _, turn := range fromConvert("in") {
+					h.bot.ProcessUpdate(t.Context(), turn(h))
+				}
+				oldMenu := h.lastMsg()
+				for _, turn := range fromConvert("in", press("conv:p:keep")) {
+					h.bot.ProcessUpdate(t.Context(), turn(h))
+				}
+				return func() { h.bot.ProcessUpdate(t.Context(), callbackOn("conv:p:keep", oldMenu)) }, 0
+			},
+			followUp: func(h *convHarness, _ int) { h.bot.ProcessUpdate(t.Context(), convText("1")) },
+			wantDocs: 1,
+		},
+		{
 			name: "no session at all",
 			run: func(h *convHarness) (func(), int) {
 				return func() { h.bot.ProcessUpdate(t.Context(), callbackOn("conv:fmtpng", 5)) }, 0

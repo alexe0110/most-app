@@ -67,12 +67,14 @@ type session struct {
 	pdfBytes    int                // total size of pdfs
 }
 
-// pdfPart is a PDF a session will work on. Only the Telegram file id and the
-// size are kept: the bytes are downloaded when the operation runs, so an idle
-// session holds no documents in memory. The file id is never logged.
+// pdfPart is a PDF a session will work on. Only the Telegram file id and what
+// its check found are kept: the bytes are downloaded when the operation runs, so
+// an idle session holds no documents in memory. The facts live and die with the
+// file id: another file is another pdfPart. The file id is never logged.
 type pdfPart struct {
 	fileID string
 	size   int
+	pages  int // 0 when unknown
 }
 
 // orderedImages returns the collected images in arrival order.
