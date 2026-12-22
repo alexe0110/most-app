@@ -11,8 +11,11 @@ type Repo interface {
 	Ready(ctx context.Context) error
 	// CurrentPack is the sticker pack new stickers go to; ErrNotFound if none.
 	CurrentPack(ctx context.Context, user UserID) (Pack, error)
-	// Packs lists the user's live packs, newest first, at most limit.
-	Packs(ctx context.Context, user UserID, limit int) ([]Pack, error)
+	// Packs lists the user's live packs of a kind but the current one, newest
+	// first (equal times by id): at most limit, after skipping offset.
+	Packs(ctx context.Context, user UserID, kind Kind, limit, offset int) ([]Pack, error)
+	// CountPacks counts the packs that Packs lists.
+	CountPacks(ctx context.Context, user UserID, kind Kind) (int, error)
 	Pack(ctx context.Context, user UserID, id PackID) (Pack, error)
 	PackByName(ctx context.Context, user UserID, name string) (Pack, error)
 	// CreatePack stores a pack. A sticker pack replaces the current one and

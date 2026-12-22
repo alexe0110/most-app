@@ -62,11 +62,14 @@ const (
 	textMosaicTooThin = "Картинка слишком вытянутая для мозаики. Пришли другую."
 
 	textNoPacks     = "Паков пока нет. Пришли картинку — сделаю первый стикер."
-	textPacks       = "Твои паки. Новые стикеры попадают в текущий — он отмечен ✅."
-	textPacksMore   = "\n\nПоказываю последние %d." // shown
-	textPack        = "📦 «%s»\n%s"                  // title, details
-	textPackCount   = "Стикеров: %d из %d."         // count, max
-	textPackEmoji   = "Мозаика %s, эмодзи: %d."     // grid, count
+	textNoStickers  = "Стикер-паков пока нет. Пришли картинку — сделаю первый стикер."
+	textNoMosaics   = "Мозаик пока нет. Пришли картинку и нажми «🧩 Мозаика из эмодзи»."
+	textPacks       = "Твои стикер-паки. Новые стикеры попадают в текущий — он первый в списке и отмечен ✅."
+	textPacksNoCur  = "Твои стикер-паки. Текущего нет: следующий стикер начнёт новый пак. Чтобы добавлять в пак из списка, открой его и сделай текущим."
+	textMosaics     = "Твои мозаики. Каждая — отдельный набор эмодзи, новые стикеры сюда не попадают."
+	textPack        = "📦 «%s»\n%s"              // title, details
+	textPackCount   = "Стикеров: %d из %d."     // count, max
+	textPackEmoji   = "Мозаика %s, эмодзи: %d." // grid, count
 	textPackCur     = "\nТекущий: новые стикеры попадают сюда."
 	textPackGone    = "Не нашёл этот пак — возможно, он уже удалён."
 	textMadeCur     = "✅ Теперь новые стикеры попадают в «%s»."                                             // title
@@ -127,7 +130,7 @@ const (
 	textUnconfirmed  = "⚠️ Telegram не дал ясного ответа, и я не знаю, добавился ли стикер. Открой пак через /packs и посмотри последний стикер, прежде чем отправлять снова."
 	// textSetUnconfirmed covers a set Telegram did not confirm and a pack the
 	// database did not confirm, so it names neither.
-	textSetUnconfirmed = "⚠️ Не получил ясного ответа и не знаю, создался ли пак. Загляни в /packs: если его там нет, пришли картинку ещё раз. Если что-то не так — напиши в /feedback."
+	textSetUnconfirmed = "⚠️ Не получил ясного ответа и не знаю, создался ли пак. Загляни в /packs, стикер-паки и мозаики там в разных списках: если его нет, пришли картинку ещё раз. Если что-то не так — напиши в /feedback."
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."
@@ -188,7 +191,10 @@ const (
 	btnWipe       = "🗑 Удалить мои данные"
 	btnWipeYes    = "🗑 Удалить"
 	btnBack       = "⬅️ Назад"
+	btnNext       = "Дальше ➡️"
 	btnToList     = "⬅️ К списку"
+	btnMosaics    = "🧩 Мозаики"
+	btnStickers   = "📦 Стикер-паки"
 	btnBuy        = "⭐ Pro за %d звёзд" // price
 	btnExtend     = "⭐ Продлить за %d"  // price
 	btnReceiptPro = "Pro · %d ⭐ · %s"   // amount, paid date

@@ -4,15 +4,60 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
-// Packs lists the user's newest packs, MaxListedPacks at most.
-func (s *Service) Packs(ctx context.Context, u User) ([]Pack, error) {
-	ps, err := s.repo.Packs(ctx, u.ID, MaxListedPacks)
+// PackPage is a page of the user's packs of one kind; a number out of range
+// gives the nearest page there is.
+func (s *Service) PackPage(ctx context.Context, u User, kind Kind, number int) (PackPage, error) {
+	page, err := s.listPacks(ctx, u, kind, number)
 	if err != nil {
-		return nil, fmt.Errorf("list packs: %w", err)
+		return PackPage{}, err
 	}
-	return ps, nil
+	current, err := s.repo.CurrentPack(ctx, u.ID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return PackPage{}, fmt.Errorf("current pack: %w", err)
+	}
+	hasCurrent := err == nil
+	other := KindStickers
+	if kind == KindStickers {
+		other = KindMosaic
+		if hasCurrent {
+			page.Current = &current
+			// It was listed if the user switched to it between the reads.
+			page.Packs = slices.DeleteFunc(page.Packs, func(p Pack) bool { return p.ID == current.ID })
+		}
+	}
+	n, err := s.repo.CountPacks(ctx, u.ID, other)
+	if err != nil {
+		return PackPage{}, fmt.Errorf("count packs of the other kind: %w", err)
+	}
+	page.OtherKind = n > 0 || (other == KindStickers && hasCurrent)
+	return page, nil
+}
+
+// listPacks reads the page without the current pack. The count and the rows are
+// separate reads: a page emptied by a deletion between them is counted and
+// clamped once more.
+func (s *Service) listPacks(ctx context.Context, u User, kind Kind, number int) (PackPage, error) {
+	page := PackPage{Kind: kind}
+	for range 2 {
+		total, err := s.repo.CountPacks(ctx, u.ID, kind)
+		if err != nil {
+			return PackPage{}, fmt.Errorf("count packs: %w", err)
+		}
+		pages := max(1, (total+PacksPerPage-1)/PacksPerPage)
+		page.Number = min(max(number, 1), pages)
+		page.Prev, page.Next = page.Number > 1, page.Number < pages
+		page.Packs, err = s.repo.Packs(ctx, u.ID, kind, PacksPerPage, (page.Number-1)*PacksPerPage)
+		if err != nil {
+			return PackPage{}, fmt.Errorf("list packs: %w", err)
+		}
+		if len(page.Packs) > 0 || total == 0 {
+			break
+		}
+	}
+	return page, nil
 }
 
 // Pack finds one of the user's packs; ErrNotFound if it is not theirs or deleted.

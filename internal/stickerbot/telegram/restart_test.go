@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
@@ -33,6 +34,21 @@ func TestRestart_oldButtons(t *testing.T) {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "недоступно")
 	}
+}
+
+// The buttons of /packs carry all they need, so they outlive a restart.
+func TestRestart_packPages(t *testing.T) {
+	e := defaultEnv(t)
+	packs := e.seedPacks(stickerbot.KindStickers, 10)
+	e.text("/packs")
+	next := e.api.lastText(t).button(t, "st:list:")
+
+	e.resetDialogs()
+	e.press(next)
+
+	open := e.api.lastText(t).button(t, "st:p:"+string(packs[0])+":s2")
+	e.press(open)
+	require.Contains(t, e.api.lastText(t).data(t), "st:list:s2")
 }
 
 func TestReacquiredIntakeForgetsSupportPrompt(t *testing.T) {
@@ -103,10 +119,14 @@ func TestStrangerCannotUseDraft(t *testing.T) {
 
 func TestMalformedData(t *testing.T) {
 	e := defaultEnv(t)
-	for _, data := range []string{"st:e:x", "st:e:tok:99", "st:g:tok:ax3", "st:zz"} {
+	malformed := []string{
+		"st:e:x", "st:e:tok:99", "st:g:tok:ax3", "st:zz",
+		"st:list:", "st:list:x1", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
+	}
+	for _, data := range malformed {
 		e.press(data)
 	}
-	require.Len(t, e.api.all("answerCallbackQuery"), 4)
+	require.Len(t, e.api.all("answerCallbackQuery"), len(malformed))
 	require.Empty(t, e.api.all("editMessageText"))
 }
 

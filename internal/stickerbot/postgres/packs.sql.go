@@ -44,6 +44,28 @@ func (q *Queries) CountMosaicsSince(ctx context.Context, arg CountMosaicsSincePa
 	return count, err
 }
 
+const countPacksOfKind = `-- name: CountPacksOfKind :one
+select count(*)
+from stickers.packs
+where user_id = $1
+  and kind = $2
+  and not current
+  and deleted_at is null
+`
+
+type CountPacksOfKindParams struct {
+	UserID pgtype.UUID
+	Kind   string
+}
+
+// The rows ListPacksOfKind pages through.
+func (q *Queries) CountPacksOfKind(ctx context.Context, arg CountPacksOfKindParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPacksOfKind, arg.UserID, arg.Kind)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getCurrentPack = `-- name: GetCurrentPack :one
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
 from stickers.packs
@@ -179,23 +201,32 @@ func (q *Queries) InsertPack(ctx context.Context, arg InsertPackParams) (Sticker
 	return i, err
 }
 
-const listPacks = `-- name: ListPacks :many
+const listPacksOfKind = `-- name: ListPacksOfKind :many
 select id, user_id, kind, name, title, count, cols, rows, current, created_at, deleted_at
 from stickers.packs
 where user_id = $1
+  and kind = $2
+  and not current
   and deleted_at is null
 order by created_at desc, id desc
-limit $2
+limit $4 offset $3
 `
 
-type ListPacksParams struct {
-	UserID  pgtype.UUID
-	MaxRows int32
+type ListPacksOfKindParams struct {
+	UserID   pgtype.UUID
+	Kind     string
+	SkipRows int32
+	MaxRows  int32
 }
 
-// Newest first; deleted packs are hidden.
-func (q *Queries) ListPacks(ctx context.Context, arg ListPacksParams) ([]StickersPack, error) {
-	rows, err := q.db.Query(ctx, listPacks, arg.UserID, arg.MaxRows)
+// Newest first; the current pack is shown apart (GetCurrentPack), deleted ones are hidden.
+func (q *Queries) ListPacksOfKind(ctx context.Context, arg ListPacksOfKindParams) ([]StickersPack, error) {
+	rows, err := q.db.Query(ctx, listPacksOfKind,
+		arg.UserID,
+		arg.Kind,
+		arg.SkipRows,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

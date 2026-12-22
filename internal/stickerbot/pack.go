@@ -31,9 +31,10 @@ const (
 	MaxPackStickers = 120
 	// MaxTitleLen is the longest sticker set title, in characters.
 	MaxTitleLen = 64
-	// MaxListedPacks bounds /packs: the newest ones are shown.
-	MaxListedPacks = 20
 )
+
+// PacksPerPage is how many packs a page of /packs lists besides the current one.
+const PacksPerPage = 8
 
 // Pack is a sticker set the bot created for the user. Count is the number of
 // stickers as of the last change the bot made.
@@ -48,6 +49,20 @@ type Pack struct {
 	Current   bool
 	CreatedAt time.Time
 }
+
+// PackPage is one page of the user's packs of one kind. The current sticker
+// pack comes apart from the others, the same on every page.
+type PackPage struct {
+	Kind       Kind
+	Number     int // from 1
+	Prev, Next bool
+	Current    *Pack  // nil if there is none; always nil for mosaics
+	Packs      []Pack // newest first, without the current one
+	OtherKind  bool   // the user has packs of the other kind
+}
+
+// Empty reports whether the user has no packs of the page's kind.
+func (p PackPage) Empty() bool { return p.Current == nil && len(p.Packs) == 0 }
 
 // Link is the t.me link that adds the set to the user's Telegram.
 func (p Pack) Link() string {

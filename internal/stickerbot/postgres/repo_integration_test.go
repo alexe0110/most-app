@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,17 +146,15 @@ func TestPacksLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, set.NextTitle, "choosing a pack drops the pending title")
 
-	list, err := f.repo.Packs(ctx, u, 10)
-	require.NoError(t, err)
-	require.Equal(t, []stickerbot.PackID{m.ID, b.ID, a.ID}, packIDs(list))
+	require.Equal(t, []stickerbot.PackID{b.ID}, f.listed(t, u, stickerbot.KindStickers), "without the current pack")
+	require.Equal(t, []stickerbot.PackID{m.ID}, f.listed(t, u, stickerbot.KindMosaic))
 
 	require.NoError(t, f.repo.DeletePack(ctx, u, a.ID))
 	_, err = f.repo.CurrentPack(ctx, u)
 	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 	require.NoError(t, f.repo.DeletePack(ctx, u, m.ID))
-	list, err = f.repo.Packs(ctx, u, 10)
-	require.NoError(t, err)
-	require.Equal(t, []stickerbot.PackID{b.ID}, packIDs(list))
+	require.Equal(t, []stickerbot.PackID{b.ID}, f.listed(t, u, stickerbot.KindStickers))
+	require.Empty(t, f.listed(t, u, stickerbot.KindMosaic))
 
 	n, err := f.repo.MosaicsSince(ctx, u, time.Now().Add(-time.Hour))
 	require.NoError(t, err)
@@ -189,11 +188,76 @@ func TestCreatePackReplaces(t *testing.T) {
 	cur, err = f.repo.CurrentPack(ctx, u)
 	require.NoError(t, err)
 	require.Equal(t, next.ID, cur.ID)
-	list, err := f.repo.Packs(ctx, u, 10)
-	require.NoError(t, err)
-	require.Equal(t, []stickerbot.PackID{next.ID}, packIDs(list))
+	require.Empty(t, f.listed(t, u, stickerbot.KindStickers), "the replaced pack is forgotten")
 	_, err = f.repo.PackByName(ctx, u, gone.Name)
 	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+}
+
+// listed is the ids of the user's packs of a kind as /packs lists them, up to 100.
+func (f fixture) listed(t *testing.T, u stickerbot.UserID, kind stickerbot.Kind) []stickerbot.PackID {
+	t.Helper()
+	ps, err := f.repo.Packs(t.Context(), u, kind, 100, 0)
+	require.NoError(t, err)
+	n, err := f.repo.CountPacks(t.Context(), u, kind)
+	require.NoError(t, err)
+	require.Len(t, ps, n, "the count is of the listed rows")
+	return packIDs(ps)
+}
+
+func TestPacksOfKind(t *testing.T) {
+	pool := newPool(t)
+	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
+	ctx := t.Context()
+	u, other := f.user(t), f.user(t)
+	create := func(owner stickerbot.UserID, kind stickerbot.Kind, age time.Duration) stickerbot.PackID {
+		p, err := f.repo.CreatePack(ctx, stickerbot.NewPack{User: owner, Kind: kind, Name: uniqueName("p"), Title: "P", Count: 1})
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `update stickers.packs set created_at = $1 where id = $2::uuid`,
+			time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(-age), string(p.ID))
+		require.NoError(t, err)
+		return p.ID
+	}
+	oldest := create(u, stickerbot.KindStickers, 2*time.Hour)
+	current := create(u, stickerbot.KindStickers, time.Hour)
+	var same []stickerbot.PackID // created at one moment: ordered by id
+	for range 5 {
+		same = append(same, create(u, stickerbot.KindStickers, 0))
+	}
+	slices.Sort(same)
+	slices.Reverse(same)
+	mosaic := create(u, stickerbot.KindMosaic, 0)
+	theirs := create(other, stickerbot.KindMosaic, 0)
+	deleted := create(u, stickerbot.KindStickers, 0)
+	require.NoError(t, f.repo.DeletePack(ctx, u, deleted))
+	require.NoError(t, f.repo.SetCurrentPack(ctx, u, current))
+	stickers := append(slices.Clone(same), oldest)
+
+	tests := []struct {
+		name          string
+		user          stickerbot.UserID
+		kind          stickerbot.Kind
+		limit, offset int
+		want          []stickerbot.PackID
+		wantCount     int
+	}{
+		{"all stickers", u, stickerbot.KindStickers, 100, 0, stickers, 6},
+		{"first page", u, stickerbot.KindStickers, 4, 0, stickers[:4], 6},
+		{"last page", u, stickerbot.KindStickers, 4, 4, stickers[4:], 6},
+		{"past the end", u, stickerbot.KindStickers, 4, 8, []stickerbot.PackID{}, 6},
+		{"mosaics", u, stickerbot.KindMosaic, 100, 0, []stickerbot.PackID{mosaic}, 1},
+		{"another user's mosaics", other, stickerbot.KindMosaic, 100, 0, []stickerbot.PackID{theirs}, 1},
+		{"another user's stickers", other, stickerbot.KindStickers, 100, 0, []stickerbot.PackID{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ps, err := f.repo.Packs(ctx, tt.user, tt.kind, tt.limit, tt.offset)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, packIDs(ps))
+			n, err := f.repo.CountPacks(ctx, tt.user, tt.kind)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCount, n)
+		})
+	}
 }
 
 func packIDs(ps []stickerbot.Pack) []stickerbot.PackID {
@@ -257,16 +321,16 @@ func TestDeleteUserData(t *testing.T) {
 	_, err = f.repo.RefundPayment(ctx, paid.ChargeID, 7, time.Now())
 	require.NoError(t, err)
 
-	theirs, err := f.repo.Packs(ctx, other, 10)
-	require.NoError(t, err)
-	require.Len(t, theirs, 2, "another user keeps theirs")
+	_, err = f.repo.CurrentPack(ctx, other)
+	require.NoError(t, err, "another user keeps theirs")
+	require.Len(t, f.listed(t, other, stickerbot.KindMosaic), 1, "another user keeps theirs")
 
 	again, err := f.users.Ensure(ctx, tgID, "")
 	require.NoError(t, err)
 	require.NotEqual(t, id, again, "a returning user gets a fresh id")
-	ps, err := f.repo.Packs(ctx, stickerbot.UserID(again), 10)
-	require.NoError(t, err)
-	require.Empty(t, ps)
+	_, err = f.repo.CurrentPack(ctx, stickerbot.UserID(again))
+	require.ErrorIs(t, err, stickerbot.ErrNotFound)
+	require.Empty(t, f.listed(t, stickerbot.UserID(again), stickerbot.KindMosaic))
 	n, err := f.repo.MosaicsSince(ctx, stickerbot.UserID(again), time.Now().Add(-time.Hour))
 	require.NoError(t, err)
 	require.Zero(t, n, "the free mosaic count starts over")

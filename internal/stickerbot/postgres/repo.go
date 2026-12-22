@@ -52,13 +52,15 @@ func (r *Repo) CurrentPack(ctx context.Context, user stickerbot.UserID) (sticker
 	return toPack(p), nil
 }
 
-// Packs lists the user's live packs, newest first.
-func (r *Repo) Packs(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Pack, error) {
+// Packs lists the user's live packs of a kind but the current one, newest first.
+func (r *Repo) Packs(ctx context.Context, user stickerbot.UserID, kind stickerbot.Kind, limit, offset int) ([]stickerbot.Pack, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.q.ListPacks(ctx, ListPacksParams{UserID: uid, MaxRows: int32(limit)}) //nolint:gosec // limit is a small constant
+	rows, err := r.q.ListPacksOfKind(ctx, ListPacksOfKindParams{
+		UserID: uid, Kind: string(kind), MaxRows: int32(limit), SkipRows: int32(offset), //nolint:gosec // a page size and an offset within the user's packs
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list packs: %w", err)
 	}
@@ -67,6 +69,19 @@ func (r *Repo) Packs(ctx context.Context, user stickerbot.UserID, limit int) ([]
 		out[i] = toPack(p)
 	}
 	return out, nil
+}
+
+// CountPacks counts the packs that Packs lists.
+func (r *Repo) CountPacks(ctx context.Context, user stickerbot.UserID, kind stickerbot.Kind) (int, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.q.CountPacksOfKind(ctx, CountPacksOfKindParams{UserID: uid, Kind: string(kind)})
+	if err != nil {
+		return 0, fmt.Errorf("count packs: %w", err)
+	}
+	return int(n), nil
 }
 
 // Pack returns one of the user's live packs.

@@ -1,7 +1,12 @@
 package stickerbot_test
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,9 +29,10 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1})
 	require.NoError(t, err)
 
-	ps, err := e.svc.Packs(ctx, alice)
+	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
 	require.NoError(t, err)
-	require.Equal(t, []stickerbot.PackID{m.Pack.ID, second.Pack.ID, first.Pack.ID}, ids(ps))
+	require.Equal(t, second.Pack.ID, page.Current.ID)
+	require.Equal(t, []stickerbot.PackID{first.Pack.ID}, ids(page.Packs))
 
 	_, err = e.svc.MakeCurrent(ctx, alice, m.Pack.ID)
 	require.ErrorIs(t, err, stickerbot.ErrNotFound, "a mosaic can't take stickers")
@@ -52,6 +58,232 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	got, err = e.svc.AddSticker(ctx, alice, "e", smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
+}
+
+// seedPacks stores n packs of alice's, each created step after the last one.
+func seedPacks(t *testing.T, e *env, kind stickerbot.Kind, n int, step time.Duration) []stickerbot.PackID {
+	t.Helper()
+	out := make([]stickerbot.PackID, n)
+	for i := range out {
+		p, err := e.repo.CreatePack(t.Context(), stickerbot.NewPack{
+			User: alice.ID, Kind: kind, Name: fmt.Sprintf("%s-%d", kind, i), Title: "Пак", Count: 1,
+		})
+		require.NoError(t, err)
+		out[i] = p.ID
+		e.advance(step)
+	}
+	return out
+}
+
+// Every pack but the current one is on exactly one page, newest first, both
+// ways; the current sticker pack comes apart on each page.
+func TestPackPageWalk(t *testing.T) {
+	tests := []struct {
+		name              string
+		stickers, mosaics int
+		step              time.Duration // between creations; 0: equal times
+		kind              stickerbot.Kind
+		wantPages         int
+	}{
+		{"older current among 25", 25, 0, time.Minute, stickerbot.KindStickers, 3},
+		{"equal times", 25, 0, 0, stickerbot.KindStickers, 3},
+		{"many newer mosaics", 25, 40, time.Minute, stickerbot.KindStickers, 3},
+		{"mosaics", 25, 40, time.Minute, stickerbot.KindMosaic, 5},
+		{"mosaics with equal times", 1, 17, 0, stickerbot.KindMosaic, 3},
+		{"only the current pack", 1, 0, 0, stickerbot.KindStickers, 1},
+		{"one full page", 1 + stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 1},
+		{"one over a full page", 2 + stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 2},
+		{"two full pages", 1 + 2*stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 2},
+		{"two full pages of mosaics", 1, 2 * stickerbot.PacksPerPage, 0, stickerbot.KindMosaic, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			current := seedPacks(t, e, stickerbot.KindStickers, tt.stickers, tt.step)[0]
+			seedPacks(t, e, stickerbot.KindMosaic, tt.mosaics, tt.step)
+			require.NoError(t, e.repo.SetCurrentPack(t.Context(), alice.ID, current))
+			var want []stickerbot.Pack
+			for _, p := range e.repo.Live(alice.ID) {
+				if p.Kind == tt.kind && !p.Current {
+					want = append(want, p)
+				}
+			}
+			slices.SortFunc(want, func(a, b stickerbot.Pack) int {
+				return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
+			})
+
+			read := func(number int) stickerbot.PackPage {
+				page, err := e.svc.PackPage(t.Context(), alice, tt.kind, number)
+				require.NoError(t, err)
+				require.Equal(t, number, page.Number)
+				require.Equal(t, tt.mosaics > 0, page.OtherKind)
+				if tt.kind == stickerbot.KindMosaic {
+					require.Nil(t, page.Current)
+				} else {
+					require.Equal(t, current, page.Current.ID)
+				}
+				return page
+			}
+			page := read(1)
+			require.False(t, page.Prev)
+			forward := page.Packs
+			for page.Next {
+				page = read(page.Number + 1)
+				forward = append(forward, page.Packs...)
+			}
+			require.Equal(t, tt.wantPages, page.Number)
+			require.Equal(t, ids(want), ids(forward))
+			back := page.Packs
+			for page.Prev {
+				page = read(page.Number - 1)
+				back = append(slices.Clone(page.Packs), back...)
+			}
+			require.Equal(t, 1, page.Number)
+			require.Equal(t, ids(want), ids(back))
+		})
+	}
+}
+
+func TestPackPageClampsNumber(t *testing.T) {
+	tests := []struct {
+		name          string
+		packs, number int
+		want          int
+	}{
+		{"zero", 25, 0, 1},
+		{"negative", 25, math.MinInt, 1},
+		{"last", 25, 3, 3},
+		{"past the last", 25, 4, 3},
+		{"huge", 25, math.MaxInt, 3},
+		{"no packs", 0, 7, 1},
+		{"only the current pack", 1, 7, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			seedPacks(t, e, stickerbot.KindStickers, tt.packs, 0)
+			page, err := e.svc.PackPage(t.Context(), alice, stickerbot.KindStickers, tt.number)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, page.Number)
+			require.Equal(t, tt.packs == 0, page.Empty())
+		})
+	}
+}
+
+func TestPackPageKindsPresent(t *testing.T) {
+	tests := []struct {
+		name              string
+		stickers, mosaics int
+		kind              stickerbot.Kind
+		empty, other      bool
+	}{
+		{"nothing", 0, 0, stickerbot.KindStickers, true, false},
+		{"stickers seen with mosaics only", 0, 1, stickerbot.KindStickers, true, true},
+		{"mosaics seen with mosaics only", 0, 1, stickerbot.KindMosaic, false, false},
+		{"mosaics seen with a current pack only", 1, 0, stickerbot.KindMosaic, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			seedPacks(t, e, stickerbot.KindStickers, tt.stickers, 0)
+			seedPacks(t, e, stickerbot.KindMosaic, tt.mosaics, 0)
+			page, err := e.svc.PackPage(t.Context(), alice, tt.kind, 1)
+			require.NoError(t, err)
+			require.Equal(t, tt.empty, page.Empty())
+			require.Equal(t, tt.other, page.OtherKind)
+		})
+	}
+}
+
+// The count, the rows and the current pack are separate reads: a change between
+// them leaves neither an empty page nor a pack listed twice.
+func TestPackPageChangedBetweenReads(t *testing.T) {
+	tests := []struct {
+		name   string
+		before string // the read the change comes before
+		change func(ctx context.Context, r *stickerbottest.FakeRepo, packs []stickerbot.PackID) error
+		number int
+		// indexes in the order of creation; the last pack is current at first
+		wantCurrent, wantNewest, wantRows int
+	}{
+		{"the last page is emptied", "Packs", func(ctx context.Context, r *stickerbottest.FakeRepo, packs []stickerbot.PackID) error {
+			return r.DeletePack(ctx, alice.ID, packs[0])
+		}, 2, 9, 8, 8},
+		{"a listed pack becomes current", "CurrentPack", func(ctx context.Context, r *stickerbottest.FakeRepo, packs []stickerbot.PackID) error {
+			return r.SetCurrentPack(ctx, alice.ID, packs[8])
+		}, 1, 8, 7, 7},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			packs := seedPacks(t, e, stickerbot.KindStickers, 2+stickerbot.PacksPerPage, time.Minute)
+			gate := e.repo.Block(tt.before)
+			defer gate.Release()
+			var page stickerbot.PackPage
+			returned := make(chan error, 1)
+			go func() {
+				var err error
+				page, err = e.svc.PackPage(t.Context(), alice, stickerbot.KindStickers, tt.number)
+				returned <- err
+			}()
+			gate.RequireEntered(t)
+			require.NoError(t, tt.change(t.Context(), e.repo, packs))
+			gate.Release()
+			require.NoError(t, stickerbottest.RequireReturn(t, returned))
+			require.Equal(t, 1, page.Number)
+			require.Equal(t, packs[tt.wantCurrent], page.Current.ID)
+			require.Len(t, page.Packs, tt.wantRows)
+			require.Equal(t, packs[tt.wantNewest], page.Packs[0].ID)
+		})
+	}
+}
+
+// A failure of any read is the page's failure, not an empty or partial page.
+// Each case starts to fail at the read it is held at, or from the start.
+func TestPackPageReadFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		at     string // the read the failure starts before
+		fail   string // the method that fails
+		delete bool   // the last page is emptied, so the count is read again
+	}{
+		{name: "count", fail: "CountPacks"},
+		{name: "rows", fail: "Packs"},
+		{name: "current pack", fail: "CurrentPack"},
+		{name: "count of the other kind", at: "CurrentPack", fail: "CountPacks"},
+		{name: "second count", at: "Packs", fail: "CountPacks", delete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			packs := seedPacks(t, e, stickerbot.KindStickers, 2+stickerbot.PacksPerPage, time.Minute)
+			boom := errors.New("db down")
+			var gate *stickerbottest.Gate
+			if tt.at == "" {
+				e.repo.Fail(tt.fail, boom)
+			} else {
+				gate = e.repo.Block(tt.at)
+				defer gate.Release()
+			}
+			returned := make(chan error, 1)
+			go func() {
+				page, err := e.svc.PackPage(t.Context(), alice, stickerbot.KindStickers, 2)
+				if err != nil && !page.Empty() {
+					err = errors.New("a failed read returned packs")
+				}
+				returned <- err
+			}()
+			if gate != nil {
+				gate.RequireEntered(t)
+				if tt.delete {
+					require.NoError(t, e.repo.DeletePack(t.Context(), alice.ID, packs[0]))
+				}
+				e.repo.Fail(tt.fail, boom)
+				gate.Release()
+			}
+			require.ErrorIs(t, stickerbottest.RequireReturn(t, returned), boom)
+		})
+	}
 }
 
 func TestDeletePackAlreadyGoneInTelegram(t *testing.T) {
@@ -122,9 +354,10 @@ func TestDeleteData(t *testing.T) {
 
 	require.NoError(t, e.svc.DeleteData(ctx, alice))
 
-	ps, err := e.svc.Packs(ctx, alice)
+	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
 	require.NoError(t, err)
-	require.Empty(t, ps)
+	require.True(t, page.Empty())
+	require.False(t, page.OtherKind)
 	st, err := e.svc.Status(ctx, alice)
 	require.NoError(t, err)
 	require.True(t, st.Until.IsZero(), "Pro is gone")

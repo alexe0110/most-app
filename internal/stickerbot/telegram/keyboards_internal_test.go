@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -24,18 +25,27 @@ func TestKeyboardsFit(t *testing.T) {
 		{ID: id, Kind: stickerbot.KindStickers, Title: long, Name: "s_by_bot", Current: true},
 		{ID: id, Kind: stickerbot.KindMosaic, Title: long, Name: "e_by_bot"},
 	}
+	from := listPage{stickerbot.KindMosaic, math.MaxInt} // the longest list page
+	require.Len(t, cbRemoveYes+string(id)+from.data(), 64, "the longest data")
+	short := func(s string) string { return s }
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok),
 		gridKeyboard(tok, stickerbot.Grids(800, 600)),
 		gridKeyboard(tok, stickerbot.Grids(100, 2000)),
-		packsKeyboard(packs, func(s string) string { return s }),
-		packKeyboard(packs[0]), packKeyboard(packs[1]), packKeyboard(stickerbot.Pack{ID: id, Kind: stickerbot.KindStickers}),
-		confirmRemoveKeyboard(id),
+		packsKeyboard(stickerbot.PackPage{
+			Kind: stickerbot.KindStickers, Number: math.MaxInt - 1, Prev: true, Next: true, Current: &packs[0], Packs: packs[1:], OtherKind: true,
+		}, short),
+		packsKeyboard(stickerbot.PackPage{
+			Kind: stickerbot.KindMosaic, Number: math.MaxInt - 1, Prev: true, Next: true, Packs: packs[1:], OtherKind: true,
+		}, short),
+		packKeyboard(packs[0], from), packKeyboard(packs[1], from),
+		packKeyboard(stickerbot.Pack{ID: id, Kind: stickerbot.KindStickers}, from),
+		confirmRemoveKeyboard(id, from), toListKeyboard(from),
 		mosaicFailKeyboard(tok, stickerbot.ErrMosaicLimit),
 		oneButton(fmt.Sprintf(btnBuy, stickerbot.ProPrice), cbBuy),
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), cbBuy),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
-		titleCancelKeyboard(tok), oneButton(btnToList, cbList),
+		titleCancelKeyboard(tok),
 		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
 		receiptKeyboard(tok, make([]stickerbot.Receipt, stickerbot.MaxReceipts)), // the longest pick, the last index
 		receiptKeyboard(tok, []stickerbot.Receipt{ // four-digit prices: a fifth digit needs a shorter label
@@ -70,6 +80,39 @@ func TestParseCallbackData(t *testing.T) {
 	for _, bad := range []string{"abc", "abc:10", "abc:ax5", "abc:5xb"} {
 		_, _, ok := parseGridData(bad)
 		require.False(t, ok, bad)
+	}
+}
+
+func TestParsePackButton(t *testing.T) {
+	const id = "123e4567-e89b-12d3-a456-426614174000"
+	tests := []struct {
+		rest string
+		want listPage // zero: refused
+	}{
+		{id, listPage{stickerbot.KindStickers, 1}},
+		{id + ":s1", listPage{stickerbot.KindStickers, 1}},
+		{id + ":m12", listPage{stickerbot.KindMosaic, 12}},
+		{id + ":s9223372036854775807", listPage{stickerbot.KindStickers, math.MaxInt}},
+		{id + ":", listPage{}},
+		{id + ":1", listPage{}},
+		{id + ":s", listPage{}},
+		{id + ":x1", listPage{}},
+		{id + ":s0", listPage{}},
+		{id + ":s-1", listPage{}},
+		{id + ":s+1", listPage{}},
+		{id + ":m01", listPage{}},
+		{id + ":s1x", listPage{}},
+		{id + ":s1:m1", listPage{}},
+		{id + ":s9223372036854775808", listPage{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.rest, func(t *testing.T) {
+			got, ok := parsePackButton(tt.rest)
+			require.Equal(t, tt.want != listPage{}, ok)
+			if ok {
+				require.Equal(t, packButton{id, tt.want}, got)
+			}
+		})
 	}
 }
 
