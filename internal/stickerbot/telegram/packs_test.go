@@ -1,7 +1,9 @@
 package telegram_test
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -123,6 +125,7 @@ func TestPacks_listText(t *testing.T) {
 	}{
 		{"no packs", 0, 0, false, "st:list", "Паков пока нет", 0},
 		{"no packs, mosaics", 0, 0, false, "st:list:m1", "Паков пока нет", 0},
+		{"no packs, an old later page", 0, 0, false, "st:list:s3", "Паков пока нет", 0},
 		{"only mosaics", 0, 1, false, "st:list", "Стикер-паков пока нет", 1},
 		{"no mosaics", 1, 0, false, "st:list:m1", "Мозаик пока нет", 1},
 		{"no current pack", 2, 0, true, "st:list", "Текущего нет: следующий стикер начнёт новый пак", 1},
@@ -233,6 +236,144 @@ func TestPacks_deleteLastRowOfLastPage(t *testing.T) {
 			require.GreaterOrEqual(t, len(data), stickerbot.PacksPerPage)
 			require.Equal(t, tt.page[:len(tt.page)-1]+"1", list.named(t, prevPage), "the second page")
 			require.Empty(t, list.named(t, nextPage))
+		})
+	}
+}
+
+// The pages shrink as packs go: a page left with the pinned pack alone, the
+// current pack deleted from a later page, no sticker packs, no packs at all.
+func TestPacks_deleteDownToNothing(t *testing.T) {
+	e := defaultEnv(t)
+	stickers := e.seedPacks(stickerbot.KindStickers, 2+stickerbot.PacksPerPage)
+	mosaic := e.seedPacks(stickerbot.KindMosaic, 1)[0]
+	current := stickers[len(stickers)-1]
+	remove := func(id stickerbot.PackID, from string) call {
+		t.Helper()
+		e.press("st:rm:" + string(id) + from)
+		e.press(e.api.lastText(t).named(t, "🗑 Да, удалить"))
+		e.press(e.api.lastText(t).named(t, "⬅️ К списку"))
+		return e.api.lastText(t)
+	}
+
+	list := remove(current, ":s2")
+	require.Contains(t, list.form["text"], "Текущего нет")
+	data, _ := list.packButtons(t)
+	require.Equal(t, []string{"st:p:" + string(stickers[0]) + ":s2"}, data, "the page stays")
+
+	list = remove(stickers[0], ":s2")
+	data, _ = list.packButtons(t)
+	require.Len(t, data, stickerbot.PacksPerPage)
+	require.Empty(t, list.named(t, prevPage))
+	require.Empty(t, list.named(t, nextPage))
+
+	e.press("st:cur:" + string(stickers[1]) + ":s1")
+	for _, id := range stickers[2 : len(stickers)-1] {
+		remove(id, ":s1")
+	}
+	list = e.api.lastText(t)
+	data, texts := list.packButtons(t)
+	require.Equal(t, []string{"st:p:" + string(stickers[1]) + ":s1"}, data, "the pinned pack alone")
+	require.Equal(t, []string{"✅ Пак 1"}, texts)
+
+	list = remove(stickers[1], ":s1")
+	require.Contains(t, list.form["text"], "Стикер-паков пока нет")
+	require.Equal(t, []string{"st:list:m1"}, list.data(t))
+
+	list = remove(mosaic, ":m1")
+	require.Contains(t, list.form["text"], "Паков пока нет")
+	require.Empty(t, list.data(t))
+	e.text("/packs")
+	require.Empty(t, e.api.last(t, "sendMessage").form["reply_markup"])
+}
+
+// Buttons of a list sent before the user wiped their data show nothing of it.
+func TestPacks_oldPageAfterDataDeleted(t *testing.T) {
+	e := defaultEnv(t)
+	id := e.seedPacks(stickerbot.KindStickers, 20)[0]
+	e.press("st:list:s2")
+	next := e.api.lastText(t).named(t, nextPage)
+	require.NoError(t, e.repo.DeleteUserData(t.Context(), userID))
+
+	e.press(next)
+	require.Contains(t, e.api.lastText(t).form["text"], "Паков пока нет")
+	require.Empty(t, e.api.lastText(t).data(t))
+	e.press("st:p:" + string(id) + ":s2")
+	require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
+}
+
+// A repeated tap neither acts twice nor sends a second message.
+func TestPacks_doubleTap(t *testing.T) {
+	notModified := answer{code: http.StatusBadRequest, desc: "Bad Request: message is not modified"}
+	t.Run("same page", func(t *testing.T) {
+		e := defaultEnv(t)
+		e.seedPacks(stickerbot.KindStickers, 10)
+		e.press("st:list:s2")
+		e.api.script("editMessageText", notModified)
+		e.press("st:list:s2")
+		require.Empty(t, e.api.all("sendMessage"), "no second copy of the list")
+	})
+	t.Run("make current", func(t *testing.T) {
+		e := defaultEnv(t)
+		id := e.seedPacks(stickerbot.KindStickers, 2)[0]
+		e.press("st:cur:" + string(id) + ":s1")
+		e.api.script("editMessageText", notModified)
+		e.press("st:cur:" + string(id) + ":s1")
+		require.Empty(t, e.api.all("sendMessage"))
+		p, err := e.repo.CurrentPack(t.Context(), userID)
+		require.NoError(t, err)
+		require.Equal(t, id, p.ID)
+	})
+	t.Run("remove yes", func(t *testing.T) {
+		e := defaultEnv(t)
+		id := e.seedPacks(stickerbot.KindStickers, 2)[0]
+		e.press("st:rmy:" + string(id) + ":s1")
+		e.press("st:rmy:" + string(id) + ":s1")
+		require.Equal(t, 1, e.repo.Count("DeletePack"))
+		require.Len(t, e.repo.Live(userID), 1)
+		require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
+		require.Equal(t, "st:list:s1", e.api.lastText(t).named(t, "⬅️ К списку"))
+	})
+}
+
+func TestPacks_garbagePackID(t *testing.T) {
+	for _, id := range []string{"", "nope", "../x", "<b>\x00", strings.Repeat("9", 40)} {
+		for _, prefix := range []string{"st:p:", "st:cur:", "st:rm:", "st:rmy:"} {
+			t.Run(prefix+id, func(t *testing.T) {
+				e := defaultEnv(t)
+				e.seedPacks(stickerbot.KindStickers, 2)
+				before := e.repo.Live(userID)
+				e.press(prefix + id + ":s2")
+				require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
+				require.Equal(t, "st:list:s2", e.api.lastText(t).named(t, "⬅️ К списку"))
+				require.Equal(t, before, e.repo.Live(userID))
+			})
+		}
+	}
+}
+
+// The longest title, all emoji, is cut on a character, never inside one.
+func TestPacks_longEmojiTitle(t *testing.T) {
+	e := defaultEnv(t)
+	_, err := e.repo.CreatePack(t.Context(), stickerbot.NewPack{
+		User: userID, Kind: stickerbot.KindStickers, Name: "long", Title: strings.Repeat("😎", stickerbot.MaxTitleLen), Count: 1,
+	})
+	require.NoError(t, err)
+	e.text("/packs")
+	_, texts := e.api.lastText(t).packButtons(t)
+	require.Equal(t, []string{"✅ " + strings.Repeat("😎", 22) + "…"}, texts)
+}
+
+func TestPacks_listReadFails(t *testing.T) {
+	for _, method := range []string{"CountPacks", "Packs", "CurrentPack"} {
+		t.Run(method, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.seedPacks(stickerbot.KindStickers, 10)
+			e.repo.Fail(method, errors.New("db down"))
+			e.press("st:list:s2")
+			require.Contains(t, e.api.lastText(t).form["text"], "Что-то пошло не так")
+			e.repo.Fail(method, nil)
+			e.press(e.api.lastText(t).button(t, "st:list:s2"))
+			require.Contains(t, e.api.lastText(t).form["text"], "Твои стикер-паки")
 		})
 	}
 }

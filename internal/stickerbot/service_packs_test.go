@@ -3,6 +3,7 @@ package stickerbot_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -92,6 +93,8 @@ func TestPackPageWalk(t *testing.T) {
 		{"only the current pack", 1, 0, 0, stickerbot.KindStickers, 1},
 		{"one full page", 1 + stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 1},
 		{"one over a full page", 2 + stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 2},
+		{"two full pages", 1 + 2*stickerbot.PacksPerPage, 0, 0, stickerbot.KindStickers, 2},
+		{"two full pages of mosaics", 1, 2 * stickerbot.PacksPerPage, 0, stickerbot.KindMosaic, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -231,6 +234,55 @@ func TestPackPageChangedBetweenReads(t *testing.T) {
 			require.Equal(t, packs[tt.wantCurrent], page.Current.ID)
 			require.Len(t, page.Packs, tt.wantRows)
 			require.Equal(t, packs[tt.wantNewest], page.Packs[0].ID)
+		})
+	}
+}
+
+// A failure of any read is the page's failure, not an empty or partial page.
+// Each case starts to fail at the read it is held at: from there on reads calls
+// of that method are made, the last of them failing.
+func TestPackPageReadFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		at     string // the read the failure starts before
+		fail   string // the method that fails
+		delete bool   // the last page is emptied, so the count is read again
+	}{
+		{name: "count", fail: "CountPacks"},
+		{name: "rows", fail: "Packs"},
+		{name: "current pack", fail: "CurrentPack"},
+		{name: "count of the other kind", at: "CurrentPack", fail: "CountPacks"},
+		{name: "second count", at: "Packs", fail: "CountPacks", delete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv()
+			packs := seedPacks(t, e, stickerbot.KindStickers, 2+stickerbot.PacksPerPage, time.Minute)
+			boom := errors.New("db down")
+			var gate *stickerbottest.Gate
+			if tt.at == "" {
+				e.repo.Fail(tt.fail, boom)
+			} else {
+				gate = e.repo.Block(tt.at)
+				defer gate.Release()
+			}
+			returned := make(chan error, 1)
+			go func() {
+				page, err := e.svc.PackPage(t.Context(), alice, stickerbot.KindStickers, 2)
+				if err != nil && !page.Empty() {
+					err = errors.New("a failed read returned packs")
+				}
+				returned <- err
+			}()
+			if gate != nil {
+				gate.RequireEntered(t)
+				if tt.delete {
+					require.NoError(t, e.repo.DeletePack(t.Context(), alice.ID, packs[0]))
+				}
+				e.repo.Fail(tt.fail, boom)
+				gate.Release()
+			}
+			require.ErrorIs(t, stickerbottest.RequireReturn(t, returned), boom)
 		})
 	}
 }

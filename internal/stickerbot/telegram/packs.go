@@ -46,7 +46,7 @@ func (h *handlers) listScreen(ctx context.Context, u stickerbot.User, at listPag
 	page, err := h.Svc.PackPage(ctx, u, at.kind, at.number)
 	if err != nil {
 		h.logFailure(ctx, "list packs", err)
-		return explain(err).text, nil
+		return explain(err).text, toListKeyboard(at)
 	}
 	if page.Empty() && !page.OtherKind {
 		return textNoPacks, nil
