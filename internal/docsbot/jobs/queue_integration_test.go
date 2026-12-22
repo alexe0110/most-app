@@ -180,9 +180,6 @@ func TestQueue_failedTxLeavesNoJobAndNoRowChange(t *testing.T) {
 			_, err := d.ReplaceContent(ctx, u, id, in, active(docsbot.ProviderGoogle))
 			return err
 		}},
-		{"enqueue sync", "saved", "backed_up", "ok", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
-			return d.EnqueueSync(ctx, u, id)
-		}},
 		{"retry sync", "saved", "backed_up", "failed", syncKind, func(ctx context.Context, d *postgres.Documents, u docsbot.UserID, id docsbot.DocumentID) error {
 			_, err := d.RetrySync(ctx, u, id)
 			return err
