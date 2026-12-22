@@ -42,7 +42,7 @@ func (h *handlers) onAlbumCancel(ctx context.Context, b *bot.Bot, q *models.Call
 		if a.intro != "" {
 			text = a.intro + "\n\n" + textAlbumCancelRest
 		}
-		h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(nil))
+		h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(batchKeyboard(a.packs, h.Svc.ShortTitle, "")))
 	}})
 }
 
@@ -238,13 +238,13 @@ func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res sti
 		return
 	}
 	cur.images, cur.bytes = left(a.images, res)
-	cur.msg, cur.below, cur.stop, cur.intro = a.msg, false, nil, ""
+	cur.msg, cur.below, cur.stop, cur.intro, cur.packs = a.msg, false, nil, "", nil
 	cur.noted, cur.skips = true, albumSkips{} // the report has them
 	switch {
 	case len(cur.images) == 0:
 		cur.stage = albumDone
 	case errors.Is(res.Halt, stickerbot.ErrBadEmoji):
-		cur.intro = report.text()
+		cur.intro, cur.packs = report.text(), res.Packs
 		h.askAlbum(ctx, b, cur)
 		return
 	default:
@@ -260,7 +260,12 @@ func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res sti
 }
 
 // left is the images another try may add, in order, and their declared size.
+// There are none while a new set may exist unknown to the bot: the try would
+// start one more. The user looks first, as after a lone picture.
 func left(images []albumPart, res stickerbot.BatchResult) ([]albumPart, int64) {
+	if errors.Is(res.Halt, stickerbot.ErrSetUnconfirmed) {
+		return nil, 0
+	}
 	var out []albumPart
 	var size int64
 	for i, item := range res.Items {

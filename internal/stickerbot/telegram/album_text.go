@@ -92,11 +92,15 @@ func (r batchReport) head() string {
 	} else {
 		text += ":"
 		for _, p := range r.res.Packs {
-			text += "\n" + fmt.Sprintf(textBatchPack, r.short(p.Pack.Title), p.Added)
+			line := textBatchPack
+			if p.Gone {
+				line = textBatchPackGone
+			}
+			text += "\n" + fmt.Sprintf(line, r.short(p.Pack.Title), p.Added)
 		}
 	}
 	for _, p := range r.res.Packs {
-		if p.New {
+		if p.New && !p.Gone {
 			text += "\n" + fmt.Sprintf(textBatchNew, r.short(p.Pack.Title))
 		}
 	}
@@ -176,7 +180,21 @@ func haltText(err error) string {
 	return explain(err).text // a busy bot or Telegram's pause
 }
 
+// again is what may be tried once more: by the button or, if a new set may
+// already exist, by hand after a look at /packs.
 func (r batchReport) again() string {
+	if errors.Is(r.res.Halt, stickerbot.ErrSetUnconfirmed) {
+		n := 0
+		for _, i := range r.res.Items {
+			if i.Retry() {
+				n++
+			}
+		}
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf(textBatchResend, n, plural(n, retriedOne, retriedFew, retriedMany))
+	}
 	if r.retry == 0 {
 		return ""
 	}

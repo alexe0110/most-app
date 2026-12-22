@@ -189,23 +189,26 @@ const (
 	textBatchStopping = "Останавливаюсь — новые картинки не начинаю"
 
 	// The result: what was added and where, then a line for each reason why the rest was not.
-	textBatchAll    = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
-	textBatchPart   = "Добавил %d из %d" // the same follows
-	textBatchSure   = "Точно добавил %d из %d"
-	textBatchNone   = "Не добавил ни одной картинки."
-	textBatchInPack = " в пак «%s»."                              // title
-	textBatchPack   = "• «%s» — %d"                               // title, number
-	textBatchNew    = "Пак «%s» новый: открой его и добавь себе." // title
-	textFailRead    = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
-	textFailHuge    = "• Больше 25 мегапикселей: %d."
-	textFailHeavy   = "• Больше 20 МБ: %d."
-	textFailOther   = "• Не добавил из-за сбоя: %d."
-	textBatchLeft   = "• Не дошла очередь: %d." // number; the reason follows
-	textBatchUnsure = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
+	textBatchAll      = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
+	textBatchPart     = "Добавил %d из %d" // the same follows
+	textBatchSure     = "Точно добавил %d из %d"
+	textBatchNone     = "Не добавил ни одной картинки."
+	textBatchInPack   = " в пак «%s»."                                   // title
+	textBatchPack     = "• «%s» — %d"                                    // title, number
+	textBatchPackGone = "• «%s» — %d, но этот пак уже удалён в Telegram" // the same
+	textBatchNew      = "Пак «%s» новый: открой его и добавь себе."      // title
+	textFailRead      = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
+	textFailHuge      = "• Больше 25 мегапикселей: %d."
+	textFailHeavy     = "• Больше 20 МБ: %d."
+	textFailOther     = "• Не добавил из-за сбоя: %d."
+	textBatchLeft     = "• Не дошла очередь: %d." // number; the reason follows
+	textBatchUnsure   = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
 		"Открой пак через /packs и посмотри последние стикеры, прежде чем продолжать."
 	textBatchUnsureSet = "⚠️ Про одну картинку я не получил ясного ответа и не знаю, создался ли для неё пак. " +
-		"Загляни в /packs, прежде чем продолжать."
-	textBatchRetry  = "«Повторить» попробует ещё раз: %d %s." // number, noun
+		"Загляни в /packs: если его там нет, пришли её ещё раз."
+	// textBatchResend follows textBatchUnsureSet: there is no «Повторить» then.
+	textBatchResend = "Точно не добавил: %d %s. Сначала загляни в /packs, потом пришли ещё раз." // number, noun
+	textBatchRetry  = "«Повторить» попробует ещё раз: %d %s."                                    // number, noun
 	textBatchUnsaid = " Той, про которую нет ответа, там нет."
 
 	textHaltStopped = "Ты остановил добавление."

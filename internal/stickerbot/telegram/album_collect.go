@@ -105,6 +105,8 @@ func (h *handlers) placeAlbum(ctx, work context.Context, b *bot.Bot, key albumKe
 }
 
 // openAlbum starts on a new album. One image goes the ordinary way of a picture.
+// It becomes the user's newest picture right here, under the lock, so an image of
+// the album that comes a moment later finds it.
 func (h *handlers) openAlbum(ctx, work context.Context, b *bot.Bot, a album, parts []albumPart) func() {
 	told := a.noted // the parts met before had no image, and the user knows
 	a.skips, a.noted = albumSkips{}, false
@@ -118,18 +120,16 @@ func (h *handlers) openAlbum(ctx, work context.Context, b *bot.Bot, a album, par
 		}
 		return nil
 	case 1:
-		notes := skipText(a.skips)
-		a.stage, a.noted = albumSingle, true
-		h.st.setAlbum(&a)
-		img := a.images[0]
-		return func() {
-			if notes != "" {
-				h.show(ctx, b, a.key.chat, 0, notes)
-			}
-			h.onPicture(ctx, b, picture{
-				owner: a.key.user, chat: a.key.chat, fileID: img.fileID, labelled: img.labelled, emoji: captionEmoji(parts),
-			})
+		if notes := skipText(a.skips); notes != "" {
+			h.show(ctx, b, a.key.chat, 0, notes)
 		}
+		img := a.images[0]
+		tok, then := h.startPicture(ctx, b, picture{
+			owner: a.key.user, chat: a.key.chat, fileID: img.fileID, labelled: img.labelled, emoji: captionEmoji(parts),
+		})
+		a.stage, a.noted, a.single = albumSingle, true, tok
+		h.st.setAlbum(&a)
+		return then
 	}
 	return h.askOrStart(ctx, work, b, a, parts)
 }
@@ -154,20 +154,23 @@ func (h *handlers) askAlbum(ctx context.Context, b *bot.Bot, a album) {
 	a.stage = albumWaiting
 	h.st.setAlbum(&a)
 	text := strings.Join(nonEmpty(a.intro, skipText(a.skips), askText(len(a.images))), "\n\n")
-	a.msg = h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(albumKeyboard(a.tok)))
+	a.msg = h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(albumKeyboard(a.tok, packRows(a.packs, h.Svc.ShortTitle))))
 	a.noted = true
 	h.st.albums.Set(a.key, a)
 }
 
 // reopenSingle turns an album that looked like one image back into an album when
-// another image of it comes, if the first one still waits for its first choice.
+// another image of it comes, if the first one still waits for its first choice,
+// or for its question: that one is then never asked (promptImage).
 func (h *handlers) reopenSingle(a *album, parts []albumPart) bool {
 	if a.stage != albumSingle || !hasImage(parts) {
 		return false
 	}
-	tok, _ := h.st.last.Get(a.key.user)
-	d, ok := h.st.peek(tok, a.key.user)
-	if !ok || d.fileID != a.images[0].fileID || d.stage != stageEmoji || d.revision != 0 {
+	if _, used := h.st.used.Get(a.single); used || !h.st.latest(a.single, a.key.user) {
+		return false
+	}
+	d, _ := h.st.peek(a.single, a.key.user) // none before the question: the zero draft is unchanged
+	if d.stage != stageEmoji || d.revision != 0 {
 		return false
 	}
 	h.st.discardImage(a.key.user)

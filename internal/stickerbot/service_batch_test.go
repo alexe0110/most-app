@@ -132,10 +132,10 @@ func TestAddBatch(t *testing.T) {
 		}, want: "AAA", rendered: 3},
 		{name: "Telegram's pause is waited out", n: 3, setup: func(e batchEnv) { e.fails("f2", slow) }, want: "AAA", rendered: 4, took: 20 * time.Second},
 		{name: "a second pause for the same image ends it", n: 3, setup: func(e batchEnv) { e.fails("f2", slow, slow) }, want: "A--", halt: slow, rendered: 3, took: 20 * time.Second},
-		{name: "a busy bot is waited for", n: 2, setup: func(e batchEnv) { e.fails("f2", admission.ErrBusy, admission.ErrUserBusy) }, want: "AA", rendered: 4, took: 4 * time.Second},
+		{name: "a busy bot is waited for", n: 2, setup: func(e batchEnv) { e.fails("f2", admission.ErrBusy, admission.ErrUserBusy) }, want: "AA", rendered: 4, took: 10 * time.Second},
 		{name: "but not forever", n: 3, setup: func(e batchEnv) {
 			e.conv.On("f2", func() error { return admission.ErrBusy })
-		}, want: "A--", halt: admission.ErrBusy, rendered: 7, took: 10 * time.Second},
+		}, want: "A--", halt: admission.ErrBusy, rendered: 5, took: 15 * time.Second},
 		{name: "the user's budget is used up", n: 3, setup: func(e batchEnv) { e.fails("f2", admission.ErrRate) }, want: "A--", halt: admission.ErrRate, rendered: 2},
 	}
 	for _, tt := range tests {

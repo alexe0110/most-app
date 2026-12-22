@@ -83,18 +83,23 @@ func (h *handlers) onPicture(ctx context.Context, b *bot.Bot, p picture) {
 	if !locked {
 		return
 	}
+	_, then := h.startPicture(ctx, b, p)
+	unlock()
+	then()
+}
+
+// startPicture makes p the user's newest picture, under the dialogue lock. It
+// returns the picture's token and the rest of the work, to run without the lock.
+func (h *handlers) startPicture(ctx context.Context, b *bot.Bot, p picture) (string, func()) {
 	d := draft{owner: p.owner, fileID: p.fileID, image: true, chat: p.chat}
 	tok := h.st.beginImage(d)
-	if len(p.emoji) > 0 {
-		h.st.used.Set(tok, d.owner)
-		d.stage = stageCaption
-		d.msg = h.out(b).Send(ctx, d.chat, textWorking)
-		unlock()
-		h.addSticker(ctx, b, tok, d, p.emoji)
-		return
+	if len(p.emoji) == 0 {
+		return tok, func() { h.promptImage(ctx, b, p, tok, d) }
 	}
-	unlock()
-	h.promptImage(ctx, b, p, tok, d)
+	h.st.used.Set(tok, d.owner)
+	d.stage = stageCaption
+	d.msg = h.out(b).Send(ctx, d.chat, textWorking)
+	return tok, func() { h.addSticker(ctx, b, tok, d, p.emoji) }
 }
 
 func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, p picture, tok string, d draft) {

@@ -17,10 +17,14 @@ const (
 	// 30 s for the download. The other 12 s are for the render, the upload and
 	// three short calls on the set.
 	batchReserve = 45 * time.Second
-	// batchBusyWait and batchBusyTries bound the wait for a media slot, on top
-	// of the slot's own queue: one image waits for at most half a minute.
-	batchBusyWait  = 2 * time.Second
-	batchBusyTries = 5
+	// batchBusyWait is the pause before another try for a busy media slot. A
+	// refused try costs the user an admission credit all the same, so it is the
+	// time in which admission gives one back (a copy, it exports no such
+	// constant): waiting takes nothing from the user's next images.
+	batchBusyWait = 5 * time.Second
+	// batchBusyTries bounds the tries after the first one. With the slot's own
+	// queue of 3 s, one image waits for at most half a minute.
+	batchBusyTries = 3
 	// batchMaxFailures failures in a row end a batch: the next image would
 	// most likely fail too.
 	batchMaxFailures = 2
@@ -65,6 +69,9 @@ type BatchPack struct {
 	Pack  Pack // after the last of them
 	Added int
 	New   bool // the batch started it
+	// Gone is set when a later image of the batch found the set deleted in
+	// Telegram: its stickers are gone with it, and its link is dead.
+	Gone bool
 }
 
 // BatchResult is what became of a batch.
@@ -253,6 +260,9 @@ func badFile(err error) bool {
 }
 
 func (r *BatchResult) count(a Added) {
+	for i := range r.Packs {
+		r.Packs[i].Gone = r.Packs[i].Gone || r.Packs[i].Pack.ID == a.Replaced
+	}
 	i := slices.IndexFunc(r.Packs, func(p BatchPack) bool { return p.Pack.ID == a.Pack.ID })
 	if i < 0 {
 		i = len(r.Packs)

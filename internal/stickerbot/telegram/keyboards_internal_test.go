@@ -30,7 +30,7 @@ func TestKeyboardsFit(t *testing.T) {
 	short := func(s string) string { return s }
 	btn := packButton{id, from}
 	kbs := []*models.InlineKeyboardMarkup{
-		emojiKeyboard(tok), albumKeyboard(tok), oneButton(btnStop, cbAlbumStop+tok),
+		emojiKeyboard(tok), albumKeyboard(tok, packRows([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short)), oneButton(btnStop, cbAlbumStop+tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}}, short, tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short, tok),
 		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data

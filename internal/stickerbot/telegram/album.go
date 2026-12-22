@@ -114,13 +114,15 @@ type album struct {
 	images []albumPart // still to add, by message id: the order in the chat
 	bytes  int64       // declared by images
 	skips  albumSkips
-	noted  bool     // the user has read about skips
-	seen   []int    // message ids of all the parts met
-	emoji  []string // the choice
-	intro  string   // shown above the question: the result of the batch before it
-	msg    int      // the message with the question or the result; 0 sends a new one
-	below  bool     // the status goes below msg: the user has written since
-	late   bool     // the user was told that a part came too late
+	noted  bool                   // the user has read about skips
+	seen   []int                  // message ids of all the parts met
+	emoji  []string               // the choice
+	intro  string                 // shown above the question: the result of the batch before it
+	packs  []stickerbot.BatchPack // named by intro, for their links
+	single string                 // the token of its one image, once it went that way
+	msg    int                    // the message with the question or the result; 0 sends a new one
+	below  bool                   // the status goes below msg: the user has written since
+	late   bool                   // the user was told that a part came too late
 	stop   context.CancelFunc
 }
 

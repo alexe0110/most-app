@@ -74,9 +74,11 @@ func emojiKeyboard(tok string) *models.InlineKeyboardMarkup {
 	return keyboard(append(emojiRows(cbEmoji+tok), []models.InlineKeyboardButton{button(btnMosaic, cbMosaic+tok)})...)
 }
 
-// albumKeyboard asks for the emoji of a whole album.
-func albumKeyboard(tok string) *models.InlineKeyboardMarkup {
-	return keyboard(append(emojiRows(cbAlbumEmoji+tok), []models.InlineKeyboardButton{button(btnCancel, cbAlbumCancel+tok)})...)
+// albumKeyboard asks for the emoji of a whole album; links are the packs that
+// have a part of it already.
+func albumKeyboard(tok string, links [][]models.InlineKeyboardButton) *models.InlineKeyboardMarkup {
+	rows := append(emojiRows(cbAlbumEmoji+tok), links...)
+	return keyboard(append(rows, []models.InlineKeyboardButton{button(btnCancel, cbAlbumCancel+tok)})...)
 }
 
 // emojiRows are the offered emoji, four per row; data is the prefix and token.
@@ -155,15 +157,7 @@ func parseGridData(rest string) (string, stickerbot.Grid, bool) {
 // batchKeyboard opens each pack a batch touched and, with a token, offers the
 // images that were not added once more.
 func batchKeyboard(packs []stickerbot.BatchPack, short func(string) string, retry string) *models.InlineKeyboardMarkup {
-	var rows [][]models.InlineKeyboardButton
-	for _, p := range packs {
-		label := btnOpenPack
-		if len(packs) > 1 {
-			const icon = "📦 "
-			label = icon + cut(short(p.Pack.Title), maxPackButton-len([]rune(icon)))
-		}
-		rows = append(rows, []models.InlineKeyboardButton{urlButton(label, p.Pack.Link())})
-	}
+	rows := packRows(packs, short)
 	if retry != "" {
 		rows = append(rows, []models.InlineKeyboardButton{button(btnRetry, cbAlbumRetry+retry)})
 	}
@@ -171,6 +165,23 @@ func batchKeyboard(packs []stickerbot.BatchPack, short func(string) string, retr
 		return nil
 	}
 	return keyboard(rows...)
+}
+
+// packRows opens each pack a batch touched, except those deleted meanwhile.
+func packRows(packs []stickerbot.BatchPack, short func(string) string) [][]models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	for _, p := range packs {
+		if p.Gone {
+			continue
+		}
+		label := btnOpenPack
+		if len(packs) > 1 {
+			const icon = "📦 "
+			label = icon + cut(short(p.Pack.Title), maxPackButton-len([]rune(icon)))
+		}
+		rows = append(rows, []models.InlineKeyboardButton{urlButton(label, p.Pack.Link())})
+	}
+	return rows
 }
 
 func openKeyboard(p stickerbot.Pack) *models.InlineKeyboardMarkup {

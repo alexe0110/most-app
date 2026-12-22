@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 // packAdds are the packs of a result as "title: added", a new one marked.
@@ -213,5 +215,47 @@ func TestDeleteDataWaitsForTheBatch(t *testing.T) {
 		require.Equal(t, "AA--", outcomes(<-batch))
 		require.NoError(t, <-deleted)
 		require.Empty(t, e.repo.Live(alice.ID), "nothing is stored after the deletion")
+	})
+}
+
+// The batch spends the user's media budget image by image: the third album of
+// ten in a row runs out of it, and the rest is added once it refills.
+func TestAddBatchAndTheMediaBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newBatchEnv()
+		e.svc = stickerbot.NewService(stickerbot.Ports{
+			Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: e.conv, Sets: e.sets,
+			Payments: e.pay, Feedback: e.repo, Media: admission.New(1, nil, time.Now),
+		}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+
+		for range 2 {
+			require.Equal(t, "AAAAAAAAAA", outcomes(e.add(t.Context(), 10)))
+		}
+		res := e.add(t.Context(), 10)
+		require.Equal(t, "AAAA------", outcomes(res))
+		require.ErrorIs(t, res.Halt, admission.ErrRate)
+
+		time.Sleep(time.Minute)
+		require.Equal(t, "AAAAAA", outcomes(e.add(t.Context(), 6)))
+		require.Equal(t, []int{30}, e.sets.Sizes())
+	})
+}
+
+// Waiting for a busy slot takes nothing from the user's budget: after three
+// refused tries it is as full as after one image.
+func TestAddBatchWaitsForFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newBatchEnv()
+		e.svc = stickerbot.NewService(stickerbot.Ports{
+			Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: e.conv, Sets: e.sets,
+			Payments: e.pay, Feedback: e.repo, Media: admission.New(1, nil, time.Now),
+		}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+		e.fails("f1", admission.ErrBusy, admission.ErrBusy, admission.ErrBusy)
+		require.Equal(t, "A", outcomes(e.add(t.Context(), 1)))
+
+		const burst = 24
+		res := e.add(t.Context(), burst)
+		require.ErrorIs(t, res.Halt, admission.ErrRate)
+		require.Equal(t, burst-1, res.Count(stickerbot.BatchAdded))
 	})
 }
