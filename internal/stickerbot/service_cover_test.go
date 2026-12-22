@@ -22,12 +22,20 @@ func coverEnv(t *testing.T) (*env, stickerbot.Pack, stickerbot.Pack) {
 	return e, p, m.Pack
 }
 
+// firstSticker is the unique id of the set's first sticker, "" if the set is gone.
+func (e *env) firstSticker(p stickerbot.Pack) string {
+	if set := e.sets.Set(p.Name); set != nil {
+		return set.Stickers[0].UniqueID
+	}
+	return ""
+}
+
 func TestCoverByKind(t *testing.T) {
 	t.Parallel()
 	e, p, m := coverEnv(t)
 	ctx := t.Context()
 
-	got, err := e.svc.SetStickerCover(ctx, alice, p.Name, "sticker")
+	got, err := e.svc.SetStickerCover(ctx, alice, p.Name, e.firstSticker(p))
 	require.NoError(t, err)
 	require.Equal(t, p.ID, got.ID)
 	_, err = e.svc.ResetCover(ctx, alice, p.ID)
@@ -53,7 +61,7 @@ func TestCoverRefusedBeforeTelegram(t *testing.T) {
 	boom := errors.New("boom")
 	sticker := func(u stickerbot.User) func(*env, stickerbot.Pack, stickerbot.Pack) error {
 		return func(e *env, p, _ stickerbot.Pack) error {
-			_, err := e.svc.SetStickerCover(context.Background(), u, p.Name, "f")
+			_, err := e.svc.SetStickerCover(context.Background(), u, p.Name, e.firstSticker(p))
 			return err
 		}
 	}
@@ -83,7 +91,7 @@ func TestCoverRefusedBeforeTelegram(t *testing.T) {
 		{
 			name: "a sticker for a mosaic",
 			run: func(e *env, _, m stickerbot.Pack) error {
-				_, err := e.svc.SetStickerCover(context.Background(), alice, m.Name, "f")
+				_, err := e.svc.SetStickerCover(context.Background(), alice, m.Name, e.firstSticker(m))
 				return err
 			},
 			want: stickerbot.ErrCoverKind, live: 2,
@@ -150,7 +158,7 @@ func TestCoverSettlesTelegram(t *testing.T) {
 		run          func(e *env, p, m stickerbot.Pack) (stickerbot.Pack, error)
 	}{
 		{"sticker", "SetStickerCover", func(e *env, p, _ stickerbot.Pack) (stickerbot.Pack, error) {
-			return e.svc.SetStickerCover(context.Background(), alice, p.Name, "f")
+			return e.svc.SetStickerCover(context.Background(), alice, p.Name, e.firstSticker(p))
 		}},
 		{"sticker reset", "SetStickerCover", func(e *env, p, _ stickerbot.Pack) (stickerbot.Pack, error) {
 			return e.svc.ResetCover(context.Background(), alice, p.ID)
@@ -217,11 +225,112 @@ func TestStickerCoverUsesTheMediaBudget(t *testing.T) {
 	}()
 	gate.RequireEntered(t)
 
-	_, err := e.svc.SetStickerCover(t.Context(), alice, p.Name, "f")
+	_, err := e.svc.SetStickerCover(t.Context(), alice, p.Name, e.firstSticker(p))
 
 	require.ErrorIs(t, err, admission.ErrUserBusy)
 	gate.Release()
 	require.NoError(t, stickerbottest.RequireReturn(t, added))
-	_, err = e.svc.SetStickerCover(t.Context(), alice, p.Name, "f")
+	_, err = e.svc.SetStickerCover(t.Context(), alice, p.Name, e.firstSticker(p))
 	require.NoError(t, err)
+}
+
+// coverFiles records what is downloaded.
+type coverFiles struct {
+	stickerbottest.FakeFiles
+	ids []string
+}
+
+func (f *coverFiles) Download(ctx context.Context, fileID string) ([]byte, error) {
+	f.ids = append(f.ids, fileID)
+	return f.FakeFiles.Download(ctx, fileID)
+}
+
+// The user sent the sticker earlier: it is looked for in the set as it is now,
+// by the id that stays, and downloaded by the one Telegram gives now.
+func TestStickerCoverReadsTheSet(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	tests := []struct {
+		name  string
+		setup func(e *env, set *stickerbottest.FakeSet)
+		noID  bool // the offer has no unique id
+		want  error
+		files []string // downloads
+	}{
+		{name: "in the set", files: []string{"now"}, setup: func(_ *env, set *stickerbottest.FakeSet) { set.Stickers[0].FileID = "now" }},
+		{
+			name:  "removed",
+			setup: func(_ *env, set *stickerbottest.FakeSet) { set.Stickers = set.Stickers[1:] },
+			want:  stickerbot.ErrStickerGone,
+		},
+		{
+			name: "another sticker has its file id",
+			setup: func(_ *env, set *stickerbottest.FakeSet) {
+				old := set.Stickers[0].FileID
+				set.Stickers = set.Stickers[1:]
+				set.Stickers[0].FileID = old
+			},
+			want: stickerbot.ErrStickerGone,
+		},
+		{
+			name:  "no unique ids",
+			setup: func(_ *env, set *stickerbottest.FakeSet) { set.Stickers[0].UniqueID = "" },
+			noID:  true, want: stickerbot.ErrStickerGone,
+		},
+		{name: "unreadable", setup: func(e *env, _ *stickerbottest.FakeSet) { e.sets.Fail("Get", boom) }, want: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e, p, _ := coverEnv(t)
+			e.addStickers(t, 1)
+			files := &coverFiles{}
+			svc := stickerbot.NewService(stickerbot.Ports{
+				Repo: e.repo, Files: files, Converter: stickerbottest.FakeConverter{}, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
+			}, bot, stickerbot.Titles{})
+			id := e.firstSticker(p)
+			tt.setup(e, e.sets.Sets[p.Name])
+			if tt.noID {
+				id = ""
+			}
+			uploads := e.sets.Count("Upload")
+
+			_, err := svc.SetStickerCover(t.Context(), alice, p.Name, id)
+
+			require.ErrorIs(t, err, tt.want)
+			require.Equal(t, tt.files, files.ids)
+			require.Equal(t, uploads, e.sets.Count("Upload"))
+			require.Equal(t, len(tt.files), e.sets.Count("SetStickerCover"), "a refusal sends nothing")
+			require.Len(t, e.repo.Live(alice.ID), 2)
+		})
+	}
+}
+
+// cancelingConverter ends the request while the cover is being made.
+type cancelingConverter struct {
+	stickerbottest.FakeConverter
+	cancel context.CancelFunc
+}
+
+func (c cancelingConverter) Cover(ctx context.Context, data []byte) ([]byte, error) {
+	c.cancel()
+	return c.FakeConverter.Cover(ctx, data)
+}
+
+// Nothing was sent, so the outcome is not reported as unknown.
+func TestStickerCoverCancelledBeforeTelegram(t *testing.T) {
+	t.Parallel()
+	e, p, _ := coverEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc := stickerbot.NewService(stickerbot.Ports{
+		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: cancelingConverter{cancel: cancel},
+		Sets: e.sets, Payments: e.pay, Feedback: e.repo,
+	}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
+
+	_, err := svc.SetStickerCover(ctx, alice, p.Name, e.firstSticker(p))
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, stickerbot.ErrCoverUnconfirmed)
+	require.Zero(t, e.sets.Count("SetStickerCover"))
 }

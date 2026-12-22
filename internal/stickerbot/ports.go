@@ -2,6 +2,7 @@ package stickerbot
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -164,8 +165,19 @@ type Set struct {
 	Stickers []SetSticker
 }
 
+// Sticker finds a sticker of the set by its unique id; false if the set does
+// not have it.
+func (s Set) Sticker(uniqueID string) (SetSticker, bool) {
+	i := slices.IndexFunc(s.Stickers, func(st SetSticker) bool { return st.UniqueID == uniqueID })
+	if i < 0 || uniqueID == "" { // no id proves nothing
+		return SetSticker{}, false
+	}
+	return s.Stickers[i], true
+}
+
 // SetSticker is one sticker of a set.
 type SetSticker struct {
-	FileID        string
+	FileID        string // downloads the sticker; may differ from one read to another
+	UniqueID      string // tells the sticker from others; cannot download it
 	CustomEmojiID string
 }

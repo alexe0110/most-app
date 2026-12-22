@@ -121,7 +121,7 @@ func (s Sets) Get(ctx context.Context, name string) (stickerbot.Set, error) {
 		out.Kind = stickerbot.KindMosaic
 	}
 	for i, st := range set.Stickers {
-		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, CustomEmojiID: st.CustomEmojiID}
+		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, UniqueID: st.FileUniqueID, CustomEmojiID: st.CustomEmojiID}
 	}
 	return out, nil
 }

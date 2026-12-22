@@ -27,6 +27,7 @@ const (
 type draft struct {
 	owner    int64  // Telegram id of the user who may press its buttons
 	fileID   string // the image or the sticker
+	uniqueID string // the sticker's stable id, to find it in its set
 	image    bool   // an image: the mosaic is offered
 	emoji    string // the foreign sticker or the failed image attempt’s emoji
 	setName  string // the user's set the sticker is in, for delete and cover

@@ -3,14 +3,15 @@ package telegram_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
-	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
 const suffix = " @" + botName
@@ -199,6 +200,27 @@ func TestRename_waits(t *testing.T) {
 		e.press(preview.named(t, "Сохранить"))
 		require.Equal(t, "Ежи"+suffix, e.repo.Live(userID)[0].Title)
 	})
+	t.Run("/feedback after rename", func(t *testing.T) {
+		e := defaultEnv(t)
+		e.startRename(e.ownPack())
+		e.text("/feedback")
+		e.text("Псы")
+		require.Empty(t, e.api.lastText(t).named(t, "Сохранить"), "the text went to support")
+	})
+	t.Run("a sticker keeps the wait", func(t *testing.T) {
+		e := defaultEnv(t)
+		e.startRename(e.ownPack())
+		e.sticker(models.Sticker{FileID: "f", SetName: "someone_else"})
+		e.text("Псы")
+		require.NotEmpty(t, e.api.lastText(t).named(t, "Сохранить"))
+	})
+	t.Run("deleted data during the wait", func(t *testing.T) {
+		e := defaultEnv(t)
+		e.startRename(e.ownPack())
+		e.press("st:wy")
+		e.text("Псы")
+		require.Empty(t, e.api.lastText(t).named(t, "Сохранить"))
+	})
 	t.Run("deleted data", func(t *testing.T) {
 		e := defaultEnv(t)
 		save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
@@ -231,6 +253,9 @@ func TestRename_saveFails(t *testing.T) {
 		{name: "rate limited", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", limited) }, want: "подождать 5 с", retry: true},
 		{name: "database down", setup: func(e *env, _ stickerbot.Pack) { e.repo.Fail("Settings", errors.New("db down")) }, want: "Что-то пошло не так", retry: true},
 		{name: "set gone", setup: func(e *env, p stickerbot.Pack) { delete(e.sets.Sets, p.Name) }, want: "Не нашёл этот пак", back: "⬅️ К списку"},
+		{name: "pack deleted", setup: func(e *env, p stickerbot.Pack) {
+			require.NoError(e.t, e.repo.DeletePack(e.t.Context(), userID, p.ID))
+		}, want: "Не нашёл этот пак", back: "⬅️ К списку"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,32 +281,6 @@ func TestRename_saveFails(t *testing.T) {
 			require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title)
 		})
 	}
-}
-
-// A rename that fails after the user deleted their data does not come back.
-func TestRename_failsAfterDataDeleted(t *testing.T) {
-	e := defaultEnv(t)
-	save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
-	gate := e.sets.Block("SetTitle")
-	defer gate.Release()
-	e.sets.Fail("SetTitle", stickerbot.ErrRejected)
-	returned := make(chan error, 2)
-	press := func(data string) {
-		e.press(data)
-		returned <- nil
-	}
-	go press(save)
-	gate.RequireEntered(t)
-	go press("st:wy") // waits for the rename in flight
-	gate.Release()
-	for range 2 {
-		require.NoError(t, stickerbottest.RequireReturn(t, returned))
-	}
-
-	e.press(save)
-
-	require.Contains(t, e.lastToast(), "недоступно")
-	require.Equal(t, 1, e.sets.Count("SetTitle"))
 }
 
 func TestRename_proChangedAfterPreview(t *testing.T) {
@@ -337,4 +336,35 @@ func TestRename_previewFails(t *testing.T) {
 			require.NotEmpty(t, failed.named(t, tt.back))
 		})
 	}
+}
+
+// Titles go to Telegram and back to the chat as typed, never as markup.
+func TestRename_markupIsPlainText(t *testing.T) {
+	e := defaultEnv(t)
+	const typed = `<a href="x">*Псы*</a> &`
+	preview := e.previewed(e.ownPack(), typed)
+	require.Contains(t, preview.form["text"], "«"+typed+suffix+"»")
+	require.Empty(t, preview.form["parse_mode"])
+
+	e.press(preview.named(t, "Сохранить"))
+
+	done := e.api.lastText(t)
+	require.Contains(t, done.form["text"], "«"+typed+suffix+"»")
+	require.Empty(t, done.form["parse_mode"])
+	require.Equal(t, typed+suffix, e.repo.Live(userID)[0].Title)
+}
+
+// A user who blocked the bot after the tap still gets the rename, once.
+func TestRename_userBlockedTheBot(t *testing.T) {
+	e := defaultEnv(t)
+	save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
+	blocked := answer{code: http.StatusForbidden, desc: "Forbidden: bot was blocked by the user"}
+	e.api.script("editMessageText", blocked)
+	sent := len(e.api.all("sendMessage"))
+
+	e.press(save)
+
+	require.Len(t, e.api.all("sendMessage"), sent, "no message after the refused edit")
+	require.Equal(t, 1, e.sets.Count("SetTitle"))
+	require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title)
 }

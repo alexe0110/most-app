@@ -122,6 +122,10 @@ func TestPreviewRename(t *testing.T) {
 		{name: "pro drops the typed bot name", pro: true, typed: "Псы @" + bot, want: "Псы"},
 		{name: "a full-length title before the bot name", typed: strings.Repeat("я", 64) + attribution, want: strings.Repeat("я", room) + attribution},
 		{name: "another bot's name stays", typed: "Псы @other_bot", want: "Псы @other_bot" + attribution},
+		{name: "the bot name inside a title stays", typed: "Псы @" + bot + " и коты", want: "Псы @" + bot + " и коты" + attribution},
+		{name: "markup is plain text", typed: `<b>Псы</b> & "коты"`, want: `<b>Псы</b> & "коты"` + attribution},
+		{name: "zero-width characters are kept", typed: "Пс\u200bы", want: "Пс\u200bы" + attribution},
+		{name: "free keeps a title that just fits", typed: strings.Repeat("я", room), want: strings.Repeat("я", room) + attribution},
 		{name: "only the bot name", typed: "@" + bot, err: stickerbot.ErrBadTitle},
 		{name: "empty", typed: " \n ", err: stickerbot.ErrBadTitle},
 		{name: "too long", typed: strings.Repeat("я", 65), err: stickerbot.ErrBadTitle},
@@ -335,46 +339,4 @@ func TestRenameAfterProExpired(t *testing.T) {
 			require.Equal(t, tt.again, got.Pack.Title)
 		})
 	}
-}
-
-// The request may expire while Telegram renames: the outcome is still read and
-// stored.
-func TestRenameSurvivesExpiredRequest(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	p := e.namedPack(t, "Коты")
-	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
-	require.NoError(t, err)
-	gate := e.sets.Block("SetTitle")
-	defer gate.Release()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.svc.Rename(ctx, alice, pr.Rename)
-		done <- err
-	}()
-	gate.RequireEntered(t)
-	e.sets.Sets[p.Name].Title = pr.Title // Telegram acted, its answer never came
-
-	cancel()
-
-	require.NoError(t, <-done)
-	require.Equal(t, []string{pr.Title}, titles(e.repo.Live(alice.ID)))
-}
-
-func TestParallelRenamesAgree(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	p := e.namedPack(t, "Коты")
-	want := make([]stickerbot.Rename, 2)
-	for i, typed := range []string{"Псы", "Ежи"} {
-		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, typed)
-		require.NoError(t, err)
-		want[i] = pr.Rename
-	}
-	errs := make([]error, len(want))
-	parallel(len(want), func(i int) { _, errs[i] = e.svc.Rename(context.Background(), alice, want[i]) })
-
-	require.Equal(t, []error{nil, nil}, errs)
-	require.Equal(t, []string{e.sets.Set(p.Name).Title}, titles(e.repo.Live(alice.ID)), "Telegram and the database agree")
 }

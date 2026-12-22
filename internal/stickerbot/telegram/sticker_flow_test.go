@@ -420,9 +420,9 @@ func TestOwnStickerIsDeleted(t *testing.T) {
 	e.photo("ph1", "😎")
 	e.photo("ph2", "🔥")
 	p := e.repo.Live(userID)[0]
-	first := e.sets.Set(p.Name).Stickers[0].FileID
+	first := e.sets.Set(p.Name).Stickers[0]
 
-	e.sticker(models.Sticker{FileID: first, Emoji: "😎", SetName: p.Name})
+	e.sticker(models.Sticker{FileID: first.FileID, FileUniqueID: first.UniqueID, Emoji: "😎", SetName: p.Name})
 	offer := e.api.last(t, "sendMessage")
 	require.Contains(t, offer.form["text"], "из твоего пака «Мои стикеры»")
 	e.press(offer.button(t, "st:del:"))

@@ -28,7 +28,7 @@ func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update
 	if !ok {
 		return
 	}
-	d := draft{owner: u.TgID, fileID: s.FileID, emoji: s.Emoji, chat: m.Chat.ID}
+	d := draft{owner: u.TgID, fileID: s.FileID, uniqueID: s.FileUniqueID, emoji: s.Emoji, chat: m.Chat.ID}
 	text := textForeign
 	if s.SetName != "" {
 		p, err := h.Svc.OwnPack(ctx, u, s.SetName)

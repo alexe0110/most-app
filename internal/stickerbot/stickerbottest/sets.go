@@ -142,7 +142,7 @@ func (f *FakeSets) Create(ctx context.Context, s stickerbot.NewSet) error {
 
 func (f *FakeSets) appendLocked(set *FakeSet, st stickerbot.InputSticker) {
 	f.seq++
-	ss := stickerbot.SetSticker{FileID: fmt.Sprintf("sticker-%d", f.seq)}
+	ss := stickerbot.SetSticker{FileID: fmt.Sprintf("sticker-%d", f.seq), UniqueID: fmt.Sprintf("unique-%d", f.seq)}
 	if set.Kind == stickerbot.KindMosaic {
 		ss.CustomEmojiID = fmt.Sprintf("emoji-%d", f.seq)
 	}

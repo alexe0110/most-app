@@ -149,7 +149,7 @@ func (h *handlers) onCoverSticker(ctx context.Context, b *bot.Bot, q *models.Cal
 	}
 	d.chat, d.msg = where(q)
 	d.msg = h.show(ctx, b, d.chat, d.msg, textCoverWorking)
-	p, err := h.Svc.SetStickerCover(ctx, u, d.setName, d.fileID)
+	p, err := h.Svc.SetStickerCover(ctx, u, d.setName, d.uniqueID)
 	if err != nil {
 		h.logFailure(ctx, "set sticker cover", err)
 		h.failDraft(ctx, b, tok, d, err)

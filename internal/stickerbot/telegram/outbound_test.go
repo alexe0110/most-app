@@ -202,15 +202,15 @@ func TestSetsGet(t *testing.T) {
 	}{
 		{
 			name: "custom emoji",
-			body: `{"ok":true,"result":{"name":"e","title":"M","sticker_type":"custom_emoji","stickers":[{"file_id":"F1","custom_emoji_id":"C1"},{"file_id":"F2","custom_emoji_id":"C2"}]}}`,
+			body: `{"ok":true,"result":{"name":"e","title":"M","sticker_type":"custom_emoji","stickers":[{"file_id":"F1","file_unique_id":"U1","custom_emoji_id":"C1"},{"file_id":"F2","file_unique_id":"U2","custom_emoji_id":"C2"}]}}`,
 			want: stickerbot.Set{Title: "M", Kind: stickerbot.KindMosaic, Stickers: []stickerbot.SetSticker{
-				{FileID: "F1", CustomEmojiID: "C1"}, {FileID: "F2", CustomEmojiID: "C2"},
+				{FileID: "F1", UniqueID: "U1", CustomEmojiID: "C1"}, {FileID: "F2", UniqueID: "U2", CustomEmojiID: "C2"},
 			}},
 		},
 		{
 			name: "regular",
-			body: `{"ok":true,"result":{"name":"s","title":"S","sticker_type":"regular","stickers":[{"file_id":"F1"}]}}`,
-			want: stickerbot.Set{Title: "S", Kind: stickerbot.KindStickers, Stickers: []stickerbot.SetSticker{{FileID: "F1"}}},
+			body: `{"ok":true,"result":{"name":"s","title":"S","sticker_type":"regular","stickers":[{"file_id":"F1","file_unique_id":"U1"}]}}`,
+			want: stickerbot.Set{Title: "S", Kind: stickerbot.KindStickers, Stickers: []stickerbot.SetSticker{{FileID: "F1", UniqueID: "U1"}}},
 		},
 	}
 	for _, tt := range tests {

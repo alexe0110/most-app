@@ -75,7 +75,8 @@ func known(err error) bool { return explain(err).text != textFailed }
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,
 // whatever the cause) at Error, an unconfirmed sticker add and a cover that
-// was refused or left unconfirmed at Warn, the rest at Info. Content and file ids are never logged.
+// was refused or left unconfirmed at Warn, the rest at Info. Content and file
+// ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
 	switch {

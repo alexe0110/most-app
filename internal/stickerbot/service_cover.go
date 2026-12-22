@@ -8,9 +8,11 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
-// SetStickerCover makes a sticker the user sent from their sticker pack the
-// pack's cover. Telegram keeps the cover, the database stores nothing of it.
-func (s *Service) SetStickerCover(ctx context.Context, u User, setName, fileID string) (Pack, error) {
+// SetStickerCover makes a sticker of the user's sticker pack the pack's cover.
+// Telegram keeps the cover, the database stores nothing of it. The set is read
+// first: the sticker may have been removed since the user sent it
+// (ErrStickerGone).
+func (s *Service) SetStickerCover(ctx context.Context, u User, setName, uniqueID string) (Pack, error) {
 	reservation, err := s.media.Reserve(ctx, string(u.ID), admission.Single)
 	if err != nil {
 		return Pack{}, err
@@ -29,13 +31,21 @@ func (s *Service) SetStickerCover(ctx context.Context, u User, setName, fileID s
 	if p.Kind != KindStickers {
 		return Pack{}, ErrCoverKind
 	}
+	set, err := s.readSet(ctx, u, p)
+	if err != nil {
+		return Pack{}, err
+	}
+	sticker, ok := set.Sticker(uniqueID)
+	if !ok {
+		return Pack{}, ErrStickerGone
+	}
 	ctx, release, err := reservation.Acquire(ctx)
 	if err != nil {
 		return Pack{}, err
 	}
 	defer release()
 
-	data, err := s.files.Download(ctx, fileID)
+	data, err := s.files.Download(ctx, sticker.FileID)
 	if err != nil {
 		return Pack{}, err
 	}
@@ -66,17 +76,27 @@ func (s *Service) SetMosaicCover(ctx context.Context, u User, id PackID, tile in
 	if p.Kind != KindMosaic {
 		return Pack{}, ErrCoverKind
 	}
-	set, err := s.sets.Get(ctx, p.Name)
-	if errors.Is(err, ErrSetGone) {
-		return Pack{}, fmt.Errorf("read mosaic set: %w", s.forgetGone(ctx, u, p))
-	}
+	set, err := s.readSet(ctx, u, p)
 	if err != nil {
-		return Pack{}, fmt.Errorf("read mosaic set: %w", err)
+		return Pack{}, err
 	}
 	if len(set.Stickers) != p.Grid.Tiles() || tile < 1 || tile > len(set.Stickers) || set.Stickers[tile-1].CustomEmojiID == "" {
 		return Pack{}, ErrSetChanged
 	}
 	return p, s.settleCover(ctx, u, p, s.sets.SetEmojiCover(ctx, p.Name, set.Stickers[tile-1].CustomEmojiID))
+}
+
+// readSet reads the pack's set before a change to its cover; a set that is gone
+// is forgotten with its pack: ErrSetGone.
+func (s *Service) readSet(ctx context.Context, u User, p Pack) (Set, error) {
+	set, err := s.sets.Get(ctx, p.Name)
+	if errors.Is(err, ErrSetGone) {
+		err = s.forgetGone(ctx, u, p)
+	}
+	if err != nil {
+		return Set{}, fmt.Errorf("read sticker set: %w", err)
+	}
+	return set, nil
 }
 
 // ResetCover drops the pack's cover: Telegram shows the first sticker instead.

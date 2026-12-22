@@ -39,7 +39,8 @@ func (e *env) ownMosaic(g stickerbot.Grid) stickerbot.Pack {
 // sendOwn sends the first sticker of the user's pack and returns the offer.
 func (e *env) sendOwn(p stickerbot.Pack) call {
 	e.t.Helper()
-	e.sticker(models.Sticker{FileID: e.sets.Set(p.Name).Stickers[0].FileID, Emoji: "😎", SetName: p.Name})
+	first := e.sets.Set(p.Name).Stickers[0]
+	e.sticker(models.Sticker{FileID: first.FileID, FileUniqueID: first.UniqueID, Emoji: "😎", SetName: p.Name})
 	return e.api.lastText(e.t)
 }
 
@@ -87,6 +88,92 @@ func TestCover_deleteUsesTheSameDraft(t *testing.T) {
 	e.press(offer.named(t, makeCover))
 	require.Contains(t, e.lastToast(), "недоступно")
 	require.Zero(t, e.sets.Count("SetStickerCover"))
+}
+
+func TestCover_afterAFailedDelete(t *testing.T) {
+	e := defaultEnv(t)
+	e.ownPack()
+	offer := e.sendOwn(e.repo.Live(userID)[0])
+	e.sets.Fail("DeleteSticker", &stickerbot.RateLimitedError{RetryAfter: 5e9})
+	e.press(offer.named(t, deleteIt))
+	require.Equal(t, offer.data(t), e.api.lastText(t).data(t), "both buttons come back")
+
+	e.press(offer.named(t, makeCover))
+
+	require.Contains(t, e.api.lastText(t).form["text"], "Поменял обложку")
+	e.press(offer.named(t, deleteIt))
+	require.Contains(t, e.lastToast(), "недоступно")
+	require.Equal(t, 1, e.sets.Count("DeleteSticker"))
+}
+
+func TestCover_packRemovedAfterTheOffer(t *testing.T) {
+	e := defaultEnv(t)
+	e.ownPack()
+	p := e.repo.Live(userID)[0]
+	offer := e.sendOwn(p)
+	require.NoError(t, e.repo.DeletePack(t.Context(), userID, p.ID))
+
+	e.press(offer.named(t, makeCover))
+
+	require.Contains(t, e.api.lastText(t).form["text"], "Не нашёл этот пак")
+	require.Empty(t, e.api.lastText(t).data(t))
+	require.Zero(t, e.sets.Count("SetStickerCover"))
+}
+
+// The offer may be older than the pack's contents.
+func TestCover_setChangedAfterTheOffer(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(e *env, p stickerbot.Pack)
+		want  string
+		retry bool
+	}{
+		{
+			name: "sticker deleted by another message",
+			setup: func(e *env, p stickerbot.Pack) {
+				e.press(e.sendOwn(p).named(e.t, deleteIt))
+				require.Contains(e.t, e.api.lastText(e.t).form["text"], "Удалил стикер")
+			},
+			want: "Этого стикера уже нет в паке",
+		},
+		{
+			name: "sticker deleted in @Stickers",
+			setup: func(e *env, p stickerbot.Pack) {
+				set := e.sets.Sets[p.Name]
+				set.Stickers, set.Emoji = set.Stickers[1:], set.Emoji[1:]
+			},
+			want: "Этого стикера уже нет в паке",
+		},
+		{
+			name:  "set cannot be read",
+			setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("Get", context.DeadlineExceeded) },
+			want:  "Что-то пошло не так", retry: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			e.ownPack()
+			e.photo("ph2", "🔥")
+			p := e.repo.Live(userID)[0]
+			offer := e.sendOwn(p)
+			tt.setup(e, p)
+
+			e.press(offer.named(t, makeCover))
+
+			failed := e.api.lastText(t)
+			require.Contains(t, failed.form["text"], tt.want)
+			require.Zero(t, e.sets.Count("SetStickerCover"))
+			if !tt.retry {
+				require.Empty(t, failed.data(t))
+				return
+			}
+			require.Equal(t, offer.data(t), failed.data(t), "both buttons come back")
+			e.sets.Fail("Get", nil)
+			e.press(offer.named(t, makeCover))
+			require.Contains(t, e.api.lastText(t).form["text"], "Поменял обложку")
+		})
+	}
 }
 
 func TestCover_unsuitableStickers(t *testing.T) {
