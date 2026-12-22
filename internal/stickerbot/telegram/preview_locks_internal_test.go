@@ -22,82 +22,193 @@ import (
 )
 
 // memoryAPI answers the Bot API without a network, so synctest can move the
-// clock. It keeps each call's method and text. A non-nil held keeps sendPhoto
-// waiting until it is closed or the bot gives up.
+// clock. A method in held waits until its channel is closed or the bot gives up.
 type memoryAPI struct {
 	mu    sync.Mutex // guards calls: handlers run at once
-	calls []string
-	held  chan struct{}
+	calls []memoryCall
+	held  map[string]chan struct{}
+}
+
+type memoryCall struct {
+	method, text string // text is the caption of a photo
+	at           time.Time
 }
 
 func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	a.mu.Lock()
-	a.calls = append(a.calls, method+" "+r.FormValue("text"))
+	a.calls = append(a.calls, memoryCall{method, r.FormValue("text") + r.FormValue("caption"), time.Now()})
 	a.mu.Unlock()
-	if method == "sendPhoto" && a.held != nil {
+	if held := a.held[method]; held != nil {
 		select {
-		case <-a.held:
+		case <-held:
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
 	}
 	body := `{"ok":true,"result":true}`
-	if strings.HasPrefix(method, "send") {
+	if strings.HasPrefix(method, "send") || strings.HasPrefix(method, "edit") {
 		body = `{"ok":true,"result":{"message_id":9,"chat":{"id":7}}}`
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-func (a *memoryAPI) sent() []string {
+func (a *memoryAPI) sent() []memoryCall {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Clone(a.calls)
 }
 
+// methods lists the methods called so far, oldest first.
+func (a *memoryAPI) methods() []string {
+	var out []string
+	for _, c := range a.sent() {
+		out = append(out, c.method)
+	}
+	return out
+}
+
 const lockUser = 7
 
-func memoryHandlers(t *testing.T) (*handlers, *bot.Bot, *memoryAPI, *stickerbottest.FakeSets) {
-	api := &memoryAPI{}
+type memoryEnv struct {
+	h      *handlers
+	b      *bot.Bot
+	api    *memoryAPI
+	sets   *stickerbottest.FakeSets
+	render *stickerbottest.Script
+}
+
+func newMemoryEnv(t *testing.T) memoryEnv {
+	api := &memoryAPI{held: map[string]chan struct{}{}}
 	b, err := bot.New("1:A", bot.WithHTTPClient(time.Minute, api), bot.WithSkipGetMe())
 	require.NoError(t, err)
-	sets := stickerbottest.NewFakeSets()
+	sets, render := stickerbottest.NewFakeSets(), &stickerbottest.Script{}
 	svc := stickerbot.NewService(stickerbot.Ports{
 		Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
-		Converter: stickerbottest.FakeConverter{}, Sets: sets, Payments: &stickerbottest.FakePayments{},
+		Converter: stickerbottest.FakeConverter{W: 800, H: 600, Script: render}, Sets: sets, Payments: &stickerbottest.FakePayments{},
 	}, "most_stickers_bot", stickerbot.Titles{Stickers: TitleStickers, Mosaic: TitleMosaic})
 	deps := Deps{Log: slog.New(slog.DiscardHandler), Svc: svc}
-	return &handlers{Deps: deps, st: newStores(time.Now), feedback: newFeedbackDesk(deps)}, b, api, sets
+	h := &handlers{Deps: deps, st: newStores(time.Now), feedback: newFeedbackDesk(deps)}
+	return memoryEnv{h: h, b: b, api: api, sets: sets, render: render}
+}
+
+// waiting stores an image whose preview is being made, its status in message 5.
+func (m memoryEnv) waiting() (string, draft) {
+	d := draft{owner: lockUser, fileID: "f", image: true, stage: stageRender, emoji: "🔥", chat: lockUser, msg: 5}
+	tok := m.h.st.beginImage(d)
+	m.h.st.prompted(tok, d)
+	return tok, d
+}
+
+func pressed(data string) *models.Update {
+	return &models.Update{CallbackQuery: &models.CallbackQuery{ID: "cb", From: models.User{ID: lockUser}, Data: data}}
+}
+
+func typedEmoji(emoji string) *models.Update {
+	return &models.Update{Message: &models.Message{
+		From: &models.User{ID: lockUser}, Chat: models.Chat{ID: lockUser, Type: models.ChatTypePrivate}, Text: emoji,
+	}}
 }
 
 // The preview is ready but the dialogue stays locked for longer than the reply
-// budget: the status says it failed and the draft does not wait forever.
+// budget: its status does not stay, and the draft does not wait forever.
 func TestPreviewLockWaitExpires(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, b, api, sets := memoryHandlers(t)
-		d := draft{owner: lockUser, fileID: "f", image: true, stage: stageRender, emoji: "🔥", chat: lockUser, msg: 5}
-		tok := h.st.beginImage(d)
-		h.st.prompted(tok, d)
-		unlock, locked := h.st.lock(t.Context(), lockUser)
-		require.True(t, locked)
-		start := time.Now()
+	tests := []struct {
+		name     string
+		replaced bool // by another choice, under the lock
+		want     memoryCall
+	}{
+		{"still waiting: the status says it failed", false, memoryCall{method: "editMessageText", text: textFailed}},
+		{"replaced: the status is deleted", true, memoryCall{method: "deleteMessage"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMemoryEnv(t)
+				tok, d := m.waiting()
+				unlock, locked := m.h.st.lock(t.Context(), lockUser)
+				require.True(t, locked)
+				if tt.replaced {
+					newer := d
+					newer.change()
+					m.h.st.prompted(tok, newer)
+				}
+				start := time.Now()
 
-		h.makePreview(tg.ContextWithUserID(t.Context(), "user-1"), b, tok, d)
+				m.h.makePreview(tg.ContextWithUserID(t.Context(), "user-1"), m.b, tok, d)
 
-		require.Equal(t, replyBudget, time.Since(start))
-		unlock()
-		require.Equal(t, []string{"editMessageText " + textFailed}, api.sent())
-		_, waiting := h.st.peek(tok, lockUser)
-		require.False(t, waiting)
-		require.Empty(t, sets.Calls())
-		require.Empty(t, h.st.locks)
-	})
+				require.Equal(t, replyBudget, time.Since(start))
+				unlock()
+				tt.want.at = time.Now()
+				require.Equal(t, []memoryCall{tt.want}, m.api.sent())
+				_, active := m.h.st.peek(tok, lockUser)
+				require.Equal(t, tt.replaced, active)
+				require.False(t, m.h.st.setEmoji(tok, d), "an emoji chosen too late does not bring it back")
+				require.Empty(t, m.sets.Calls())
+				require.Empty(t, m.h.st.locks)
+			})
+		})
+	}
+}
+
+// Telegram holds the answer to a tap made while the preview is rendered. The
+// draft must not be left waiting for a render nobody makes: the next emoji
+// still leads to a preview.
+func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
+	tests := []struct {
+		name  string
+		data  func(tok string) string
+		shown string // emoji of the preview the render in flight ends with, "" if it no longer counts
+	}{
+		{"another emoji", func(tok string) string { return cbEmoji + tok + ":1" }, stickerEmoji()[1]},
+		{"mosaic", func(tok string) string { return cbMosaic + tok }, ""},
+		{"back to the emoji", func(tok string) string { return cbBackEmoji + tok }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMemoryEnv(t)
+				held := make(chan struct{})
+				m.api.held["answerCallbackQuery"] = held
+				ctx := tg.ContextWithUserID(t.Context(), "user-1")
+				tok, d := m.waiting()
+				gate := m.render.Block("Sticker")
+				go m.h.makePreview(ctx, m.b, tok, d)
+				gate.RequireEntered(t)
+				go m.h.callback(ctx, m.b, pressed(tt.data(tok)))
+				synctest.Wait()
+				require.Contains(t, m.api.methods(), "answerCallbackQuery")
+
+				gate.Release()
+				time.Sleep(replyBudget + time.Second)
+				synctest.Wait()
+
+				if tt.shown == "" {
+					require.NotContains(t, m.api.methods(), "sendPhoto")
+					require.Contains(t, m.api.methods(), "deleteMessage", "the status of the dropped preview")
+				} else {
+					calls := m.api.sent()
+					photo := slices.IndexFunc(calls, func(c memoryCall) bool { return c.method == "sendPhoto" })
+					require.Positive(t, photo)
+					require.Contains(t, calls[photo].text, tt.shown)
+				}
+				m.h.onText(ctx, m.b, typedEmoji("👻"))
+				require.True(t, slices.ContainsFunc(m.api.sent(), func(c memoryCall) bool {
+					return (c.method == "sendPhoto" || c.method == "editMessageCaption") && strings.Contains(c.text, "👻")
+				}), "%v", m.api.methods())
+				close(held)
+				synctest.Wait()
+				require.Empty(t, m.h.st.locks)
+			})
+		})
+	}
 }
 
 // Whole flows leave no dialogue lock behind.
 func TestImageFlowReleasesLocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, b, _, sets := memoryHandlers(t)
+		m := newMemoryEnv(t)
+		h, b := m.h, m.b
 		ctx := tg.ContextWithUserID(context.Background(), "user-1")
 		from := &models.User{ID: lockUser}
 		chat := models.Chat{ID: lockUser, Type: models.ChatTypePrivate}
@@ -107,10 +218,10 @@ func TestImageFlowReleasesLocks(t *testing.T) {
 			}})
 		}
 		press := func(data string) {
-			h.callback(ctx, b, &models.Update{CallbackQuery: &models.CallbackQuery{ID: "cb", From: *from, Data: data}})
+			h.callback(ctx, b, pressed(data))
 		}
 		typed := func() string {
-			h.onText(ctx, b, &models.Update{Message: &models.Message{From: from, Chat: chat, Text: "🔥"}})
+			h.onText(ctx, b, typedEmoji("🔥"))
 			tok, ok := h.st.last.Get(lockUser)
 			require.True(t, ok)
 			return tok
@@ -130,46 +241,59 @@ func TestImageFlowReleasesLocks(t *testing.T) {
 		press(cbImageCancel + typed())
 		photo("😎")
 
-		require.Equal(t, []int{2}, sets.Sizes())
+		require.Equal(t, []int{2}, m.sets.Sizes())
 		require.Empty(t, h.st.locks)
 	})
 }
 
-// The photo is sent under the dialogue lock: a tap waits until the draft knows
-// it, and no longer than the reply budget.
+// The preview is sent under the dialogue lock: a tap waits until the draft knows
+// it, and no longer than the reply budget, the text in place of the photo
+// included. Deleting the status is not waited for.
 func TestPreviewSendHoldsTheDialogue(t *testing.T) {
-	for _, answered := range []bool{true, false} {
-		synctest.Test(t, func(t *testing.T) {
-			h, b, api, sets := memoryHandlers(t)
-			api.held = make(chan struct{})
-			d := draft{owner: lockUser, fileID: "f", image: true, stage: stageRender, emoji: "🔥", chat: lockUser, msg: 5}
-			tok := h.st.beginImage(d)
-			h.st.prompted(tok, d)
-			ctx := tg.ContextWithUserID(t.Context(), "user-1")
-			start := time.Now()
-			go h.makePreview(ctx, b, tok, d)
-			synctest.Wait()
-			tapped := make(chan time.Duration)
-			go func() {
-				q := &models.CallbackQuery{ID: "cb", From: models.User{ID: lockUser}, Data: cbImageCancel + tok}
-				h.callback(ctx, b, &models.Update{CallbackQuery: q})
-				tapped <- time.Since(start)
-			}()
-			synctest.Wait()
-			require.Len(t, api.sent(), 1, "only the photo: the tap waits")
+	tests := []struct {
+		name     string
+		held     []string // methods Telegram does not answer
+		answered bool     // the photo, once the tap waits
+		waits    time.Duration
+	}{
+		{"photo sent", nil, true, 0},
+		{"photo sent, the status is not deleted", []string{"deleteMessage"}, true, 0},
+		{"no answer to the photo", nil, false, photoBudget},
+		{"no answer to the photo and its text", []string{"editMessageText"}, false, replyBudget},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMemoryEnv(t)
+				photo := make(chan struct{})
+				m.api.held["sendPhoto"] = photo
+				for _, method := range tt.held {
+					m.api.held[method] = make(chan struct{})
+				}
+				tok, d := m.waiting()
+				ctx := tg.ContextWithUserID(t.Context(), "user-1")
+				start := time.Now()
+				go m.h.makePreview(ctx, m.b, tok, d)
+				synctest.Wait()
+				go m.h.callback(ctx, m.b, pressed(cbImageCancel+tok))
+				synctest.Wait()
+				require.Equal(t, []string{"sendPhoto"}, m.api.methods(), "the tap waits")
 
-			if answered {
-				close(api.held)
-				require.Zero(t, <-tapped)
-			} else {
-				require.Equal(t, replyBudget, <-tapped)
-			}
-			synctest.Wait()
+				if tt.answered {
+					close(photo)
+				}
+				time.Sleep(3 * replyBudget) // both are done
+				synctest.Wait()
 
-			require.Empty(t, sets.Calls())
-			require.Empty(t, h.st.locks)
-			_, waiting := h.st.peek(tok, lockUser)
-			require.False(t, waiting, "cancelled")
+				calls := m.api.sent()
+				tap := slices.IndexFunc(calls, func(c memoryCall) bool { return c.method == "answerCallbackQuery" })
+				require.Positive(t, tap)
+				require.Equal(t, tt.waits, calls[tap].at.Sub(start))
+				require.Empty(t, m.sets.Calls())
+				require.Empty(t, m.h.st.locks)
+				_, active := m.h.st.peek(tok, lockUser)
+				require.False(t, active, "cancelled")
+			})
 		})
 	}
 }

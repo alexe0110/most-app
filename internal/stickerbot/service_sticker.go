@@ -107,8 +107,13 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 		if err != nil {
 			return Added{}, err
 		}
+		ctx, cancel := settleCtx(ctx)
+		defer cancel()
 		return Added{Pack: s.storeCount(ctx, u, cur, len(after.Stickers)), Sticker: addedSticker(before, after)}, nil
 	}
+	// The sticker is in the set: the rest is settled even if the request expired.
+	ctx, cancel := settleCtx(ctx)
+	defer cancel()
 	guess := cur.Count + 1
 	if before != nil {
 		guess = len(before.Stickers) + 1
@@ -185,6 +190,8 @@ func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title 
 	if err != nil {
 		return Added{}, err
 	}
+	ctx, cancel := settleCtx(ctx) // the pack is made, whatever becomes of the request
+	defer cancel()
 	set, err := s.sets.Get(ctx, p.Name)
 	if err != nil {
 		s.log.WarnContext(ctx, "read new sticker set", "err", err)

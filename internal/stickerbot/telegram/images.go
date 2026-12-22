@@ -156,8 +156,11 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 			out.ClearKeyboard(ctx, d.chat, d.msg)
 			d.msg = 0
 		}
-		render := h.emojiChosen(ctx, b, tok, &d)
+		render, ok := h.emojiChosen(ctx, b, tok, &d)
 		unlock()
+		if !ok {
+			out.Send(ctx, m.Chat.ID, textNoDraft)
+		}
 		if render {
 			h.makePreview(ctx, b, tok, d)
 		}
@@ -169,8 +172,9 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 // addSticker runs AddSticker for a draft whose status message (d.msg) already
 // says the bot is working, and puts the result there. If it is certain which
 // sticker of the pack is the new one, it follows as a message with an undo
-// button. tok is the draft's token, to bring its buttons back after a failure
-// worth retrying; the draft is restored only while it remains current.
+// button, even if the update expired meanwhile. tok is the draft's token, to
+// bring its buttons back after a failure worth retrying; the draft is restored
+// only while it remains current.
 func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d draft, emoji []string) {
 	u, ok := userOf(ctx, &models.User{ID: d.owner})
 	if !ok {
@@ -195,6 +199,8 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 	}
 	added := draft{owner: d.owner, uniqueID: res.Sticker.UniqueID, setName: res.Pack.Name, undo: true, chat: d.chat}
 	undo := h.st.put(added)
+	ctx, cancel := replyCtx(ctx)
+	defer cancel()
 	out := h.out(b)
 	if _, err := out.TrySendSticker(ctx, d.chat, res.Sticker.FileID, tg.WithKeyboard(draftKeyboard(undo, added))); err != nil {
 		out.LogFailure(ctx, logLevel(err), "send sticker", err)
@@ -206,7 +212,7 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 // work and the draft had buttons, they come back.
 func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
 	p := explain(err)
-	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+	waitCtx, cancel := replyCtx(ctx)
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)
 	if !locked {
@@ -219,7 +225,7 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 		h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
-	h.showDraft(ctx, b, &d, p.text, draftKeyboard(tok, d))
+	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) { return p.text, draftKeyboard(tok, d) })
 	h.st.putBack(tok, d)
 }
 

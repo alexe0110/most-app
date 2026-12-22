@@ -16,7 +16,6 @@ import (
 // onMosaic offers mosaic sizes for the picture, or the Pro offer when the free
 // mosaics are used up. The draft stays: the user may still go back to emoji.
 func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
-	out := h.out(b)
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
 		return
@@ -29,8 +28,8 @@ func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 	}
 	d.change()
 	h.st.prompted(tok, d)
-	out.Answer(ctx, q.ID)
 	unlock()
+	h.out(b).Answer(ctx, q.ID)
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
 		return
@@ -78,17 +77,19 @@ func (h *handlers) onBackToEmoji(ctx context.Context, b *bot.Bot, q *models.Call
 	if !locked {
 		return
 	}
-	defer unlock()
 	d, ok := h.st.peek(tok, q.From.ID)
 	if !ok || !d.image {
 		h.staleButton(ctx, b, q, tok, true)
+		unlock()
 		return
 	}
-	h.out(b).Answer(ctx, q.ID)
 	d.change()
 	d.stage = stageEmoji
+	h.st.prompted(tok, d) // before the screen: a preview being made no longer counts
 	h.showDraft(ctx, b, &d, textAskEmoji, emojiKeyboard(tok))
 	h.st.prompted(tok, d)
+	unlock()
+	h.out(b).Answer(ctx, q.ID)
 }
 
 // onGrid makes the mosaic of the size the user picked.
@@ -121,7 +122,7 @@ func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
 		p := explain(err)
-		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+		waitCtx, cancel := replyCtx(ctx)
 		defer cancel()
 		unlock, locked := h.st.lock(waitCtx, d.owner)
 		if !locked {

@@ -62,6 +62,9 @@ const (
 	textStickerGone = "Этого стикера уже нет в паке."
 	textCopies      = "В паке несколько таких стикеров, и я не знаю, какой из них добавил. Ничего не удалил — открой пак и проверь."
 
+	// textDeleteUnconfirmed is for one of several same stickers: deleting again could take a second one.
+	textDeleteUnconfirmed = "⚠️ Telegram не дал ясного ответа, и я не знаю, удалился ли стикер. Таких в паке было несколько: открой пак и посмотри, сколько осталось, прежде чем удалять ещё раз."
+
 	textMosaicAsk   = "Какого размера мозаика? Чем больше эмодзи, тем подробнее картинка."
 	textMosaicLeft  = "\n\nБесплатных мозаик осталось: %d из %d за 30 дней."                    // left, total
 	textMosaicLimit = "Бесплатные мозаики закончились: %d за 30 дней. С Pro — без ограничений." // total

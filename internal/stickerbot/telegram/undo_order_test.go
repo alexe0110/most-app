@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -145,6 +146,41 @@ func TestUndo_afterASettledAdd(t *testing.T) {
 	e.pressOnSticker(e.api.msgID, undo)
 
 	require.Equal(t, [][]string{{"😎"}}, e.emoji())
+}
+
+// The update expires once Telegram has the sticker: it is counted, shown and
+// can be undone all the same.
+func TestUndo_afterTheUpdateExpired(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("answer lost %t", lost), func(t *testing.T) {
+			e := defaultEnv(t)
+			e.add("a", "😎")
+			press := e.previewOf("b", "🔥").named(t, addIt)
+			if lost {
+				e.sets.Lose("Add", context.Canceled)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			adding := e.sets.Block("Add")
+			returned := make(chan error, 1)
+			go func() {
+				e.sendCtx(ctx, pressUpdate(press))
+				returned <- nil
+			}()
+			adding.RequireEntered(t)
+			reading := e.sets.Block("Get")
+			adding.Release()
+			reading.RequireEntered(t)
+			cancel()
+			reading.Release()
+			require.NoError(t, awaitReturn(t, returned))
+
+			require.Equal(t, 2, e.repo.Live(userID)[0].Count)
+			require.Len(t, e.api.all("sendSticker"), 2)
+			e.pressOnSticker(e.api.msgID, e.api.last(t, "sendSticker").named(t, undoIt))
+			require.Equal(t, [][]string{{"😎"}}, e.emoji())
+		})
+	}
 }
 
 // A copied sticker skips the preview and can be undone like any other.

@@ -105,6 +105,22 @@ func TestDeleteStickerSettlesTelegram(t *testing.T) {
 			count: 2, after: outcome{sets: []int{2}, live: []int{2}, calls: map[string]int{"DeleteSticker": 1}},
 		},
 		{
+			name: "a copy was added since and no answer: a repeat could take both",
+			setup: func(e *env, b stickerbot.Added) {
+				copyOf(e, b)
+				e.sets.Fail("DeleteSticker", context.DeadlineExceeded)
+			},
+			want: stickerbot.ErrDeleteUnconfirmed, after: outcome{sets: []int{3}, live: []int{2}, calls: map[string]int{"DeleteSticker": 1}},
+		},
+		{
+			name: "a copy was added since and refused: nothing to settle",
+			setup: func(e *env, b stickerbot.Added) {
+				copyOf(e, b)
+				e.sets.Fail("DeleteSticker", stickerbot.ErrRejected)
+			},
+			want: stickerbot.ErrRejected, after: outcome{sets: []int{3}, live: []int{2}, calls: map[string]int{"DeleteSticker": 1}},
+		},
+		{
 			name: "undo", undo: true, setup: func(*env, stickerbot.Added) {},
 			count: 1, after: outcome{sets: []int{1}, live: []int{1}},
 		},

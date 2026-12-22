@@ -19,7 +19,7 @@ func (s *Service) OwnPack(ctx context.Context, u User, setName string) (Pack, er
 // DeleteSticker removes a sticker, named by its unique id, from one of the
 // user's packs and returns the pack with its new count. Removing the last
 // sticker deletes the set in Telegram, so the pack is forgotten then. Of
-// several same stickers one is removed.
+// several same stickers one is removed, or it is ErrDeleteUnconfirmed.
 func (s *Service) DeleteSticker(ctx context.Context, u User, setName, uniqueID string) (Pack, error) {
 	return s.removeSticker(ctx, u, setName, uniqueID, false)
 }
@@ -86,18 +86,23 @@ func (s *Service) removeSticker(ctx context.Context, u User, setName, uniqueID s
 
 // settleDelete reads the set back after a delete that got no clear answer: one
 // copy fewer than before, or no set at all, means Telegram deleted the sticker.
-// Otherwise deleteErr stands. Repeating is safe, since the sticker is looked up
-// again.
+// Otherwise deleteErr stands: the request may still land. Repeating is safe for
+// a sticker that was the only one of its kind, since it is looked up again. With
+// copies a late delete and a repeated one would take two of them, so that is
+// ErrDeleteUnconfirmed.
 func (s *Service) settleDelete(ctx context.Context, name, uniqueID string, copies int, deleteErr error) error {
 	set, err := s.sets.Get(ctx, name)
-	switch {
-	case err != nil && !errors.Is(err, ErrSetGone):
-		return fmt.Errorf("delete sticker: %w; read back: %w", deleteErr, err)
-	case set.copies(uniqueID) >= copies: // a set that is gone has none
-		return fmt.Errorf("delete sticker: %w", deleteErr)
+	if errors.Is(err, ErrSetGone) || (err == nil && set.copies(uniqueID) < copies) {
+		s.log.WarnContext(ctx, "sticker deleted despite an error", "set", name, "err", deleteErr)
+		return nil
 	}
-	s.log.WarnContext(ctx, "sticker deleted despite an error", "set", name, "err", deleteErr)
-	return nil
+	if copies > 1 {
+		deleteErr = fmt.Errorf("%w: %w", ErrDeleteUnconfirmed, deleteErr)
+	}
+	if err != nil {
+		return fmt.Errorf("delete sticker: %w; read back: %w", deleteErr, err)
+	}
+	return fmt.Errorf("delete sticker: %w", deleteErr)
 }
 
 // stickerGone settles a sticker Telegram no longer has. If its whole set is

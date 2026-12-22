@@ -361,6 +361,7 @@ func TestExpiredUpdateStillShowsTheOutcome(t *testing.T) {
 			require.Contains(t, shown.form["text"], tt.shown)
 			require.Equal(t, "editMessageText", shown.method)
 			require.Equal(t, tt.sets, e.sets.Sizes())
+			require.Len(t, e.api.all("sendSticker"), tt.before+1, "the new sticker can be undone")
 		})
 	}
 }
@@ -447,6 +448,33 @@ func TestOwnStickerIsDeleted(t *testing.T) {
 	e.pressOnSticker(e.api.msgID, del)
 	require.Contains(t, e.api.last(t, "sendMessage").form["text"], "пака «Мои стикеры» больше нет")
 	require.Empty(t, e.repo.Live(userID))
+}
+
+// Telegram does not say whether it deleted one of several same stickers: a
+// second try could delete another one, so the bot leads to the pack instead.
+func TestOwnStickerAmongCopiesOffersNoRepeat(t *testing.T) {
+	for _, tt := range []struct {
+		kind stickerbot.Kind
+		open string
+	}{{stickerbot.KindStickers, "📦 Открыть пак"}, {stickerbot.KindMosaic, "🧩 Открыть набор"}} {
+		t.Run(string(tt.kind), func(t *testing.T) {
+			e := defaultEnv(t)
+			p, err := e.repo.Pack(t.Context(), userID, e.seedPacks(tt.kind, 1)[0])
+			require.NoError(t, err)
+			same := stickerbot.SetSticker{FileID: "f", UniqueID: "u"}
+			e.sets.Sets[p.Name] = &stickerbottest.FakeSet{Title: p.Title, Stickers: []stickerbot.SetSticker{same, same}}
+			e.sets.Fail("DeleteSticker", context.DeadlineExceeded)
+			e.sticker(models.Sticker{FileID: "f", FileUniqueID: "u", SetName: p.Name})
+
+			e.press(e.api.lastText(t).named(t, deleteIt))
+
+			shown := e.api.lastText(t)
+			require.Contains(t, shown.form["text"], "не знаю, удалился ли стикер")
+			require.Equal(t, []string{tt.open}, shown.labels(t))
+			require.Equal(t, []string{p.Link()}, shown.data(t))
+			require.Equal(t, 1, e.sets.Count("DeleteSticker"))
+		})
+	}
 }
 
 func TestDeletedSetIsForgottenOnDelete(t *testing.T) {

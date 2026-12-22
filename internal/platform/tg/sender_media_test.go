@@ -9,7 +9,7 @@ import (
 
 func TestSender_photo(t *testing.T) {
 	t.Parallel()
-	const secret = `{"ok":true,"result":{"message_id":"9","caption":"cap","photo":[{"file_id":"secret"}]}}`
+	const secret = `{"ok":true,"result":{"message_id":9,"caption":"cap","photo":[{"file_id":"secret"}]` // cut short
 	tests := []struct {
 		name    string
 		fail    *apiFailure

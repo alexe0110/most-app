@@ -30,6 +30,9 @@ var (
 	// ErrUnconfirmed means Telegram may or may not have added a sticker and
 	// reading the set back did not confirm it: adding again could make it twice.
 	ErrUnconfirmed = errors.New("stickerbot: outcome of adding a sticker is unknown")
+	// ErrDeleteUnconfirmed means Telegram may or may not have deleted one of
+	// several same stickers: deleting again could take a second one.
+	ErrDeleteUnconfirmed = errors.New("stickerbot: outcome of deleting one of the same stickers is unknown")
 	// ErrSetUnconfirmed means a new set may or may not exist, or may or may
 	// not be stored as a pack, and the bot could not confirm which: it is
 	// neither adopted nor deleted, a person settles it.

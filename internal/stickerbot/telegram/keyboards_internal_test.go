@@ -212,6 +212,8 @@ func TestExplain(t *testing.T) {
 	require.False(t, known(fmt.Errorf("boom")))
 	unconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrUnconfirmed, &stickerbot.RateLimitedError{RetryAfter: 1e9})
 	require.Equal(t, problem{textUnconfirmed, false}, explain(unconfirmed), "never offered as a retry")
+	deleteUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrDeleteUnconfirmed, context.DeadlineExceeded)
+	require.Equal(t, problem{textDeleteUnconfirmed, false}, explain(deleteUnconfirmed))
 	require.True(t, explain(fmt.Errorf("%w: %w", stickerbot.ErrCoverUnconfirmed, context.DeadlineExceeded)).retry)
 	require.True(t, explain(stickerbot.ErrCoverRejected).retry)
 	require.False(t, explain(stickerbot.ErrSetChanged).retry)

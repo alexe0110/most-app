@@ -47,13 +47,10 @@ func (s Sender) TrySendPhoto(ctx context.Context, chatID int64, png []byte, capt
 	start := time.Now()
 	msg, err := s.api.SendPhoto(ctx, params)
 	TraceAPI(ctx, s.log, "sendPhoto", start)
-	switch {
-	case IsRefusal(err):
-		return 0, apiError("sendPhoto", err)
-	case err != nil:
-		// The SDK quotes an answer it cannot decode: the caption and file ids.
-		return 0, PrivateAPIError("sendPhoto", err)
-	case msg == nil:
+	if err != nil {
+		return 0, messageError("sendPhoto", err)
+	}
+	if msg == nil {
 		return 0, nil
 	}
 	return msg.ID, nil

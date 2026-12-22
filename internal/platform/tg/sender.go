@@ -221,7 +221,18 @@ func editError(op string, err error) error {
 	if err == nil || isNotModified(err) {
 		return nil
 	}
-	return apiError(op, err)
+	return messageError(op, err)
+}
+
+// messageError wraps the failure of a call Telegram answers with the message
+// itself: the SDK quotes an answer it cannot decode, with the text, the caption
+// and file ids. A refusal carries only Telegram's description, which the
+// callers match; any other error keeps its payload out of the text.
+func messageError(op string, err error) error {
+	if IsRefusal(err) {
+		return apiError(op, err)
+	}
+	return PrivateAPIError(op, err)
 }
 
 // Delete removes a message; a failure is logged here.

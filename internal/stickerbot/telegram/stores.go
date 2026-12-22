@@ -91,7 +91,7 @@ type receiptPick struct {
 type stores struct {
 	drafts   *tg.TTLMap[string, draft]
 	used     *tg.TTLMap[string, int64]
-	mu       sync.Mutex
+	mu       sync.Mutex // guards locks, and setEmoji against endRender
 	locks    map[int64]*dialogLock
 	last     *tg.TTLMap[int64, string]
 	titles   *tg.TTLMap[int64, titleWait]
@@ -248,6 +248,29 @@ func (s *stores) prompted(tok string, d draft) {
 	if d.image {
 		s.last.Set(d.owner, tok)
 	}
+}
+
+// setEmoji stores d, a draft peeked in stageRender, with its new emoji. It
+// reports false if endRender was first: a draft put back then would wait for a
+// render nobody makes.
+func (s *stores) setEmoji(tok string, d draft) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.drafts.Get(tok); !ok || cur.revision != d.revision {
+		return false
+	}
+	s.prompted(tok, d)
+	return true
+}
+
+// endRender removes a draft that still waits for the render of revision. It is
+// the one change of an image made without its dialogue lock, by a render that
+// could not get the lock in time.
+func (s *stores) endRender(tok string, revision uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.drafts.TakeIf(tok, func(d draft) bool { return d.revision == revision })
+	return ok
 }
 
 // take removes the user's draft, so a double tap acts once. The latest

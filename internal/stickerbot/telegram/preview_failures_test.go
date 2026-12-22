@@ -26,7 +26,7 @@ func TestPreview_captionNotEdited(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := defaultEnv(t)
+			e := newEnv(t, stickerbottest.FakeConverter{W: 800, H: 600, Transparent: true})
 			preview := e.previewOf("ph1", "🔥")
 			sent := len(e.api.all("sendMessage"))
 			e.api.script("editMessageCaption", tt.ans)
@@ -44,6 +44,8 @@ func TestPreview_captionNotEdited(t *testing.T) {
 				require.Len(t, e.api.all("sendMessage"), sent+1)
 				moved := e.api.lastText(t)
 				require.Contains(t, moved.form["text"], "Эмодзи: 😎")
+				require.NotContains(t, moved.form["text"], "белые", "no picture to speak of")
+				require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, moved.labels(t))
 				e.press(moved.named(t, addIt))
 			}
 			require.Equal(t, [][]string{{"😎"}}, e.emoji())
@@ -68,6 +70,28 @@ func TestPreview_addFailsAfterThePhotoWasDeleted(t *testing.T) {
 	require.Len(t, e.api.all("sendPhoto"), 2)
 	e.confirm()
 	require.Equal(t, [][]string{{"🔥"}}, e.emoji())
+}
+
+// The add fails and only then the photo turns out to be gone: the text in its
+// place can draw the preview again too.
+func TestPreview_photoDeletedWhileAdding(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.previewOf("ph1", "🔥")
+	upload := e.sets.Block("Upload")
+	e.sets.Fail("Upload", errRejected)
+	returned := make(chan error, 1)
+	go func() {
+		e.press(preview.named(t, addIt))
+		returned <- nil
+	}()
+	upload.RequireEntered(t)
+	e.api.script("editMessageCaption", messageGone())
+	upload.Release()
+	require.NoError(t, awaitReturn(t, returned))
+
+	failed := e.api.lastText(t)
+	require.Equal(t, "sendMessage", failed.method)
+	require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, failed.labels(t))
 }
 
 // «Add» while the user's one image slot is taken adds nothing and keeps the

@@ -104,9 +104,13 @@ func (h *handlers) onDeleteSticker(ctx context.Context, b *bot.Bot, q *models.Ca
 		remove = h.Svc.UndoAdd
 	}
 	p, err := remove(ctx, u, d.setName, d.uniqueID)
-	if errors.Is(err, stickerbot.ErrStickerCopies) {
-		h.logFailure(ctx, "undo add", err)
-		pack := stickerbot.Pack{Kind: stickerbot.KindStickers, Name: d.setName} // stickers are added to no other kind
+	if errors.Is(err, stickerbot.ErrStickerCopies) || errors.Is(err, stickerbot.ErrDeleteUnconfirmed) {
+		// Which of the same stickers are left, the user sees only in the pack.
+		h.logFailure(ctx, "delete sticker", err)
+		pack := stickerbot.Pack{Kind: stickerbot.KindMosaic, Name: d.setName}
+		if d.undo || d.cover {
+			pack.Kind = stickerbot.KindStickers
+		}
 		h.show(ctx, b, d.chat, d.msg, explain(err).text, tg.WithKeyboard(openKeyboard(pack)))
 		return
 	}
