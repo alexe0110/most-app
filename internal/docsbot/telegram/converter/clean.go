@@ -104,7 +104,7 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 	}
 
 	name := resultFileName(doc.Title, nameFallbackDocument, nameTagClean, fileExt(before.Type))
-	file := cleanedFile{name: name, caption: cleanedCaption(before, after), data: cleaned, sourceDoc: id}
+	file := cleanedFile{name: name, caption: cleanedCaption(before, after), data: cleaned, pages: pdfPageCount(after), sourceDoc: id}
 	if !c.sendCleaned(ctx, b, chatID, p.tgUser, file) {
 		c.show(ctx, b, chatID, msgID, textSendFailed, c.reportable(textSendFailed, infoKeyboard(id, true), scenarioInfo))
 		return
@@ -119,6 +119,7 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 type cleanedFile struct {
 	name, caption string
 	data          []byte
+	pages         int // 0 when unknown or not a PDF
 	sourceDoc     docsbot.DocumentID
 }
 
@@ -148,13 +149,16 @@ func (c *Converter) sendCleaned(ctx context.Context, b *bot.Bot, chatID, tgUser 
 		c.removeKeyboard(ctx, b, chatID, msg)
 		return true
 	}
-	pages, width, height := c.fileFacts(ctx, f.data, f.name, msg.Document.MimeType)
+	width, height := 0, 0
+	if w, h, ok := convert.ImageSize(f.data); ok { // header only; other formats stay unknown
+		width, height = w, h
+	}
 	c.cleaned.put(token, tgUser, cleanedCopy{
 		user: user, sourceDoc: f.sourceDoc,
 		file: docsbot.IncomingFile{
 			Kind: docsbot.KindDocument, FileID: msg.Document.FileID, FileUniqueID: msg.Document.FileUniqueID,
 			Title: docsbot.TrimExt(f.name), FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType,
-			PageCount: pages, Width: width, Height: height,
+			PageCount: f.pages, Width: width, Height: height,
 		},
 	})
 	return true
