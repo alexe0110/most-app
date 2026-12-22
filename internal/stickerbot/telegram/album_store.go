@@ -32,6 +32,15 @@ func (s *stores) albumBy(tok string, user int64, stage albumStage) (album, bool)
 	return a, ok && a.tok == tok && a.stage == stage
 }
 
+// dropBatch ends the album if it is still at the batch a was started with:
+// nothing of it can be tried again.
+func (s *stores) dropBatch(a album) {
+	if cur, ok := s.albumBy(a.tok, a.key.user, albumRunning); ok {
+		cur.stage, cur.images, cur.stop = albumDone, nil, nil
+		s.setAlbum(&cur)
+	}
+}
+
 // prompt is a question about emoji: an image's, by its token, or an album's.
 type prompt struct {
 	image string

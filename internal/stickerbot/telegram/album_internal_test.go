@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -208,9 +207,7 @@ func TestAlbumsOfTwoUsersAtOnce(t *testing.T) {
 		m.send(8, "g", 11, 13, "😎")
 		time.Sleep(time.Minute)
 		require.Equal(t, []int{3, 3}, m.sets.Sizes())
-		first := strings.Join(m.conv.Rendered()[:3], " ")
-		require.Contains(t, first, "f1", "both get their turn: "+first)
-		require.Contains(t, first, "f11", "both get their turn: "+first)
+		require.ElementsMatch(t, []string{"f1", "f11"}, m.conv.Rendered()[:2], "both get their turn")
 	})
 }
 

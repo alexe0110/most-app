@@ -27,6 +27,8 @@ type memoryAPI struct {
 	mu    sync.Mutex // guards calls: handlers run at once
 	calls []memoryCall
 	held  map[string]chan struct{}
+	// panics is a method whose call panics, "" for none.
+	panics string
 }
 
 type memoryCall struct {
@@ -39,6 +41,9 @@ func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
 	a.mu.Lock()
 	a.calls = append(a.calls, memoryCall{method, r.FormValue("text") + r.FormValue("caption"), time.Now()})
 	a.mu.Unlock()
+	if method == a.panics {
+		panic("in " + method)
+	}
 	if held := a.held[method]; held != nil {
 		select {
 		case <-held:

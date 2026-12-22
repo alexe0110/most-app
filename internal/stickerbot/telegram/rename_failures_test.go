@@ -66,6 +66,7 @@ func TestRename_titleRefused(t *testing.T) {
 		{name: "asks for another", since: func(*env) {}},
 		{name: "after /newpack", since: func(e *env) { e.text("/newpack") }, next: "Следующий стикер начнёт пак «Ежи"},
 		{name: "after an image", since: func(e *env) { e.photo("ph2", "") }, next: "Это не эмодзи"},
+		{name: "after an album", since: func(e *env) { e.album("g", 1, 2) }, next: "Это не эмодзи"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -189,10 +189,14 @@ const (
 	textBatchStopping = "Останавливаюсь — новые картинки не начинаю"
 
 	// The result: what was added and where, then a line for each reason why the rest was not.
-	textBatchAll      = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
-	textBatchPart     = "Добавил %d из %d" // the same follows
-	textBatchSure     = "Точно добавил %d из %d"
-	textBatchNone     = "Не добавил ни одной картинки."
+	textBatchAll  = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
+	textBatchPart = "Добавил %d из %d" // the same follows
+	textBatchSure = "Точно добавил %d из %d"
+	textBatchNone = "Не добавил ни одной картинки."
+	// textBatchRest comes first when the numbers are only about the images an
+	// earlier try left; textBatchNoneRest is textBatchNone then.
+	textBatchRest     = "Оставшиеся картинки: %d."
+	textBatchNoneRest = "На этот раз не добавил ни одной."
 	textBatchInPack   = " в пак «%s»."                                   // title
 	textBatchPack     = "• «%s» — %d"                                    // title, number
 	textBatchPackGone = "• «%s» — %d, но этот пак уже удалён в Telegram" // the same

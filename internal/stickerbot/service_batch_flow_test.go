@@ -182,18 +182,29 @@ func TestAddBatchWaitingForItsTurn(t *testing.T) {
 // The media slot is free between two images, so a batch does not make others
 // wait for all of it.
 func TestAddBatchesOfTwoUsersAtOnce(t *testing.T) {
-	e := newBatchEnv()
-	bob := stickerbot.User{ID: "user-2", TgID: 202}
-	res := make([]stickerbot.BatchResult, 2)
-	parallel(2, func(i int) {
-		u := []stickerbot.User{alice, bob}[i]
-		res[i] = e.svc.AddBatch(t.Context(), t.Context(), u, batchOf(5), func(int) {})
+	synctest.Test(t, func(t *testing.T) {
+		e := newBatchEnv()
+		users := []stickerbot.User{alice, {ID: "user-2", TgID: 202}}
+		batches := []stickerbot.Batch{batchOf(5), {Files: []string{"g1", "g2", "g3", "g4", "g5"}, Emoji: smile}}
+		for _, b := range batches {
+			for _, f := range b.Files {
+				e.before(f, func() { time.Sleep(time.Second) }) // so that the other one is waiting by the end
+			}
+		}
+		res := make([]stickerbot.BatchResult, 2)
+		parallel(2, func(i int) {
+			res[i] = e.svc.AddBatch(t.Context(), t.Context(), users[i], batches[i], func(int) {})
+		})
+		for i := range res {
+			require.NoError(t, res[i].Halt)
+			require.Equal(t, "AAAAA", outcomes(res[i]))
+		}
+		require.Equal(t, []int{5, 5}, e.sets.Sizes())
+		rendered := e.conv.Rendered()
+		for i := range rendered[1:] {
+			require.NotEqual(t, rendered[i][0], rendered[i+1][0], "in turns: %v", rendered)
+		}
 	})
-	for i := range res {
-		require.NoError(t, res[i].Halt)
-		require.Equal(t, "AAAAA", outcomes(res[i]))
-	}
-	require.Equal(t, []int{5, 5}, e.sets.Sizes())
 }
 
 func TestDeleteDataWaitsForTheBatch(t *testing.T) {

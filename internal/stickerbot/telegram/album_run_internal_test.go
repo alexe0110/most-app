@@ -218,3 +218,21 @@ func TestAlbumSecondImageBeforeTheQuestion(t *testing.T) {
 		})
 	}
 }
+
+// A panic in an edit of the progress is not the batch's: the images are added
+// and the result comes.
+func TestAlbumProgressPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newAlbumMemory(t)
+		m.api.panics = "editMessageText"
+		m.takes(time.Second, 1, 3)
+		m.send(lockUser, "g", 1, 3, "🔥")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		require.Equal(t, []int{3}, m.sets.Sizes())
+		last := m.api.sent()[len(m.api.sent())-1]
+		require.Equal(t, "sendMessage", last.method)
+		require.Contains(t, last.text, "✅ Добавил 3 стикера")
+	})
+}

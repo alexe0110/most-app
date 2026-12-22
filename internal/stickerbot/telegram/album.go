@@ -118,10 +118,11 @@ type album struct {
 	seen   []int                  // message ids of all the parts met
 	emoji  []string               // the choice
 	intro  string                 // shown above the question: the result of the batch before it
-	packs  []stickerbot.BatchPack // named by intro, for their links
+	packs  []stickerbot.BatchPack // of the batch before it, for their links
+	rest   bool                   // images are what that batch left
 	single string                 // the token of its one image, once it went that way
 	msg    int                    // the message with the question or the result; 0 sends a new one
-	below  bool                   // the status goes below msg: the user has written since
+	below  bool                   // the status goes below msg: the user has written since, or msg has a result to keep
 	late   bool                   // the user was told that a part came too late
 	stop   context.CancelFunc
 }

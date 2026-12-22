@@ -61,13 +61,18 @@ func noImageText(s albumSkips) string {
 type batchReport struct {
 	res   stickerbot.BatchResult
 	notes string // about parts of the album that were not taken
+	rest  bool   // res is about what an earlier batch left, whose result is above
 	retry int    // images behind «Повторить», 0: no button
 	short func(title string) string
 }
 
 func (r batchReport) text() string {
 	why := strings.Join(nonEmpty(r.failures(), r.unstarted()), "\n")
-	return strings.Join(nonEmpty(r.head(), r.unsure(), why, r.notes, r.again()), "\n\n")
+	about := ""
+	if r.rest {
+		about = fmt.Sprintf(textBatchRest, len(r.res.Items))
+	}
+	return strings.Join(nonEmpty(about, r.head(), r.unsure(), why, r.notes, r.again()), "\n\n")
 }
 
 // head is how many images were added and to which packs.
@@ -78,6 +83,8 @@ func (r batchReport) head() string {
 	switch {
 	case added == 0 && unsure:
 		return ""
+	case added == 0 && r.rest:
+		return textBatchNoneRest
 	case added == 0:
 		return textBatchNone
 	case added == total:

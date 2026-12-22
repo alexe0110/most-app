@@ -91,16 +91,36 @@ func (h *handlers) albumGone(tok string) string {
 func (h *handlers) runLater(f func()) { h.AlbumTimer(0, f) }
 
 // startAlbum makes the album's batch the current step, under the dialogue lock,
-// and returns the batch, to run without the lock.
+// and returns the batch, to run without the lock. The result of the batch before
+// it stays in the chat: nothing else tells what that one added, and what it is
+// not sure of.
 func (h *handlers) startAlbum(work context.Context, b *bot.Bot, a album, emoji []string) func() {
 	waits := h.st.adding(a.key.user)
 	next, stop := context.WithCancel(work)
+	a.rest = a.stage == albumFailed || a.intro != ""
+	a.below = a.below || a.rest
 	a.stage, a.emoji, a.stop = albumRunning, emoji, stop
 	h.st.setAlbum(&a)
 	return func() {
 		defer stop()
+		defer h.endBroken(work, a)
 		h.runAlbum(work, next, b, a, waits)
 	}
+}
+
+// endBroken ends an album whose batch panicked: nobody else would, and until it
+// expires its buttons would promise what cannot happen. After any other end the
+// album is at another step already.
+func (h *handlers) endBroken(work context.Context, a album) {
+	if _, ok := h.st.albumBy(a.tok, a.key.user, albumRunning); !ok {
+		return
+	}
+	ctx, cancel := replyCtx(work)
+	defer cancel()
+	if unlock, locked := h.st.lock(ctx, a.key.user); locked {
+		defer unlock()
+	}
+	h.st.dropBatch(a)
 }
 
 // runAlbum adds the album's images and shows the result. It holds no lock of the
@@ -113,7 +133,7 @@ func (h *handlers) runAlbum(work, next context.Context, b *bot.Bot, a album, wai
 		return
 	}
 	if a.below {
-		h.clearQuestion(ctx, b, a)
+		h.leaveMessage(ctx, b, a)
 		a.msg = 0
 	}
 	p := &batchProgress{total: len(a.images), shown: 1, stop: oneButton(btnStop, cbAlbumStop+a.tok), flight: make(chan struct{}, 1)}
@@ -134,10 +154,12 @@ func (h *handlers) runAlbum(work, next context.Context, b *bot.Bot, a album, wai
 	h.finishAlbum(ctx, b, a, res)
 }
 
-func (h *handlers) clearQuestion(ctx context.Context, b *bot.Bot, a album) {
+// leaveMessage takes the album's buttons off the message it has answered; the
+// links to the packs its text names stay.
+func (h *handlers) leaveMessage(ctx context.Context, b *bot.Bot, a album) {
 	ctx, cancel := context.WithTimeout(ctx, progressWait)
 	defer cancel()
-	h.out(b).ClearKeyboard(ctx, a.key.chat, a.msg)
+	h.out(b).SetKeyboard(ctx, a.key.chat, a.msg, batchKeyboard(a.packs, h.Svc.ShortTitle, ""))
 }
 
 // progressWait bounds an edit of the progress: nobody waits for it but the result.
@@ -166,17 +188,28 @@ func (h *handlers) showProgress(ctx context.Context, b *bot.Bot, a album, p *bat
 		return
 	}
 	p.shown = n
-	go func() {
-		defer func() { <-p.flight }()
-		ctx, cancel := context.WithTimeout(ctx, progressWait)
-		defer cancel()
-		out := h.out(b)
-		if err := out.TryEdit(ctx, a.key.chat, a.msg, p.text(n), tg.WithKeyboard(p.stop)); err != nil {
+	go h.editProgress(ctx, b, a, p, n)
+}
+
+// editProgress runs on a goroutine of its own, so it recovers by itself. It
+// frees p.flight whatever happens: endProgress waits for it.
+func (h *handlers) editProgress(ctx context.Context, b *bot.Bot, a album, p *batchProgress, n int) {
+	defer func() { <-p.flight }()
+	defer func() {
+		if r := recover(); r != nil {
 			p.off.Store(true)
-			p.unclear.Store(!tg.IsRefusal(err))
-			out.LogFailure(ctx, slog.LevelInfo, "edit album progress", err)
+			p.unclear.Store(true)
+			h.Log.ErrorContext(ctx, "panic in album progress", "recover", r)
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, progressWait)
+	defer cancel()
+	out := h.out(b)
+	if err := out.TryEdit(ctx, a.key.chat, a.msg, p.text(n), tg.WithKeyboard(p.stop)); err != nil {
+		p.off.Store(true)
+		p.unclear.Store(!tg.IsRefusal(err))
+		out.LogFailure(ctx, slog.LevelInfo, "edit album progress", err)
+	}
 }
 
 // endProgress waits for the last edit and returns the message for the result: a
@@ -225,26 +258,23 @@ func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res sti
 		defer unlock()
 	}
 	cur, known := h.st.albums.Get(a.key) // a late part may have changed it
-	report := batchReport{res: res, short: h.Svc.ShortTitle}
+	report := batchReport{res: res, rest: a.rest, short: h.Svc.ShortTitle}
 	if !a.noted {
 		report.notes = skipText(a.skips)
 	}
 	if !locked || !known || cur.tok != a.tok {
-		if known && cur.tok == a.tok {
-			cur.stage, cur.images = albumDone, nil
-			h.st.setAlbum(&cur)
-		}
+		h.st.dropBatch(a)
 		h.show(ctx, b, a.key.chat, a.msg, report.text(), tg.WithKeyboard(batchKeyboard(res.Packs, h.Svc.ShortTitle, "")))
 		return
 	}
 	cur.images, cur.bytes = left(a.images, res)
-	cur.msg, cur.below, cur.stop, cur.intro, cur.packs = a.msg, false, nil, "", nil
+	cur.msg, cur.below, cur.stop, cur.intro, cur.packs = a.msg, false, nil, "", res.Packs
 	cur.noted, cur.skips = true, albumSkips{} // the report has them
 	switch {
 	case len(cur.images) == 0:
 		cur.stage = albumDone
 	case errors.Is(res.Halt, stickerbot.ErrBadEmoji):
-		cur.intro, cur.packs = report.text(), res.Packs
+		cur.intro = report.text()
 		h.askAlbum(ctx, b, cur)
 		return
 	default:
@@ -256,7 +286,8 @@ func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res sti
 	if report.retry > 0 {
 		tok = cur.tok
 	}
-	h.show(ctx, b, a.key.chat, a.msg, report.text(), tg.WithKeyboard(batchKeyboard(res.Packs, h.Svc.ShortTitle, tok)))
+	cur.msg = h.show(ctx, b, a.key.chat, a.msg, report.text(), tg.WithKeyboard(batchKeyboard(res.Packs, h.Svc.ShortTitle, tok)))
+	h.st.albums.Set(cur.key, cur)
 }
 
 // left is the images another try may add, in order, and their declared size.
