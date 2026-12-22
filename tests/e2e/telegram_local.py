@@ -1,17 +1,17 @@
 """Local user session and bounded interactions with the verified dev bot."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable
 import getpass
 from io import BytesIO
 import mimetypes
+import re
 import time
 from typing import Any
 
 from telethon import TelegramClient, functions, types
-from telethon.errors import (BotResponseTimeoutError, NetworkMigrateError, PhoneMigrateError,
-                             SessionPasswordNeededError)
+from telethon.errors import (BotResponseTimeoutError, FloodPremiumWaitError, FloodWaitError, NetworkMigrateError,
+                             PhoneMigrateError, SessionPasswordNeededError)
 from telethon.tl.custom import Message
 from telethon.tl.custom.file import File
 
@@ -22,8 +22,10 @@ from dump import Attachment, Dump, Screen, button_title, numberless
 RPC_TIMEOUT = 20
 REPLY_TIMEOUT = 30
 UPLOAD_TIMEOUT = 120
-UPLOAD_FLOOD_WAIT = 60
-UPLOAD_RETRIES = 5
+# How long one request may wait in all. The first fits into RPC_TIMEOUT; without Premium Telegram also slows
+# down the parts of a large file, and uploads have longer timeouts.
+FLOOD_LIMIT = 15
+UPLOAD_FLOOD_LIMIT = 60
 POLL_INTERVAL = 1
 HISTORY_LIMIT = 100
 LAST_SCREENS = 10
@@ -31,30 +33,44 @@ LAST_SCREENS = 10
 Matcher = Callable[[Message], object]
 
 
+def error_kind(error: Exception) -> str:
+    """The type of a library error with the code of Telegram; its full text may hold private data."""
+    code, seconds = getattr(error, "message", None), getattr(error, "seconds", None)
+    kind = type(error).__name__
+    if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]+", code):
+        kind += f" {code}"
+    return f"{kind}, ждать {seconds} с" if seconds else kind
+
+
 async def rpc(phase: str, operation: Awaitable[Any], timeout: float = RPC_TIMEOUT) -> Any:
-    """Runs one Telegram request; library errors may hold private data, so only the phase gets out."""
+    """Runs one Telegram request; of a library error only the kind gets out."""
     try:
         return await asyncio.wait_for(operation, timeout)
     except TimeoutError:
         raise ScenarioFailure(f"{phase}: истекло время ожидания.") from None
-    except Exception:
-        raise ScenarioFailure(f"{phase}: ошибка Telegram или соединения.") from None
+    except Exception as error:
+        raise ScenarioFailure(f"{phase}: ошибка Telegram или соединения ({error_kind(error)}).") from None
 
 
-@contextmanager
-def patient_upload(client: TelegramClient) -> Iterator[None]:
-    """Lets Telegram slow an upload down: without Premium it asks to wait between the parts of a large file.
+class PatientClient(TelegramClient):
+    """Waits when Telegram asks to slow down. A refused request was not carried out, so nothing is done twice."""
 
-    Only an upload may be repeated: a part is stored under its number, and the message keeps its random_id.
-    """
-    # Telethon sleeps out a wait within the threshold, but repeats the request only if it has attempts left.
-    # Their number has no public setter; the version of the library is pinned.
-    before = client.flood_sleep_threshold, client._request_retries
-    client.flood_sleep_threshold, client._request_retries = UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES
-    try:
-        yield
-    finally:
-        client.flood_sleep_threshold, client._request_retries = before
+    def __init__(self, dump: Dump, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._dump = dump
+
+    async def __call__(self, request: Any, ordered: bool = False, flood_sleep_threshold: int | None = None) -> Any:
+        waited = 0
+        while True:
+            try:
+                return await super().__call__(request, ordered, flood_sleep_threshold)
+            except (FloodWaitError, FloodPremiumWaitError) as error:
+                seconds = max(error.seconds, 1)
+                waited += seconds
+                if waited > (UPLOAD_FLOOD_LIMIT if isinstance(error, FloodPremiumWaitError) else FLOOD_LIMIT):
+                    raise
+                self._dump.flood_wait(seconds)
+                await asyncio.sleep(seconds)
 
 
 def confirm(question: str) -> None:
@@ -187,10 +203,9 @@ class BotChat:
         info = [Attachment(mimetypes.guess_type(file.name)[0] or "", len(file.getbuffer()), file.name)
                 for file in files]
         self.dump.action("upload", text=caption, files=info)
-        with patient_upload(self.client):
-            result = await rpc("Отправка синтетического файла", self.client.send_file(
-                self.peer, files if len(files) > 1 else files[0], caption=caption, force_document=True,
-                parse_mode=None), timeout)
+        result = await rpc("Отправка синтетического файла", self.client.send_file(
+            self.peer, files if len(files) > 1 else files[0], caption=caption, force_document=True, parse_mode=None),
+            timeout)
         messages = result if isinstance(result, list) else [result]
         require(len(messages) == len(files), "Не подтверждена отправка всех файлов в dev-чат.")
         if len(messages) > 1:

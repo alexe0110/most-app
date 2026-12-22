@@ -4,12 +4,13 @@ import asyncio
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from telethon import TelegramClient, functions, types
-from telethon.errors import BotResponseTimeoutError, FloodPremiumWaitError
+from telethon import functions, types
+from telethon.errors import BotResponseTimeoutError, FloodPremiumWaitError, FloodWaitError, RPCError
 from telethon.sessions import MemorySession
 from telethon.tl.custom import Message
 
@@ -18,7 +19,7 @@ from dump import FOREIGN, Dump
 import screens_files
 import screens_stickers
 import telegram_local
-from telegram_local import UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES, BotChat, button_link, patient_upload
+from telegram_local import FLOOD_LIMIT, UPLOAD_FLOOD_LIMIT, BotChat, PatientClient, button_link
 
 
 RUN = "e2e-f1-1a2b3c4d"
@@ -51,12 +52,8 @@ class FakeClient:
         self.inline_answers: list[list[Any]] = []
         self.toast: str | None = None
         self.error: Exception | None = None
-        self.flood_sleep_threshold = 0
-        self._request_retries = 0
-        self.patience: list[tuple[int, int]] = []  # what the settings were during each request that changes something
 
     def request(self) -> None:
-        self.patience.append((self.flood_sleep_threshold, self._request_retries))
         if self.error:
             raise self.error
 
@@ -296,48 +293,64 @@ async def test_sending_files(chat: BotChat, client: FakeClient) -> None:
         "type": "resend", "files": [{"name": FOREIGN, "type": "image/png", "size": 5}]}
 
 
-async def test_only_an_upload_waits_and_repeats(chat: BotChat, client: FakeClient) -> None:
-    image = BytesIO(b"12345")
-    image.name = f"{RUN}.png"
-    sent = await chat.upload([image], RUN)
-    client.error = RuntimeError()
-    with pytest.raises(ScenarioFailure):
-        await chat.upload([image], RUN)
-    client.error = None
-    await chat.resend(sent)
-    await chat.send("/list")
-    await chat.click(client.put(make_message(40, "Карточка", buttons=("📤 Прислать",))), "📤 Прислать")
-    patient = (UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES)
-    assert client.patience == [patient, patient, (0, 0), (0, 0), (0, 0)]
+@pytest.mark.parametrize(("error", "waits", "sent"), [
+    (FloodWaitError, [3], 2),
+    (FloodWaitError, [10, 10], 2),
+    (FloodWaitError, [FLOOD_LIMIT + 1], 1),
+    (FloodPremiumWaitError, [20, 20], 3),
+    (FloodPremiumWaitError, [UPLOAD_FLOOD_LIMIT + 1], 1),
+    (RPCError, [0], 1),
+])
+async def test_client_waits_only_when_telegram_asks_to(
+    error: Any, waits: list[int], sent: int, chat: BotChat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Goes through the real library: it has its own rules for repeating a request after a wait."""
+    clock = 1000.0
 
-
-async def test_telethon_repeats_a_part_after_a_premium_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The attempts are a private attribute, so an update of the library must not break this silently."""
-    async def no_sleep(_: float) -> None:
-        pass
+    async def sleep(seconds: float) -> None:
+        nonlocal clock
+        clock += seconds
 
     class Sender:
-        def __init__(self) -> None:
-            self.sent = 0
+        sent = 0
 
         def send(self, request: Any, ordered: bool) -> asyncio.Future[bool]:
-            self.sent += 1
             answer = asyncio.get_running_loop().create_future()
-            if self.sent % 2:
-                answer.set_exception(FloodPremiumWaitError(request, 3))
+            if self.sent < len(waits):
+                answer.set_exception(error(request, waits[self.sent]))
             else:
                 answer.set_result(True)
+            self.sent += 1
             return answer
 
-    monkeypatch.setattr("telethon.client.users.asyncio.sleep", no_sleep)
-    client = TelegramClient(MemorySession(), 1, "hash", request_retries=0, flood_sleep_threshold=0,
-                            raise_last_call_error=True)
-    sender, part = Sender(), functions.upload.SaveBigFilePartRequest(1, 0, 1, b"")
-    with patient_upload(client):
-        assert await client._call(sender, part) is True
-    with pytest.raises(FloodPremiumWaitError):
-        await client._call(sender, part)
-    assert sender.sent == 3
+    monkeypatch.setattr("telethon.client.users.time.time", lambda: clock)
+    monkeypatch.setattr(telegram_local.asyncio, "sleep", sleep)
+    client = PatientClient(chat.dump, MemorySession(), 1, "hash", request_retries=0, flood_sleep_threshold=0,
+                           raise_last_call_error=True)
+    client._sender = Sender()
+    request = client(functions.upload.SaveBigFilePartRequest(1, 0, 1, b""))
+    if sent > len(waits):
+        assert await request is True
+        chat.stage("Дальше")
+        assert steps(chat)[0]["flood_wait_s"] == sum(waits)
+    else:
+        with pytest.raises(error):
+            await request
+    assert client._sender.sent == sent
+
+
+@pytest.mark.parametrize(("error", "shown"), [
+    (FloodWaitError(None, 40), "FloodWaitError FLOOD, ждать 40 с"),
+    (RPCError(None, "SOMETHING_NEW"), "RPCError SOMETHING_NEW"),
+    (RPCError(None, "Иванов +7 900 000 00 00"), "RPCError"),
+    (ConnectionError("Иванов, 10.0.0.1"), "ConnectionError"),
+])
+async def test_a_failed_request_names_the_kind_of_the_error_only(
+    error: Exception, shown: str, chat: BotChat, client: FakeClient
+) -> None:
+    client.error = error
+    with pytest.raises(ScenarioFailure, match=re.escape(f"ошибка Telegram или соединения ({shown}).")):
+        await chat.send("/list")
 
 
 async def test_wait_deleted(chat: BotChat, client: FakeClient) -> None:

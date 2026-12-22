@@ -225,6 +225,10 @@ class Dump:
         """Notes that the bot was late to answer the last click; the next screens show whether it worked."""
         self._pending["answer"] = {"toast_late": True}
 
+    def flood_wait(self, seconds: int) -> None:
+        """Notes that Telegram, not the bot, held the current step up."""
+        self._pending["flood_wait_s"] = self._pending.get("flood_wait_s", 0) + seconds
+
     def answer(self, screens: Iterable[Screen], expected: str, waited: float, result: str) -> None:
         """Writes the line of a wait: what was expected and what the bot showed."""
         shown = [self._redactor.screen(screen) for screen in screens]

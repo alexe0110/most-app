@@ -8,13 +8,12 @@ import secrets
 import sys
 
 import pytest
-from telethon import TelegramClient
 
 from config import PRIVATE_DIR, LocalConfig, ScenarioFailure, private_directory, read_config, require, run_lock
 from dump import Dump
 import screens_files
 import screens_stickers
-from telegram_local import BotChat, authorize, confirm, rpc, verified_peer
+from telegram_local import BotChat, PatientClient, authorize, confirm, rpc, verified_peer
 
 
 WORDS = {"files": screens_files.WORDS, "stickers": screens_stickers.WORDS}
@@ -111,9 +110,9 @@ def local_config(request: pytest.FixtureRequest, dump: Dump) -> Iterator[LocalCo
 @pytest.fixture
 async def chat(local_config: LocalConfig, dump: Dump) -> AsyncIterator[BotChat]:
     """Logged-in user session talking only to the verified dev bot."""
-    client = TelegramClient(str(local_config.session), local_config.api_id, local_config.api_hash, request_retries=0,
-                            connection_retries=0, auto_reconnect=False, flood_sleep_threshold=0,
-                            raise_last_call_error=True, receive_updates=False)
+    client = PatientClient(dump, str(local_config.session), local_config.api_id, local_config.api_hash,
+                           request_retries=0, connection_retries=0, auto_reconnect=False, flood_sleep_threshold=0,
+                           raise_last_call_error=True, receive_updates=False)
     client.session.save_entities = False
     try:
         me = await authorize(client)
