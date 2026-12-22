@@ -14,40 +14,58 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// packs answers /packs with the list of the user's packs.
+// packs answers /packs with the first page of the user's sticker packs.
 func (h *handlers) packs(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	m := upd.Message
 	u, ok := userOf(ctx, m.From)
 	if !ok {
 		return
 	}
-	h.showList(ctx, b, u, m.Chat.ID, 0)
+	text, kb := h.listScreen(ctx, u, firstPage())
+	h.show(ctx, b, m.Chat.ID, 0, text, tg.WithKeyboard(kb))
 }
 
-func (h *handlers) onList(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, _ string) {
+func (h *handlers) onList(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	at, ok := parseListPage(rest)
+	if !ok {
+		h.out(b).Answer(ctx, q.ID, tg.WithToast(textActionGone))
+		return
+	}
 	h.out(b).Answer(ctx, q.ID)
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
 		return
 	}
 	chat, msg := where(q)
-	h.showList(ctx, b, u, chat, msg)
+	text, kb := h.listScreen(ctx, u, at)
+	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
 }
 
-func (h *handlers) showList(ctx context.Context, b *bot.Bot, u stickerbot.User, chat int64, msg int) {
-	ps, err := h.Svc.Packs(ctx, u)
-	switch {
-	case err != nil:
+// listScreen is a page of /packs; the keyboard is nil if it has no buttons.
+func (h *handlers) listScreen(ctx context.Context, u stickerbot.User, at listPage) (string, *models.InlineKeyboardMarkup) {
+	page, err := h.Svc.PackPage(ctx, u, at.kind, at.number)
+	if err != nil {
 		h.logFailure(ctx, "list packs", err)
-		h.show(ctx, b, chat, msg, explain(err).text)
-	case len(ps) == 0:
-		h.show(ctx, b, chat, msg, textNoPacks)
+		return explain(err).text, nil
+	}
+	if page.Empty() && !page.OtherKind {
+		return textNoPacks, nil
+	}
+	return listText(page), packsKeyboard(page, h.Svc.ShortTitle)
+}
+
+func listText(page stickerbot.PackPage) string {
+	switch mosaics := page.Kind == stickerbot.KindMosaic; {
+	case mosaics && page.Empty():
+		return textNoMosaics
+	case mosaics:
+		return textMosaics
+	case page.Empty():
+		return textNoStickers
+	case page.Current == nil:
+		return textPacksNoCur
 	default:
-		text := textPacks
-		if len(ps) >= stickerbot.MaxListedPacks {
-			text += fmt.Sprintf(textPacksMore, len(ps))
-		}
-		h.show(ctx, b, chat, msg, text, tg.WithKeyboard(packsKeyboard(ps, h.Svc.ShortTitle)))
+		return textPacks
 	}
 }
 
@@ -63,61 +81,70 @@ func (h *handlers) packCard(p stickerbot.Pack) string {
 	return fmt.Sprintf(textPack, h.Svc.ShortTitle(p.Title), details)
 }
 
-// packAction runs a use case on the pack a button names and shows its result;
-// a pack that is gone shows textPackGone with the way back to the list.
-func (h *handlers) packAction(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, what string,
-	run func(stickerbot.User) (string, *models.InlineKeyboardMarkup, error),
-) {
+// packAction is what a pack's button does.
+type packAction struct {
+	what string // for the log
+	run  func(stickerbot.User, packButton) (string, *models.InlineKeyboardMarkup, error)
+}
+
+// onPackButton runs the action on the pack that rest names and shows its
+// result; a pack that is gone shows textPackGone with the way back to the list.
+func (h *handlers) onPackButton(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string, a packAction) {
+	p, ok := parsePackButton(rest)
+	if !ok {
+		h.out(b).Answer(ctx, q.ID, tg.WithToast(textActionGone))
+		return
+	}
 	h.out(b).Answer(ctx, q.ID)
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
 		return
 	}
 	chat, msg := where(q)
-	text, kb, err := run(u)
+	text, kb, err := a.run(u, p)
 	if err != nil {
-		h.logFailure(ctx, what, err)
-		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(oneButton(btnToList, cbList)))
+		h.logFailure(ctx, a.what, err)
+		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(toListKeyboard(p.from)))
 		return
 	}
 	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
 }
 
-func (h *handlers) onPack(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, id string) {
-	h.packAction(ctx, b, q, "open pack", func(u stickerbot.User) (string, *models.InlineKeyboardMarkup, error) {
-		p, err := h.Svc.Pack(ctx, u, stickerbot.PackID(id))
-		return h.packCard(p), packKeyboard(p), err
-	})
+func (h *handlers) onPack(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	h.onPackButton(ctx, b, q, rest, packAction{"open pack", func(u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup, error) {
+		p, err := h.Svc.Pack(ctx, u, btn.id)
+		return h.packCard(p), packKeyboard(p, btn.from), err
+	}})
 }
 
-func (h *handlers) onMakeCurrent(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, id string) {
+func (h *handlers) onMakeCurrent(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
 		return
 	}
 	defer unlock()
-	h.packAction(ctx, b, q, "make pack current", func(u stickerbot.User) (string, *models.InlineKeyboardMarkup, error) {
-		p, err := h.Svc.MakeCurrent(ctx, u, stickerbot.PackID(id))
+	h.onPackButton(ctx, b, q, rest, packAction{"make pack current", func(u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup, error) {
+		p, err := h.Svc.MakeCurrent(ctx, u, btn.id)
 		if err == nil {
 			h.st.titles.Delete(q.From.ID)
 		}
 		text := fmt.Sprintf(textMadeCur, h.Svc.ShortTitle(p.Title)) + "\n\n" + h.packCard(p)
-		return text, packKeyboard(p), err
-	})
+		return text, packKeyboard(p, btn.from), err
+	}})
 }
 
-func (h *handlers) onRemove(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, id string) {
-	h.packAction(ctx, b, q, "ask to remove pack", func(u stickerbot.User) (string, *models.InlineKeyboardMarkup, error) {
-		p, err := h.Svc.Pack(ctx, u, stickerbot.PackID(id))
-		return fmt.Sprintf(textConfirmRm, h.Svc.ShortTitle(p.Title)), confirmRemoveKeyboard(p.ID), err
-	})
+func (h *handlers) onRemove(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	h.onPackButton(ctx, b, q, rest, packAction{"ask to remove pack", func(u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup, error) {
+		p, err := h.Svc.Pack(ctx, u, btn.id)
+		return fmt.Sprintf(textConfirmRm, h.Svc.ShortTitle(p.Title)), confirmRemoveKeyboard(p.ID, btn.from), err
+	}})
 }
 
-func (h *handlers) onRemoveYes(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, id string) {
-	h.packAction(ctx, b, q, "remove pack", func(u stickerbot.User) (string, *models.InlineKeyboardMarkup, error) {
-		p, err := h.Svc.DeletePack(ctx, u, stickerbot.PackID(id))
-		return fmt.Sprintf(textPackRm, h.Svc.ShortTitle(p.Title)), oneButton(btnToList, cbList), err
-	})
+func (h *handlers) onRemoveYes(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	h.onPackButton(ctx, b, q, rest, packAction{"remove pack", func(u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup, error) {
+		p, err := h.Svc.DeletePack(ctx, u, btn.id)
+		return fmt.Sprintf(textPackRm, h.Svc.ShortTitle(p.Title)), toListKeyboard(btn.from), err
+	}})
 }
 
 // newPack is /newpack [title]: the next sticker starts a pack with the title.

@@ -4,14 +4,25 @@ from stickers.packs
 where user_id = @user_id
   and current;
 
--- name: ListPacks :many
--- Newest first; deleted packs are hidden.
+-- name: ListPacksOfKind :many
+-- Newest first; the current pack is shown apart (GetCurrentPack), deleted ones are hidden.
 select *
 from stickers.packs
 where user_id = @user_id
+  and kind = @kind
+  and not current
   and deleted_at is null
 order by created_at desc, id desc
-limit @max_rows;
+limit @max_rows offset @skip_rows;
+
+-- name: CountPacksOfKind :one
+-- The rows ListPacksOfKind pages through.
+select count(*)
+from stickers.packs
+where user_id = @user_id
+  and kind = @kind
+  and not current
+  and deleted_at is null;
 
 -- name: GetPack :one
 select *

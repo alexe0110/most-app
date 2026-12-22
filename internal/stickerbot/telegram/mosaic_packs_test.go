@@ -93,8 +93,8 @@ func TestPacks(t *testing.T) {
 
 	e.text("/packs")
 	list := e.api.last(t, "sendMessage")
-	require.Equal(t, []string{"st:p:" + string(packs[0].ID), "st:p:" + string(cats.ID)}, sortedData(list.data(t)))
-	require.Contains(t, list.markup(t).InlineKeyboard[0][0].Text+list.markup(t).InlineKeyboard[1][0].Text, "✅ Коты и собаки")
+	require.Equal(t, []string{"st:p:" + string(cats.ID) + ":s1", "st:p:" + string(packs[0].ID) + ":s1"}, list.data(t))
+	require.Equal(t, "✅ Коты и собаки", list.markup(t).InlineKeyboard[0][0].Text)
 
 	e.press("st:p:" + string(packs[0].ID))
 	card := e.api.last(t, "editMessageText")
@@ -112,18 +112,6 @@ func TestPacks(t *testing.T) {
 
 	e.press("st:rmy:" + string(cats.ID))
 	require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Не нашёл этот пак")
-}
-
-func sortedData(d []string) []string {
-	out := append([]string(nil), d...)
-	for i := range out {
-		for j := i + 1; j < len(out); j++ {
-			if out[j] < out[i] {
-				out[i], out[j] = out[j], out[i]
-			}
-		}
-	}
-	return out
 }
 
 func TestNewPackAsksTitle(t *testing.T) {

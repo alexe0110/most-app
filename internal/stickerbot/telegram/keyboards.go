@@ -22,11 +22,11 @@ const (
 	cbBackEmoji   = "st:b:"   // <tok>
 	cbCopy        = "st:cp:"  // <tok>
 	cbDelSticker  = "st:del:" // <tok>
-	cbPack        = "st:p:"   // <pack id>
-	cbMakeCur     = "st:cur:" // <pack id>
-	cbRemove      = "st:rm:"  // <pack id>
-	cbRemoveYes   = "st:rmy:" // <pack id>
-	cbList        = "st:list"
+	cbPack        = "st:p:"   // <pack id><list page>
+	cbMakeCur     = "st:cur:" // <pack id><list page>
+	cbRemove      = "st:rm:"  // <pack id><list page>
+	cbRemoveYes   = "st:rmy:" // <pack id><list page>
+	cbList        = "st:list" // <list page>
 	cbBuy         = "st:buy"
 	cbTitleCancel = "st:tc" // :<tok>; without a token is an old button
 	cbWipeAsk     = "st:wa"
@@ -117,9 +117,60 @@ func openKeyboard(p stickerbot.Pack) *models.InlineKeyboardMarkup {
 // maxPackButton keeps a pack's button on one line (docs/texts.md: 25).
 const maxPackButton = 25
 
-// packsKeyboard lists packs one per row, the current one marked.
-func packsKeyboard(ps []stickerbot.Pack, short func(string) string) *models.InlineKeyboardMarkup {
-	rows := make([][]models.InlineKeyboardButton, 0, len(ps))
+// listPage names a page of /packs in callback data: ":<s|m><number>", numbers
+// from 1. A pack's buttons carry the page they lead back to.
+type listPage struct {
+	kind   stickerbot.Kind
+	number int
+}
+
+// firstPage is where /packs opens and where buttons without a page lead.
+func firstPage() listPage { return listPage{stickerbot.KindStickers, 1} }
+
+func (p listPage) data() string {
+	if p.kind == stickerbot.KindMosaic {
+		return ":m" + strconv.Itoa(p.number)
+	}
+	return ":s" + strconv.Itoa(p.number)
+}
+
+// parseListPage reads what data writes, and nothing else; "" is an old button.
+func parseListPage(s string) (listPage, bool) {
+	if s == "" {
+		return firstPage(), true
+	}
+	p := listPage{kind: stickerbot.KindStickers}
+	num, ok := strings.CutPrefix(s, ":s")
+	if !ok {
+		p.kind = stickerbot.KindMosaic
+		num, _ = strings.CutPrefix(s, ":m")
+	}
+	p.number, _ = strconv.Atoi(num) // a bad number fails the comparison below
+	return p, p.number > 0 && p.data() == s
+}
+
+// packButton is a pack's button: the pack and the page of /packs it came from.
+type packButton struct {
+	id   stickerbot.PackID
+	from listPage
+}
+
+// parsePackButton reads "<pack id><list page>" after the button's prefix.
+func parsePackButton(rest string) (packButton, bool) {
+	id, _, _ := strings.Cut(rest, ":")
+	from, ok := parseListPage(rest[len(id):])
+	return packButton{stickerbot.PackID(id), from}, ok
+}
+
+// packsKeyboard lists a page's packs one per row, the current one first and
+// marked, then the ways to the pages around it and to the other kind.
+func packsKeyboard(page stickerbot.PackPage, short func(string) string) *models.InlineKeyboardMarkup {
+	here := listPage{page.Kind, page.Number}
+	ps := page.Packs
+	if page.Current != nil {
+		ps = append([]stickerbot.Pack{*page.Current}, ps...)
+	}
+	rows := make([][]models.InlineKeyboardButton, 0, len(ps)+2)
 	for _, p := range ps {
 		icon := "📦 "
 		switch {
@@ -129,28 +180,51 @@ func packsKeyboard(ps []stickerbot.Pack, short func(string) string) *models.Inli
 			icon = "🧩 "
 		}
 		label := icon + cut(short(p.Title), maxPackButton-len([]rune(icon)))
-		rows = append(rows, []models.InlineKeyboardButton{button(label, cbPack+string(p.ID))})
+		rows = append(rows, []models.InlineKeyboardButton{button(label, cbPack+string(p.ID)+here.data())})
+	}
+	var turn []models.InlineKeyboardButton
+	if page.Prev {
+		turn = append(turn, button(btnBack, cbList+listPage{page.Kind, page.Number - 1}.data()))
+	}
+	if page.Next {
+		turn = append(turn, button(btnNext, cbList+listPage{page.Kind, page.Number + 1}.data()))
+	}
+	if len(turn) > 0 {
+		rows = append(rows, turn)
+	}
+	if page.OtherKind {
+		other := button(btnMosaics, cbList+listPage{stickerbot.KindMosaic, 1}.data())
+		if page.Kind == stickerbot.KindMosaic {
+			other = button(btnStickers, cbList+firstPage().data())
+		}
+		rows = append(rows, []models.InlineKeyboardButton{other})
 	}
 	return keyboard(rows...)
 }
 
-// packKeyboard is the card of one pack.
-func packKeyboard(p stickerbot.Pack) *models.InlineKeyboardMarkup {
+// toListKeyboard leads back to the page of /packs the user came from.
+func toListKeyboard(from listPage) *models.InlineKeyboardMarkup {
+	return oneButton(btnToList, cbList+from.data())
+}
+
+// packKeyboard is the card of one pack opened from a page of /packs.
+func packKeyboard(p stickerbot.Pack, from listPage) *models.InlineKeyboardMarkup {
 	rows := openKeyboard(p).InlineKeyboard
+	data := string(p.ID) + from.data()
 	if p.Kind == stickerbot.KindStickers && !p.Current {
-		rows = append(rows, []models.InlineKeyboardButton{button(btnMakeCur, cbMakeCur+string(p.ID))})
+		rows = append(rows, []models.InlineKeyboardButton{button(btnMakeCur, cbMakeCur+data)})
 	}
 	rows = append(rows,
-		[]models.InlineKeyboardButton{button(btnRemovePack, cbRemove+string(p.ID))},
-		[]models.InlineKeyboardButton{button(btnToList, cbList)},
+		[]models.InlineKeyboardButton{button(btnRemovePack, cbRemove+data)},
 	)
-	return keyboard(rows...)
+	return keyboard(append(rows, toListKeyboard(from).InlineKeyboard...)...)
 }
 
-func confirmRemoveKeyboard(id stickerbot.PackID) *models.InlineKeyboardMarkup {
+func confirmRemoveKeyboard(id stickerbot.PackID, from listPage) *models.InlineKeyboardMarkup {
+	data := string(id) + from.data()
 	return keyboard([]models.InlineKeyboardButton{
-		button(btnRemoveYes, cbRemoveYes+string(id)),
-		button(btnCancel, cbPack+string(id)),
+		button(btnRemoveYes, cbRemoveYes+data),
+		button(btnCancel, cbPack+data),
 	})
 }
 

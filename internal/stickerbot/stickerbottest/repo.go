@@ -1,6 +1,7 @@
 package stickerbottest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -94,22 +95,44 @@ func (r *FakeRepo) CurrentPack(ctx context.Context, user stickerbot.UserID) (sti
 	return p.Pack, nil
 }
 
-func (r *FakeRepo) Packs(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Pack, error) {
+func (r *FakeRepo) Packs(ctx context.Context, user stickerbot.UserID, kind stickerbot.Kind, limit, offset int) ([]stickerbot.Pack, error) {
 	if err := r.before(ctx, "Packs"); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []stickerbot.Pack
-	for i := len(r.packs) - 1; i >= 0 && len(out) < limit; i-- {
-		if p := r.packs[i]; p.User == user && !p.deleted {
-			out = append(out, p.Pack)
-		}
-	}
+	out := r.ofKind(user, kind)
+	slices.SortFunc(out, func(a, b stickerbot.Pack) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
+	})
+	out = out[min(offset, len(out)):]
 	if err := r.after("Packs"); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out[:min(limit, len(out))], nil
+}
+
+func (r *FakeRepo) CountPacks(ctx context.Context, user stickerbot.UserID, kind stickerbot.Kind) (int, error) {
+	if err := r.before(ctx, "CountPacks"); err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.after("CountPacks"); err != nil {
+		return 0, err
+	}
+	return len(r.ofKind(user, kind)), nil
+}
+
+// ofKind is the packs that Packs and CountPacks see; the caller holds mu.
+func (r *FakeRepo) ofKind(user stickerbot.UserID, kind stickerbot.Kind) []stickerbot.Pack {
+	var out []stickerbot.Pack
+	for _, p := range r.packs {
+		if p.User == user && p.Kind == kind && !p.Current && !p.deleted {
+			out = append(out, p.Pack)
+		}
+	}
+	return out
 }
 
 func (r *FakeRepo) Pack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) (stickerbot.Pack, error) {
