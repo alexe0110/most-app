@@ -228,8 +228,14 @@ func TestCloudCapacity_sameDocumentNeverRunsTwice(t *testing.T) {
 	waitCloudBarrier(t, storage.entered)
 	_, err = first.svc.Rename(t.Context(), e.user, e.id, "Второе")
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return e.jobCount(t, "storage_sync", "scheduled") > 0 }, 10*time.Second, 50*time.Millisecond,
-		"the second sync is snoozed on the document lock")
+	// River keeps a snooze no longer than its scheduler interval available, not
+	// scheduled, so the snooze counter is the state-independent evidence.
+	require.Eventually(t, func() bool {
+		var snoozed int
+		err := e.pool.QueryRow(t.Context(),
+			`select count(*) from river_job where kind = 'storage_sync' and coalesce((metadata->>'snoozes')::int, 0) > 0`).Scan(&snoozed)
+		return err == nil && snoozed > 0
+	}, 10*time.Second, 50*time.Millisecond, "the second sync is snoozed on the document lock")
 	require.Empty(t, storage.placed(), "no second cloud call while the first owns the document")
 
 	released.Do(func() { close(storage.release) })
