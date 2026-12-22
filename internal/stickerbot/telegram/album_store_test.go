@@ -1,10 +1,14 @@
 package telegram_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
 // A typed emoji goes to whatever asked last; once that is taken, to the one
@@ -20,6 +24,90 @@ func TestTypedEmojiAfterAPictureAndAnAlbum(t *testing.T) {
 
 	e.text("😎")
 	require.Equal(t, []string{"f1", "f2", "alone"}, e.conv.Rendered(), "a preview of the picture")
+}
+
+// The question about another emoji is an edit of the status, so it takes the
+// typed one only if nothing below it asks.
+func TestTypedEmojiAfterARefusedOne(t *testing.T) {
+	during := func(e albumEnv, act func()) { // Telegram refuses the emoji of the first image
+		e.sets.Fail("Create", stickerbot.ErrBadEmoji)
+		e.conv.On("f1", func() error { act(); return nil })
+	}
+	none := func() {}
+	tests := []struct {
+		name string
+		act  func(e albumEnv) // up to the refusal
+		want string           // what the typed emoji is for
+	}{
+		{"nothing else asks", func(e albumEnv) {
+			during(e, none)
+			e.tap(e.ready(2))
+		}, "f1"},
+		{"a picture during the batch", func(e albumEnv) {
+			during(e, func() { e.photo("alone", "") })
+			e.tap(e.ready(2))
+		}, "alone"},
+		{"a picture during a batch with a caption", func(e albumEnv) {
+			during(e, func() { e.photo("alone", "") })
+			e.arrive("g", photoPart(1, "🔥"), photoPart(2, ""))
+			e.timer.fire()
+		}, "alone"},
+		{"a picture before the tap", func(e albumEnv) {
+			during(e, none)
+			tap := e.ready(2)
+			e.photo("alone", "")
+			e.tap(tap)
+		}, "alone"},
+		{"a picture before the album", func(e albumEnv) {
+			during(e, none)
+			e.photo("alone", "")
+			e.arrive("g", photoPart(1, "🔥"), photoPart(2, ""))
+			e.timer.fire()
+		}, "f1"},
+		{"a picture before the retry, which goes below", func(e albumEnv) {
+			e.conv.On("f1", func() error { return errors.New("boom") })
+			e.tap(e.ready(2))
+			retry := e.api.lastText(e.t).button(e.t, "st:ar:")
+			e.photo("alone", "")
+			e.sets.Fail("Add", stickerbot.ErrBadEmoji)
+			e.conv.On("f1", nil)
+			e.tap(retry)
+			e.sets.Fail("Add", nil)
+		}, "f1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAlbumEnv(t)
+			tt.act(e)
+			require.Contains(t, fmt.Sprint(e.api.all("editMessageText")), "Telegram не принял этот эмодзи.")
+			e.sets.Fail("Create", nil)
+			e.conv.On("f1", nil)
+			before := len(e.conv.Rendered())
+
+			e.text("😎")
+			e.timer.fire()
+
+			require.Equal(t, tt.want, e.conv.Rendered()[before])
+		})
+	}
+}
+
+// A late image turns the question about a picture into the album's; it stays
+// above the question asked since.
+func TestTypedEmojiAfterAPictureBecameAnAlbum(t *testing.T) {
+	e := newAlbumEnv(t)
+	e.album("g", 1, 1)
+	e.album("h", 3, 4)
+	e.album("g", 2, 2)
+	require.Contains(t, e.api.lastText(t).form["text"], "2 картинки.")
+
+	e.text("🔥")
+	e.timer.fire()
+	require.Equal(t, files(3, 4), e.conv.Rendered(), "the lowest question")
+
+	e.text("🔥")
+	e.timer.fire()
+	require.Equal(t, append(files(3, 4), files(1, 2)...), e.conv.Rendered())
 }
 
 // A forwarded sticker takes no emoji, so it does not steal them from an album.

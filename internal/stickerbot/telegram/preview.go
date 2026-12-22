@@ -133,7 +133,7 @@ func (h *handlers) showPreview(ctx context.Context, b *bot.Bot, tok string, d dr
 // previewFailed explains why there is no preview. Nothing was added; the emoji
 // buttons come back if another try may work.
 func (h *handlers) previewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
-	p := explain(err)
+	p := h.explainTo(d.owner, err)
 	if !p.retry {
 		h.st.discardImage(d.owner)
 		h.showDraft(ctx, b, &d, p.text, nil)

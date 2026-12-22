@@ -47,11 +47,23 @@ type prompt struct {
 	album albumKey
 }
 
-// askedNow makes p the newest prompt of the user.
+// askedNow makes p the newest prompt of the user: its question is a new message,
+// below all the others. A question that is an edit of an old message keeps the
+// place it has: a typed emoji is for the lowest one in the chat.
 func (s *stores) askedNow(user int64, p prompt) {
 	ps, _ := s.asked.Get(user)
 	ps = append(slices.DeleteFunc(slices.Clone(ps), func(q prompt) bool { return q == p }), p)
 	s.asked.Set(user, ps[max(0, len(ps)-maxAsked):])
+}
+
+// askedInstead gives p the place of old: its question took over the message.
+func (s *stores) askedInstead(user int64, old, p prompt) {
+	ps, _ := s.asked.Get(user)
+	if i := slices.Index(ps, old); i >= 0 {
+		ps = slices.Clone(ps)
+		ps[i] = p
+		s.asked.Set(user, ps)
+	}
 }
 
 // typedAlbum is the album an emoji typed now is for: the newest of the user's

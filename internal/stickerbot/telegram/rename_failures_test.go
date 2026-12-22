@@ -61,12 +61,14 @@ func TestRename_titleRefused(t *testing.T) {
 	tests := []struct {
 		name  string
 		since func(e *env) // between the preview and the tap
+		while func(e *env) // while Telegram has the new title, may be nil
 		next  string       // the answer to the next text if the user moved on
 	}{
 		{name: "asks for another", since: func(*env) {}},
 		{name: "after /newpack", since: func(e *env) { e.text("/newpack") }, next: "Следующий стикер начнёт пак «Ежи"},
 		{name: "after an image", since: func(e *env) { e.photo("ph2", "") }, next: "Это не эмодзи"},
 		{name: "after an album", since: func(e *env) { e.album("g", 1, 2) }, next: "Это не эмодзи"},
+		{name: "support started", since: func(*env) {}, while: func(e *env) { e.text("/feedback") }, next: "Пришли картинку"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,8 +76,18 @@ func TestRename_titleRefused(t *testing.T) {
 			save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
 			tt.since(e)
 			e.sets.Fail("SetTitle", stickerbot.ErrRejected)
-
-			e.press(save)
+			gate := e.sets.Block("SetTitle")
+			returned := make(chan error, 1)
+			go func() {
+				e.press(save)
+				returned <- nil
+			}()
+			gate.RequireEntered(t)
+			if tt.while != nil {
+				tt.while(e)
+			}
+			gate.Release()
+			require.NoError(t, awaitReturn(t, returned))
 
 			failed := e.api.lastText(t)
 			e.press(save)

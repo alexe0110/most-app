@@ -136,7 +136,9 @@ func (h *handlers) onMakeCurrent(ctx context.Context, b *bot.Bot, q *models.Call
 	h.onPackButton(ctx, b, q, rest, packAction{"make pack current", func(u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup, error) {
 		p, err := h.Svc.MakeCurrent(ctx, u, btn.id)
 		if err == nil {
-			h.st.titles.Delete(q.From.ID)
+			// A title for a rename is still wanted: that has nothing to do with
+			// where stickers go.
+			h.st.titles.TakeIf(q.From.ID, func(w titleWait) bool { return w.rename.id == "" })
 		}
 		text := fmt.Sprintf(textMadeCur, h.Svc.ShortTitle(p.Title)) + "\n\n" + h.packCard(p)
 		return text, packKeyboard(p, btn.from), err

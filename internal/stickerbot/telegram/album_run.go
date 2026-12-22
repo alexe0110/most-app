@@ -101,6 +101,9 @@ func (h *handlers) startAlbum(work context.Context, b *bot.Bot, a album, emoji [
 	a.below = a.below || a.rest
 	a.stage, a.emoji, a.stop = albumRunning, emoji, stop
 	h.st.setAlbum(&a)
+	if a.msg == 0 || a.below { // if the batch ends with a question, it is where the status is
+		h.st.askedNow(a.key.user, prompt{album: a.key})
+	}
 	return func() {
 		defer stop()
 		defer h.endBroken(work, a)
@@ -124,7 +127,8 @@ func (h *handlers) endBroken(work context.Context, a album) {
 }
 
 // runAlbum adds the album's images and shows the result. It holds no lock of the
-// dialogue: the user goes on with other things meanwhile.
+// dialogue: the user goes on with other things meanwhile. Only their other work
+// on images is refused while one of the album is being added (explainTo).
 func (h *handlers) runAlbum(work, next context.Context, b *bot.Bot, a album, waits bool) {
 	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
 	defer cancel()
@@ -151,7 +155,7 @@ func (h *handlers) runAlbum(work, next context.Context, b *bot.Bot, a album, wai
 		func(n int) { h.showProgress(ctx, b, a, p, n) })
 	h.logBatch(ctx, u, res)
 	a.msg = h.endProgress(ctx, b, a, p)
-	h.finishAlbum(ctx, b, a, res)
+	h.finishAlbum(work, b, a, res)
 }
 
 // leaveMessage takes the album's buttons off the message it has answered; the
@@ -246,14 +250,22 @@ func (h *handlers) logBatch(ctx context.Context, u stickerbot.User, res stickerb
 		"uncertain", res.Count(stickerbot.BatchUncertain), "not_started", res.Count(stickerbot.BatchNotStarted), "halt", halt)
 }
 
+// resultWait bounds the wait of a batch's result for the dialogue. A tap may
+// hold the dialogue while it waits for the pack, and an image of the user's next
+// album holds the pack for its whole download, render and calls, about
+// batchReserve in the domain. The tap itself gives up after tg.HandlerTimeout, so
+// waiting that long is enough, and it holds up no one: the batch runs on a timer.
+const resultWait = tg.HandlerTimeout
+
 // finishAlbum shows the result. The images that were surely not added stay with
 // the album: for «Повторить» or, if Telegram refused the emoji, for another
 // choice. Without the album (the user deleted their data) there is only the
-// text, and so without the lock: a choice then could race a newer one.
-func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res stickerbot.BatchResult) {
-	waitCtx, cancel := replyCtx(ctx)
+// text, and so without the lock: a choice then could race a newer one. The batch
+// may have used up its own time, so the wait is only cut short by a shutdown.
+func (h *handlers) finishAlbum(work context.Context, b *bot.Bot, a album, res stickerbot.BatchResult) {
+	ctx, cancel := context.WithTimeout(work, resultWait)
 	defer cancel()
-	unlock, locked := h.st.lock(waitCtx, a.key.user)
+	unlock, locked := h.st.lock(ctx, a.key.user)
 	if locked {
 		defer unlock()
 	}

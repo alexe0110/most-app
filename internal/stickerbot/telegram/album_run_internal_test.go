@@ -136,29 +136,57 @@ func TestAlbumDialogueBusyTooLong(t *testing.T) {
 	})
 }
 
-// The batch ends while the dialogue stays locked: the result is shown without
-// «Повторить», and the album takes no other choice.
+// The batch ends while the dialogue is locked: the result waits for it as long
+// as a tap may hold it, and without it offers no «Повторить».
 func TestAlbumResultWhileTheDialogueIsBusy(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newAlbumMemory(t)
-		m.takes(5*time.Second, 1, 1)
-		m.conv.On("f2", func() error { return errors.New("boom") })
-		m.send(lockUser, "g", 1, 2, "🔥")
-		time.Sleep(3 * time.Second)
-		unlock, locked := m.h.st.lock(t.Context(), lockUser)
-		require.True(t, locked)
-		time.Sleep(time.Minute)
-		synctest.Wait()
+	tests := []struct {
+		name       string
+		held, down time.Duration // the dialogue is locked, the bot shuts down that long after; 0: it does not
+		after      time.Duration // the result comes then
+		retry      bool
+	}{
+		{"by a tap that waits for an image", time.Minute, 0, time.Minute, true},
+		{"longer than a tap may last", 2 * resultWait, 0, 2*time.Second + resultWait, false},
+		{"until the bot is shut down", 2 * resultWait, 30 * time.Second, 30 * time.Second, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newAlbumMemory(t)
+				m.takes(5*time.Second, 1, 1)
+				m.conv.On("f2", func() error { return errors.New("boom") })
+				m.send(lockUser, "g", 1, 2, "")
+				time.Sleep(2 * time.Second)
+				a, _ := m.h.st.albums.Get(albumKey{lockUser, lockUser, "g"})
+				work, shutDown := context.WithCancel(tg.ContextWithUserID(context.Background(), "7"))
+				defer shutDown()
+				go m.h.startAlbum(work, m.b, a, []string{"🔥"})()
+				time.Sleep(3 * time.Second)
+				unlock, locked := m.h.st.lock(t.Context(), lockUser)
+				require.True(t, locked)
+				start := time.Now()
+				time.AfterFunc(tt.held, unlock)
+				if tt.down > 0 {
+					time.AfterFunc(tt.down, shutDown)
+				}
+				time.Sleep(3 * resultWait)
+				synctest.Wait()
 
-		require.Contains(t, m.lastText(), "Добавил 1 из 2")
-		require.NotContains(t, m.lastText(), btnRetry)
-		a, ok := m.h.st.albums.Get(albumKey{lockUser, lockUser, "g"})
-		require.True(t, ok)
-		require.Equal(t, albumDone, a.stage)
-		unlock()
-		synctest.Wait()
-		require.Empty(t, m.h.st.locks)
-	})
+				require.Contains(t, m.lastText(), "Добавил 1 из 2")
+				calls := m.api.sent()
+				require.Equal(t, tt.after, calls[len(calls)-1].at.Sub(start))
+				a, _ = m.h.st.albums.Get(a.key)
+				if tt.retry {
+					require.Contains(t, m.lastText(), "попробует ещё раз")
+					require.Equal(t, albumFailed, a.stage)
+				} else {
+					require.NotContains(t, m.lastText(), "попробует ещё раз")
+					require.Equal(t, albumDone, a.stage)
+				}
+				require.Empty(t, m.h.st.locks)
+			})
+		})
+	}
 }
 
 // slowCheck holds the check of a file whose type is unknown.

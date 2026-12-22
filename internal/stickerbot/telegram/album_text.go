@@ -95,7 +95,11 @@ func (r batchReport) head() string {
 		text = fmt.Sprintf(textBatchPart, added, total)
 	}
 	if len(r.res.Packs) == 1 {
-		text += fmt.Sprintf(textBatchInPack, r.short(r.res.Packs[0].Pack.Title))
+		in := textBatchInPack
+		if r.res.Packs[0].Gone {
+			in = textBatchInPackGone
+		}
+		text += fmt.Sprintf(in, r.short(r.res.Packs[0].Pack.Title))
 	} else {
 		text += ":"
 		for _, p := range r.res.Packs {

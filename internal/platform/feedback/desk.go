@@ -208,6 +208,12 @@ func (d *Desk) Cancel(ctx context.Context, b *bot.Bot, tgUser int64, msg *models
 	}
 }
 
+// Active reports whether the user is in the mode: their next message is feedback.
+func (d *Desk) Active(tgUser int64) bool {
+	_, ok := d.pending.Get(tgUser)
+	return ok
+}
+
 // Drop leaves the mode of the user without a word: the bot calls it when the
 // user turns to anything else (a command, another button).
 func (d *Desk) Drop(tgUser int64) { d.pending.Delete(tgUser) }

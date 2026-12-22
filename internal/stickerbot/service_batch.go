@@ -66,12 +66,10 @@ func (i BatchItem) Retry() bool {
 
 // BatchPack is a pack that got stickers of a batch.
 type BatchPack struct {
-	Pack  Pack // after the last of them
+	Pack  Pack // as it was at the end of the batch
 	Added int
 	New   bool // the batch started it
-	// Gone is set when a later image of the batch found the set deleted in
-	// Telegram: its stickers are gone with it, and its link is dead.
-	Gone bool
+	Gone  bool // deleted before the end of the batch: its link is dead
 }
 
 // BatchResult is what became of a batch.
@@ -106,8 +104,8 @@ func (r BatchResult) Count(o Outcome) int {
 //
 // An uncertain image ends the batch: a late add of its could be taken for the
 // next image's, and a late set would become a second pack.
-func (s *Service) AddBatch(ctx, next context.Context, u User, b Batch, progress func(n int)) BatchResult {
-	res := BatchResult{Items: make([]BatchItem, len(b.Files))}
+func (s *Service) AddBatch(ctx, next context.Context, u User, b Batch, progress func(n int)) (res BatchResult) {
+	res = BatchResult{Items: make([]BatchItem, len(b.Files))}
 	starts, cancel := batchWindow(ctx, next)
 	defer cancel()
 	leave, err := s.batches.lockLine(starts, u.ID, batchLine)
@@ -119,6 +117,7 @@ func (s *Service) AddBatch(ctx, next context.Context, u User, b Batch, progress 
 		return res
 	}
 	defer leave()
+	defer func() { s.rereadPacks(ctx, u, res.Packs) }()
 
 	failures := 0
 	for i, file := range b.Files {
@@ -259,10 +258,26 @@ func badFile(err error) bool {
 	return errors.Is(err, ErrUnsupportedImage) || errors.Is(err, ErrImageTooLarge) || errors.Is(err, ErrFileTooLarge)
 }
 
-func (r *BatchResult) count(a Added) {
-	for i := range r.Packs {
-		r.Packs[i].Gone = r.Packs[i].Gone || r.Packs[i].Pack.ID == a.Replaced
+// rereadPacks brings the packs of a batch up to date: between the images and
+// after them the user, or the bot itself, may have renamed or deleted one. A
+// pack that cannot be read stays as its last image left it.
+func (s *Service) rereadPacks(ctx context.Context, u User, packs []BatchPack) {
+	ctx, cancel := settleCtx(ctx)
+	defer cancel()
+	for i := range packs {
+		p, err := s.repo.Pack(ctx, u.ID, packs[i].Pack.ID)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			packs[i].Gone = true
+		case err != nil:
+			s.log.WarnContext(ctx, "read pack after batch", "err", err)
+		default:
+			packs[i].Pack = p
+		}
 	}
+}
+
+func (r *BatchResult) count(a Added) {
 	i := slices.IndexFunc(r.Packs, func(p BatchPack) bool { return p.Pack.ID == a.Pack.ID })
 	if i < 0 {
 		i = len(r.Packs)

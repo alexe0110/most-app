@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
@@ -121,8 +122,11 @@ func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, p picture, tok s
 		return
 	}
 	if err != nil {
-		h.st.discardImage(d.owner)
 		h.logFailure(ctx, "check image", err)
+	}
+	// Refused a turn, the bot has not judged the file: the preview will.
+	if err != nil && !admission.Rejected(err) {
+		h.st.discardImage(d.owner)
 		text := explain(err).text
 		if errors.Is(err, stickerbot.ErrUnsupportedImage) {
 			text = textNotImage
@@ -247,7 +251,7 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 // failDraft tells the user why a draft's action failed. When repeating may
 // work and the draft had buttons, they come back.
 func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
-	p := explain(err)
+	p := h.explainTo(d.owner, err)
 	waitCtx, cancel := replyCtx(ctx)
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)

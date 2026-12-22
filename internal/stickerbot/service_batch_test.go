@@ -22,11 +22,12 @@ import (
 type batchEnv struct {
 	*env
 	conv *stickerbottest.FileConverter
+	gaps map[int]func() // by the number of the image that comes next
 }
 
 func newBatchEnv() batchEnv {
 	conv := &stickerbottest.FileConverter{}
-	return batchEnv{newEnv(conv), conv}
+	return batchEnv{newEnv(conv), conv, map[int]func(){}}
 }
 
 // fails makes the file fail with errs, one per try; after them it is good.
@@ -46,6 +47,9 @@ func (e batchEnv) before(file string, act func()) {
 	e.conv.On(file, func() error { act(); return nil })
 }
 
+// between acts right before image n, when the batch holds no lock.
+func (e batchEnv) between(n int, act func()) { e.gaps[n] = act }
+
 func batchOf(n int) stickerbot.Batch {
 	b := stickerbot.Batch{Emoji: smile}
 	for i := range n {
@@ -56,7 +60,11 @@ func batchOf(n int) stickerbot.Batch {
 
 // add runs a batch that nobody stops, without a deadline.
 func (e batchEnv) add(ctx context.Context, n int) stickerbot.BatchResult {
-	return e.svc.AddBatch(ctx, ctx, alice, batchOf(n), func(int) {})
+	return e.svc.AddBatch(ctx, ctx, alice, batchOf(n), func(i int) {
+		if act := e.gaps[i]; act != nil {
+			act()
+		}
+	})
 }
 
 // outcomes writes the items as letters: A added, F failed, X failed for good,

@@ -193,6 +193,9 @@ func TestContinuationNumber(t *testing.T) {
 		{name: "renamed to end with a leading zero", title: "Агент 6", chain: 1, setup: renameCurrent("Агент 07"), want: "Агент 07 2"},
 		{name: "renamed without a number", title: "Коты", chain: 1, setup: renameCurrent("Псы"), want: "Псы 2"},
 		{name: "renamed to the next number", title: "Коты", chain: 2, setup: renameCurrent("Коты 7"), want: "Коты 7 2"},
+		// A known limit: with its new title the first pack no longer proves that
+		// the number is the bot's.
+		{name: "first pack renamed", title: "Коты", chain: 1, setup: renameOldest("Псы"), want: "Коты 2 2"},
 		{name: "first pack deleted", title: "Коты", chain: 1, setup: deleteOldest, want: "Коты 3"},
 		{name: "a trimmed title", title: long, chain: 1, want: strings.Repeat("я", 43) + " 3"},
 		{name: "a trimmed title grows a digit", title: long, chain: 9, want: strings.Repeat("я", 42) + " 11"},
@@ -283,13 +286,19 @@ func (e *env) fillCurrent(t *testing.T) {
 }
 
 func renameCurrent(title string) func(*testing.T, *env) {
-	return func(t *testing.T, e *env) {
-		p := e.current(t)
-		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, title)
-		require.NoError(t, err)
-		_, err = e.svc.Rename(t.Context(), alice, pr.Rename)
-		require.NoError(t, err)
-	}
+	return func(t *testing.T, e *env) { e.rename(t, e.current(t), title) }
+}
+
+func renameOldest(title string) func(*testing.T, *env) {
+	return func(t *testing.T, e *env) { e.rename(t, e.repo.Live(alice.ID)[0], title) }
+}
+
+func (e *env) rename(t *testing.T, p stickerbot.Pack, title string) {
+	t.Helper()
+	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, title)
+	require.NoError(t, err)
+	_, err = e.svc.Rename(t.Context(), alice, pr.Rename)
+	require.NoError(t, err)
 }
 
 func deleteOldest(t *testing.T, e *env) {

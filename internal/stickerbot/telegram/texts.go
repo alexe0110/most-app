@@ -24,8 +24,8 @@ const (
 
 const (
 	textStart = "Привет! Я Most Stickers — делаю стикеры из картинок.\n\n" +
-		"Пришли фото или картинку — сделаю стикер и добавлю в твой пак. " +
-		"Подпиши фото эмодзи, например 😎, — и стикер сразу получит его.\n\n" +
+		"Пришли фото или картинку — сделаю стикер, покажу его и спрошу, добавить ли в пак. " +
+		"Подпиши фото эмодзи, например 😎, — и добавлю сразу.\n\n" +
 		"А ещё режу картинку на эмодзи-мозаику: добавь набор — и картинка соберётся из эмодзи прямо в сообщении."
 	textHelp = "Что я умею:\n" +
 		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP. Можно альбомом: эмодзи будет один на всех.\n" +
@@ -186,6 +186,7 @@ const (
 
 	textBatchWait     = "⏳ Сначала закончу другой альбом, потом возьмусь за этот."
 	textBatchWork     = "⏳ Добавляю стикеры: %d из %d…"
+	textAlbumBusy     = "Сейчас добавляю твой альбом. Повтори, когда закончу, или останови его."
 	textBatchStopping = "Останавливаюсь — новые картинки не начинаю"
 
 	// The result: what was added and where, then a line for each reason why the rest was not.
@@ -195,18 +196,19 @@ const (
 	textBatchNone = "Не добавил ни одной картинки."
 	// textBatchRest comes first when the numbers are only about the images an
 	// earlier try left; textBatchNoneRest is textBatchNone then.
-	textBatchRest     = "Оставшиеся картинки: %d."
-	textBatchNoneRest = "На этот раз не добавил ни одной."
-	textBatchInPack   = " в пак «%s»."                                   // title
-	textBatchPack     = "• «%s» — %d"                                    // title, number
-	textBatchPackGone = "• «%s» — %d, но этот пак уже удалён в Telegram" // the same
-	textBatchNew      = "Пак «%s» новый: открой его и добавь себе."      // title
-	textFailRead      = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
-	textFailHuge      = "• Больше 25 мегапикселей: %d."
-	textFailHeavy     = "• Больше 20 МБ: %d."
-	textFailOther     = "• Не добавил из-за сбоя: %d."
-	textBatchLeft     = "• Не дошла очередь: %d." // number; the reason follows
-	textBatchUnsure   = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
+	textBatchRest       = "Оставшиеся картинки: %d."
+	textBatchNoneRest   = "На этот раз не добавил ни одной."
+	textBatchInPack     = " в пак «%s»."                              // title
+	textBatchInPackGone = " в пак «%s», но этот пак уже удалён."      // the same
+	textBatchPack       = "• «%s» — %d"                               // title, number
+	textBatchPackGone   = "• «%s» — %d, но этот пак уже удалён"       // the same
+	textBatchNew        = "Пак «%s» новый: открой его и добавь себе." // title
+	textFailRead        = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
+	textFailHuge        = "• Больше 25 мегапикселей: %d."
+	textFailHeavy       = "• Больше 20 МБ: %d."
+	textFailOther       = "• Не добавил из-за сбоя: %d."
+	textBatchLeft       = "• Не дошла очередь: %d." // number; the reason follows
+	textBatchUnsure     = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
 		"Открой пак через /packs и посмотри последние стикеры, прежде чем продолжать."
 	textBatchUnsureSet = "⚠️ Про одну картинку я не получил ясного ответа и не знаю, создался ли для неё пак. " +
 		"Загляни в /packs: если его там нет, пришли её ещё раз."

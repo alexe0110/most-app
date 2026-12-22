@@ -14,9 +14,6 @@ type Added struct {
 	// NewPack is set when the sticker started a pack: the user's first, after
 	// /newpack, or because the current one was full or deleted in Telegram.
 	NewPack bool
-	// Replaced is the pack the new one took the place of, since its set was
-	// deleted in Telegram; "" if none.
-	Replaced PackID
 	// Sticker is the added sticker as the set has it, to show it back and to
 	// undo the addition; zero if it is not certain which one that is.
 	Sticker SetSticker
@@ -199,7 +196,7 @@ func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title 
 	if err != nil {
 		s.log.WarnContext(ctx, "read new sticker set", "err", err)
 	}
-	return Added{Pack: p, NewPack: true, Replaced: continuation.replaces, Sticker: addedSticker(&Set{}, set)}, nil
+	return Added{Pack: p, NewPack: true, Sticker: addedSticker(&Set{}, set)}, nil
 }
 
 // syncCount stores the number of stickers Telegram has in the set: the user

@@ -148,13 +148,14 @@ func (h *handlers) askOrStart(ctx, work context.Context, b *bot.Bot, a album, pa
 // askAlbum shows the album's question, under the dialogue lock. If the question
 // may not have arrived, the album waits all the same: its buttons may be there.
 func (h *handlers) askAlbum(ctx context.Context, b *bot.Bot, a album) {
-	if a.stage != albumWaiting { // a joined image does not make the question newer
-		h.st.askedNow(a.key.user, prompt{album: a.key})
-	}
 	a.stage = albumWaiting
 	h.st.setAlbum(&a)
 	text := strings.Join(nonEmpty(a.intro, skipText(a.skips), askText(len(a.images))), "\n\n")
-	a.msg = h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(albumKeyboard(a.tok, packRows(a.packs, h.Svc.ShortTitle))))
+	old := a.msg
+	a.msg = h.show(ctx, b, a.key.chat, old, text, tg.WithKeyboard(albumKeyboard(a.tok, packRows(a.packs, h.Svc.ShortTitle))))
+	if a.msg == 0 || a.msg != old {
+		h.st.askedNow(a.key.user, prompt{album: a.key})
+	}
 	a.noted = true
 	h.st.albums.Set(a.key, a)
 }
@@ -174,6 +175,7 @@ func (h *handlers) reopenSingle(a *album, parts []albumPart) bool {
 		return false
 	}
 	h.st.discardImage(a.key.user)
+	h.st.askedInstead(a.key.user, prompt{image: a.single}, prompt{album: a.key})
 	a.msg = d.msg
 	a.skips = albumSkips{} // the user has read about them
 	return true

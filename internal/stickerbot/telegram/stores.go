@@ -226,15 +226,6 @@ func (s *stores) canRestoreRename(tok string, user int64) bool {
 	return used && !newer
 }
 
-// canAskTitle reports whether the bot may ask for a title by itself: not over a
-// newer title request, an image or an album waiting for its emoji.
-func (s *stores) canAskTitle(user int64) bool {
-	_, asked := s.titles.Get(user)
-	_, image := s.last.Get(user)
-	_, album := s.typedAlbum(user)
-	return !asked && !image && !album
-}
-
 // discardImage ends the active image choice, including a choice whose
 // mutation already started. Its own result can still finish.
 func (s *stores) discardImage(user int64) {

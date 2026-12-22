@@ -2,6 +2,7 @@ package stickerbot_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,13 +14,16 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
-// packAdds are the packs of a result as "title: added", a new one marked.
+// packAdds are the packs of a result as "title: added", new and deleted ones marked.
 func packAdds(r stickerbot.BatchResult) map[string]int {
 	out := map[string]int{}
 	for _, p := range r.Packs {
 		title := p.Pack.Title
 		if p.New {
 			title += " (new)"
+		}
+		if p.Gone {
+			title += " (gone)"
 		}
 		out[title] += p.Added
 	}
@@ -28,6 +32,7 @@ func packAdds(r stickerbot.BatchResult) map[string]int {
 
 func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
 	const suffix = " @" + bot
+	replaced := map[string]int{"Мои стикеры" + suffix + " (new) (gone)": 2, "Мои стикеры" + suffix + " (new)": 2}
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, e batchEnv)
@@ -50,6 +55,29 @@ func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
 			require.NoError(t, err)
 			e.before("f3", func() { require.NoError(t, e.repo.SetCurrentPack(t.Context(), alice.ID, first.Pack.ID)) })
 		}, map[string]int{"Коты" + suffix: 2, "Мои стикеры" + suffix: 2}},
+		{"the set deleted in Telegram", func(t *testing.T, e batchEnv) {
+			e.before("f3", func() { require.NoError(t, e.sets.DeleteSet(t.Context(), e.current(t).Name)) })
+		}, replaced},
+		{"the pack deleted through the bot", func(t *testing.T, e batchEnv) {
+			e.between(3, func() {
+				_, err := e.svc.DeletePack(t.Context(), alice, e.current(t).ID)
+				require.NoError(t, err)
+			})
+		}, replaced},
+		{"a rename finds the set deleted", func(t *testing.T, e batchEnv) {
+			e.between(3, func() {
+				p := e.current(t)
+				require.NoError(t, e.sets.DeleteSet(t.Context(), p.Name))
+				_, err := e.svc.StartRename(t.Context(), alice, p.ID)
+				require.ErrorIs(t, err, stickerbot.ErrSetGone)
+			})
+		}, replaced},
+		{"renamed, then another pack started", func(t *testing.T, e batchEnv) {
+			e.between(3, func() {
+				renameCurrent("Псы")(t, e.env)
+				require.NoError(t, e.repo.SetNextTitle(t.Context(), alice.ID, "Коты"))
+			})
+		}, map[string]int{"Псы" + suffix + " (new)": 2, "Коты" + suffix + " (new)": 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -60,6 +88,45 @@ func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
 			res := e.add(t.Context(), 4)
 			require.NoError(t, res.Halt)
 			require.Equal(t, "AAAA", outcomes(res))
+			require.Equal(t, tt.want, packAdds(res))
+		})
+	}
+}
+
+// What happened to a pack after its last sticker is in the result too.
+func TestAddBatchReadsItsPacksInTheEnd(t *testing.T) {
+	const title = "Мои стикеры @" + bot
+	tests := []struct {
+		name string
+		act  func(e batchEnv, p stickerbot.Pack) error // after the last image
+		want map[string]int
+	}{
+		{"deleted", func(e batchEnv, p stickerbot.Pack) error {
+			return e.repo.DeletePack(context.Background(), alice.ID, p.ID)
+		}, map[string]int{title + " (new) (gone)": 2}},
+		{"renamed", func(e batchEnv, p stickerbot.Pack) error {
+			return e.repo.SetPackTitle(context.Background(), alice.ID, p.ID, "Псы")
+		}, map[string]int{"Псы (new)": 2}},
+		{"cannot be read", func(e batchEnv, _ stickerbot.Pack) error {
+			e.repo.Fail("Pack", errors.New("boom"))
+			return nil
+		}, map[string]int{title + " (new)": 2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newBatchEnv()
+			gate := e.repo.Block("Pack")
+			done := make(chan stickerbot.BatchResult, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() { done <- e.add(ctx, 2) }()
+			gate.RequireEntered(t)
+			cancel() // the packs are read even if the batch's time is up
+			require.NoError(t, tt.act(e, e.current(t)))
+			gate.Release()
+
+			res := <-done
+			require.Equal(t, "AA", outcomes(res))
 			require.Equal(t, tt.want, packAdds(res))
 		})
 	}

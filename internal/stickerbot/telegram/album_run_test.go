@@ -246,28 +246,43 @@ func TestAlbumStatusDeletedByTheUser(t *testing.T) {
 func TestAlbumPacksChangeInTheMiddle(t *testing.T) {
 	tests := []struct {
 		name  string
-		act   func(e albumEnv) // while the third of four images is being added
+		at    string                 // the image during which it happens, of four
+		act   func(e albumEnv) error // an error is the image's
 		want  string
 		links int
 	}{
 		{
 			// As /newpack between two images: it waits for the one being added.
-			"a new pack named", func(e albumEnv) { require.NoError(e.t, e.repo.SetNextTitle(context.Background(), userID, "Коты")) },
+			"a new pack named", "f3", func(e albumEnv) error { return e.repo.SetNextTitle(context.Background(), userID, "Коты") },
 			"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2\n• «Коты» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.\nПак «Коты» новый", 2,
 		},
 		{
 			// The new set takes the title of the deleted one.
-			"the set deleted in Telegram", func(e albumEnv) {
-				require.NoError(e.t, e.sets.DeleteSet(context.Background(), e.repo.Live(userID)[0].Name))
+			"the set deleted in Telegram", "f3", func(e albumEnv) error {
+				return e.sets.DeleteSet(context.Background(), e.repo.Live(userID)[0].Name)
 			},
-			"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2, но этот пак уже удалён в Telegram\n• «Мои стикеры» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.", 1,
+			"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2, но этот пак уже удалён\n• «Мои стикеры» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.", 1,
+		},
+		{
+			"the only pack deleted", "f4", func(e albumEnv) error {
+				require.NoError(e.t, e.repo.DeletePack(context.Background(), userID, e.repo.Live(userID)[0].ID))
+				return stickerbot.ErrUnsupportedImage
+			},
+			"Добавил 3 из 4 в пак «Мои стикеры», но этот пак уже удалён.\n\n• Не смог", 0,
+		},
+		{
+			"renamed", "f4", func(e albumEnv) error {
+				require.NoError(e.t, e.repo.SetPackTitle(context.Background(), userID, e.repo.Live(userID)[0].ID, "Псы @"+botName))
+				return stickerbot.ErrUnsupportedImage
+			},
+			"Добавил 3 из 4 в пак «Псы».\nПак «Псы» новый", 1,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newAlbumEnv(t)
 			emoji := e.ready(4)
-			e.conv.On("f3", func() error { tt.act(e); return nil })
+			e.conv.On(tt.at, func() error { return tt.act(e) })
 
 			e.tap(emoji)
 

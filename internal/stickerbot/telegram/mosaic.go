@@ -48,7 +48,7 @@ func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 		return
 	}
 	if err != nil {
-		h.showDraft(ctx, b, &d, explain(err).text, mosaicFailKeyboard(tok, err))
+		h.showDraft(ctx, b, &d, h.explainTo(d.owner, err).text, mosaicFailKeyboard(tok, err))
 	} else {
 		text := textMosaicAsk
 		if offer.FreeLeft >= 0 {
@@ -121,7 +121,7 @@ func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, g)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
-		p := explain(err)
+		p := h.explainTo(d.owner, err)
 		waitCtx, cancel := replyCtx(ctx)
 		defer cancel()
 		unlock, locked := h.st.lock(waitCtx, d.owner)
