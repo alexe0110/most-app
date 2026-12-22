@@ -1,12 +1,15 @@
 """Most Files: its own words and readers of its screens. Expectations come from docs/products/most-files.md."""
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 import re
+from typing import Any
 
 from telethon.tl.custom import Message
 
 from config import require
-from dump import BotWords
-from telegram_local import button_label, callback_buttons
+from dump import BotWords, button_title
+from telegram_local import button_label, callback_buttons, plain, text_of
 
 
 CATEGORIES = frozenset({
@@ -44,11 +47,80 @@ WORDS = BotWords(
 )
 
 
+NO_CLOUD = "Облако: не подключено"
+INLINE_ON = "🔗 Из любого чата: вкл"
+ALREADY_SAVED = "Этот документ у тебя уже есть:"
+TOO_LARGE = "📥 Только в Telegram: больше 20 МБ"
+
+
+@dataclass(frozen=True)
+class Cloud:
+    """What differs between the clouds for the user. {file} and {folder} are the copy, {old} and {new} are titles.
+
+    Attributes:
+        connected: The start of /settings.
+        stored: What the card of a loaded document says.
+        edited: What the bot says right after an edit of such a document.
+        edited_file: The name of the copy after the document got a new title.
+        edited_folder: Its folder after the document moved from «Другое» to «Работа».
+        delete_note: What the confirmation says about the copy.
+        check: What the owner checks for every copy after the run.
+        check_large: The same for the file over the limit.
+    """
+
+    connected: str
+    stored: tuple[str, ...]
+    edited: str
+    edited_file: str
+    edited_folder: str
+    delete_note: str
+    check: str
+    check_large: str
+
+
+GOOGLE = Cloud(
+    connected="Google Диск: подключён ✅",
+    stored=("☁ Google Диск · копия в Telegram",),
+    # The card says either that the copy is being updated or that it is in place.
+    edited="Google Диск",
+    edited_file="{new}.png",
+    edited_folder="Работа",
+    delete_note="Файл на Google Диске попадёт в корзину",
+    check="Google Диск: «{file}» лежит в корзине, до удаления был в папке «{folder}».",
+    check_large="Google Диск: файла «{file}» нет ни в папках, ни в корзине, он больше 20 МБ.",
+)
+YANDEX = Cloud(
+    connected="Яндекс Диск: подключён ✅",
+    stored=("☁ Загружен на Яндекс Диск · копия в Telegram", "{file}", "{folder}"),
+    edited="вручную",
+    edited_file="{old}.png",
+    edited_folder="Другое",
+    delete_note="Файл на Яндекс Диске я не меняю",
+    check="Яндекс Диск: «{file}» остался в папке «{folder}», удали его вручную.",
+    check_large="Яндекс Диск: файла «{file}» нет ни в одной папке, он больше 20 МБ.",
+)
+
+
+@dataclass(frozen=True)
+class Counts:
+    """Counters of /settings; without a cloud only the total is shown."""
+
+    total: int
+    in_cloud: int
+    telegram_only: int
+
+
 def count(text: str, label: str, optional: bool = False) -> int:
     """Reads the counter «label: 12» of /settings; an optional one is absent when it is zero."""
     values = re.findall(rf"(?m)^{re.escape(label)}: (\d+)$", text)
     require(len(values) == 1 or (optional and not values), "Не удалось прочитать счётчик /settings.")
     return int(values[0]) if values else 0
+
+
+def counts(settings: Message) -> Counts:
+    text = text_of(settings)
+    return Counts(count(text, "Документов"), count(text, "☁ В облаке", optional=True),
+                  count(text, "📥 Только в Telegram", optional=True))
 
 
 def category_count(catalog: Message, category: str) -> int:
@@ -57,3 +129,49 @@ def category_count(catalog: Message, category: str) -> int:
     values = [int(match[1]) for match in matches if match]
     require(len(values) <= 1, "Неоднозначный счётчик категории в /list.")
     return values[0] if values else 0
+
+
+def starts(message: Message, *anchors: str) -> bool:
+    return text_of(message).startswith(anchors)
+
+
+def has_button(message: Message, label: str) -> bool:
+    return any(button_label(button) == label for button in callback_buttons(message))
+
+
+def document_label(page: Message, title: str) -> str:
+    """The label of the button of this very document in a list or a search; "" if it is not there."""
+    labels = [button_label(button) for button in callback_buttons(page)]
+    return next((label for label in labels if button_title(label) == title), "")
+
+
+def is_card(message: Message, title: str, category: str = "") -> bool:
+    """True for the card of this very document, also when a line like «Этот документ у тебя уже есть:» precedes it."""
+    text = text_of(message)
+    return bool(re.search(rf"(?m)^[📄🖼] {re.escape(title)}$", text)
+                and re.search(rf"(?m)^🗂 {re.escape(category) or '.'}", text))
+
+
+def is_stored(card: Message, cloud: Cloud, file: str, folder: str) -> bool:
+    """True once the card says that the copy is in the cloud; Yandex Disk also names the file and its folder."""
+    return all(part.format(file=file, folder=folder) in text_of(card) for part in cloud.stored)
+
+
+def is_all_loaded(message: Message, titles: Iterable[str]) -> bool:
+    """True for the final status of a batch with all these documents; it may have others too."""
+    lines = text_of(message).splitlines()
+    return starts(message, "✅ Загрузил") and all(f"• ✅ {title}" in lines for title in titles)
+
+
+def is_saved(message: Message, title: str) -> bool:
+    """True once the document has a card or a line in a common status: the docs allow both."""
+    return is_card(message, title) or bool(re.search(rf"(?m)^• \S+ {re.escape(title)}(?: — |$)", text_of(message)))
+
+
+def is_deleted(message: Message, title: str) -> bool:
+    """True once a search page without the document or a note about the deletion has replaced the question."""
+    return starts(message, "Нашёл", "Ничего не нашёл", "Документ удал") and not document_label(message, title)
+
+
+def inline_result(results: Iterable[Any], title: str) -> Any | None:
+    return next((result for result in results if plain(result.title) == title), None)

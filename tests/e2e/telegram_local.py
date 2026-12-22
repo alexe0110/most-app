@@ -154,14 +154,14 @@ class BotChat:
         self.dump.action("send", text=text)
         return self._own([await rpc("Отправка сообщения", self.client.send_message(self.peer, text, parse_mode=None))])
 
-    async def upload(self, files: list[BytesIO], caption: str = "") -> Message:
+    async def upload(self, files: list[BytesIO], caption: str = "", timeout: float = UPLOAD_TIMEOUT) -> Message:
         """Sends new files as documents, several ones as an album; returns the last message."""
         info = [Attachment(mimetypes.guess_type(file.name)[0] or "", len(file.getbuffer()), file.name)
                 for file in files]
         self.dump.action("upload", text=caption, files=info)
         result = await rpc("Отправка синтетического файла", self.client.send_file(
             self.peer, files if len(files) > 1 else files[0], caption=caption, force_document=True, parse_mode=None),
-            UPLOAD_TIMEOUT)
+            timeout)
         messages = result if isinstance(result, list) else [result]
         require(len(messages) == len(files), "Не подтверждена отправка всех файлов в dev-чат.")
         if len(messages) > 1:
