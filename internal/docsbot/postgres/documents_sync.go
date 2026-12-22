@@ -146,29 +146,6 @@ func (r *Documents) ReplaceContent(ctx context.Context, user docsbot.UserID, id 
 	return replaced && err == nil, err
 }
 
-// EnqueueSync marks a backed-up document sync-pending and queues a sync in the
-// same transaction. A document that is gone, not backed up or missing in the cloud
-// queues nothing.
-func (r *Documents) EnqueueSync(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
-	docID, uid, err := ids(id, user)
-	if err != nil {
-		return err
-	}
-	return inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
-		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
-			return err
-		}
-		n, err := q.MarkSyncPending(ctx, MarkSyncPendingParams{ID: docID, UserID: uid})
-		if err != nil {
-			return fmt.Errorf("mark sync pending: %w", err)
-		}
-		if n == 0 {
-			return nil
-		}
-		return r.jobs.InsertSync(ctx, tx, user, id)
-	})
-}
-
 // RetrySync moves a failed sync back to pending and queues it in the same
 // transaction. It reports false when the sync was not failed.
 func (r *Documents) RetrySync(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (queued bool, err error) {
