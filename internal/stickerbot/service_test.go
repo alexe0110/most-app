@@ -108,6 +108,10 @@ func (f *faultyImages) Sticker(ctx context.Context, data []byte) ([]byte, error)
 	return stickerbottest.FakeConverter{}.Sticker(ctx, data)
 }
 
+func (f *faultyImages) OnWhite(ctx context.Context, sticker []byte) ([]byte, bool, error) {
+	return stickerbottest.FakeConverter{}.OnWhite(ctx, sticker)
+}
+
 func (f *faultyImages) Size(ctx context.Context, data []byte) (int, int, error) {
 	return stickerbottest.FakeConverter{W: 800, H: 600}.Size(ctx, data)
 }

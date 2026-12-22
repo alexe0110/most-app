@@ -14,9 +14,9 @@ type Added struct {
 	// NewPack is set when the sticker started a pack: the user's first, after
 	// /newpack, or because the current one was full or deleted in Telegram.
 	NewPack bool
-	// StickerFileID is the sticker as it now is in the pack, to show it back;
-	// empty if Telegram did not return the set.
-	StickerFileID string
+	// Sticker is the added sticker as the set has it, to show it back and to
+	// undo the addition; zero if it is not certain which one that is.
+	Sticker SetSticker
 }
 
 // AddSticker turns a Telegram file (a photo, an image document or a static
@@ -43,13 +43,9 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	}
 	defer release()
 
-	data, err := s.files.Download(ctx, fileID)
+	img, err := s.renderSticker(ctx, fileID)
 	if err != nil {
 		return Added{}, err
-	}
-	img, err := s.conv.Sticker(ctx, data)
-	if err != nil {
-		return Added{}, fmt.Errorf("convert image: %w", err)
 	}
 	uploaded, err := s.sets.Upload(ctx, u.TgID, img)
 	if err != nil {
@@ -77,16 +73,17 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 
 // addToCurrent appends the sticker to the current pack, or starts the next
 // pack when it is full or gone. The set is read first, so an add that loses
-// its answer is settled by the number of stickers instead of repeated.
+// its answer is settled by the number of stickers instead of repeated, and the
+// added sticker is told from the ones that were there.
 func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSticker, pro bool) (Added, error) {
-	before := -1 // stickers in the set before the add; -1 if unknown
+	var before *Set // nil if unknown
 	set, err := s.sets.Get(ctx, cur.Name)
 	switch {
 	case errors.Is(err, ErrSetGone): // nothing to add to: a new set below
 	case ctx.Err() != nil: // the request expired before the add was sent
 		return Added{}, fmt.Errorf("add sticker: %w", ctx.Err())
 	case err == nil:
-		before = len(set.Stickers)
+		before = &set
 		err = s.sets.Add(ctx, u.TgID, cur.Name, st)
 	default:
 		s.log.WarnContext(ctx, "read sticker set before add", "set", cur.Name, "err", err)
@@ -106,39 +103,76 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 	case err != nil && definitive(err):
 		return Added{}, fmt.Errorf("add sticker: %w", err)
 	case err != nil:
-		if err := s.settleAdd(ctx, cur.Name, before, err); err != nil {
+		after, err := s.settleAdd(ctx, cur.Name, before, err)
+		if err != nil {
 			return Added{}, err
 		}
+		ctx, cancel := settleCtx(ctx)
+		defer cancel()
+		return Added{Pack: s.storeCount(ctx, u, cur, len(after.Stickers)), Sticker: addedSticker(before, after)}, nil
 	}
+	// The sticker is in the set: the rest is settled even if the request expired.
+	ctx, cancel := settleCtx(ctx)
+	defer cancel()
 	guess := cur.Count + 1
-	if before >= 0 {
-		guess = before + 1
+	if before != nil {
+		guess = len(before.Stickers) + 1
 	}
-	cur, last, _ := s.syncCount(ctx, u, cur, guess)
-	return Added{Pack: cur, StickerFileID: last}, nil
+	cur, after, _ := s.syncCount(ctx, u, cur, guess)
+	return Added{Pack: cur, Sticker: addedSticker(before, after)}, nil
 }
 
-// settleAdd reads the set back after an add that got no clear answer. Only
-// one sticker more than before counts: Telegram added it. Anything else is
-// ErrUnconfirmed: as many as before, or no set, is no proof, since the
-// request may still land in Telegram. The stored count is no reference
-// either: the user may have edited the set in @Stickers since.
-func (s *Service) settleAdd(ctx context.Context, name string, before int, addErr error) error {
-	if before < 0 {
-		return fmt.Errorf("add sticker to %s: %w: %w", name, ErrUnconfirmed, addErr)
+// addedSticker tells which sticker an add brought: the only one of the set
+// after it that the set before it, nil if unknown, did not have, all the others
+// still there. The zero SetSticker means it is not certain: a set was not read,
+// the user changed it meanwhile, or it already had the same picture. The place
+// in the set proves nothing.
+func addedSticker(before *Set, after Set) SetSticker {
+	if before == nil || len(after.Stickers) != len(before.Stickers)+1 {
+		return SetSticker{}
+	}
+	left := make(map[string]int, len(before.Stickers)) // stickers of before not met yet
+	for _, st := range before.Stickers {
+		left[st.UniqueID]++
+	}
+	var added []SetSticker
+	for _, st := range after.Stickers {
+		if left[st.UniqueID] > 0 {
+			left[st.UniqueID]--
+			continue
+		}
+		added = append(added, st)
+	}
+	if len(added) != 1 || added[0].UniqueID == "" {
+		return SetSticker{}
+	}
+	if _, had := before.Sticker(added[0].UniqueID); had {
+		return SetSticker{}
+	}
+	return added[0]
+}
+
+// settleAdd reads the set back after an add that got no clear answer and
+// returns it. Only one sticker more than before counts: Telegram added it.
+// Anything else is ErrUnconfirmed: as many as before, or no set, is no proof,
+// since the request may still land in Telegram. The stored count is no
+// reference either: the user may have edited the set in @Stickers since.
+func (s *Service) settleAdd(ctx context.Context, name string, before *Set, addErr error) (Set, error) {
+	if before == nil {
+		return Set{}, fmt.Errorf("add sticker to %s: %w: %w", name, ErrUnconfirmed, addErr)
 	}
 	ctx, cancel := settleCtx(ctx)
 	defer cancel()
 	set, err := s.sets.Get(ctx, name)
 	switch {
 	case err != nil:
-		return fmt.Errorf("add sticker to %s: %w: %w; read back: %w", name, ErrUnconfirmed, addErr, err)
-	case len(set.Stickers) != before+1:
-		return fmt.Errorf("add sticker to %s: %w: %w; %d stickers, %d before",
-			name, ErrUnconfirmed, addErr, len(set.Stickers), before)
+		return Set{}, fmt.Errorf("add sticker to %s: %w: %w; read back: %w", name, ErrUnconfirmed, addErr, err)
+	case len(set.Stickers) != len(before.Stickers)+1:
+		return Set{}, fmt.Errorf("add sticker to %s: %w: %w; %d stickers, %d before",
+			name, ErrUnconfirmed, addErr, len(set.Stickers), len(before.Stickers))
 	}
 	s.log.WarnContext(ctx, "sticker added despite an error", "set", name, "err", addErr)
-	return nil
+	return set, nil
 }
 
 type packContinuation struct {
@@ -156,40 +190,38 @@ func (s *Service) startPack(ctx context.Context, u User, st InputSticker, title 
 	if err != nil {
 		return Added{}, err
 	}
-	return Added{Pack: p, NewPack: true, StickerFileID: lastSticker(ctx, s, p.Name)}, nil
+	ctx, cancel := settleCtx(ctx) // the pack is made, whatever becomes of the request
+	defer cancel()
+	set, err := s.sets.Get(ctx, p.Name)
+	if err != nil {
+		s.log.WarnContext(ctx, "read new sticker set", "err", err)
+	}
+	return Added{Pack: p, NewPack: true, Sticker: addedSticker(&Set{}, set)}, nil
 }
 
 // syncCount stores the number of stickers Telegram has in the set: the user
 // may add or remove stickers in @Stickers, so Telegram is the source of truth.
-// It returns the pack with the count, the newest sticker's file id ("" if
-// unknown) and whether the set is gone or empty. guess is stored if Telegram
-// does not answer.
-func (s *Service) syncCount(ctx context.Context, u User, p Pack, guess int) (Pack, string, bool) {
+// It returns the pack with the count, the set as read (empty if Telegram does
+// not answer; then guess is stored) and whether the set is gone or empty.
+func (s *Service) syncCount(ctx context.Context, u User, p Pack, guess int) (Pack, Set, bool) {
 	set, err := s.sets.Get(ctx, p.Name)
 	if errors.Is(err, ErrSetGone) || (err == nil && len(set.Stickers) == 0) {
-		return p, "", true
+		return p, Set{}, true
 	}
-	p.Count = guess
-	last := ""
 	if err != nil {
 		s.log.WarnContext(ctx, "read sticker set", "err", err)
-	} else {
-		p.Count = len(set.Stickers)
-		last = set.Stickers[len(set.Stickers)-1].FileID
+		return s.storeCount(ctx, u, p, guess), Set{}, false
 	}
-	if err := s.repo.SetPackCount(ctx, u.ID, p.ID, p.Count); err != nil {
+	return s.storeCount(ctx, u, p, len(set.Stickers)), set, false
+}
+
+// storeCount stores the pack's number of stickers and returns the pack with it.
+func (s *Service) storeCount(ctx context.Context, u User, p Pack, count int) Pack {
+	p.Count = count
+	if err := s.repo.SetPackCount(ctx, u.ID, p.ID, count); err != nil {
 		// The count is a cache of Telegram's, fixed by the next change. An
 		// error here would make the user repeat what Telegram already did.
 		s.log.WarnContext(ctx, "store sticker count", "err", err)
 	}
-	return p, last, false
-}
-
-// lastSticker is the file id of the set's newest sticker, "" if unknown.
-func lastSticker(ctx context.Context, s *Service, name string) string {
-	set, err := s.sets.Get(ctx, name)
-	if err != nil || len(set.Stickers) == 0 {
-		return ""
-	}
-	return set.Stickers[len(set.Stickers)-1].FileID
+	return p
 }

@@ -17,6 +17,9 @@ import (
 const (
 	cbPrefix      = "st:"
 	cbRetryEmoji  = "st:re:"  // <tok>
+	cbRetryView   = "st:rv:"  // <tok>
+	cbAdd         = "st:add:" // <tok>:<revision of the draft the button was drawn for>
+	cbImageCancel = "st:x:"   // <tok>
 	cbEmoji       = "st:e:"   // <tok>:<index in stickerEmoji>
 	cbMosaic      = "st:m:"   // <tok>
 	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>
@@ -75,6 +78,27 @@ func emojiKeyboard(tok string) *models.InlineKeyboardMarkup {
 	}
 	rows = append(rows, []models.InlineKeyboardButton{button(btnMosaic, cbMosaic+tok)})
 	return keyboard(rows...)
+}
+
+// previewKeyboard is under the sticker shown before it is added, or under the
+// text that stands for a preview Telegram did not take.
+func previewKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
+	var rows [][]models.InlineKeyboardButton
+	if !d.photo {
+		rows = append(rows, []models.InlineKeyboardButton{button(btnRetry, cbRetryView+tok)})
+	}
+	return keyboard(append(rows,
+		[]models.InlineKeyboardButton{button(btnAdd, cbAdd+tok+":"+strconv.FormatUint(d.revision, 10))},
+		[]models.InlineKeyboardButton{button(btnEmoji, cbBackEmoji+tok)},
+		[]models.InlineKeyboardButton{button(btnCancel, cbImageCancel+tok)},
+	)...)
+}
+
+// parseAddData reads "<tok>:<revision>" after cbAdd.
+func parseAddData(rest string) (tok string, revision uint64, ok bool) {
+	tok, rev, ok := strings.Cut(rest, ":")
+	revision, err := strconv.ParseUint(rev, 10, 64)
+	return tok, revision, ok && err == nil
 }
 
 // parseEmojiData reads "<tok>:<i>" after cbEmoji.

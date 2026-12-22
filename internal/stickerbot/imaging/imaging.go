@@ -34,6 +34,15 @@ func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
 	return out, nil
 }
 
+// OnWhite puts a finished sticker on white.
+func (Converter) OnWhite(ctx context.Context, sticker []byte) ([]byte, bool, error) {
+	out, transparent, err := convert.PNGOnWhite(ctx, sticker)
+	if err != nil {
+		return nil, false, mapErr("put sticker on white", err)
+	}
+	return out, transparent, nil
+}
+
 // Size reads the image's dimensions from its header, as shown: a photo turned
 // by EXIF has them swapped, like the picture Tiles cuts.
 func (Converter) Size(ctx context.Context, data []byte) (int, int, error) {

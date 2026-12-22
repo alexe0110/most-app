@@ -86,8 +86,8 @@ func (s *Service) SetMosaicCover(ctx context.Context, u User, id PackID, tile in
 	return p, s.settleCover(ctx, u, p, s.sets.SetEmojiCover(ctx, p.Name, set.Stickers[tile-1].CustomEmojiID))
 }
 
-// readSet reads the pack's set before a change to its cover; a set that is gone
-// is forgotten with its pack: ErrSetGone.
+// readSet reads the pack's set before a change that depends on its stickers; a
+// set that is gone is forgotten with its pack: ErrSetGone.
 func (s *Service) readSet(ctx context.Context, u User, p Pack) (Set, error) {
 	set, err := s.sets.Get(ctx, p.Name)
 	if errors.Is(err, ErrSetGone) {

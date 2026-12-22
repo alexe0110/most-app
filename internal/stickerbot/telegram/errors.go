@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -28,11 +29,14 @@ func explain(err error) problem {
 	var rl *stickerbot.RateLimitedError
 	switch {
 	// The unconfirmed errors go first: they also wrap the call's own failure.
-	// Repeating could make the sticker or the set twice, so no retry buttons.
+	// Repeating could make the sticker or the set twice, or delete two stickers,
+	// so no retry buttons.
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
 		return problem{textUnconfirmed, false}
 	case errors.Is(err, stickerbot.ErrSetUnconfirmed):
 		return problem{textSetUnconfirmed, false}
+	case errors.Is(err, stickerbot.ErrDeleteUnconfirmed):
+		return problem{textDeleteUnconfirmed, false}
 	// A cover may be set again and again, so its buttons stay.
 	case errors.Is(err, stickerbot.ErrCoverUnconfirmed):
 		return problem{textCoverUnconfirmed, true}
@@ -62,6 +66,8 @@ func explain(err error) problem {
 		return problem{textMosaicTooThin, false}
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
 		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), false}
+	case errors.Is(err, stickerbot.ErrStickerCopies):
+		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
 		return problem{textStickerGone, false}
 	case errors.Is(err, stickerbot.ErrNotFound), errors.Is(err, stickerbot.ErrSetGone):
@@ -76,8 +82,9 @@ func known(err error) bool { return explain(err).text != textFailed }
 
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,
-// whatever the cause) at Error, an unconfirmed sticker add, a refused title and
-// a cover that was refused or left unconfirmed at Warn, the rest at Info.
+// whatever the cause) at Error, an unconfirmed add or delete of a sticker, a
+// refused title and a cover that was refused or left unconfirmed at Warn, the
+// rest at Info.
 // Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
@@ -85,7 +92,8 @@ func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	case errors.Is(err, stickerbot.ErrOrphanSet), errors.Is(err, stickerbot.ErrSetUnconfirmed),
 		!known(err) && !errors.Is(err, context.Canceled):
 		level = slog.LevelError
-	case errors.Is(err, stickerbot.ErrUnconfirmed), errors.Is(err, stickerbot.ErrCoverUnconfirmed),
+	case errors.Is(err, stickerbot.ErrUnconfirmed), errors.Is(err, stickerbot.ErrDeleteUnconfirmed),
+		errors.Is(err, stickerbot.ErrCoverUnconfirmed),
 		errors.Is(err, stickerbot.ErrCoverRejected), errors.Is(err, stickerbot.ErrTitleRejected):
 		level = slog.LevelWarn
 	}
@@ -96,32 +104,78 @@ func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 // waiting out a 429 included.
 const replyBudget = 10 * time.Second
 
-// show puts text on the message msg of chat, or sends it as a new message when
-// there is none or the edit fails, and returns the id of the message that
-// shows it (msg if nothing does). It runs detached from the update within
-// replyBudget: the outcome of a use case is shown even if the update expired
-// meanwhile. A 429 on the edit is waited out once if it fits the budget. A
-// user who blocked the bot gets nothing. The use case is never repeated.
+// replyCtx is a context for a reply: it keeps ctx's values, not its
+// cancellation, and ends after replyBudget. The outcome of a use case is shown
+// even if the update expired meanwhile.
+func replyCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+}
+
+// show is showBy detached from the update, within replyBudget.
 func (h *handlers) show(ctx context.Context, b *bot.Bot, chat int64, msg int, text string, opts ...tg.MsgOpt) int {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+	ctx, cancel := replyCtx(ctx)
 	defer cancel()
-	out := h.out(b)
-	if msg != 0 {
-		err := editWaiting(ctx, out, chat, msg, text, opts...)
-		switch {
-		case err == nil:
-			return msg
-		case tg.IsBlocked(err):
-			out.LogFailure(ctx, slog.LevelInfo, "edit message", err)
-			return msg
-		case !tg.IsMessageGone(err):
-			out.LogFailure(ctx, slog.LevelWarn, "edit message", err)
-		}
+	return h.showBy(ctx, b, chat, msg, text, opts...)
+}
+
+// showBy puts text on the message msg of chat, or sends it as a new message
+// when there is none or the edit fails, and returns the id of the message that
+// shows it (msg if nothing does). A user who blocked the bot gets nothing. The
+// use case is never repeated.
+func (h *handlers) showBy(ctx context.Context, b *bot.Bot, chat int64, msg int, text string, opts ...tg.MsgOpt) int {
+	if msg != 0 && h.edit(ctx, b, chat, msg, text, opts...) {
+		return msg
 	}
-	if id := out.Send(ctx, chat, text, opts...); id != 0 {
+	if id := h.out(b).Send(ctx, chat, text, opts...); id != 0 {
 		return id
 	}
 	return msg
+}
+
+// edit edits a message and reports whether that settles it: the message shows
+// the text, or the user blocked the bot. A 429 is waited out once if it fits
+// ctx's deadline.
+func (h *handlers) edit(ctx context.Context, b *bot.Bot, chat int64, msg int, text string, opts ...tg.MsgOpt) bool {
+	out := h.out(b)
+	err := editWaiting(ctx, out, chat, msg, text, opts...)
+	switch {
+	case err == nil:
+		return true
+	case tg.IsBlocked(err):
+		out.LogFailure(ctx, slog.LevelInfo, "edit message", err)
+		return true
+	case !tg.IsMessageGone(err):
+		out.LogFailure(ctx, slog.LevelWarn, "edit message", err)
+	}
+	return false
+}
+
+// showDraft is show for the message of a draft, with a screen that is the same
+// under the preview's photo and without it. A nil kb leaves no buttons.
+func (h *handlers) showDraft(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) {
+	h.showDraftAs(ctx, b, d, func(draft) (string, *models.InlineKeyboardMarkup) { return text, kb })
+}
+
+// showDraftAs shows a draft's screen on its message. For the preview's photo it
+// edits the caption. If that fails the draft moves to a new message, always a
+// text, so the screen is built again for a draft without the photo.
+func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen func(draft) (string, *models.InlineKeyboardMarkup)) {
+	ctx, cancel := replyCtx(ctx)
+	defer cancel()
+	text, kb := screen(*d)
+	if !d.photo {
+		d.msg = h.showBy(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(kb))
+		return
+	}
+	if h.edit(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(kb), tg.OnCaption()) {
+		return
+	}
+	moved := *d
+	moved.photo = false
+	text, kb = screen(moved)
+	if moved.msg = h.out(b).Send(ctx, d.chat, text, tg.WithKeyboard(kb)); moved.msg != 0 {
+		*d = moved
+	}
 }
 
 // editWaiting edits a message and, if Telegram answers 429, waits the

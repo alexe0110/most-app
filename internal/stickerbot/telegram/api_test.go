@@ -23,7 +23,8 @@ import (
 // call is one request the bot made to the fake Bot API.
 type call struct {
 	method string
-	form   map[string]string
+	form   map[string]string // "text" of a photo is its caption
+	photo  string            // the uploaded photo
 	// failed means Telegram rejected the call: the user never saw it.
 	failed bool
 	// held means the call waits at a gate: Telegram has not acted on it yet.
@@ -71,6 +72,7 @@ type answer struct {
 	// applied means Telegram acted but the bot gets the error: a response lost
 	// after success. The call counts as delivered.
 	applied bool
+	drop    bool // the connection breaks instead of an answer; code is not used
 }
 
 // The answers below are shaped after the Bot API docs (Making requests and
@@ -187,6 +189,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for k, v := range r.Form {
 		form[k] = v[0]
 	}
+	if caption, ok := form["caption"]; ok {
+		form["text"] = caption
+	}
+	var photo []byte
+	if f, _, err := r.FormFile("photo"); err == nil { // most calls upload none
+		photo, _ = io.ReadAll(f) // an in-memory part always reads
+	}
 	var copied []int
 	if method == "copyMessages" {
 		_ = json.Unmarshal([]byte(form["message_ids"]), &copied) // a bad list copies nothing, as in Telegram
@@ -194,7 +203,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	i := len(a.calls)
 	gate := a.gates[method]
-	a.calls = append(a.calls, call{method: method, form: form, held: gate != nil})
+	a.calls = append(a.calls, call{method: method, form: form, photo: string(photo), held: gate != nil})
 	a.msgID++
 	id := a.msgID
 	ids := make([]map[string]int, len(copied))
@@ -210,6 +219,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ans := a.answerTo(i, method)
+	if ans.drop {
+		panic(http.ErrAbortHandler) // how a handler closes the connection
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if ans.code != 0 {
 		ans.write(w)
@@ -217,7 +229,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := `{"ok":true,"result":true}`
 	switch method {
-	case "sendMessage", "sendSticker":
+	case "sendMessage", "sendSticker", "sendPhoto":
 		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
 	case "copyMessage":
 		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id)
@@ -238,7 +250,7 @@ func (a *api) answerTo(i int, method string) answer {
 	if q := a.answers[method]; len(q) > 0 {
 		ans, a.answers[method] = q[0], q[1:]
 	}
-	a.calls[i].failed = ans.code != 0 && !ans.applied
+	a.calls[i].failed = (ans.code != 0 || ans.drop) && !ans.applied
 	a.calls[i].held = false
 	return ans
 }
@@ -273,16 +285,19 @@ func (a *api) last(t *testing.T, method string) call {
 	return cs[len(cs)-1]
 }
 
-// lastText is the newest text the user sees: a sent or edited message that
-// Telegram acted on and did not reject.
+// lastText is the newest text or caption the user sees: a sent or edited
+// message that Telegram acted on and did not reject.
 func (a *api) lastText(t *testing.T) call {
 	t.Helper()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i := len(a.calls) - 1; i >= 0; i-- {
 		c := a.calls[i]
-		if (c.method == "sendMessage" || c.method == "editMessageText") && !c.failed && !c.held {
-			return c
+		switch c.method {
+		case "sendMessage", "editMessageText", "sendPhoto", "editMessageCaption":
+			if !c.failed && !c.held {
+				return c
+			}
 		}
 	}
 	require.Fail(t, "nothing shown")

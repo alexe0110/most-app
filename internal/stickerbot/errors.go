@@ -30,6 +30,9 @@ var (
 	// ErrUnconfirmed means Telegram may or may not have added a sticker and
 	// reading the set back did not confirm it: adding again could make it twice.
 	ErrUnconfirmed = errors.New("stickerbot: outcome of adding a sticker is unknown")
+	// ErrDeleteUnconfirmed means Telegram may or may not have deleted one of
+	// several same stickers: deleting again could take a second one.
+	ErrDeleteUnconfirmed = errors.New("stickerbot: outcome of deleting one of the same stickers is unknown")
 	// ErrSetUnconfirmed means a new set may or may not exist, or may or may
 	// not be stored as a pack, and the bot could not confirm which: it is
 	// neither adopted nor deleted, a person settles it.
@@ -37,6 +40,9 @@ var (
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
+	// ErrStickerCopies means the set has the same sticker several times, so the
+	// one to undo cannot be told: nothing was deleted.
+	ErrStickerCopies = errors.New("stickerbot: several copies of the sticker in the set")
 	// ErrTitleRejected means Telegram refused a pack's new title: the old one stays.
 	ErrTitleRejected = errors.New("stickerbot: Telegram refused the title")
 	// ErrCoverKind means the pack's kind takes its cover another way.

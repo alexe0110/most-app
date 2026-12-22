@@ -104,7 +104,7 @@ func TestCreatePackSettlesTelegramAndTheStore(t *testing.T) {
 			}
 			require.True(t, got.Pack.Current)
 			set := e.sets.Set(got.Pack.Name)
-			require.Equal(t, set.Stickers[len(set.Stickers)-1].FileID, got.StickerFileID, "the new sticker is shown")
+			require.Equal(t, set.Stickers, []stickerbot.SetSticker{got.Sticker}, "the only sticker of a new pack")
 		})
 	}
 }

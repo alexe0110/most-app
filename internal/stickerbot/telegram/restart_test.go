@@ -17,6 +17,7 @@ func TestRestart_oldButtons(t *testing.T) {
 	const tok = "0123456789abcdef"
 	for _, data := range []string{
 		"st:e:" + tok + ":0", "st:m:" + tok, "st:g:" + tok + ":4x3", "st:b:" + tok,
+		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:x:" + tok,
 	} {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "устарела", data)
@@ -34,6 +35,28 @@ func TestRestart_oldButtons(t *testing.T) {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "недоступно")
 	}
+}
+
+// A preview waits in memory: after a restart its buttons change nothing, and the
+// picture sent again starts over.
+func TestRestart_preview(t *testing.T) {
+	e := defaultEnv(t)
+	e.photo("ph1", "")
+	e.text("🔥")
+	preview := e.api.last(t, "sendPhoto")
+	e.resetDialogs()
+
+	for _, data := range preview.data(t) {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "устарела", data)
+	}
+	require.Empty(t, e.api.all("editMessageCaption"))
+	require.Empty(t, e.sets.Names())
+
+	e.photo("ph1", "")
+	e.text("🔥")
+	e.confirm()
+	require.Equal(t, []int{1}, e.sets.Sizes())
 }
 
 // The buttons of /packs carry all they need, so they outlive a restart.
@@ -143,13 +166,20 @@ func TestStrangerCannotUseDraft(t *testing.T) {
 	e.send(strangerPress(btn))
 	require.Contains(t, e.lastToast(), "недоступно")
 	e.press(btn)
+	preview := e.api.lastText(t)
+	for _, data := range preview.data(t) {
+		e.send(strangerPress(data))
+		require.Contains(t, e.lastToast(), "недоступно")
+	}
+	require.Empty(t, e.repo.Live(userID))
+	e.press(preview.named(t, addIt))
 	require.Len(t, e.repo.Live(userID), 1, "the owner's tap still works")
 }
 
 func TestMalformedData(t *testing.T) {
 	e := defaultEnv(t)
 	malformed := []string{
-		"st:e:x", "st:e:tok:99", "st:g:tok:ax3", "st:zz",
+		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:zz",
 		"st:list:", "st:list:x1", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
 	}
 	for _, data := range malformed {

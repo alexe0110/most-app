@@ -121,7 +121,7 @@ func TestSender_classifiesRealTelegramErrors(t *testing.T) {
 
 			_, err := s.api.EditMessageText(t.Context(), &bot.EditMessageTextParams{ChatID: 1, MessageID: 2, Text: "x"})
 			require.Error(t, err)
-			err = apiError("editMessageText", err)
+			err = messageError("editMessageText", err)
 
 			require.Equal(t, tt.notModified, isNotModified(err))
 			require.Equal(t, tt.gone, IsMessageGone(err))
@@ -156,6 +156,12 @@ func TestSender_keyboardOnTheWire(t *testing.T) {
 		{"trySend with a nil keyboard omits reply_markup", func(s Sender, ctx context.Context) {
 			_, _ = s.TrySend(ctx, 42, "hi", WithKeyboard(nil))
 		}, "sendMessage", ""},
+		{"photo without keyboard", func(s Sender, ctx context.Context) {
+			_, _ = s.TrySendPhoto(ctx, 42, []byte("png"), "cap", WithKeyboard(nil))
+		}, "sendPhoto", ""},
+		{"photo keeps the keyboard", func(s Sender, ctx context.Context) {
+			_, _ = s.TrySendPhoto(ctx, 42, []byte("png"), "cap", WithKeyboard(sendTestKeyboard))
+		}, "sendPhoto", sendTestKeyboardJSON},
 		{"edit without WithKeyboard keeps the old keyboard", func(s Sender, ctx context.Context) {
 			s.Edit(ctx, 42, 7, "hi")
 		}, "editMessageText", ""},
@@ -349,6 +355,36 @@ func TestSender_goneMessageIsReportedToTheCaller(t *testing.T) {
 
 	require.True(t, IsMessageGone(err))
 	require.False(t, isNotModified(err))
+}
+
+// The SDK quotes an answer it cannot decode, and the answer to an edit is the
+// whole message: none of it may reach an error text or the log.
+func TestSender_unreadableEditAnswerIsNotQuoted(t *testing.T) {
+	t.Parallel()
+	const body = `{"ok":true,"result":{"message_id":7,"caption":"secret","photo":[{"file_id":"secret"}]` // cut short
+	s, srv, buf := newSendEnv(t, slog.LevelInfo)
+	srv.bodies = map[string]string{"editMessageText": body, "editMessageCaption": body, "editMessageReplyMarkup": body}
+
+	for _, opts := range [][]MsgOpt{nil, {OnCaption()}} {
+		err := s.TryEdit(t.Context(), 42, 7, "x", opts...)
+		require.ErrorContains(t, err, "editMessage")
+		require.NotContains(t, err.Error(), "secret")
+		require.False(t, IsRefusal(err))
+		s.Edit(t.Context(), 42, 7, "x", opts...)
+	}
+	s.SetKeyboard(t.Context(), 42, 7, sendTestKeyboard)
+	require.Equal(t, 3, strings.Count(buf.String(), `"level":"ERROR"`))
+	require.NotContains(t, buf.String(), "secret")
+}
+
+// The callers wait out a flood limit by its retry_after.
+func TestSender_editFloodLimitIsMatchable(t *testing.T) {
+	t.Parallel()
+	s, srv, _ := newSendEnv(t, slog.LevelInfo)
+	srv.fail = &apiFailure{code: 429, desc: "Too Many Requests: retry after 3"}
+
+	var limited *bot.TooManyRequestsError
+	require.ErrorAs(t, s.TryEdit(t.Context(), 42, 7, "x", OnCaption()), &limited)
 }
 
 func TestSender_logFailure(t *testing.T) {

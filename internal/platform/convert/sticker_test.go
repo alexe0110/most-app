@@ -92,6 +92,55 @@ func TestStickerPNGRejects(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidTarget)
 }
 
+func TestPNGOnWhite(t *testing.T) {
+	t.Parallel()
+	glass := image.NewNRGBA(image.Rect(0, 0, 40, 20))
+	draw.Draw(glass, image.Rect(0, 0, 20, 20), image.NewUniform(color.NRGBA{R: 255, A: 128}), image.Point{}, draw.Src)
+	tests := []struct {
+		name        string
+		img         image.Image
+		jpeg        bool
+		transparent bool
+	}{
+		{"opaque", noise(300, 200, false), false, false},
+		{"jpeg", noise(300, 200, false), true, false},
+		{"see-through and empty", glass, false, true},
+		{"reduced to a palette", noise(512, 512, true), false, true},
+		{"thin line", noise(2000, 3, false), false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sticker, err := StickerPNG(t.Context(), encodeTest(t, tt.img, tt.jpeg), stickerSide, stickerLimit)
+			require.NoError(t, err)
+
+			out, transparent, err := PNGOnWhite(t.Context(), sticker)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.transparent, transparent)
+			src, err := png.Decode(bytes.NewReader(sticker))
+			require.NoError(t, err)
+			got, err := png.Decode(bytes.NewReader(out))
+			require.NoError(t, err)
+			require.Equal(t, src.Bounds(), got.Bounds())
+			for y := range src.Bounds().Dy() {
+				for x := range src.Bounds().Dx() {
+					r, g, b, a := src.At(x, y).RGBA()
+					white := 0xffff - a // what shows through a premultiplied color
+					gr, gg, gb, ga := got.At(x, y).RGBA()
+					off := max(gr, r+white) - min(gr, r+white)
+					off = max(off, max(gg, g+white)-min(gg, g+white), max(gb, b+white)-min(gb, b+white))
+					if ga != 0xffff || off > 0x101 { // one of 256 levels
+						t.Fatalf("%d,%d: %v on white is not %v", x, y, src.At(x, y), got.At(x, y))
+					}
+				}
+			}
+		})
+	}
+	_, _, err := PNGOnWhite(t.Context(), []byte("not an image"))
+	require.ErrorIs(t, err, ErrUnsupportedFormat)
+}
+
 func TestThumbnailPNG(t *testing.T) {
 	t.Parallel()
 	const side, limit = 100, 128 * 1024

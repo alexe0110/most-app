@@ -42,7 +42,8 @@ func imageOf(m *models.Message) (string, string) {
 }
 
 // onImage takes a picture. Emoji in the caption make the sticker at once;
-// otherwise the bot asks for the emoji and offers the mosaic.
+// otherwise the bot asks for the emoji, to show the preview, and offers the
+// mosaic.
 func (h *handlers) onImage(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	if m.From == nil {
@@ -65,6 +66,7 @@ func (h *handlers) onImage(ctx context.Context, b *bot.Bot, u *models.Update) {
 	tok := h.st.beginImage(d)
 	if emoji, err := stickerbot.ParseEmoji(m.Caption); err == nil {
 		h.st.used.Set(tok, d.owner)
+		d.stage = stageCaption
 		d.msg = out.Send(ctx, m.Chat.ID, textWorking)
 		unlock()
 		h.addSticker(ctx, b, tok, d, emoji)
@@ -112,49 +114,6 @@ func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, m *models.Messag
 	h.st.prompted(tok, d)
 }
 
-// onEmojiButton makes the sticker with the emoji the user picked.
-func (h *handlers) onEmojiButton(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
-	out := h.out(b)
-	tok, emoji, ok := parseEmojiData(rest)
-	if !ok {
-		out.Answer(ctx, q.ID)
-		return
-	}
-	h.applyImageEmoji(ctx, b, q, tok, []string{emoji})
-}
-
-func (h *handlers) onRetryEmoji(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
-	h.applyImageEmoji(ctx, b, q, tok, nil)
-}
-
-func (h *handlers) applyImageEmoji(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string, emoji []string) {
-	out := h.out(b)
-	unlock, locked := h.st.lock(ctx, q.From.ID)
-	if !locked {
-		return
-	}
-	d, ok := h.st.take(tok, q.From.ID, func(d draft) bool {
-		if !d.image {
-			return false
-		}
-		if emoji != nil {
-			return true
-		}
-		var err error
-		emoji, err = stickerbot.ParseEmoji(d.emoji)
-		return err == nil
-	})
-	if !ok {
-		h.staleButton(ctx, b, q, tok, true)
-		unlock()
-		return
-	}
-	out.Answer(ctx, q.ID)
-	d.msg = h.show(ctx, b, d.chat, d.msg, textWorking)
-	unlock()
-	h.addSticker(ctx, b, tok, d, emoji)
-}
-
 // onText handles plain text: a pack title the bot asked for, or emoji for the
 // newest picture.
 func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
@@ -183,33 +142,39 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	emoji, parseErr := stickerbot.ParseEmoji(m.Text)
-	p, has := h.st.last.Get(m.From.ID)
-	d, active := h.st.peek(p.tok, m.From.ID)
+	tok, _ := h.st.last.Get(m.From.ID) // without one there is no draft either
+	d, active := h.st.peek(tok, m.From.ID)
 	switch {
-	case !has || !active || d.msg == 0:
+	case !active:
 		out.Send(ctx, m.Chat.ID, textNoDraft)
 	case parseErr != nil:
 		out.Send(ctx, m.Chat.ID, textNotEmoji)
 	default:
-		d, active = h.st.takeImage(p.tok, m.From.ID)
-		if !active {
-			out.Send(ctx, m.Chat.ID, textNoDraft)
-			break
+		d.emoji = strings.Join(emoji, " ")
+		if d.stage != stageRender && !d.photo && d.msg != 0 {
+			// The status goes below the user's message, not above it.
+			out.ClearKeyboard(ctx, d.chat, d.msg)
+			d.msg = 0
 		}
-		out.ClearKeyboard(ctx, p.chat, p.msg)
-		d.chat, d.msg = m.Chat.ID, out.Send(ctx, m.Chat.ID, textWorking)
+		render, ok := h.emojiChosen(ctx, b, tok, &d)
 		unlock()
-		h.addSticker(ctx, b, p.tok, d, emoji)
+		if !ok {
+			out.Send(ctx, m.Chat.ID, textNoDraft)
+		}
+		if render {
+			h.makePreview(ctx, b, tok, d)
+		}
 		return
 	}
 	unlock()
 }
 
 // addSticker runs AddSticker for a draft whose status message (d.msg) already
-// says the bot is working, and puts the result there. The new sticker follows
-// as a message with a delete button, so a wrong one is undone in a tap. tok is
-// the draft's token, to bring its buttons back after a failure worth retrying;
-// the draft is restored only while it remains current.
+// says the bot is working, and puts the result there. If it is certain which
+// sticker of the pack is the new one, it follows as a message with an undo
+// button, even if the update expired meanwhile. tok is the draft's token, to
+// bring its buttons back after a failure worth retrying; the draft is restored
+// only while it remains current.
 func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d draft, emoji []string) {
 	u, ok := userOf(ctx, &models.User{ID: d.owner})
 	if !ok {
@@ -228,15 +193,18 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 	if res.NewPack {
 		text = fmt.Sprintf(textAddedNew, h.Svc.ShortTitle(res.Pack.Title))
 	}
-	h.show(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(openKeyboard(res.Pack)))
-	if res.StickerFileID == "" {
+	h.showDraft(ctx, b, &d, text, openKeyboard(res.Pack))
+	if res.Sticker.UniqueID == "" {
 		return
 	}
-	del := h.st.put(draft{owner: d.owner, fileID: res.StickerFileID, setName: res.Pack.Name, chat: d.chat})
+	added := draft{owner: d.owner, uniqueID: res.Sticker.UniqueID, setName: res.Pack.Name, undo: true, chat: d.chat}
+	undo := h.st.put(added)
+	ctx, cancel := replyCtx(ctx)
+	defer cancel()
 	out := h.out(b)
-	if _, err := out.TrySendSticker(ctx, d.chat, res.StickerFileID, tg.WithKeyboard(oneButton(btnDelete, cbDelSticker+del))); err != nil {
+	if _, err := out.TrySendSticker(ctx, d.chat, res.Sticker.FileID, tg.WithKeyboard(draftKeyboard(undo, added))); err != nil {
 		out.LogFailure(ctx, logLevel(err), "send sticker", err)
-		h.st.drafts.Delete(del)
+		h.st.drafts.Delete(undo)
 	}
 }
 
@@ -244,32 +212,38 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 // work and the draft had buttons, they come back.
 func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
 	p := explain(err)
-	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+	waitCtx, cancel := replyCtx(ctx)
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)
 	if !locked {
-		h.show(ctx, b, d.chat, d.msg, p.text)
+		h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
 	defer unlock()
 	owner, used := h.st.used.Get(tok)
 	if !p.retry || !used || owner != d.owner || (d.image && !h.st.latest(tok, d.owner)) {
-		h.show(ctx, b, d.chat, d.msg, p.text)
+		h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
-	d.msg = h.show(ctx, b, d.chat, d.msg, p.text, tg.WithKeyboard(draftKeyboard(tok, d)))
+	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) { return p.text, draftKeyboard(tok, d) })
 	h.st.putBack(tok, d)
 }
 
-// draftKeyboard is the first choice a draft offers.
+// draftKeyboard is what a draft offers first and again after a failure: an
+// image, the step that failed.
 func draftKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	switch {
+	case d.image && d.stage == stagePreview:
+		return previewKeyboard(tok, d)
 	case d.image:
-		kb := emojiKeyboard(tok)
-		if d.emoji != "" {
-			kb.InlineKeyboard = append([][]models.InlineKeyboardButton{{button(btnRetry, cbRetryEmoji+tok)}}, kb.InlineKeyboard...)
+		again := cbRetryView
+		if d.stage == stageCaption {
+			again = cbRetryEmoji
 		}
-		return kb
+		retry := []models.InlineKeyboardButton{button(btnRetry, again+tok)}
+		return keyboard(append([][]models.InlineKeyboardButton{retry}, emojiKeyboard(tok).InlineKeyboard...)...)
+	case d.undo:
+		return oneButton(btnUndo, cbDelSticker+tok)
 	case d.cover:
 		return keyboard(
 			[]models.InlineKeyboardButton{button(btnMakeCover, cbCoverSticker+tok)},

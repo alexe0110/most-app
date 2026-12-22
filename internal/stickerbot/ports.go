@@ -96,6 +96,9 @@ type Files interface {
 type Converter interface {
 	// Sticker makes a static sticker: PNG, the longer side 512 px, at most 512 KB.
 	Sticker(ctx context.Context, data []byte) ([]byte, error)
+	// OnWhite puts a sticker made by Sticker on a white background, for a photo
+	// that shows no transparency, and reports whether it has transparent pixels.
+	OnWhite(ctx context.Context, sticker []byte) (png []byte, transparent bool, err error)
 	// Size reads the image's dimensions without decoding it.
 	Size(ctx context.Context, data []byte) (width, height int, err error)
 	// Tiles crops the image to the grid's proportions and cuts it into
@@ -119,7 +122,9 @@ type Sets interface {
 	Add(ctx context.Context, user int64, name string, st InputSticker) error
 	// Get reads a set; ErrSetGone if it no longer exists.
 	Get(ctx context.Context, name string) (Set, error)
-	// DeleteSticker removes a sticker from its set; ErrStickerGone if it is not there.
+	// DeleteSticker removes a sticker from its set by the file id of a fresh
+	// Get; ErrStickerGone if it is not there. Any error that is not a refusal
+	// may come after Telegram removed it.
 	DeleteSticker(ctx context.Context, fileID string) error
 	// DeleteSet deletes a set; ErrSetGone if it no longer exists.
 	DeleteSet(ctx context.Context, name string) error
@@ -173,6 +178,17 @@ func (s Set) Sticker(uniqueID string) (SetSticker, bool) {
 		return SetSticker{}, false
 	}
 	return s.Stickers[i], true
+}
+
+// copies counts the set's stickers with the unique id.
+func (s Set) copies(uniqueID string) int {
+	n := 0
+	for _, st := range s.Stickers {
+		if st.UniqueID == uniqueID {
+			n++
+		}
+	}
+	return n
 }
 
 // SetSticker is one sticker of a set.

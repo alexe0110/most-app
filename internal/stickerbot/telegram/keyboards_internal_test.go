@@ -31,6 +31,8 @@ func TestKeyboardsFit(t *testing.T) {
 	btn := packButton{id, from}
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok),
+		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data
+		draftKeyboard(tok, draft{image: true}), draftKeyboard(tok, draft{image: true, stage: stageCaption}), draftKeyboard(tok, draft{undo: true}),
 		gridKeyboard(tok, stickerbot.Grids(800, 600)),
 		gridKeyboard(tok, stickerbot.Grids(100, 2000)),
 		packsKeyboard(stickerbot.PackPage{
@@ -138,6 +140,14 @@ func TestParseCallbackData(t *testing.T) {
 		_, _, ok := parseEmojiData(bad)
 		require.False(t, ok, bad)
 	}
+	tok, revision, ok := parseAddData("abc:12")
+	require.True(t, ok)
+	require.Equal(t, "abc", tok)
+	require.Equal(t, uint64(12), revision)
+	for _, bad := range []string{"abc", "abc:", "abc:-1", "abc:x"} {
+		_, _, ok := parseAddData(bad)
+		require.False(t, ok, bad)
+	}
 	tok, g, ok := parseGridData("abc:10x5")
 	require.True(t, ok)
 	require.Equal(t, "abc", tok)
@@ -202,6 +212,8 @@ func TestExplain(t *testing.T) {
 	require.False(t, known(fmt.Errorf("boom")))
 	unconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrUnconfirmed, &stickerbot.RateLimitedError{RetryAfter: 1e9})
 	require.Equal(t, problem{textUnconfirmed, false}, explain(unconfirmed), "never offered as a retry")
+	deleteUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrDeleteUnconfirmed, context.DeadlineExceeded)
+	require.Equal(t, problem{textDeleteUnconfirmed, false}, explain(deleteUnconfirmed))
 	require.True(t, explain(fmt.Errorf("%w: %w", stickerbot.ErrCoverUnconfirmed, context.DeadlineExceeded)).retry)
 	require.True(t, explain(stickerbot.ErrCoverRejected).retry)
 	require.False(t, explain(stickerbot.ErrSetChanged).retry)

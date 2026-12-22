@@ -1,7 +1,9 @@
 package tg
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -29,6 +31,37 @@ func (s Sender) TrySendSticker(ctx context.Context, chatID int64, fileID string,
 		return 0, nil
 	}
 	return msg.ID, nil
+}
+
+// TrySendPhoto uploads a PNG as a photo with a caption, with the keyboard of
+// WithKeyboard, and returns the message id. Telegram shows a photo without
+// transparency and refuses extreme proportions.
+func (s Sender) TrySendPhoto(ctx context.Context, chatID int64, png []byte, caption string, opts ...MsgOpt) (int, error) {
+	o := collect(opts)
+	params := &bot.SendPhotoParams{
+		ChatID: chatID, Caption: caption, Photo: &models.InputFileUpload{Filename: "photo.png", Data: bytes.NewReader(png)},
+	}
+	if o.kb != nil {
+		params.ReplyMarkup = o.kb
+	}
+	start := time.Now()
+	msg, err := s.api.SendPhoto(ctx, params)
+	TraceAPI(ctx, s.log, "sendPhoto", start)
+	if err != nil {
+		return 0, messageError("sendPhoto", err)
+	}
+	if msg == nil {
+		return 0, nil
+	}
+	return msg.ID, nil
+}
+
+// IsRefusal reports an answer by which Telegram refused a call, a 4xx or a
+// flood limit: it did nothing. After any other error it may have acted.
+func IsRefusal(err error) bool {
+	var limited *bot.TooManyRequestsError
+	return IsBlocked(err) || errors.As(err, &limited) || errors.Is(err, bot.ErrorForbidden) || errors.Is(err, bot.ErrorBadRequest) ||
+		errors.Is(err, bot.ErrorNotFound) || errors.Is(err, bot.ErrorConflict) || errors.Is(err, bot.ErrorUnauthorized)
 }
 
 // StarsInvoice is a one-time purchase in Telegram Stars (stars.Currency, no

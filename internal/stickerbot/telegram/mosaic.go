@@ -16,7 +16,6 @@ import (
 // onMosaic offers mosaic sizes for the picture, or the Pro offer when the free
 // mosaics are used up. The draft stays: the user may still go back to emoji.
 func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
-	out := h.out(b)
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
 		return
@@ -27,10 +26,10 @@ func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 		unlock()
 		return
 	}
-	d.revision++
+	d.change()
 	h.st.prompted(tok, d)
-	out.Answer(ctx, q.ID)
 	unlock()
+	h.out(b).Answer(ctx, q.ID)
 	u, ok := userOf(ctx, &q.From)
 	if !ok {
 		return
@@ -48,17 +47,15 @@ func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 	if !ok || current.revision != d.revision {
 		return
 	}
-	chat, msg := d.chat, d.msg
 	if err != nil {
-		d.msg = h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
+		h.showDraft(ctx, b, &d, explain(err).text, mosaicFailKeyboard(tok, err))
 	} else {
 		text := textMosaicAsk
 		if offer.FreeLeft >= 0 {
 			text += fmt.Sprintf(textMosaicLeft, offer.FreeLeft, stickerbot.FreeMosaics)
 		}
-		d.msg = h.show(ctx, b, chat, msg, text, tg.WithKeyboard(gridKeyboard(tok, offer.Grids)))
+		h.showDraft(ctx, b, &d, text, gridKeyboard(tok, offer.Grids))
 	}
-	d.chat = chat
 	h.st.prompted(tok, d)
 }
 
@@ -73,22 +70,26 @@ func mosaicFailKeyboard(tok string, err error) *models.InlineKeyboardMarkup {
 	return keyboard(back)
 }
 
-// onBackToEmoji returns the prompt to the emoji choice.
+// onBackToEmoji returns to the emoji choice, from the sizes of a mosaic or from
+// the preview.
 func (h *handlers) onBackToEmoji(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
 		return
 	}
-	defer unlock()
 	d, ok := h.st.peek(tok, q.From.ID)
 	if !ok || !d.image {
 		h.staleButton(ctx, b, q, tok, true)
+		unlock()
 		return
 	}
-	h.out(b).Answer(ctx, q.ID)
-	d.revision++
-	d.msg = h.show(ctx, b, d.chat, d.msg, textAskEmoji, tg.WithKeyboard(emojiKeyboard(tok)))
+	d.change()
+	d.stage = stageEmoji
+	h.st.prompted(tok, d) // before the screen: a preview being made no longer counts
+	h.showDraft(ctx, b, &d, textAskEmoji, emojiKeyboard(tok))
 	h.st.prompted(tok, d)
+	unlock()
+	h.out(b).Answer(ctx, q.ID)
 }
 
 // onGrid makes the mosaic of the size the user picked.
@@ -115,29 +116,29 @@ func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 		unlock()
 		return
 	}
-	d.msg = h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicWork, g.Tiles()))
+	h.showDraft(ctx, b, &d, fmt.Sprintf(textMosaicWork, g.Tiles()), nil)
 	unlock()
 	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, g)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
 		p := explain(err)
-		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replyBudget)
+		waitCtx, cancel := replyCtx(ctx)
 		defer cancel()
 		unlock, locked := h.st.lock(waitCtx, d.owner)
 		if !locked {
-			h.show(ctx, b, d.chat, d.msg, p.text)
+			h.showDraft(ctx, b, &d, p.text, nil)
 			return
 		}
 		defer unlock()
 		if (!p.retry && !errors.Is(err, stickerbot.ErrMosaicLimit)) || !h.st.latest(tok, d.owner) {
-			h.show(ctx, b, d.chat, d.msg, p.text)
+			h.showDraft(ctx, b, &d, p.text, nil)
 			return
 		}
-		d.msg = h.show(ctx, b, d.chat, d.msg, p.text, tg.WithKeyboard(mosaicFailKeyboard(tok, err)))
+		h.showDraft(ctx, b, &d, p.text, mosaicFailKeyboard(tok, err))
 		h.st.putBack(tok, d)
 		return
 	}
-	h.show(ctx, b, d.chat, d.msg, fmt.Sprintf(textMosaicDone, g), tg.WithKeyboard(openKeyboard(res.Pack)))
+	h.showDraft(ctx, b, &d, fmt.Sprintf(textMosaicDone, g), openKeyboard(res.Pack))
 	if h.MosaicMessage && len(res.EmojiIDs) == g.Tiles() {
 		text, entities := mosaicMessage(g, res.EmojiIDs)
 		if _, err := out.TrySend(ctx, d.chat, text, tg.WithEntities(entities)); err != nil {

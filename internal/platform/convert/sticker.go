@@ -32,6 +32,25 @@ func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, er
 	})
 }
 
+// PNGOnWhite puts a PNG on a white background, for a place that shows no
+// transparency, and reports whether it had transparent pixels at all.
+func PNGOnWhite(ctx context.Context, img []byte) ([]byte, bool, error) {
+	var transparent bool // of the render's goroutine until it returned nil
+	out, err := runBytes(ctx, func(context.Context) ([]byte, error) {
+		src, err := decodeUpright(img)
+		if err != nil {
+			return nil, err
+		}
+		flat := flattenOnWhite(src)
+		transparent = flat != src
+		return encodePNG(flat)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, transparent, nil
+}
+
 // ThumbnailPNG fits the whole JPEG, PNG or WEBP image into a transparent
 // square of side pixels, in the middle and with its proportions kept, and
 // encodes a PNG of at most maxBytes.

@@ -170,6 +170,7 @@ func TestRename_waits(t *testing.T) {
 		e.startRename(e.ownPack())
 		e.photo("ph2", "")
 		e.text("🔥")
+		e.confirm()
 		require.Contains(t, e.api.lastText(t).form["text"], "Добавил в пак")
 	})
 	t.Run("rename after an image", func(t *testing.T) {

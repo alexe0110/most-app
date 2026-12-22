@@ -65,7 +65,8 @@ func TestMosaicFreeLimitOffersPro(t *testing.T) {
 	require.Contains(t, limit.data(t), "st:buy")
 	e.press(limit.button(t, "st:b:"))
 	e.press(e.api.last(t, "editMessageText").button(t, "st:e:"))
-	require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Создал пак", "stickers stay free")
+	e.confirm()
+	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак", "stickers stay free")
 }
 
 func TestMosaicWithoutGrid(t *testing.T) {
@@ -143,6 +144,7 @@ func TestImageEndsTitleWait(t *testing.T) {
 	require.Empty(t, e.repo.SettingsByUser[userID].NextTitle)
 	e.photo("ph1", "")
 	e.text("🔥")
+	e.confirm()
 	require.Len(t, e.repo.Live(userID), 1)
 	require.Equal(t, "Мои стикеры @most_stickers_bot", e.repo.Live(userID)[0].Title)
 }
@@ -188,6 +190,7 @@ func TestLateGridOfferDoesNotOverwriteSticker(t *testing.T) {
 	}()
 	gate.RequireEntered(t)
 	e.press(emoji)
+	e.confirm()
 	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
 	gate.Release()
 	require.NoError(t, stickerbottest.RequireReturn(t, returned))
@@ -203,5 +206,6 @@ func TestImageInvalidatesTitleCancel(t *testing.T) {
 	e.press(cancel)
 	require.Contains(t, e.lastToast(), "недоступно")
 	e.text("🔥")
+	e.confirm()
 	require.Equal(t, "Коты @"+botName, e.repo.Live(userID)[0].Title)
 }

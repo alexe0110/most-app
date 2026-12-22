@@ -64,7 +64,7 @@ func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	unlock()
 	h.out(b).Answer(ctx, q.ID)
 	d.chat, d.msg = where(q)
-	d.msg = h.show(ctx, b, d.chat, d.msg, textWorking)
+	h.showDraft(ctx, b, &d, textWorking, nil)
 	emoji, err := stickerbot.ParseEmoji(d.emoji)
 	if err != nil {
 		emoji = []string{defaultEmoji}
@@ -72,9 +72,10 @@ func (h *handlers) onCopy(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	h.addSticker(ctx, b, tok, d, emoji)
 }
 
-// onDeleteSticker removes the sticker from the user's pack. The button is on
-// a text prompt or under the sticker itself; a sticker message has no text to
-// edit, so the result then comes as a new message.
+// onDeleteSticker removes the sticker from the user's pack: one the user sent, or
+// the one the bot has just added, to undo that. The button is on a text prompt
+// or under the sticker itself; a sticker message has no text to edit, so the
+// result then comes as a new message.
 func (h *handlers) onDeleteSticker(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
 	out := h.out(b)
 	unlock, locked := h.st.lock(ctx, q.From.ID)
@@ -98,7 +99,21 @@ func (h *handlers) onDeleteSticker(ctx context.Context, b *bot.Bot, q *models.Ca
 	if !ok {
 		return
 	}
-	p, err := h.Svc.DeleteSticker(ctx, u, d.setName, d.fileID)
+	remove := h.Svc.DeleteSticker
+	if d.undo {
+		remove = h.Svc.UndoAdd
+	}
+	p, err := remove(ctx, u, d.setName, d.uniqueID)
+	if errors.Is(err, stickerbot.ErrStickerCopies) || errors.Is(err, stickerbot.ErrDeleteUnconfirmed) {
+		// Which of the same stickers are left, the user sees only in the pack.
+		h.logFailure(ctx, "delete sticker", err)
+		pack := stickerbot.Pack{Kind: stickerbot.KindMosaic, Name: d.setName}
+		if d.undo || d.cover {
+			pack.Kind = stickerbot.KindStickers
+		}
+		h.show(ctx, b, d.chat, d.msg, explain(err).text, tg.WithKeyboard(openKeyboard(pack)))
+		return
+	}
 	if err != nil {
 		h.logFailure(ctx, "delete sticker", err)
 		h.failDraft(ctx, b, tok, d, err)

@@ -226,7 +226,7 @@ func stickerErr(op string, err error) error {
 		domain = stickerbot.ErrStickerGone
 	case mentions(err, "STICKER_PNG", "STICKER_FILE_INVALID", "IMAGE_PROCESS_FAILED", "wrong file"):
 		domain = stickerbot.ErrUnsupportedImage
-	case rejected(err):
+	case tg.IsRefusal(err): // a 4xx: Telegram read the request and changed nothing
 		return fmt.Errorf("%w: %w", tg.APIError(op, err), stickerbot.ErrRejected)
 	default:
 		// A 5xx, a transport or a context error: Telegram may have acted. The
@@ -234,13 +234,6 @@ func stickerErr(op string, err error) error {
 		return tg.PrivateAPIError(op, err)
 	}
 	return fmt.Errorf("%s: %w", op, domain)
-}
-
-// rejected reports a 4xx answer of the Bot API: Telegram read the request
-// and refused it, so it changed nothing.
-func rejected(err error) bool {
-	return errors.Is(err, bot.ErrorBadRequest) || errors.Is(err, bot.ErrorForbidden) ||
-		errors.Is(err, bot.ErrorNotFound) || errors.Is(err, bot.ErrorConflict) || errors.Is(err, bot.ErrorUnauthorized)
 }
 
 func mentions(err error, texts ...string) bool {

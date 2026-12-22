@@ -26,7 +26,7 @@ func TestAddStickerStartsFirstPack(t *testing.T) {
 	require.Equal(t, "Мои стикеры @"+bot, got.Pack.Title)
 	require.True(t, strings.HasSuffix(got.Pack.Name, "_by_"+bot))
 	require.True(t, got.Pack.Current)
-	require.NotEmpty(t, got.StickerFileID)
+	require.NotEmpty(t, got.Sticker.FileID)
 	require.Len(t, e.sets.Set(got.Pack.Name).Stickers, 1)
 
 	got2, err := e.svc.AddSticker(ctx, alice, "photo-2", []string{"🔥", "😀"})
@@ -260,6 +260,75 @@ func TestAddStickerFailures(t *testing.T) {
 
 			require.ErrorIs(t, err, tt.want)
 			requireOutcome(t, e, tt.after)
+		})
+	}
+}
+
+// The added sticker is named only when the reads of the set before and after the
+// add leave no other candidate.
+func TestAddStickerNamesTheAddedOne(t *testing.T) {
+	t.Parallel()
+	first := func(e *env) *stickerbottest.FakeSet { return e.sets.Sets[e.sets.Names()[0]] }
+	tests := []struct {
+		name string
+		// before is done ahead of the add, between after the bot read the set
+		// and before Telegram adds.
+		before, between func(e *env)
+		known           bool
+		gets            int // reads of the set during the add
+	}{
+		{name: "one more", known: true, gets: 2},
+		{
+			name: "answer lost", known: true, gets: 2,
+			before: func(e *env) { e.sets.Lose("Add", context.DeadlineExceeded) },
+		},
+		{
+			name: "the same picture is in the pack", gets: 2,
+			before: func(e *env) { e.sets.NextUnique = first(e).Stickers[0].UniqueID },
+		},
+		{name: "another sticker added in @Stickers", gets: 2, between: func(e *env) { e.sets.Fill(e.sets.Names()[0], 1) }},
+		{name: "one replaced in @Stickers", gets: 2, between: func(e *env) { first(e).Stickers[0].UniqueID = "replaced" }},
+		{
+			// As many as expected and one unknown, which is not ours: our
+			// picture was there already.
+			name: "one replaced and the same picture added", gets: 2,
+			before:  func(e *env) { e.sets.NextUnique = first(e).Stickers[1].UniqueID },
+			between: func(e *env) { first(e).Stickers[0].UniqueID = "replaced" },
+		},
+		{name: "one removed in @Stickers", gets: 2, between: func(e *env) { first(e).Stickers = first(e).Stickers[1:] }},
+		{name: "not read", gets: 2, before: func(e *env) { e.sets.Fail("Get", errors.New("boom")) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			e.addStickers(t, 2)
+			if tt.before != nil {
+				tt.before(e)
+			}
+			gets := e.sets.Count("Get")
+			gate := e.sets.Block("Add")
+			var got stickerbot.Added
+			errs := make(chan error, 1)
+			go func() {
+				var err error
+				got, err = e.svc.AddSticker(context.Background(), alice, "a", smile)
+				errs <- err
+			}()
+			gate.RequireEntered(t)
+			if tt.between != nil {
+				tt.between(e)
+			}
+			gate.Release()
+
+			require.NoError(t, stickerbottest.RequireReturn(t, errs))
+			require.Equal(t, gets+tt.gets, e.sets.Count("Get"))
+			if !tt.known {
+				require.Zero(t, got.Sticker)
+				return
+			}
+			set := e.sets.Set(got.Pack.Name)
+			require.Equal(t, set.Stickers[2], got.Sticker)
 		})
 	}
 }
