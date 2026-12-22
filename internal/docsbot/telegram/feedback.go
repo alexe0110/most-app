@@ -14,6 +14,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/feedback"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // Second segment of the feedback button data: where the request starts.
@@ -33,7 +34,7 @@ var scenarioPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 // newFeedbackDesk is the support desk of the bot: the shared flow with the
 // bot's texts, links and events. after is the timer of the document albums, so
 // one test hook drives both.
-func newFeedbackDesk(svc *docsbot.Service, chat int64, after AfterFunc, log *slog.Logger) *feedback.Desk {
+func newFeedbackDesk(svc *docsbot.Service, chat int64, after tg.AfterFunc, log *slog.Logger) *feedback.Desk {
 	return feedback.New(feedback.Config{
 		Chat: chat, Store: feedbackLinks{svc: svc}, Tracker: feedbackLinks{svc: svc},
 		CancelData: feedbackCancelData,

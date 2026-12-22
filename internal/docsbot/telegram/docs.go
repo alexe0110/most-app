@@ -45,7 +45,9 @@ type docs struct {
 	origins *tg.TTLMap[originKey, string]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
 	settingsMsgs *tg.TTLMap[int64, int]
-	albums       *albumBuffer
+	// albums collects the parts of an album; albumTimer times its end, nil: time.AfterFunc.
+	albums     *tg.Groups[string, albumState]
+	albumTimer tg.AfterFunc
 	// feedbackChat is where feedback goes and replies come from; zero: feedback is
 	// off. Set by WithFeedbackChat; the desk is built from it once all options apply.
 	feedbackChat int64
@@ -82,7 +84,6 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		searches:     tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
 		settingsMsgs: tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now),
-		albums:       newAlbumBuffer(),
 
 		driveFolder: gdrive.DefaultRootFolder,
 
@@ -95,7 +96,8 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 	for _, opt := range opts {
 		opt(d)
 	}
-	d.feedback = newFeedbackDesk(svc, d.feedbackChat, d.albums.after, log)
+	d.albums = newAlbums(d.albumTimer)
+	d.feedback = newFeedbackDesk(svc, d.feedbackChat, d.albumTimer, log)
 	return d
 }
 

@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -36,47 +35,12 @@ type albumState struct {
 	caption  string
 	images   []converter.AlbumImage // fresh image files, for the PDF offer
 	nonImage bool                   // the album holds a file the PDF can't take
-	stop     func() bool
 }
 
-// albumBuffer debounces albums per media_group_id.
-type albumBuffer struct {
-	mu    sync.Mutex
-	after AfterFunc
-	m     map[string]*albumState
-}
-
-func newAlbumBuffer() *albumBuffer {
-	return &albumBuffer{after: realAfterFunc, m: map[string]*albumState{}}
-}
-
-// add applies update to the album's state and (re)arms the flush timer; flush
-// runs once, feedback.DefaultAlbumDebounce after the last add, with a snapshot
-// of the state: the wait for the parts of any Telegram album, the support
-// desk's albums included.
-func (a *albumBuffer) add(key string, update func(*albumState), flush func(albumState)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	st := a.m[key]
-	if st == nil {
-		st = &albumState{}
-		a.m[key] = st
-	}
-	update(st)
-	if st.stop != nil {
-		st.stop()
-	}
-	st.stop = a.after(feedback.DefaultAlbumDebounce, func() {
-		a.mu.Lock()
-		if a.m[key] != st {
-			a.mu.Unlock()
-			return
-		}
-		delete(a.m, key)
-		snapshot := *st
-		a.mu.Unlock()
-		flush(snapshot)
-	})
+// newAlbums collects the parts of albums, by user and media_group_id. The wait
+// is that of the support desk's albums: it fits any Telegram album.
+func newAlbums(after tg.AfterFunc) *tg.Groups[string, albumState] {
+	return tg.NewGroups[string, albumState](tg.GroupLimits{Quiet: feedback.DefaultAlbumDebounce, Open: tg.MaxStoreEntries}, after)
 }
 
 // collectAlbum records one received album file and schedules the single picker.
@@ -89,7 +53,7 @@ func (d *docs) collectAlbum(ctx context.Context, b *bot.Bot, m *models.Message, 
 	caption := captionTitle(m.Caption)
 	detached := tg.AlbumContext(ctx) // the flush outlives this update's request
 	isImage := in.Kind == docsbot.KindPhoto || converter.SupportedImageMIME(in.MIME)
-	d.albums.add(fmt.Sprintf("%s:%s", user, group), func(st *albumState) {
+	d.albums.Add(fmt.Sprintf("%s:%s", user, group), func(st *albumState) {
 		st.chatID, st.user, st.tgUser, st.group = chatID, user, tgUser, group
 		if st.caption == "" {
 			st.caption = caption
