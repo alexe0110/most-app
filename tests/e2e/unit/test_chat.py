@@ -19,7 +19,7 @@ from dump import FOREIGN, Dump
 import screens_files
 import screens_stickers
 import telegram_local
-from telegram_local import FLOOD_LIMIT, UPLOAD_FLOOD_LIMIT, BotChat, PatientClient, button_link
+from telegram_local import FLOOD_LIMIT, BotChat, PatientClient, button_link
 
 
 RUN = "e2e-f1-1a2b3c4d"
@@ -295,10 +295,11 @@ async def test_sending_files(chat: BotChat, client: FakeClient) -> None:
 
 @pytest.mark.parametrize(("error", "waits", "sent"), [
     (FloodWaitError, [3], 2),
-    (FloodWaitError, [10, 10], 2),
+    (FloodWaitError, [20, 20], 3),
+    (FloodWaitError, [40, 40], 2),
     (FloodWaitError, [FLOOD_LIMIT + 1], 1),
     (FloodPremiumWaitError, [20, 20], 3),
-    (FloodPremiumWaitError, [UPLOAD_FLOOD_LIMIT + 1], 1),
+    (FloodPremiumWaitError, [FLOOD_LIMIT + 1], 1),
     (RPCError, [0], 1),
 ])
 async def test_client_waits_only_when_telegram_asks_to(

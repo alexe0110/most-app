@@ -22,10 +22,10 @@ from dump import Attachment, Dump, Screen, button_title, numberless
 RPC_TIMEOUT = 20
 REPLY_TIMEOUT = 30
 UPLOAD_TIMEOUT = 120
-# How long one request may wait in all. The first fits into RPC_TIMEOUT; without Premium Telegram also slows
-# down the parts of a large file, and uploads have longer timeouts.
-FLOOD_LIMIT = 15
-UPLOAD_FLOOD_LIMIT = 60
+# How long one request may wait in all when Telegram asks to slow down. It does so after several clicks in a
+# row and, without Premium, between the parts of a large file, so clicks and uploads have longer timeouts.
+FLOOD_LIMIT = 60
+CLICK_TIMEOUT = FLOOD_LIMIT + RPC_TIMEOUT
 POLL_INTERVAL = 1
 HISTORY_LIMIT = 100
 LAST_SCREENS = 10
@@ -67,7 +67,7 @@ class PatientClient(TelegramClient):
             except (FloodWaitError, FloodPremiumWaitError) as error:
                 seconds = max(error.seconds, 1)
                 waited += seconds
-                if waited > (UPLOAD_FLOOD_LIMIT if isinstance(error, FloodPremiumWaitError) else FLOOD_LIMIT):
+                if waited > FLOOD_LIMIT:
                     raise
                 self._dump.flood_wait(seconds)
                 await asyncio.sleep(seconds)
@@ -244,7 +244,7 @@ class BotChat:
             same = text_of(fresh) == text_of(message) and fresh.reply_markup == message.reply_markup
             require(len(buttons) == 1 and (vouched and same or self.dump.run_name in text_of(fresh)),
                     "Удалять можно только то, что создано этим запуском.")
-        await rpc("Нажатие кнопки", self._press(fresh.id, buttons[0].type.data))
+        await rpc("Нажатие кнопки", self._press(fresh.id, buttons[0].type.data), CLICK_TIMEOUT)
 
     async def wait(
         self, since: Message, matches: Matcher, expected: str, timeout: float = REPLY_TIMEOUT
