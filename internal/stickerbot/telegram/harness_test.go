@@ -371,3 +371,16 @@ func (r *ledgerRepo) AddPayment(
 	}
 	return r.FakeRepo.AddPayment(ctx, p, period, at)
 }
+
+// pressUpdate is a tap on a button of message 50, to send under its own ctx.
+func pressUpdate(data string) *models.Update {
+	return &models.Update{CallbackQuery: &models.CallbackQuery{
+		ID: "cb", From: models.User{ID: userTg}, Data: data,
+		Message: models.MaybeInaccessibleMessage{Message: &models.Message{ID: 50, Chat: private()}},
+	}}
+}
+
+func awaitReturn(t *testing.T, returned <-chan error) error {
+	t.Helper()
+	return stickerbottest.RequireReturn(t, returned)
+}

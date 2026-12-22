@@ -15,7 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A preview left alone for longer than a draft lives adds nothing.
+// A preview or an undo button left alone for longer than a draft lives does
+// nothing.
 func TestPreviewExpires(t *testing.T) {
 	const user = 7
 	calls := make(chan string, 8)
@@ -33,6 +34,8 @@ func TestPreviewExpires(t *testing.T) {
 	tok := h.st.beginImage(d)
 	d.stage, d.emoji, d.photo = stagePreview, "🔥", true
 	h.st.prompted(tok, d)
+	added := draft{owner: user, uniqueID: "u", setName: "s", undo: true, chat: user}
+	undo := h.st.put(added)
 	now = now.Add(draftTTL + time.Second)
 
 	for _, row := range previewKeyboard(tok, d).InlineKeyboard {
@@ -41,4 +44,9 @@ func TestPreviewExpires(t *testing.T) {
 		require.Equal(t, "answerCallbackQuery "+textDraftGone, <-calls, row[0].Text)
 		require.Empty(t, calls, row[0].Text)
 	}
+
+	press := &models.CallbackQuery{ID: "cb", From: models.User{ID: user}, Data: draftKeyboard(undo, added).InlineKeyboard[0][0].CallbackData}
+	h.callback(context.Background(), b, &models.Update{CallbackQuery: press})
+	require.Equal(t, "answerCallbackQuery "+textActionGone, <-calls)
+	require.Empty(t, calls)
 }

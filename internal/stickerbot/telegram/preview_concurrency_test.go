@@ -41,6 +41,8 @@ func TestPreview_lateRender(t *testing.T) {
 		{"back to the emoji", func(e *env, s call) { e.press("st:b:" + tokenOf(e.t, s)) }, 0, "Какой эмодзи", ""},
 		{"/newpack", func(e *env, _ call) { e.text("/newpack") }, 0, "Как назвать новый пак", ""},
 		{"deleted data", func(e *env, _ call) { e.press("st:wy") }, 0, "Удалил твои данные", ""},
+		{"a file over 20 MB", func(e *env, _ call) { e.sendTooLarge() }, 0, "20 МБ", ""},
+		{"a pack rename", func(e *env, _ call) { e.startRenameOfAnotherPack() }, 0, "Сейчас пак называется", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,7 +67,7 @@ func TestPreview_lateRender(t *testing.T) {
 			require.Len(t, e.api.all("sendPhoto"), tt.photos)
 			require.Len(t, e.api.all("deleteMessage"), 1, "the status does not stay behind")
 			require.Equal(t, 2, script.Count("Sticker"), "the failed render and the held one")
-			require.Empty(t, e.sets.Calls(), "nothing was added")
+			require.Zero(t, e.sets.Count("Upload"), "nothing was added")
 			if tt.emoji == "" {
 				require.Empty(t, e.api.lastText(t).named(t, addIt))
 				return
