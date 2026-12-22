@@ -9,10 +9,11 @@ import (
 )
 
 type DocsSetting struct {
-	UserID          pgtype.UUID
-	InlineEnabled   bool
-	UpdatedAt       pgtype.Timestamptz
-	StorageProvider pgtype.Text
+	UserID            pgtype.UUID
+	InlineEnabled     bool
+	UpdatedAt         pgtype.Timestamptz
+	StorageProvider   pgtype.Text
+	ReconnectPromptAt pgtype.Timestamptz
 }
 
 type Document struct {
@@ -107,13 +108,14 @@ type OauthState struct {
 }
 
 type StatusMessage struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	ChatID    int64
-	MessageID int64
-	CreatedAt pgtype.Timestamptz
-	ClosedAt  pgtype.Timestamptz
-	Kind      string
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	ChatID     int64
+	MessageID  int64
+	CreatedAt  pgtype.Timestamptz
+	ClosedAt   pgtype.Timestamptz
+	Kind       string
+	LastEditAt pgtype.Timestamptz
 }
 
 type User struct {

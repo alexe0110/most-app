@@ -315,10 +315,9 @@ select count(*) as total,
 from documents
 where user_id = $3
   and status = 'saved'
-  and backup_status = 'backed_up'
-  and remote_id is not null
-  and backup_provider = $4
-  and (coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
+  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $4)
+    or (backup_reason = 'independent' and $4 = 'yandex'))
+  and (remote_id is null or coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
 `
 
 type CountCopiesToCheckParams struct {
@@ -812,10 +811,9 @@ select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remo
 from documents
 where user_id = $1
   and status = 'saved'
-  and backup_status = 'backed_up'
-  and remote_id is not null
-  and backup_provider = $2
-  and (coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
+  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $2)
+    or (backup_reason = 'independent' and $2 = 'yandex'))
+  and (remote_id is null or coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
   and ($4::uuid is null
     or (created_at, id) > ($5::timestamptz, $4::uuid))
 order by created_at, id
@@ -832,7 +830,8 @@ type ListCopiesToCheckParams struct {
 }
 
 // One page of the explicit copy check: the user's saved documents with a copy
-// recorded in the provider, not known to be in another account than @account
+// recorded in the provider, including independent Yandex acknowledgements
+// without a locator, not known to be in another account than @account
 // (” unknown matches every copy), after the keyset cursor (created_at, id),
 // oldest first; a null cursor starts from the beginning.
 func (q *Queries) ListCopiesToCheck(ctx context.Context, arg ListCopiesToCheckParams) ([]Document, error) {

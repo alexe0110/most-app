@@ -237,6 +237,22 @@ func TestReminder_upcomingList(t *testing.T) {
 	require.Contains(t, last(sent.editMarkups), `"callback_data":"d:rmu"`, "back to the expiries")
 }
 
+func TestReminder_closedDoesNotClaimDelivery(t *testing.T) {
+	b, sent, repo, doc := reminderBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	date := serviceToday().AddDate(1, 0, 0).Format("20060102")
+	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+date+":0"))
+	r, ok := repo.Reminders.Get(doc.ID)
+	require.True(t, ok)
+	closed, err := repo.Reminders.MarkReminderSent(ctx, doc.UserID, doc.ID, r.Version, time.Now())
+	require.NoError(t, err)
+	require.True(t, closed)
+
+	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
+	require.Contains(t, last(sent.edits), "Новых напоминаний пока нет.")
+	require.Contains(t, last(sent.editMarkups), "d:rml:"+string(doc.ID))
+}
+
 // A title is user text: it reaches the reminder screen as plain text, with no
 // parse mode that could read its tags, and the upcoming list shows it as a
 // bounded button label.

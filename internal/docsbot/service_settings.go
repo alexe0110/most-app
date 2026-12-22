@@ -120,9 +120,6 @@ func (s *Service) DeleteAllData(ctx context.Context, user UserID) error {
 	for _, st := range s.storages {
 		revokeErr = errors.Join(revokeErr, st.Revoke(ctx, user))
 	}
-	if err := s.jobs.CancelUserJobs(ctx, user); err != nil {
-		return fmt.Errorf("cancel jobs: %w", err)
-	}
 	if err := s.repo.DeleteUserData(ctx, user); err != nil {
 		return fmt.Errorf("delete user data: %w", err)
 	}

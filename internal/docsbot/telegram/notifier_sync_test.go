@@ -3,7 +3,6 @@ package telegram_test
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -97,7 +96,9 @@ func TestNotifier_RemoteKept(t *testing.T) {
 
 func TestNotifier_RemoteKept_unknownChatIsAnError(t *testing.T) {
 	e := newNotifierEnv(t)
-	n := telegram.NewNotifier(e.bot, failingLookup{err: errors.New("boom")}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler))
+	deps := e.notifierDeps()
+	deps.Users = failingLookup{err: errors.New("boom")}
+	n := telegram.NewNotifier(e.bot, deps)
 
 	require.Error(t, n.RemoteKept(t.Context(), docsbottest.TestUserID, docsbot.ProviderGoogle))
 	require.Empty(t, e.api.callsOf("sendMessage"))
@@ -110,7 +111,7 @@ func TestNotifier_SyncOutcome_yandexOpenFolder(t *testing.T) {
 	for _, folder := range []string{"Most Files", ""} {
 		t.Run("folder="+folder, func(t *testing.T) {
 			e := newNotifierEnv(t)
-			n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierYandexFolder(folder))
+			n := telegram.NewNotifier(e.bot, e.notifierDeps(), telegram.WithNotifierYandexFolder(folder))
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
 				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed,

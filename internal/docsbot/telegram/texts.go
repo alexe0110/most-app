@@ -468,7 +468,7 @@ const (
 	textReminderScreen = "«%s» — срок до %s."
 	// textReminderNext follows it while the reminder is still to come: date, time, zone.
 	textReminderNext = "Напомню %s в %s (%s)."
-	textReminderDone = "Напоминание уже пришло."
+	textReminderDone = "Новых напоминаний пока нет."
 
 	// textReminderDue is the reminder itself. It names no document: the
 	// notification preview shows it outside the bot.

@@ -175,6 +175,12 @@ func TestService_OpenCard_doesNotOverwriteNewerSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docsbot.SyncOK, card.Doc.SyncStatus, "card shows what was read")
 	require.Equal(t, docsbot.SyncPending, repo.Docs[doc.ID].SyncStatus, "row keeps the newer state")
+
+	require.NoError(t, repo.SetSyncStatus(t.Context(), user, doc.ID, docsbot.SyncOK, ""))
+	storage.onCheck = func() {}
+	card, err = svc.OpenCard(t.Context(), user, doc.ID)
+	require.NoError(t, err)
+	require.Equal(t, docsbot.SyncMissing, card.Doc.SyncStatus, "the lost transition did not leave a cached verdict")
 }
 
 // racingDrive runs onCheck during FileExists and reports the file as deleted.
@@ -186,6 +192,39 @@ type racingDrive struct {
 func (d *racingDrive) FileExists(context.Context, docsbot.UserID, docsbot.Placement) (bool, error) {
 	d.onCheck()
 	return false, nil
+}
+
+func TestService_OpenCard_replacementIsCheckedImmediately(t *testing.T) {
+	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{gone: map[string]bool{"r0": true}})
+	doc := e.seed(1, nil)[0]
+	card, err := e.svc.OpenCard(t.Context(), user, doc.ID)
+	require.NoError(t, err)
+	require.Equal(t, docsbot.SyncMissing, card.Doc.SyncStatus)
+
+	doc.RemoteID = "new"
+	e.repo.Seed(doc)
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Present)
+	require.Zero(t, res.Recent)
+	require.Equal(t, []string{"exists:r0", "exists:new"}, e.cloud.Calls())
+}
+
+type failingBindRepo struct{ *docsbottest.FakeRepo }
+
+func (failingBindRepo) BindCopy(context.Context, docsbot.UserID, docsbot.DocumentID, docsbot.CopyBinding) (bool, error) {
+	return false, errors.New("bind failed")
+}
+
+func TestService_CheckCopies_ownerDatabaseFailure(t *testing.T) {
+	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
+	e.seed(1, unverified)
+	svc := docsbottest.NewCloudsService(failingBindRepo{e.repo}, docsbottest.Google(e.cloud), docsbottest.Ports{})
+	for range 2 {
+		_, err := svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
+		require.ErrorContains(t, err, "bind failed")
+	}
+	require.Len(t, e.cloud.Calls(), 2)
 }
 
 // failingTransitionRepo fails the conditional sync-status update.
@@ -207,6 +246,8 @@ func TestService_OpenCard_databaseErrorsComeBackWithTheCard(t *testing.T) {
 		require.Error(t, err)
 		require.Equal(t, doc.ID, card.Doc.ID)
 		require.Equal(t, docsbot.SyncOK, card.Doc.SyncStatus)
+		_, err = svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
+		require.ErrorContains(t, err, "db down", "failed writes must not leave a cached missing verdict")
 	})
 	t.Run("a Drive check failure is not an error", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()

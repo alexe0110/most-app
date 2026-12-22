@@ -86,7 +86,7 @@ func (q *Queries) DeleteUserStatusMessages(ctx context.Context, userID pgtype.UU
 }
 
 const getOpenStatusMessageForUser = `-- name: GetOpenStatusMessageForUser :one
-select id, user_id, chat_id, message_id, created_at, closed_at, kind
+select id, user_id, chat_id, message_id, created_at, closed_at, kind, last_edit_at
 from status_messages
 where user_id = $1
   and closed_at is null
@@ -105,12 +105,13 @@ func (q *Queries) GetOpenStatusMessageForUser(ctx context.Context, userID pgtype
 		&i.CreatedAt,
 		&i.ClosedAt,
 		&i.Kind,
+		&i.LastEditAt,
 	)
 	return i, err
 }
 
 const getStatusMessageByID = `-- name: GetStatusMessageByID :one
-select id, user_id, chat_id, message_id, created_at, closed_at, kind
+select id, user_id, chat_id, message_id, created_at, closed_at, kind, last_edit_at
 from status_messages
 where id = $1
   and user_id = $2
@@ -132,6 +133,7 @@ func (q *Queries) GetStatusMessageByID(ctx context.Context, arg GetStatusMessage
 		&i.CreatedAt,
 		&i.ClosedAt,
 		&i.Kind,
+		&i.LastEditAt,
 	)
 	return i, err
 }
@@ -139,7 +141,7 @@ func (q *Queries) GetStatusMessageByID(ctx context.Context, arg GetStatusMessage
 const insertStatusMessage = `-- name: InsertStatusMessage :one
 insert into status_messages (user_id, chat_id, message_id, kind)
 values ($1, $2, $3, $4)
-returning id, user_id, chat_id, message_id, created_at, closed_at, kind
+returning id, user_id, chat_id, message_id, created_at, closed_at, kind, last_edit_at
 `
 
 type InsertStatusMessageParams struct {
@@ -165,6 +167,7 @@ func (q *Queries) InsertStatusMessage(ctx context.Context, arg InsertStatusMessa
 		&i.CreatedAt,
 		&i.ClosedAt,
 		&i.Kind,
+		&i.LastEditAt,
 	)
 	return i, err
 }
@@ -227,6 +230,23 @@ func (q *Queries) ListDocumentsByStatusMessage(ctx context.Context, arg ListDocu
 		return nil, err
 	}
 	return items, nil
+}
+
+const markStatusEdit = `-- name: MarkStatusEdit :exec
+update status_messages
+set last_edit_at = now()
+where id = $1
+  and user_id = $2
+`
+
+type MarkStatusEditParams struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+}
+
+func (q *Queries) MarkStatusEdit(ctx context.Context, arg MarkStatusEditParams) error {
+	_, err := q.db.Exec(ctx, markStatusEdit, arg.ID, arg.UserID)
+	return err
 }
 
 const updateStatusMessageMessageID = `-- name: UpdateStatusMessageMessageID :exec

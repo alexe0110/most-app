@@ -99,13 +99,13 @@ func TestCheckCopies_rendersExactCounts(t *testing.T) {
 }
 
 func TestCheckCopies_moreContinuesFromTheCursor(t *testing.T) {
-	b, sent, ctx, docs := checkBot(t, &checkCloud{}, 7)
+	b, sent, ctx, _ := checkBot(t, &checkCloud{}, 7)
 
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
 	require.Contains(t, last(sent.edits), "🔎 Проверил 5 копий")
 	require.Contains(t, last(sent.edits), "Осталось проверить: 2 из 7.")
 	more := buttonData(t, last(sent.editMarkups), fmt.Sprintf(telegram.BtnCheckMore, 2))
-	require.Contains(t, more, "d:ck:"+string(docs[4].ID)+":")
+	require.Contains(t, more, ":google:")
 	require.LessOrEqual(t, len(more), 64)
 
 	b.ProcessUpdate(ctx, dataCallback(more))

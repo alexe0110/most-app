@@ -123,8 +123,10 @@ func (r *FakeRepo) CountCopiesToCheck(_ context.Context, user docsbot.UserID, q 
 func (r *FakeRepo) copiesAfter(user docsbot.UserID, q docsbot.CopyQuery, after docsbot.ExportCursor) []docsbot.Document {
 	var out []docsbot.Document
 	for _, d := range r.savedAfter(user, after) {
-		otherAccount := d.BackupAccount != "" && q.Account != "" && d.BackupAccount != q.Account
-		if d.BackupStatus == docsbot.BackupBackedUp && d.RemoteID != "" && d.BackupProvider == q.Provider && !otherAccount {
+		otherAccount := d.RemoteID != "" && d.BackupAccount != "" && q.Account != "" && d.BackupAccount != q.Account
+		backedUp := d.InDrive() && d.RemoteID != "" && d.BackupProvider == q.Provider
+		independent := d.BackupReason == docsbot.BackupReasonIndependent && q.Provider == docsbot.ProviderYandex
+		if (backedUp || independent) && !otherAccount {
 			out = append(out, d)
 		}
 	}

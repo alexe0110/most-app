@@ -57,7 +57,7 @@ func TestRename_statusRedrawEndsThePrompt(t *testing.T) {
 	// newNotifierEnv reroutes the default HTTP transport to its own fake Bot API, so
 	// from here on that fake sees the calls of both the bot handlers and the notifier.
 	e := newNotifierEnv(t)
-	n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierRenames(rn))
+	n := telegram.NewNotifier(e.bot, e.notifierDeps(), telegram.WithNotifierRenames(rn))
 	_, docs := e.batch(t, docsbot.BackupBackedUp)
 
 	// The prompt is armed on the status message (chat 100, message 70).

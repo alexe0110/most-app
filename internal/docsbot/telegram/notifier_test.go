@@ -163,11 +163,17 @@ func newNotifierEnvGoogle(t *testing.T, google docsbottest.FakeStorage) *notifie
 	repo.LinkClouds(clouds)
 	repo.Reminders = docsbottest.NewFakeReminders(repo)
 	svc := docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storages: clouds, Uploads: &docsbottest.FakeUploads{}, Jobs: &docsbottest.FakeUploads{},
+		Repo: repo, Storages: clouds, Uploads: &docsbottest.FakeUploads{},
 		Folders: repo, Status: status, Syncs: &docsbottest.FakeSyncs{Repo: repo},
 		Events: docsbottest.NoEvents{}, Reminders: repo.Reminders,
 	})
-	return &notifierEnv{api: api, repo: repo, status: status, bot: b, svc: svc, n: telegram.NewNotifier(b, chatLookup{}, docsbottest.FakeAuth{}, svc, log)}
+	return &notifierEnv{api: api, repo: repo, status: status, bot: b, svc: svc, n: telegram.NewNotifier(b, telegram.NotifierDeps{
+		Users: chatLookup{}, Auth: docsbottest.FakeAuth{}, Service: svc, History: status, Log: log,
+	})}
+}
+
+func (e *notifierEnv) notifierDeps() telegram.NotifierDeps {
+	return telegram.NotifierDeps{Users: chatLookup{}, Auth: docsbottest.FakeAuth{}, Service: e.svc, History: e.status, Log: slog.New(slog.DiscardHandler)}
 }
 
 // batch seeds a status message (chat 100, message 70) with one document per status.
@@ -271,7 +277,9 @@ func TestNotifier_UploadOutcome_blockedUserIsNotAnError(t *testing.T) {
 			e.api.editErr, e.api.editCode, e.api.blocked = tt.editErr, tt.editCode, tt.blocked
 			sm, docs := e.batch(t, docsbot.BackupBackedUp, docsbot.BackupUploading)
 			var buf lockedBuffer
-			n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+			deps := e.notifierDeps()
+			deps.Log = slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+			n := telegram.NewNotifier(e.bot, deps)
 
 			require.NoError(t, n.UploadOutcome(t.Context(), docsbottest.TestUserID, docs[0].ID))
 
@@ -458,7 +466,9 @@ func (f failingLookup) TgUserID(context.Context, string) (int64, error) { return
 // be able to ask the user to reconnect.
 func TestNotifier_Reconnect_failedPromptDoesNotArmDebounce(t *testing.T) {
 	e := newNotifierEnv(t)
-	n := telegram.NewNotifier(e.bot, failingLookup{err: errors.New("boom")}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler))
+	deps := e.notifierDeps()
+	deps.Users = failingLookup{err: errors.New("boom")}
+	n := telegram.NewNotifier(e.bot, deps)
 
 	require.Error(t, n.Reconnect(t.Context(), docsbottest.TestUserID))
 	require.Error(t, n.Reconnect(t.Context(), docsbottest.TestUserID), "the second attempt must try again, not be swallowed by the debounce")
@@ -557,7 +567,7 @@ func TestNotifier_UploadOutcome_singleStatusYandexOpenFolder(t *testing.T) {
 	const folderLink = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/" +
 		"Most%20Files/%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID" // «Приложения/Most Files/Паспорт и ID»
 	e := newNotifierEnv(t)
-	n := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithNotifierYandexFolder("Most Files"))
+	n := telegram.NewNotifier(e.bot, e.notifierDeps(), telegram.WithNotifierYandexFolder("Most Files"))
 	sm, err := e.status.Create(t.Context(), docsbottest.TestUserID, 100, 70, docsbot.StatusSingle)
 	require.NoError(t, err)
 	doc := e.repo.Seed(docsbot.Document{

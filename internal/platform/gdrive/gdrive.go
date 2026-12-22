@@ -72,12 +72,12 @@ type Service struct {
 	rootFolder   string // Drive root folder name
 }
 
-// FolderLocker coordinates root/category creation across processes.
+// FolderLocker coordinates folder creation and file naming across processes.
 type FolderLocker interface {
 	Acquire(context.Context, string) (context.Context, func(), error)
 }
 
-// WithFolderLocker serializes folder creation across processes.
+// WithFolderLocker serializes folder creation and file naming across processes.
 func WithFolderLocker(locker FolderLocker) Option {
 	return func(s *Service) { s.folderLocker = locker }
 }
@@ -206,6 +206,11 @@ func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, user
 		}
 	}
 
+	ctx, release, err := s.lockNames(ctx, folderID)
+	if err != nil {
+		return File{}, fmt.Errorf("lock upload names: %w", err)
+	}
+	defer release()
 	name, err := s.uniqueName(ctx, httpc, folderID, up.Name, "")
 	if err != nil {
 		return File{}, fmt.Errorf("pick file name: %w", err)

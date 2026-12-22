@@ -38,6 +38,16 @@ type folderSlot struct {
 
 func (f folderSlot) cached() bool { return f.key != "" && f.account != "" }
 
+// lockNames keeps name selection and the subsequent create or move together.
+// Lock the destination folder: even different requested names can compete for
+// the same suffixed variant. Standalone clients may have no shared locker.
+func (s *Service) lockNames(ctx context.Context, folderID string) (context.Context, func(), error) {
+	if s.folderLocker == nil {
+		return ctx, func() {}, nil
+	}
+	return s.folderLocker.Acquire(ctx, "names:google:"+folderID)
+}
+
 // resolveFolder returns the id of "<root>/<folderName>", the category folder
 // cached in slot; the root folder is never cached.
 func (s *Service) resolveFolder(ctx context.Context, httpc *http.Client, slot folderSlot, folderName string) (string, error) {

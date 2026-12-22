@@ -31,7 +31,6 @@ func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 	require.True(t, googleRevoked)
 	require.True(t, yandexRevoked, "a cloud other than the chosen one is revoked too")
-	require.Equal(t, []docsbot.UserID{user}, uploads.AllJobs)
 	require.Equal(t, []docsbot.UserID{user}, repo.Deleted, "data must be deleted despite the revoke failure")
 	require.Empty(t, repo.Docs)
 }
@@ -111,7 +110,6 @@ func TestService_Disconnect(t *testing.T) {
 		require.NoError(t, svc.Disconnect(t.Context(), user))
 		require.True(t, disconnected)
 		require.False(t, revoked, "user disconnect must not use Revoke")
-		require.Empty(t, uploads.AllJobs, "disconnect is handled by storage")
 	})
 	t.Run("drive failure is a hard error and cancels nothing", func(t *testing.T) {
 		repo := docsbottest.NewFakeRepo()
@@ -122,7 +120,6 @@ func TestService_Disconnect(t *testing.T) {
 		err := svc.Disconnect(t.Context(), user)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, docsbot.ErrRevokeIncomplete)
-		require.Empty(t, uploads.AllJobs, "the integration is still active")
 		require.Equal(t, docsbot.BackupPending, repo.Docs[pending.ID].BackupStatus)
 	})
 	t.Run("superseded disconnect leaves later lifecycle alone", func(t *testing.T) {
@@ -181,7 +178,6 @@ func TestService_DeleteAllData(t *testing.T) {
 
 	require.NoError(t, svc.DeleteAllData(t.Context(), user))
 	require.True(t, revoked)
-	require.Equal(t, []docsbot.UserID{user}, uploads.AllJobs, "every pending job goes with the data")
 
 	require.Equal(t, []docsbot.UserID{user}, repo.Deleted)
 	require.Empty(t, repo.Docs)

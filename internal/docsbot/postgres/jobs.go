@@ -12,6 +12,8 @@ import (
 // its job commit or roll back together. Declared here, implemented by
 // docsbot/jobs (postgres must not import River's adapter).
 type JobInserter interface {
+	// CancelUserJobsTx removes pending jobs in the data deletion transaction.
+	CancelUserJobsTx(ctx context.Context, tx pgx.Tx, user docsbot.UserID) error
 	// InsertUpload enqueues the document's cloud upload. skipped reports that a
 	// live upload job already exists, so nothing was inserted.
 	InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) (skipped bool, err error)

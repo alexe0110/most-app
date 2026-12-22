@@ -62,7 +62,7 @@ const (
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
 	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode
-	actCheckCopies    = "ck"  // check cloud copies: d:ck from the start, d:ck:<docID>:<created_at, unix µs, base36> after
+	actCheckCopies    = "ck"  // check cloud copies: d:ck from the start, d:ck:<uuid64>:<µs>:<provider>:<generation> after
 	actCheckStop      = "cks" // stop the running copy check
 	actSettings       = "st"  // show the settings screen in place of the message
 	actNoop           = "noop"

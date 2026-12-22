@@ -70,6 +70,15 @@ set storage_provider = null,
 where user_id = @user_id
   and storage_provider = @storage_provider;
 
+-- name: LastReconnectPrompt :one
+select reconnect_prompt_at from docs_settings where user_id = @user_id;
+
+-- name: MarkReconnectPrompt :exec
+-- A chosen cloud already has settings. Never re-create them after deletion.
+update docs_settings
+set reconnect_prompt_at = now()
+where user_id = @user_id;
+
 -- name: DeleteUserDocsSettings :exec
 delete from docs_settings
 where user_id = @user_id;

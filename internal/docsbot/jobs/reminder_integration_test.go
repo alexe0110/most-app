@@ -84,8 +84,27 @@ func TestReminderJob_scheduledUniqueAndCancelled(t *testing.T) {
 	require.Len(t, got, 2, "an edit schedules its own job; the old one finds a stale version")
 	require.Equal(t, second.Version, got[1].Args.Version)
 
-	require.NoError(t, e.jq.CancelUserJobs(ctx, e.user))
+	broken := failAfterCancel{Queue: e.jq, err: errors.New("delete failed")}
+	require.ErrorIs(t, e.docs(broken).DeleteUserData(ctx, e.user), broken.err)
+	require.Equal(t, got, e.reminderJobs(t), "rollback keeps the scheduled jobs")
+	r, err := rem.DueReminder(ctx, e.user, id, second.Version)
+	require.NoError(t, err)
+	require.Equal(t, second.Version, r.Version)
+
+	require.NoError(t, e.docs(e.jq).DeleteUserData(ctx, e.user))
 	require.Empty(t, e.reminderJobs(t))
+}
+
+type failAfterCancel struct {
+	*jobs.Queue
+	err error
+}
+
+func (f failAfterCancel) CancelUserJobsTx(ctx context.Context, tx pgx.Tx, user docsbot.UserID) error {
+	if err := f.Queue.CancelUserJobsTx(ctx, tx, user); err != nil {
+		return err
+	}
+	return f.err
 }
 
 // failReminderAfterInsert schedules the job for real, then fails.

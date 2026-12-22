@@ -99,6 +99,7 @@ func active(p docsbot.Provider) docsbot.Binding {
 // marker is the "job insert": it writes a row through the same transaction so a
 // test can tell whether it committed or rolled back with the document change.
 type marker struct {
+	noJobs
 	pool     *pgxpool.Pool
 	calls    int
 	fail     error

@@ -353,6 +353,8 @@ func (noJobs) InsertSync(context.Context, pgx.Tx, docsbot.UserID, docsbot.Docume
 	return errUnexpectedJob
 }
 
+func (noJobs) CancelUserJobsTx(context.Context, pgx.Tx, docsbot.UserID) error { return nil }
+
 func (noJobs) InsertTrash(context.Context, pgx.Tx, docsbot.UserID, docsbot.Provider, docsbot.RemoteRef) error {
 	return errUnexpectedJob
 }

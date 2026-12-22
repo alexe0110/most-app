@@ -166,12 +166,17 @@ func TestService_CheckCopies(t *testing.T) {
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, false},
 		{"a second press on a Yandex copy of an unknown account is still skipped, never a past result", yandex, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, true},
+		{"independent Yandex copies count without a lookup", yandex, 1, func(_ int, d *docsbot.Document) {
+			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonIndependent
+		}, &copyCloud{}, docsbot.CopyCheck{Skipped: 1, Total: 1}, nil, nil, false},
 		{"a Yandex copy of the account is checked", yandex, 1, nil, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Missing: 1, Total: 1}, []string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncMissing}, false},
 		{"a Google copy of an unknown account is proven by its owner, as on the card", google, 1, unverified, &copyCloud{},
 			docsbot.CopyCheck{Present: 1, Total: 1}, []string{"owner:r0"}, nil, false},
 		{"a Google copy proven to be another account's is counted apart", google, 1, unverified, &copyCloud{owner: accountB},
 			docsbot.CopyCheck{OtherAccount: 1, Total: 1}, []string{"owner:r0"}, nil, false},
+		{"unknown owner still allows the next copy on repeat", google, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
+			docsbot.CopyCheck{Unknown: 1, Present: 1, Recent: 1, Total: 2}, []string{"owner:r0", "owner:r1"}, nil, true},
 		{"a Google copy not found by its owner is unknown: it may be another account's", google, 1, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Unknown: 1, Total: 1}, []string{"owner:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncOK}, false},
 	}
@@ -180,11 +185,11 @@ func TestService_CheckCopies(t *testing.T) {
 			e := newCheckEnv(t, tt.provider, tt.cloud)
 			docs := e.seed(tt.n, tt.mod)
 			if tt.again {
-				_, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+				_, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 				require.NoError(t, err)
 			}
 
-			res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+			res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantCalls, e.cloud.Calls(), "one cloud call per copy, at most a page")
@@ -206,7 +211,7 @@ func TestService_CheckCopies_googleOwnerIsRecorded(t *testing.T) {
 	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
 	doc := e.seed(1, unverified)[0]
 
-	_, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	_, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 	require.NoError(t, err)
 	require.Equal(t, docsbottest.AccountA, e.repo.Docs[doc.ID].BackupAccount, "proved like OpenCard does")
@@ -216,9 +221,9 @@ func TestService_CheckCopies_continuesFromTheCursor(t *testing.T) {
 	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
 	docs := e.seed(7, nil)
 
-	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 	require.NoError(t, err)
-	require.Equal(t, docsbot.ExportCursor{CreatedAt: docs[4].CreatedAt, ID: docs[4].ID}, first.Next)
+	require.Equal(t, docsbot.ExportCursor{CreatedAt: docs[4].CreatedAt, ID: docs[4].ID}, first.Next.ExportCursor)
 	require.Equal(t, 2, first.NextPage())
 
 	second, err := e.svc.CheckCopies(t.Context(), user, first.Next)
@@ -227,6 +232,18 @@ func TestService_CheckCopies_continuesFromTheCursor(t *testing.T) {
 	require.Zero(t, second.Remaining)
 	require.Equal(t, 7, second.Total)
 	require.Len(t, e.cloud.Calls(), 7, "no copy is checked twice")
+}
+
+func TestService_CheckCopies_stopsAfterReconnect(t *testing.T) {
+	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
+	e.seed(7, nil)
+	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
+	require.NoError(t, err)
+	e.repo.Generation++
+	next, err := e.svc.CheckCopies(t.Context(), user, first.Next)
+	require.NoError(t, err)
+	require.Equal(t, docsbot.CopyCheckChanged, next.Stop)
+	require.Len(t, e.cloud.Calls(), 5)
 }
 
 func TestService_CheckCopies_deletedDocumentIsPassedOver(t *testing.T) {
@@ -239,7 +256,7 @@ func TestService_CheckCopies_deletedDocumentIsPassedOver(t *testing.T) {
 		}
 	}
 
-	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 	require.NoError(t, err)
 	require.Equal(t, 2, res.Present)
@@ -278,14 +295,14 @@ func TestService_CheckCopies_interrupted(t *testing.T) {
 				}
 			}
 
-			res, err := e.svc.CheckCopies(ctx, user, docsbot.ExportCursor{})
+			res, err := e.svc.CheckCopies(ctx, user, docsbot.CopyCursor{})
 
 			require.NoError(t, err)
 			require.Equal(t, docsbot.CopyCheckInterrupted, res.Stop)
 			require.Equal(t, 1, res.Present)
 			require.Zero(t, res.Missing, "an interrupted lookup is not an answer")
 			require.Equal(t, docsbot.SyncOK, e.repo.Docs[docs[1].ID].SyncStatus)
-			require.Equal(t, docsbot.ExportCursor{CreatedAt: docs[0].CreatedAt, ID: docs[0].ID}, res.Next)
+			require.Equal(t, docsbot.ExportCursor{CreatedAt: docs[0].CreatedAt, ID: docs[0].ID}, res.Next.ExportCursor)
 			require.Equal(t, 3, res.Remaining)
 
 			cloud.onCall = nil
@@ -307,7 +324,7 @@ func TestService_CheckCopies_missingThenBack(t *testing.T) {
 	doc := e.seed(1, nil)[0]
 	check := func() docsbot.CopyCheck {
 		t.Helper()
-		res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+		res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 		require.NoError(t, err)
 		return res
 	}
@@ -334,7 +351,7 @@ func TestService_CheckCopies_sharesTheCardThrottle(t *testing.T) {
 	_, err := e.svc.OpenCard(t.Context(), user, doc.ID)
 	require.NoError(t, err)
 
-	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 	require.NoError(t, err)
 	require.Equal(t, [2]int{1, 1}, [2]int{res.Present, res.Recent})
@@ -347,7 +364,7 @@ func TestService_CheckCopies_withoutActiveCloud(t *testing.T) {
 	e.seed(2, nil)
 	cloud.IsConnected = false
 
-	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 	require.NoError(t, err)
 	require.Equal(t, docsbot.CopyCheckNotConnected, res.Stop)
@@ -359,7 +376,7 @@ func TestService_CheckCopies_withoutActiveCloud(t *testing.T) {
 func TestService_CheckCopies_listChangedBetweenPages(t *testing.T) {
 	e := newCheckEnv(t, docsbot.ProviderGoogle, &copyCloud{})
 	docs := e.seed(7, nil)
-	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	first, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 	require.NoError(t, err)
 
 	require.NoError(t, e.repo.DeleteDocument(t.Context(), user, docs[6].ID))
@@ -389,7 +406,7 @@ func TestService_CheckCopies_unansweredCopyIsLookedUpAgainAtOnce(t *testing.T) {
 			cancel()
 		}
 	}
-	res, err := e.svc.CheckCopies(ctx, user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(ctx, user, docsbot.CopyCursor{})
 	require.NoError(t, err)
 	require.Equal(t, docsbot.CopyCheckInterrupted, res.Stop)
 
@@ -410,12 +427,12 @@ func TestService_CheckCopies_slowCloudStaysThrottled(t *testing.T) {
 	cloud := &copyCloud{errs: map[string]error{"r0": context.DeadlineExceeded}}
 	e := newCheckEnv(t, docsbot.ProviderGoogle, cloud)
 	e.seed(1, nil)
-	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Unknown)
 
 	cloud.errs = nil
-	next, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{}) // no clock move
+	next, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{}) // no clock move
 
 	require.NoError(t, err)
 	require.Equal(t, [3]int{1, 0, 0}, [3]int{next.Unknown, next.Recent, next.Present}, "unknown, recent, present")
@@ -437,7 +454,7 @@ func TestService_CheckCopies_fullThrottleIsUnknown(t *testing.T) {
 	}
 	calls := len(e.cloud.Calls())
 
-	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.ExportCursor{})
+	res, err := e.svc.CheckCopies(t.Context(), user, docsbot.CopyCursor{})
 
 	require.NoError(t, err)
 	require.Equal(t, [3]int{1, 0, 0}, [3]int{res.Unknown, res.Recent, res.Present}, "unknown, recent, present")

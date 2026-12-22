@@ -35,7 +35,7 @@ func reminderButton(card docsbot.Card) models.InlineKeyboardButton {
 }
 
 // renderReminder is the screen of a document's reminder (plain text): the
-// expiry, when the reminder fires or that it did, and what can be changed.
+// expiry, when the reminder fires or that it is closed, and what can be changed.
 func renderReminder(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 	r, id := card.Reminder, card.Doc.ID
 	text := fmt.Sprintf(textReminderScreen, card.Doc.Title, formatDay(r.ExpiresOn)) + "\n"

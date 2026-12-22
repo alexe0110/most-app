@@ -46,6 +46,10 @@ func (r *Reminders) SetReminder(ctx context.Context, user docsbot.UserID, p docs
 	}
 	var out docsbot.Reminder
 	err = inTx(ctx, r.pool, func(q *Queries, tx pgx.Tx) error {
+		// Serialize with DeleteUserData before either writes to the queue.
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
 		row, err := q.UpsertReminder(ctx, UpsertReminderParams{
 			ExpiresOn: pgDate(p.ExpiresOn), LeadDays: int32(p.LeadDays), // lead is one of docsbot.ReminderLeads
 			RemindAt: pgtype.Timestamptz{Time: p.RemindAt, Valid: true}, DocumentID: docID, UserID: uid,

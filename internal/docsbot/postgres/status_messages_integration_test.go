@@ -23,6 +23,30 @@ func newDoc(t *testing.T, repo *adapters, u postgres.User, uniq string) docsbot.
 	return docsbot.DocumentID(d.ID.String())
 }
 
+func TestStatusMessages_notificationTimesAreShared(t *testing.T) {
+	pool := dbtest.New(t)
+	repo := newAdapters(pool, noJobs{})
+	user := docsbot.UserID(makeUser(t, repo, 801).ID.String())
+	ctx := t.Context()
+	require.NoError(t, repo.SetInlineEnabled(ctx, user, false))
+	other := postgres.NewStatusMessages(pool)
+	sm, err := repo.Create(ctx, user, 801, 12, docsbot.StatusSingle)
+	require.NoError(t, err)
+	require.Zero(t, sm.LastEditAt)
+	last, err := other.LastReconnectPrompt(ctx, user)
+	require.NoError(t, err)
+	require.Zero(t, last)
+
+	require.NoError(t, repo.MarkStatusEdit(ctx, user, sm.ID))
+	require.NoError(t, repo.MarkReconnectPrompt(ctx, user))
+	got, err := other.ByID(ctx, user, sm.ID)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now(), got.LastEditAt, time.Minute)
+	last, err = other.LastReconnectPrompt(ctx, user)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now(), last, time.Minute)
+}
+
 func TestStatusMessages_lifecycle(t *testing.T) {
 	repo := newRepo(t)
 	ctx := t.Context()
