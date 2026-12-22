@@ -1,4 +1,4 @@
-.PHONY: help run run-stickers build test test-int test-cover test-e2e test-scopes lint db-up migrate sqlc docs
+.PHONY: help run run-stickers build test test-int test-cover test-e2e test-e2e-unit test-scopes lint db-up migrate sqlc docs
 
 # Packages by scope: code shared by the bots, and each bot. CI tests each scope in
 # its own job, and a bot's deploy waits only for core and its own tests.
@@ -50,9 +50,15 @@ test-cover:   ## покрытие unit + integration по пакетам, ито
 		close("sort -k1,1"); \
 		printf "%-45s %7d %8.1f%%\n", "total", total, 100 * covered / total }' coverage.out
 
-test-e2e:   ## локальный E2E Most Files Dev; PROVIDER=google|yandex
-	@case "$(PROVIDER)" in google|yandex) ;; *) echo "Укажи PROVIDER=google или PROVIDER=yandex"; exit 1 ;; esac
-	cd tests/e2e && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= uv run --locked pytest test_smoke.py::test_$(PROVIDER)
+test-e2e:   ## локальный E2E с реальным Telegram; BOT=files|stickers SCENARIO=f1..f5|s1|s2 [PROVIDER=none|google|yandex]
+	@scenario=$$(echo "$(SCENARIO)" | tr '[:upper:]' '[:lower:]'); \
+	case "$(BOT):$$scenario" in files:f[1-5]|stickers:s[12]) ;; \
+		*) echo "Укажи сценарий: BOT=files SCENARIO=f1..f5 или BOT=stickers SCENARIO=s1|s2"; exit 1 ;; esac; \
+	cd tests/e2e && E2E_PROVIDER="$(PROVIDER)" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= \
+		uv run --locked pytest "test_$(BOT).py::test_$$scenario"
+
+test-e2e-unit:  ## unit-тесты кода E2E: без Telegram, терминала и конфига
+	cd tests/e2e && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTEST_ADDOPTS= uv run --locked pytest --assert=rewrite unit
 
 lint:   ## Линтеры
 	golangci-lint run

@@ -1,0 +1,260 @@
+"""Guards of BotChat against pressing the wrong button and against a person in the same chat."""
+
+from io import BytesIO
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from telethon import types
+from telethon.tl.custom import Message
+
+from config import ScenarioFailure
+from dump import FOREIGN, Dump
+import screens_files
+import screens_stickers
+import telegram_local
+from telegram_local import BotChat, button_link
+
+
+RUN = "e2e-f1-1a2b3c4d"
+BOT = 1234567890
+OLD = 10  # the last message before the run
+
+
+def make_message(
+    message_id: int, text: str = "", *, out: bool = False, buttons: tuple[str, ...] = (), link: str = "",
+    media: Any = None,
+) -> Message:
+    rows = [types.KeyboardInlineButtonRow([types.KeyboardInlineButton(
+        label, types.InlineButtonTypeUrl(link) if link else types.InlineButtonTypeCallback(f"{label}:{i}".encode()))])
+        for i, label in enumerate(buttons)]
+    return types.Message(message_id, types.PeerUser(BOT), message=text, out=out, media=media,
+                         reply_markup=types.ReplyInlineMarkup(rows) if rows else None)
+
+
+def document(name: str) -> types.Document:
+    return types.Document(1, 1, b"", None, "image/png", 5, 1, [types.DocumentAttributeFilename(name)])
+
+
+class FakeClient:
+    """The dev chat in memory; replies are the screens the bot shows one after another, one per read."""
+
+    def __init__(self) -> None:
+        self.chat = {OLD: make_message(OLD, "Мой старый вопрос", out=True)}
+        self.replies: list[Message] = []
+        self.pressed: list[bytes] = []
+        self.inline_answers: list[list[Any]] = []
+        self.toast: str | None = None
+
+    def put(self, *messages: Message) -> Message:
+        self.chat |= {message.id: message for message in messages}
+        return messages[-1]
+
+    async def send_message(self, peer: Any, text: str, **_: Any) -> Message:
+        return self.put(make_message(max(self.chat) + 1, text, out=True))
+
+    async def send_file(self, peer: Any, file: Any, **_: Any) -> Message | list[Message]:
+        files = file if isinstance(file, list) else [file]
+        sent = [make_message(max(self.chat) + i, out=True, media=types.MessageMediaDocument(document=document("a.png")))
+                for i, _ in enumerate(files, 1)]
+        for message in sent:
+            message.grouped_id = 1 if len(files) > 1 else None
+        self.put(*sent)
+        return sent if len(files) > 1 else sent[0]
+
+    async def get_messages(self, peer: Any, limit: int = 0, min_id: int = 0, ids: int = 0) -> Any:
+        if ids:
+            return self.chat.get(ids)
+        if min_id and self.replies:
+            self.put(self.replies.pop(0))
+        return sorted((m for m in self.chat.values() if m.id > min_id), key=lambda m: -m.id)[:limit]
+
+    async def inline_query(self, bot: Any, query: str) -> list[Any]:
+        return self.inline_answers.pop(0)
+
+    async def __call__(self, request: Any) -> Any:
+        self.pressed.append(request.data)
+        return types.messages.BotCallbackAnswer(0, message=self.toast)
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
+    monkeypatch.setattr(telegram_local, "POLL_INTERVAL", 0)
+    return FakeClient()
+
+
+async def open_chat(client: FakeClient, directory: Path, words: Any = screens_files.WORDS) -> BotChat:
+    chat = BotChat(client, types.InputPeerUser(BOT, 1), Dump(directory, RUN, "files", "none", words))
+    await chat.start()
+    return chat
+
+
+@pytest.fixture
+async def chat(client: FakeClient, tmp_path: Path) -> BotChat:
+    return await open_chat(client, tmp_path)
+
+
+def steps(chat: BotChat) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (chat.dump.path / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(("text", "buttons", "label", "reason"), [
+    ("В какую категорию сохранить?", ("Другое", "Работа"), "Другое", None),
+    ("Нашёл 2 документа:", (f"📄 {RUN}", "📄 Паспорт Иванова"), f"📄 {RUN}", None),
+    ("Нашёл 2 документа:", (f"📄 {RUN}", "📄 Паспорт Иванова"), "📄 Паспорт Иванова", "разрешённых"),
+    ("Нашёл 1 документ:", ("📄 e2e-f1-99999999",), "📄 e2e-f1-99999999", "разрешённых"),
+    ("Карточка", ("📤 Прислать",), "Другое", "отсутствует"),
+    ("Карточка", ("Другое", "Другое"), "Другое", "неоднозначна"),
+    (f"📄 {RUN}", ("🗑 Удалить",), "🗑 Удалить", None),
+    ("📄 Паспорт Иванова", ("🗑 Удалить",), "🗑 Удалить", "создано"),
+    ("Удалить «Паспорт Иванова»?", ("Да, удалить", "Отмена"), "Да, удалить", "создано"),
+    (f"Документов: 3 {RUN}", ("🗑 Удалить мои данные",), "🗑 Удалить мои данные", "разрешённых"),
+    ("Google Диск: подключён ✅", ("🔌 Отключить Google Диск",), "🔌 Отключить Google Диск", "разрешённых"),
+])
+async def test_click_guards(
+    chat: BotChat, client: FakeClient, text: str, buttons: tuple[str, ...], label: str, reason: str | None
+) -> None:
+    screen = client.put(make_message(20, text, buttons=buttons))
+    if reason:
+        with pytest.raises(ScenarioFailure, match=reason):
+            await chat.click(screen, label)
+    else:
+        await chat.click(screen, label)
+    assert client.pressed == ([] if reason else [f"{label}:{buttons.index(label)}".encode()])
+
+
+async def test_click_reads_the_screen_again(chat: BotChat, client: FakeClient) -> None:
+    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
+    client.put(make_message(20, "Загружаю", buttons=("Отмена",)))
+    with pytest.raises(ScenarioFailure, match="отсутствует"):
+        await chat.click(screen, "📤 Прислать")
+    del client.chat[20]
+    with pytest.raises(ScenarioFailure, match="исчезло"):
+        await chat.click(screen, "📤 Прислать")
+
+
+async def test_click_can_take_the_first_of_equal_buttons(client: FakeClient, tmp_path: Path) -> None:
+    chat = await open_chat(client, tmp_path, screens_stickers.WORDS)
+    screen = client.put(make_message(20, "Твои мозаики.", buttons=("🧩 Мозаика", "🧩 Мозаика")))
+    await chat.click(screen, "🧩 Мозаика", first=True)
+    assert client.pressed == ["🧩 Мозаика:0".encode()]
+
+
+async def test_vouching_is_for_the_very_screen(client: FakeClient, tmp_path: Path) -> None:
+    chat = await open_chat(client, tmp_path, screens_stickers.WORDS)
+    screen = client.put(make_message(20, "📦 «Мозаика»", buttons=("🗑 Удалить пак",)))
+    await chat.click(screen, "🗑 Удалить пак", vouched=True)
+    client.put(make_message(20, "📦 «Мозаика»", buttons=("✅ Сделать текущим", "🗑 Удалить пак")))
+    with pytest.raises(ScenarioFailure, match="создано"):
+        await chat.click(screen, "🗑 Удалить пак", vouched=True)
+    assert len(client.pressed) == 1
+
+
+@pytest.mark.parametrize("words", [screens_files.WORDS, screens_stickers.WORDS])
+def test_wiping_all_data_is_never_allowed(words: Any) -> None:
+    assert "🗑 Удалить мои данные" in words.labels - words.clickable
+
+
+def test_most_stickers_wipe_confirmation_is_not_allowed() -> None:
+    assert "🗑 Удалить" in screens_stickers.WORDS.labels - screens_stickers.WORDS.clickable
+
+
+async def test_wait_sees_new_and_edited_messages(chat: BotChat, client: FakeClient) -> None:
+    sent = await chat.send("/settings")
+    client.replies = [make_message(21, "⏳"), make_message(22, "Совет"), make_message(21, "Готово ✅")]
+    assert (await chat.wait(sent, lambda m: "✅" in m.raw_text, "Готово")).id == 21
+
+
+async def test_wait_returns_the_newest_match_since_the_message(chat: BotChat, client: FakeClient) -> None:
+    client.put(make_message(15, "Готово"))
+    sent = await chat.send("/settings")
+    client.put(make_message(21, "Готово"), make_message(22, "Готово"), make_message(23, "Совет"))
+    assert (await chat.wait(sent, lambda m: m.raw_text == "Готово", "Готово")).id == 22
+    del client.chat[21], client.chat[22]
+    with pytest.raises(ScenarioFailure):
+        await chat.wait(sent, lambda m: m.raw_text == "Готово", "Готово", timeout=0.01)
+
+
+async def test_timeout_keeps_the_last_screens(chat: BotChat, client: FakeClient) -> None:
+    sent = await chat.send("/list")
+    client.put(make_message(21, "Удалить «Паспорт Иванова»?", buttons=("Отмена", "📄 Паспорт Иванова")))
+    with pytest.raises(ScenarioFailure, match="Каталог: истекло время ожидания"):
+        await chat.wait(sent, lambda m: False, "Каталог", timeout=0.01)
+    (step,) = steps(chat)
+    assert step["action"] == {"type": "send", "text": "/list"} and step["result"] == "timeout"
+    assert step["answer"]["messages"] == [{"text": f"Удалить «{FOREIGN}»?", "buttons": ["Отмена", FOREIGN]}]
+
+
+async def test_broken_check_keeps_the_screen(chat: BotChat, client: FakeClient) -> None:
+    sent = await chat.send("/list")
+    client.put(make_message(21, "Твои документы:"))
+    with pytest.raises(IndexError):
+        await chat.wait(sent, lambda m: m.raw_text.splitlines()[5], "Каталог")
+    assert steps(chat)[0]["answer"]["messages"] == [{"text": "Твои документы:"}] and steps(chat)[0]["result"] == "fail"
+
+
+async def test_a_person_in_the_chat_stops_the_run(chat: BotChat, client: FakeClient) -> None:
+    sent = await chat.send("/list")
+    screen = client.put(make_message(21, "Твои документы:", buttons=("Другое",)))
+    client.put(make_message(22, "Где мой паспорт?", out=True))
+    with pytest.raises(ScenarioFailure, match="кто-то ещё"):
+        await chat.wait(sent, lambda m: True, "Каталог")
+    with pytest.raises(ScenarioFailure, match="кто-то ещё"):
+        await chat.click(screen, "Другое")
+    assert client.pressed == []
+
+
+async def test_a_person_between_two_steps_is_noticed(chat: BotChat, client: FakeClient) -> None:
+    client.put(make_message(15, "Где мой паспорт?", out=True))
+    sent = await chat.send("/list")
+    client.put(make_message(21, "Твои документы:"))
+    with pytest.raises(ScenarioFailure, match="кто-то ещё"):
+        await chat.wait(sent, lambda m: True, "Каталог")
+
+
+async def test_sending_files(chat: BotChat, client: FakeClient) -> None:
+    images = [BytesIO(b"12345") for _ in range(3)]
+    for i, image in enumerate(images):
+        image.name = f"{RUN}-{i}.png"
+    last = await chat.upload(images, RUN)
+    again = await chat.resend(last)
+    sticker = await chat.resend(document("sticker.webp"))
+    client.put(make_message(40, "Готово"))
+    await chat.wait(sticker, lambda m: m.raw_text == "Готово", "Готово")
+    assert (last.id, again.id, sticker.id) == (OLD + 3, OLD + 4, OLD + 5)
+    upload, resend, by_document = steps(chat)
+    assert upload["action"]["files"][0] == {"name": f"{RUN}-0.png", "type": "image/png", "size": 5}
+    assert resend["action"] == by_document["action"] == {
+        "type": "resend", "files": [{"name": FOREIGN, "type": "image/png", "size": 5}]}
+
+
+async def test_wait_deleted(chat: BotChat, client: FakeClient) -> None:
+    sent = await chat.send(f"{RUN}-new")
+    with pytest.raises(ScenarioFailure, match="истекло"):
+        await chat.wait_deleted(sent, "Сообщение с названием исчезло", timeout=0.01)
+    del client.chat[sent.id]
+    await chat.wait_deleted(sent, "Сообщение с названием исчезло")
+
+
+async def test_inline_repeats_until_the_results_match(chat: BotChat, client: FakeClient) -> None:
+    client.inline_answers = [[SimpleNamespace(title=RUN)], [SimpleNamespace(title="Паспорт Иванова")]]
+    results = await chat.inline(RUN, lambda found: all(r.title != RUN for r in found), "Документа больше нет")
+    assert len(results) == 1
+    assert steps(chat)[0]["answer"]["messages"] == [{"results": [FOREIGN]}]
+
+
+async def test_toast_gets_into_the_dump(chat: BotChat, client: FakeClient) -> None:
+    client.toast = "Отправляю…"
+    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
+    await chat.click(screen, "📤 Прислать")
+    await chat.wait(screen, lambda m: True, "Файл")
+    assert steps(chat)[0]["answer"]["toast"] == "Отправляю…"
+
+
+def test_button_link() -> None:
+    message = make_message(20, buttons=("📦 Открыть пак",), link="https://t.me/addstickers/example")
+    assert button_link(message, "📦 Открыть пак") == "https://t.me/addstickers/example"
+    with pytest.raises(ScenarioFailure):
+        button_link(message, "🧩 Открыть набор")
