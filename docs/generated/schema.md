@@ -11,8 +11,10 @@
 
 ```mermaid
 erDiagram
+    documents ||--o| document_reminders : "document_id"
     status_messages |o--o{ documents : "status_message_id"
     users |o--o{ events : "user_id"
+    users ||--o{ document_reminders : "user_id"
     users ||--o{ documents : "user_id"
     users ||--o{ drive_folders : "user_id"
     users ||--o{ feedback_messages : "user_id"
@@ -25,6 +27,17 @@ erDiagram
         boolean inline_enabled
         timestamptz updated_at
         text storage_provider
+    }
+    document_reminders {
+        uuid document_id PK, FK
+        uuid user_id FK
+        date expires_on
+        int lead_days
+        timestamptz remind_at
+        bigint version
+        timestamptz sent_at
+        timestamptz created_at
+        timestamptz updated_at
     }
     documents {
         uuid id PK
@@ -127,6 +140,15 @@ erDiagram
 | docs_settings | inline_enabled | boolean | нет | — |
 | docs_settings | updated_at | timestamptz | нет | — |
 | docs_settings | storage_provider | text | да | — |
+| document_reminders | document_id | uuid | нет | PK, FK → documents |
+| document_reminders | user_id | uuid | нет | FK → users |
+| document_reminders | expires_on | date | нет | — |
+| document_reminders | lead_days | int | нет | — |
+| document_reminders | remind_at | timestamptz | нет | — |
+| document_reminders | version | bigint | нет | — |
+| document_reminders | sent_at | timestamptz | да | — |
+| document_reminders | created_at | timestamptz | нет | — |
+| document_reminders | updated_at | timestamptz | нет | — |
 | documents | id | uuid | нет | PK |
 | documents | user_id | uuid | нет | FK → users, UK |
 | documents | status | text | нет | — |

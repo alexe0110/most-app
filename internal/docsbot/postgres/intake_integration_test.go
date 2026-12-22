@@ -86,7 +86,8 @@ func TestDocuments_numberPendingAlbum(t *testing.T) {
 
 func TestDocuments_purgeStalePending(t *testing.T) {
 	pool := dbtest.New(t)
-	repo := newAdapters(pool, noJobs{})
+	jobs := &marker{pool: pool}
+	repo := newAdapters(pool, jobs)
 	a := docsbot.UserID(makeUser(t, repo, 920).ID.String())
 	b := docsbot.UserID(makeUser(t, repo, 921).ID.String())
 	ctx := t.Context()
@@ -96,8 +97,12 @@ func TestDocuments_purgeStalePending(t *testing.T) {
 	fresh := albumDoc(t, repo, a, "", "fresh")
 	oldSaved := albumDoc(t, repo, a, "", "old-saved")
 	mustSave(t, repo, a, oldSaved.ID, docsbot.CatOther)
-	_, err := pool.Exec(ctx, `update documents set created_at = now() - interval '25 hours' where id in ($1::uuid, $2::uuid, $3::uuid)`,
-		string(stale.ID), string(staleOther.ID), string(oldSaved.ID))
+	inbox := albumDoc(t, repo, a, "", "old-inbox")
+	_, saved, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: a, ID: inbox.ID, Category: docsbot.CatInbox, Backup: docsbot.BackupPending})
+	require.NoError(t, err)
+	require.True(t, saved)
+	_, err = pool.Exec(ctx, `update documents set created_at = now() - interval '25 hours' where id in ($1::uuid, $2::uuid, $3::uuid, $4::uuid)`,
+		string(stale.ID), string(staleOther.ID), string(oldSaved.ID), string(inbox.ID))
 	require.NoError(t, err)
 
 	n, err := repo.PurgeStalePending(ctx, time.Now().Add(-24*time.Hour))
@@ -110,6 +115,16 @@ func TestDocuments_purgeStalePending(t *testing.T) {
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	backupOf(t, repo, a, fresh.ID)
 	backupOf(t, repo, a, oldSaved.ID)
+	kept := backupOf(t, repo, a, inbox.ID)
+	require.Equal(t, docsbot.StatusSaved, kept.Status, "a document saved to Inbox is not pending")
+	require.Equal(t, docsbot.CatInbox, kept.Category)
+
+	// A late tap on the old picker neither resaves nor queues a second upload.
+	_, again, err := repo.SaveChosen(ctx, docsbot.SaveChoice{User: a, ID: inbox.ID, Category: docsbot.CatPassport, Backup: docsbot.BackupPending})
+	require.NoError(t, err)
+	require.False(t, again)
+	require.Equal(t, 1, jobs.calls, "one upload job for the Inbox document")
+	require.Equal(t, docsbot.CatInbox, backupOf(t, repo, a, inbox.ID).Category)
 }
 
 func TestDocuments_notBackedUpExcludesTooLarge(t *testing.T) {

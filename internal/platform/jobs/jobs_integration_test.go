@@ -331,6 +331,48 @@ func TestClient_deleteJobsByArg(t *testing.T) {
 	require.Equal(t, 1, remaining, "user-b's job remains")
 }
 
+func TestInserter_liveJobsAtLeastTx(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := t.Context()
+	inserter, err := jobs.NewInserter(pool, discardLog())
+	require.NoError(t, err)
+	const queue = "cloud"
+	insert := func(user, q string) int64 {
+		res, err := inserter.Insert(ctx, uplArgs{UserID: user, DocumentID: fmt.Sprint(time.Now().UnixNano())}, &river.InsertOpts{Queue: q})
+		require.NoError(t, err)
+		return res.Job.ID
+	}
+	insert("user-a", queue)
+	insert("user-a", queue)
+	finished := insert("user-a", queue)
+	insert("user-a", river.QueueDefault)
+	insert("user-b", queue)
+	_, err = pool.Exec(ctx, `update river_job set state = 'completed', finalized_at = now() where id = $1`, finished)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		user string
+		n    int
+		want bool
+	}{
+		{"live jobs in the queue reach n", "user-a", 2, true},
+		{"finished jobs and other queues do not count", "user-a", 3, false},
+		{"another owner's jobs do not count", "user-b", 2, false},
+		{"no jobs", "user-c", 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback(ctx)) }()
+			got, err := inserter.LiveJobsAtLeastTx(ctx, tx, queue, map[string]string{"UserID": tt.user}, tt.n)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func insertUser(t *testing.T, pool *pgxpool.Pool, tgID int64, deleted bool) string {
 	t.Helper()
 	deletedAt := "null"

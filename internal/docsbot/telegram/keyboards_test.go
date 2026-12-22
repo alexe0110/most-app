@@ -13,17 +13,39 @@ import (
 )
 
 func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
-	kb := categoryKeyboard(actCategory, "d1")
-	rows := kb.InlineKeyboard
-	require.Len(t, rows, 6)
-	for _, row := range rows[:5] {
-		require.Len(t, row, 2)
+	tests := []struct {
+		action string
+		inbox  bool // a new document may go to «Входящие»; a card is sorted out of it
+	}{
+		{actCategory, true},
+		{actCategoryGroup, true},
+		{actSetCategory, false},
 	}
-	require.Len(t, rows[5], 1)
-	require.Equal(t, "Другое", rows[5][0].Text)
-	require.Equal(t, "d:cat:d1:other", rows[5][0].CallbackData)
-	require.Equal(t, "Паспорт и ID", rows[0][0].Text)
-	require.Equal(t, "Справки", rows[0][1].Text)
+	for _, tt := range tests {
+		t.Run(tt.action, func(t *testing.T) {
+			rows := categoryKeyboard(tt.action, "d1").InlineKeyboard
+			if tt.inbox {
+				require.Len(t, rows[0], 1)
+				require.Equal(t, btnToInbox, rows[0][0].Text)
+				require.Equal(t, "d:"+tt.action+":d1:inbox", rows[0][0].CallbackData)
+				rows = rows[1:]
+			}
+			require.Len(t, rows, 6)
+			for _, row := range rows[:5] {
+				require.Len(t, row, 2)
+			}
+			for _, row := range rows {
+				for _, b := range row {
+					require.NotContains(t, b.CallbackData, "inbox")
+				}
+			}
+			require.Len(t, rows[5], 1)
+			require.Equal(t, "Другое", rows[5][0].Text)
+			require.Equal(t, "d:"+tt.action+":d1:other", rows[5][0].CallbackData)
+			require.Equal(t, "Паспорт и ID", rows[0][0].Text)
+			require.Equal(t, "Справки", rows[0][1].Text)
+		})
+	}
 }
 
 // builtButtons is the callback data of every inline keyboard the bot renders,
@@ -46,12 +68,13 @@ func builtButtons() []string {
 	}
 	for _, doc := range []docsbot.Document{
 		{ID: uuidDoc, Kind: docsbot.KindPhoto, Category: slug},
+		{ID: uuidDoc, Kind: docsbot.KindPhoto, Category: docsbot.CatInbox},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/webp", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonRevoked},
 	} {
 		add(pickerKeyboard(doc))
-		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999"} {
+		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999", "l:" + string(docsbot.CatInbox) + ":999"} {
 			add(cardKeyboard(googleCard(doc, "folder"), orig, ""))
 			add(cardKeyboardWith(googleCard(doc, "folder"), orig, "https://example.com/connect", ""))
 		}
@@ -72,7 +95,7 @@ func builtButtons() []string {
 	add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
 
 	addRender(renderCatalog(docsbot.Catalog{
-		Storage: docsbot.ProviderGoogle, NotInDrive: 1,
+		Storage: docsbot.ProviderGoogle, NotInDrive: 1, Inbox: 1,
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
 	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
@@ -82,6 +105,14 @@ func builtButtons() []string {
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))
 	addRender(renderFound(docsbot.Found{Query: "q", Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}}}))
+	addRender(renderCatalog(docsbot.Catalog{Inbox: 1, Expiries: 99}))
+	reminded := googleCard(docsbot.Document{ID: uuidDoc}, "")
+	reminded.Reminder = &docsbot.Reminder{DocID: uuidDoc, ExpiresOn: docsbot.Date{Year: 2027, Month: 12, Day: 31}, LeadDays: 30}
+	add(cardKeyboard(reminded, "u", ""))
+	addRender(renderReminder(reminded))
+	addRender(renderLeads(uuidDoc, reminded.Reminder.ExpiresOn, []docsbot.ReminderOption{{LeadDays: 30}, {LeadDays: 0}}))
+	addRender(renderUpcoming([]docsbot.UpcomingReminder{{Reminder: *reminded.Reminder, Title: "t"}}))
+	add(reminderDueKeyboard(uuidDoc))
 
 	var data []string
 	for _, kb := range kbs {

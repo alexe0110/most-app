@@ -18,6 +18,7 @@ import (
 func TestBackFromOrig(t *testing.T) {
 	require.Equal(t, "d:lc:auto:2", backFromOrig("l:auto:2"))
 	require.Equal(t, "d:sb", backFromOrig("s"))
+	require.Equal(t, "d:sb:3", backFromOrig("s:3"))
 	require.Empty(t, backFromOrig(""))
 }
 
@@ -64,6 +65,14 @@ func callbackCases() []struct {
 		{"rs", "d:rs:" + string(uuidDoc), d(actRetrySync, uuidDoc)},
 		{"oc from list", "d:oc:" + string(uuidDoc) + ":l:" + slug + ":999", d(actOpenCard, uuidDoc, "l", slug, "999")},
 		{"oc from search", "d:oc:" + string(uuidDoc) + ":s", d(actOpenCard, uuidDoc, "s")},
+		{"oc from upcoming", "d:oc:" + string(uuidDoc) + ":u", d(actOpenCard, uuidDoc, "u")},
+		{"oc from a reminder", "d:oc:" + string(uuidDoc), d(actOpenCard, uuidDoc)},
+		{"rm", "d:rm:" + string(uuidDoc), d(actReminder, uuidDoc)},
+		{"rmd", "d:rmd:" + string(uuidDoc), d(actReminderDate, uuidDoc)},
+		{"rml", "d:rml:" + string(uuidDoc) + ":20271231", d(actReminderLeads, uuidDoc, "20271231")},
+		{"rms", "d:rms:" + string(uuidDoc) + ":20271231:30", d(actReminderSet, uuidDoc, "20271231", "30")},
+		{"rmx", "d:rmx:" + string(uuidDoc), d(actReminderDelete, uuidDoc)},
+		{"rmu", "d:rmu", d(actUpcoming, "")},
 		{"lc", "d:lc:" + slug + ":999", d(actListCat, "", slug, "999")},
 		{"inl on", "d:inl:1", d(actInline, "", "1")},
 		{"inl off", "d:inl:0", d(actInline, "", "0")},
@@ -360,4 +369,48 @@ func TestBackFromOrig_roundTripsThroughTheCardButtons(t *testing.T) {
 	require.Empty(t, backFromOrig("l"))
 	open, _ := parseCallback(docCB(actOpenCard, uuidDoc, "l", longestSlug(), "999"))
 	require.Equal(t, "l:"+longestSlug()+":999", strings.Join(open.args, ":"))
+}
+
+// A reminder button carries its date and lead; a garbled or foreign one reads
+// as unusable, never as another date.
+func TestCallbackData_reminderDateAndLead(t *testing.T) {
+	tests := []struct {
+		name     string
+		data     string
+		wantDate docsbot.Date
+		wantOK   bool
+		wantLead int
+		leadOK   bool
+	}{
+		{"built by the button", docCB(actReminderSet, uuidDoc, "20271231", "30"), docsbot.Date{Year: 2027, Month: 12, Day: 31}, true, 30, true},
+		{"leap day", docCB(actReminderSet, uuidDoc, "20280229", "0"), docsbot.Date{Year: 2028, Month: 2, Day: 29}, true, 0, true},
+		{"not on the calendar", docCB(actReminderSet, uuidDoc, "20270229", "0"), docsbot.Date{}, false, 0, true},
+		{"month 13", docCB(actReminderSet, uuidDoc, "20271301", "0"), docsbot.Date{}, false, 0, true},
+		{"short", docCB(actReminderSet, uuidDoc, "2027123", "0"), docsbot.Date{}, false, 0, true},
+		{"long", docCB(actReminderSet, uuidDoc, "202712311", "0"), docsbot.Date{}, false, 0, true},
+		{"letters", docCB(actReminderSet, uuidDoc, "2027ab31", "0"), docsbot.Date{}, false, 0, true},
+		{"signed", docCB(actReminderSet, uuidDoc, "-2027123", "0"), docsbot.Date{}, false, 0, true},
+		{"no date", docCB(actReminderSet, uuidDoc), docsbot.Date{}, false, 0, false},
+		{"no lead", docCB(actReminderSet, uuidDoc, "20271231"), docsbot.Date{Year: 2027, Month: 12, Day: 31}, true, 0, false},
+		{"lead not a number", docCB(actReminderSet, uuidDoc, "20271231", "x"), docsbot.Date{Year: 2027, Month: 12, Day: 31}, true, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.LessOrEqual(t, len(tt.data), 64)
+			cd, ok := parseCallback(tt.data)
+			require.True(t, ok)
+
+			date, dateOK := cd.reminderDate()
+			lead, leadOK := cd.reminderLead()
+
+			require.Equal(t, tt.wantOK, dateOK)
+			if dateOK {
+				require.Equal(t, tt.wantDate, date)
+			}
+			require.Equal(t, tt.leadOK, leadOK)
+			if leadOK {
+				require.Equal(t, tt.wantLead, lead)
+			}
+		})
+	}
 }

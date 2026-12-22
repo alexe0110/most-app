@@ -15,15 +15,32 @@ const (
 	searchTTL   = 10 * time.Minute
 	confirmTTL  = 2 * time.Minute
 	settingsTTL = 24 * time.Hour // the user may take a while on Google's consent screen
+	// copyCheckTTL outlives the handler that runs a check: besides the page
+	// (docsbot.CopyCheckBudget) it answers, edits and reads the binding outside
+	// that budget, and only the handler timeout bounds all of it. The handler
+	// releases the entry itself when it ends; the TTL only covers a lost release.
+	copyCheckTTL = tg.HandlerTimeout
 )
 
-// renameEntry is a rename the user armed: the document, and the card message that
-// shows the prompt and then the renamed card. A stale arm (older than renameTTL)
-// is ignored.
+// renameEntry is a text prompt the user armed on a card: a new title, or with
+// expiry an expiry date. It holds the document and the card message that shows
+// the prompt and then the result. One map keeps both, so a user waits for one
+// text at a time and a redraw that ends one prompt ends either. A stale arm
+// (older than renameTTL) is ignored.
 type renameEntry struct {
-	id   docsbot.DocumentID
-	chat int64
-	msg  int
+	id     docsbot.DocumentID
+	chat   int64
+	msg    int
+	expiry bool
+}
+
+// copyCheckRun is a user's running copy check: its stop and the token that
+// tells it from a later check of the same user. Losing it on restart is
+// harmless: the check died with the process, and a stale «Остановить» redraws
+// the settings screen.
+type copyCheckRun struct {
+	stop  func()
+	token string
 }
 
 // originKey is a card message; its origin is where the card was opened from (a

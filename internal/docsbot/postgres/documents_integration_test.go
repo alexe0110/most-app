@@ -153,7 +153,7 @@ func TestDocuments_searchTypoTolerant(t *testing.T) {
 	mustSave(t, repo, user, d.ID, docsbot.CatPassport)
 
 	for _, q := range []string{"паспорт", "Паспорт", "паспрт"} {
-		got, err := repo.Search(ctx, user, q, 10)
+		got, err := repo.Search(ctx, user, docsbot.SearchQuery{Text: q, Fuzzy: true, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, got, 1, "query %q should find the document", q)
 		require.Equal(t, d.ID, got[0].ID)
@@ -261,7 +261,8 @@ func TestDocuments_pageCount(t *testing.T) {
 }
 
 // A row saved under a retired slug (before the category set changed) is "Другое":
-// listed there, counted there, and in no other category.
+// listed there, counted there, and in no other category. Inbox is a registered
+// slug: «Другое» never absorbs it.
 func TestDocuments_retiredSlugBelongsToOther(t *testing.T) {
 	repo, user := domainRepo(t)
 	ctx := t.Context()
@@ -278,6 +279,7 @@ func TestDocuments_retiredSlugBelongsToOther(t *testing.T) {
 	retired2 := mk("r2", "Старая работа", "edu_work")
 	other := mk("o1", "Просто другое", docsbot.CatOther)
 	passport := mk("p1", "Паспорт", docsbot.CatPassport)
+	inbox := mk("i1", "Входящий скан", docsbot.CatInbox)
 
 	ids := func(cat docsbot.Category) []docsbot.DocumentID {
 		t.Helper()
@@ -291,6 +293,7 @@ func TestDocuments_retiredSlugBelongsToOther(t *testing.T) {
 	}
 	require.ElementsMatch(t, []docsbot.DocumentID{retired, retired2, other}, ids(docsbot.CatOther))
 	require.ElementsMatch(t, []docsbot.DocumentID{passport}, ids(docsbot.CatPassport))
+	require.ElementsMatch(t, []docsbot.DocumentID{inbox}, ids(docsbot.CatInbox))
 	for _, c := range docsbot.AllCategories {
 		if c == docsbot.CatOther || c == docsbot.CatPassport {
 			continue
@@ -307,6 +310,7 @@ func TestDocuments_retiredSlugBelongsToOther(t *testing.T) {
 	require.Equal(t, 1, got["contracts"], "the raw count keeps the slug; the service folds it into other")
 	require.Equal(t, 1, got["edu_work"])
 	require.Equal(t, 1, got[docsbot.CatOther])
+	require.Equal(t, 1, got[docsbot.CatInbox])
 }
 
 func TestSearch_treatsMetacharactersLiterally(t *testing.T) {
@@ -321,7 +325,7 @@ func TestSearch_treatsMetacharactersLiterally(t *testing.T) {
 
 	ids := func(q string) []docsbot.DocumentID {
 		t.Helper()
-		docs, err := repo.Search(ctx, user, q, 10)
+		docs, err := repo.Search(ctx, user, docsbot.SearchQuery{Text: q, Fuzzy: true, Limit: 10})
 		require.NoError(t, err, "query %q must not fail", q)
 		out := make([]docsbot.DocumentID, 0, len(docs))
 		for _, d := range docs {
@@ -346,7 +350,7 @@ func TestSearch_otherUsersDocumentsAreInvisible(t *testing.T) {
 	repo, a, b := twoUsers(t)
 	titled(t, repo, a, "a1", "Секрет")
 
-	docs, err := repo.Search(t.Context(), b, "%", 10)
+	docs, err := repo.Search(t.Context(), b, docsbot.SearchQuery{Text: "%", Limit: 10})
 	require.NoError(t, err)
 	require.Empty(t, docs)
 }

@@ -210,28 +210,34 @@ order by created_at desc
 limit @lim offset @off;
 
 -- name: SearchDocuments :many
--- @pattern is the query with LIKE metacharacters escaped (backslash escape); @query is raw, for trigram similarity.
-select *
-from documents
-where user_id = @user_id
-  and status = 'saved'
-  and (title ilike '%' || @pattern || '%' escape '\' or similarity(title, @query) > 0.3)
-order by similarity(title, @query) desc, created_at desc
-limit @lim;
-
--- name: InlineSearchDocuments :many
--- Inline-mode search: the title matches like SearchDocuments, or the category is
--- one of @cats (categories whose label matched the query). @pattern is the escaped query.
+-- One search for the chat and inline mode; docsbot.SearchQuery is the rule.
+-- @pattern is the query with LIKE metacharacters escaped (backslash escape);
+-- @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
+-- categories whose label matches the query (docsbot.categoriesMatching); with
+-- 'other' among them a slug outside @known (retired, shown as «Другое»)
+-- matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+-- Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 select *
 from documents
 where user_id = @user_id
   and status = 'saved'
   and (
       title ilike '%' || @pattern || '%' escape '\'
-      or similarity(title, @query) > 0.3
       or category = any(@cats::text[])
+      or ('other' = any(@cats::text[]) and category <> all(@known::text[]))
+      or (@fuzzy::boolean and similarity(title, @query) > 0.3)
   )
-order by similarity(title, @query) desc, created_at desc, id desc
+order by case
+             when title ilike @pattern escape '\' then 0
+             when title ilike @pattern || '%' escape '\' then 1
+             when title ilike '%' || @pattern || '%' escape '\' then 2
+             when category = any(@cats::text[])
+                  or ('other' = any(@cats::text[]) and category <> all(@known::text[])) then 3
+             else 4
+             end,
+         case when @fuzzy::boolean then similarity(title, @query) else 0 end desc,
+         created_at desc,
+         id desc
 limit @lim offset @off;
 
 -- name: RecentSavedDocuments :many
@@ -240,7 +246,7 @@ from documents
 where user_id = @user_id
   and status = 'saved'
 order by created_at desc, id desc
-limit @lim offset @off;
+limit @lim;
 
 -- name: MarkDocumentBackedUpSync :one
 -- Marks the document backed up and, in the same statement, queues a sync when the
@@ -428,6 +434,38 @@ where user_id = @user_id
   and status = 'saved'
   and (sqlc.narg(after_id)::uuid is null
     or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid));
+
+-- name: ListCopiesToCheck :many
+-- One page of the explicit copy check: the user's saved documents with a copy
+-- recorded in the provider, not known to be in another account than @account
+-- ('' unknown matches every copy), after the keyset cursor (created_at, id),
+-- oldest first; a null cursor starts from the beginning.
+select *
+from documents
+where user_id = @user_id
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
+  and (sqlc.narg(after_id)::uuid is null
+    or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+order by created_at, id
+limit @lim;
+
+-- name: CountCopiesToCheck :one
+-- The documents ListCopiesToCheck goes through: all of them, and those after
+-- the keyset cursor (created_at, id).
+select count(*) as total,
+       count(*) filter (where sqlc.narg(after_id)::uuid is null
+           or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid)) as after
+from documents
+where user_id = @user_id
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
 
 -- name: DeleteUserDocuments :exec
 delete

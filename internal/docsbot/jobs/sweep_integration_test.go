@@ -4,6 +4,7 @@ package jobs_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -145,26 +146,40 @@ func (idlePurger) PurgeStalePending(context.Context) (docsbot.PurgeResult, error
 
 // The sweep and the purge are periodic: without the registered worker and the
 // run-on-start flag nothing would ever recover a stuck upload or delete a stale
-// pending document.
+// pending document. Only River's elected leader schedules them, so a second
+// worker process does not run them again.
 func TestPeriodicJobs_runOnStart(t *testing.T) {
-	pool := dbtest.New(t)
-	log := slog.New(slog.DiscardHandler)
-	workers := river.NewWorkers()
-	inserter, err := pjobs.NewInserter(pool, log)
-	require.NoError(t, err)
-	sweep := jobs.RegisterSweepUploads(workers, log, idleSweeper{}, &spyNotifier{}, inserter)
-	purge := jobs.RegisterPurgePending(workers, log, idlePurger{})
-	queue, err := pjobs.New(pool, log, workers, nil, sweep, purge)
-	require.NoError(t, err)
+	for _, clients := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d clients", clients), func(t *testing.T) {
+			pool := dbtest.New(t)
+			log := slog.New(slog.DiscardHandler)
+			inserter, err := pjobs.NewInserter(pool, log)
+			require.NoError(t, err)
+			for range clients {
+				workers := river.NewWorkers()
+				sweep := jobs.RegisterSweepUploads(workers, log, idleSweeper{}, &spyNotifier{}, inserter)
+				purge := jobs.RegisterPurgePending(workers, log, idlePurger{})
+				queue, err := pjobs.New(pool, log, workers, nil, sweep, purge)
+				require.NoError(t, err)
+				startQueue(t, queue)
+			}
 
-	startQueue(t, queue)
-
-	for _, kind := range []string{jobs.SweepUploadsArgs{}.Kind(), jobs.PurgePendingArgs{}.Kind()} {
-		require.Eventually(t, func() bool {
-			var n int
-			err := pool.QueryRow(t.Context(), `select count(*) from river_job where kind = $1 and state = 'completed'`, kind).Scan(&n)
-			return err == nil && n == 1
-		}, 10*time.Second, 50*time.Millisecond, kind)
+			count := func(kind, state string) int {
+				var n int
+				if err := pool.QueryRow(t.Context(),
+					`select count(*) from river_job where kind = $1 and ($2 = '' or state::text = $2)`, kind, state).Scan(&n); err != nil {
+					return -1
+				}
+				return n
+			}
+			for _, kind := range []string{jobs.SweepUploadsArgs{}.Kind(), jobs.PurgePendingArgs{}.Kind()} {
+				require.Eventually(t, func() bool { return count(kind, "completed") == 1 }, 10*time.Second, 50*time.Millisecond, kind)
+			}
+			// A non-leader inserting its own run-on-start job would do so right after its start.
+			require.Never(t, func() bool {
+				return count(jobs.SweepUploadsArgs{}.Kind(), "") > 1 || count(jobs.PurgePendingArgs{}.Kind(), "") > 1
+			}, 2*time.Second, 100*time.Millisecond)
+		})
 	}
 }
 

@@ -37,7 +37,7 @@ const (
 		"• Нахожу — напиши слово из названия, например «полис».\n" +
 		"• /list — все документы по категориям.\n" +
 		"• /convert — фото в PDF, сжатие, страницы и склейка PDF.\n"
-	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда.\n" // %s = bot username
+	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда. Включается в /settings.\n" // %s = bot username
 	textHelpFeedback = "• /feedback — написать разработчикам.\n"
 	textHelpTail     = "• /settings — облако, отправка из чатов, удаление данных.\n\n" +
 		"Документы хранятся в Telegram, а после подключения облака — ещё и там."
@@ -113,7 +113,7 @@ const (
 	toastNotRetryable = "Уже в работе или готово"
 
 	textCatalogEmpty = "Пока пусто — пришли документ, и он появится здесь."
-	textNothingFound = "По запросу «%s» ничего нет. Я ищу по названиям документов — попробуй другое слово или открой /list." // %s = query
+	textNothingFound = "Ничего не нашёл по «%s». Ищу по названию и категории: попробуй часть названия, например «паспорт», или открой /list." // %s = query
 	textSearchHint   = "Напиши, что искать: часть названия документа."
 
 	// textOfferDrive comes with a button per cloud the user can connect.
@@ -177,6 +177,15 @@ const (
 	pluralImageOne  = "изображение"
 	pluralImageFew  = "изображения"
 	pluralImageMany = "изображений"
+
+	// Accusative: «проверил 1 копию, 2 копии, 5 копий».
+	pluralCopyOne  = "копию"
+	pluralCopyFew  = "копии"
+	pluralCopyMany = "копий"
+
+	pluralDayOne  = "день"
+	pluralDayFew  = "дня"
+	pluralDayMany = "дней"
 )
 
 // Document card facts, catalog and search headings.
@@ -190,7 +199,15 @@ const (
 	textCatalogTitle = "Твои документы:"
 	// textCategoryTitle heads a category page: label, count, plural("документ").
 	textCategoryTitle = "%s · %d %s"
-	textFoundTitle    = "Нашёл %d %s:" // count, plural("документ")
+	// textInboxCount is the catalog's Inbox button, above the categories: label, count.
+	textInboxCount = "📨 %s (%d)"
+	textFoundTitle = "Нашёл %d %s:" // count, plural("документ")
+	// textFoundMore heads a search page with matches after it; the total is
+	// not counted: shown so far (the page's last), the page's first, its last.
+	textFoundMore = "Нашёл больше %d — показаны %d–%d:"
+	// textFoundRange heads the last of several search pages: total,
+	// plural("документ"), the page's first, its last.
+	textFoundRange = "Нашёл %d %s — показаны %d–%d:"
 )
 
 // Command menu descriptions (setMyCommands).
@@ -252,6 +269,8 @@ const (
 	btnOpenCategoryFolder = "📁 Папка категории"
 	btnRename             = "✏️ Название"
 	btnChangeCat          = "🗂 Категория"
+	btnSortInbox          = "🗂 Разложить" // btnChangeCat on a card in «Входящие»
+	btnToInbox            = "📨 Во входящие"
 	btnDelete             = "🗑 Удалить"
 	btnDeleteYes          = "Да, удалить"
 	btnCancel             = "Отмена"
@@ -359,20 +378,107 @@ const (
 	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
 		"Подключи его заново — документы в Telegram на месте."
 	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
-	textSettingsSwitch        = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	textSettingsInline        = "🔗 Отправка из любого чата: набери @%s в любом чате." // %s = bot username
-	textSettingsTotal         = "Документов: %d"                                      // %d = all documents
-	textSettingsInDrive       = "☁️ В облаке: %d"                                     // %d = backed up to the active cloud
-	textSettingsTelegram      = "📥 Только в Telegram: %d"                             // %d = documents
+	textSettingsSwitch = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
+	// textSettingsInline sits above the switch: who sees the list, who gets the document. %s = bot username.
+	textSettingsInline = "🔗 Отправка из любого чата: набери @%s и слово из названия — список документов видишь только ты. " +
+		"Выбранный документ уйдёт в этот чат, и его увидят все участники. Поиск здесь, в чате с ботом, работает и без этого."
+	textSettingsTotal         = "Документов: %d"          // %d = all documents
+	textSettingsInDrive       = "☁️ В облаке: %d"         // %d = backed up to the active cloud
+	textSettingsTelegram      = "📥 Только в Telegram: %d" // %d = documents
 	textSettingsUnknownCopies = "⚠️ Результат загрузки неизвестен: %d"
 	textSettingsFailed        = "⚠️ Не загрузились: %d" // %d = documents
 	// textSettingsInOtherCloud counts documents left in a cloud other than the
 	// active one: cloudName.Loc, count.
 	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
+	// textSettingsUnknownAccount: the connection's account is unknown and
+	// failed uploads cannot be retried until it is.
+	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен, поэтому повторить загрузку не получится. Отключи облако и подключи его заново."
+	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
 	// textSettingsInOtherAccount counts documents left in another account of the
 	// active cloud: cloudName.Loc, count.
-	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен. Отключи облако и подключи его заново."
-	textSettingsUnverified     = "⚠️ Копии с неизвестным аккаунтом: %d"
-	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
 	textSettingsInOtherAccount = "⛅ Ещё %s, в другом аккаунте: %d"
+)
+
+// The explicit copy check from /settings.
+const (
+	btnCheckCopies    = "🔎 Проверить копии"
+	btnCheckMore      = "🔎 Проверить ещё %d" // the next page's size
+	btnCheckRestart   = "🔎 Начать заново"
+	btnCheckAgain     = "🔎 Проверить снова" // the cloud did not answer: retry from that copy
+	btnCheckStop      = "⏹ Остановить"
+	toastCheckRunning = "Уже проверяю"
+	textCheckRunning  = "⏳ Проверяю копии…"
+	// textCheckHead: checked, plural("копия", accusative), cloudName.Loc, time.
+	textCheckHead         = "🔎 Проверил %d %s %s в %s."
+	textCheckPresent      = "На месте: %d"
+	textCheckMissing      = "Нет в облаке: %d"
+	textCheckUnknown      = "Не удалось проверить: %d"
+	textCheckOtherAccount = "В другом аккаунте: %d"
+	textCheckSkipped      = "Без проверки: %d — почему, написано в карточке документа"
+	textCheckRecent       = "Из них проверены меньше минуты назад, показан прошлый результат: %d"
+	textCheckLeft         = "Осталось проверить: %d из %d." // remaining, total
+	textCheckAllDone      = "Больше проверять нечего."
+	textCheckNone         = "Копий %s для проверки нет." // cloudName.Loc
+	textCheckUnknownHint  = "«Не удалось проверить» не значит, что файла нет."
+	textCheckMissingHint  = "Открой документ, чтобы загрузить его заново."
+	textCheckMoment       = "Это проверка на момент нажатия."
+	textCheckInterrupted  = "Проверку остановил."
+	// textCheckUnavailable: cloudName.Title. A copy without an answer is not
+	// asked again within the minute, so retrying sooner shows this again.
+	textCheckUnavailable  = "%s не отвечает. Попробуй снова через минуту."
+	textCheckRevoked      = "Я потерял доступ %s. Переподключи облако, чтобы проверить копии." // cloudName.Dat
+	textCheckChanged      = "Подключение к облаку изменилось — проверку нужно начать заново."
+	textCheckNotConnected = "Облако не подключено — проверять нечего."
+)
+
+// Expiry reminders: the card's «⏰» row, its screens and the reminder itself.
+// Dates are dd.mm.yyyy (formatDay), times hh:mm in the bot's zone (zoneLabel).
+const (
+	// btnReminderAdd is the card's button for a document without a reminder.
+	btnReminderAdd = "⏰ Срок"
+	// btnReminderUntil + the expiry date (15 runes in all) is the card's button
+	// for a document with a reminder.
+	btnReminderUntil   = "⏰ до "
+	btnReminderDate    = "⏰ Изменить дату"
+	btnReminderLeads   = "⏰ Когда напомнить"
+	btnReminderDelete  = "🗑 Удалить напоминание"
+	btnReminderOpenDoc = "Открыть документ" // under the reminder; its text names no document
+
+	textExpiryPrompt = "Пришли дату окончания срока: ДД.ММ.ГГГГ, например 31.12.2030."
+	// The hints replace the prompt and keep waiting for a date.
+	textExpiryFormat     = "Не понял дату. Пришли её так: ДД.ММ.ГГГГ, например 31.12.2030, или нажми «Отмена»."
+	textExpiryNoSuchDate = "Такой даты нет в календаре. Проверь день и месяц или нажми «Отмена»."
+	textExpiryPast       = "Срок должен быть не раньше завтрашнего дня. Пришли другую дату или нажми «Отмена»."
+	textExpiryTooFar     = "Срок дальше чем через %d лет — так далеко я не напоминаю. Пришли другую дату или нажми «Отмена»." // docsbot.MaxExpiryYears
+
+	// textReminderLeads asks when to remind: expiry date, time, zone with offset.
+	textReminderLeads = "Срок: %s. Когда напомнить? Время — %s по %s."
+	// textReminderLeadGone heads the choice again when the chosen moment has passed meanwhile.
+	textReminderLeadGone = "Это время уже прошло — выбери другое."
+	// textReminderLeadBefore is a lead button before its date: days, plural("день").
+	textReminderLeadBefore = "За %d %s"
+	textReminderLeadOnDay  = "В день срока"
+
+	// textFactReminder is the card's line of a reminder still to come: date, time, zone.
+	textFactReminder = "⏰ Напомню %s в %s (%s)"
+	// textFactExpiry is the card's line once the reminder went out: expiry date.
+	textFactExpiry = "⏰ Срок до %s"
+
+	// textReminderScreen heads the reminder screen: title, expiry date.
+	textReminderScreen = "«%s» — срок до %s."
+	// textReminderNext follows it while the reminder is still to come: date, time, zone.
+	textReminderNext = "Напомню %s в %s (%s)."
+	textReminderDone = "Напоминание уже пришло."
+
+	// textReminderDue is the reminder itself. It names no document: the
+	// notification preview shows it outside the bot.
+	textReminderDue = "⏰ Подходит срок одного из документов. Открой, чтобы посмотреть."
+
+	// textUpcomingCount is the catalog's button to the upcoming expiries: count.
+	textUpcomingCount = "⏰ Сроки (%d)"
+	textUpcomingTitle = "Ближайшие сроки:"
+	textUpcomingEmpty = "Ближайших сроков нет."
+
+	// textZoneAlmaty names the Asia/Almaty zone; a zone without a name is shown by its offset.
+	textZoneAlmaty = "Алматы"
 )

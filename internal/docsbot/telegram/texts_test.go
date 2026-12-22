@@ -243,6 +243,9 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"settings in other cloud", textSettingsInOtherCloud, loc, [3]string{"⛅ Ещё на Google Диске: 2", "⛅ Ещё на Яндекс Диске: 2", "⛅ Ещё в облаке: 2"}},
 		{"settings in other account", textSettingsInOtherAccount, loc, [3]string{"⛅ Ещё на Google Диске, в другом аккаунте: 2", "⛅ Ещё на Яндекс Диске, в другом аккаунте: 2", "⛅ Ещё в облаке, в другом аккаунте: 2"}},
 		{"storage in other account", textStorageInOtherAcc, title, [3]string{"⛅ Google Диск, другой аккаунт · копия в Telegram", "⛅ Яндекс Диск, другой аккаунт · копия в Telegram", "⛅ Облако, другой аккаунт · копия в Telegram"}},
+		{"check none", textCheckNone, loc, [3]string{"Копий на Google Диске для проверки нет.", "Копий на Яндекс Диске для проверки нет.", "Копий в облаке для проверки нет."}},
+		{"check unavailable", textCheckUnavailable, title, [3]string{"Google Диск не отвечает.", "Яндекс Диск не отвечает.", "Облако не отвечает."}},
+		{"check revoked", textCheckRevoked, dat, [3]string{"потерял доступ к Google Диску.", "потерял доступ к Яндекс Диску.", "потерял доступ к облаку."}},
 		{"delete kept in other account", textDeletedOtherAccount, loc, [3]string{"Документ удалён. Файл остался на Google Диске в другом аккаунте — удали его вручную.", "Документ удалён. Файл остался на Яндекс Диске в другом аккаунте — удали его вручную.", "Документ удалён. Файл остался в облаке в другом аккаунте — удали его вручную."}},
 	}
 	clouds := []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex, ""}

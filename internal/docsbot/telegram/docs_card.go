@@ -33,6 +33,11 @@ func (d *docs) onSetCategory(ctx context.Context, b *bot.Bot, p press) {
 		d.gone(ctx, b, chatID, msgID)
 		return
 	}
+	if errors.Is(err, docsbot.ErrUnknownCategory) {
+		// A stale or forged button (Inbox is no target): like an unknown slug,
+		// the card stays as it is.
+		return
+	}
 	if err != nil {
 		d.fail(ctx, b, chatID, "recategorize", err)
 		return

@@ -378,3 +378,62 @@ func TestServerBoundsBodyRead(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Empty(t, inbox.items)
 }
+
+func TestServeWorkerTakesNoTelegramIntake(t *testing.T) {
+	for _, mode := range []Mode{ModeWebhook, ModePolling} {
+		t.Run(string(mode), func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []string
+			b := runtimeBot(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				calls = append(calls, r.URL.Path)
+				mu.Unlock()
+				if _, err := io.WriteString(w, `{"ok":true,"result":true}`); err != nil {
+					t.Error(err)
+				}
+			}, discardLog())
+			b.cfg.Mode = mode
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /privacy", func(http.ResponseWriter, *http.Request) {})
+			lock := (&fakeCoordinator{}).newLock()
+			queue := &testQueue{stopped: make(chan int, 1), done: make(chan struct{})}
+			cfg := workerConfig(ServerConfig{DB: testPinger(func(context.Context) error { return nil }), Queue: queue, Mux: mux, Intake: lock})
+
+			l := bindTestListener(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			finished := make(chan error, 1)
+			go func() { finished <- b.serve(ctx, cfg, l) }()
+
+			base := "http://" + l.Addr().String()
+			require.Equal(t, http.StatusOK, probe(t, http.MethodGet, base+"/readyz"), "ready on database and queue alone")
+			require.Equal(t, http.StatusNotFound, probe(t, http.MethodGet, base+"/privacy"), "no web pages")
+			status, err := webhookStatus(t.Context(), l.Addr(), `{"update_id":1}`)
+			require.NoError(t, err)
+			require.NotEqual(t, http.StatusOK, status, "no webhook route")
+
+			cancel()
+			select {
+			case err := <-finished:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for shutdown")
+			}
+			require.Len(t, queue.stopped, 1, "the queue stops on shutdown")
+			require.Zero(t, lock.tries, "the intake lock is never taken")
+			mu.Lock()
+			defer mu.Unlock()
+			require.Empty(t, calls, "no setWebhook, getUpdates or any other Bot API call")
+		})
+	}
+}
+
+func probe(t *testing.T, method, url string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, nil)
+	require.NoError(t, err)
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	return resp.StatusCode
+}

@@ -99,13 +99,20 @@ type Card struct {
 	OtherAccount bool
 	// Unverified means ownership of the copy could not be confirmed.
 	Unverified bool
+	// Reminder is the document's expiry reminder, nil when it has none.
+	Reminder *Reminder
 }
 
 // Catalog lists categories with their saved-document counts. NotInDrive and
 // Storage drive the 📥 banner, shown only once cloud storage is connected.
 type Catalog struct {
-	Counts     []CategoryCount
+	// Counts holds the regular categories (AllCategories) that have documents.
+	Counts []CategoryCount
+	// Inbox counts the saved documents in CatInbox, shown apart from Counts.
+	Inbox      int
 	NotInDrive int
+	// Expiries counts the user's reminders whose expiry is today or later.
+	Expiries int
 	// Storage is the user's active cloud, "" when none is connected.
 	Storage Provider
 }
@@ -138,7 +145,15 @@ type Found struct {
 	Storage    Provider
 	// Account is the active cloud's account, like CategoryPage.Account.
 	Account AccountKey
+	// Page is the 1-based page of matches Docs are, searchLimit per page; More
+	// reports matches after it. The total is not counted: only that more exist.
+	Page int
+	More bool
 }
+
+// From is the position of the page's first match among all matches, 1-based;
+// a zero Page counts as the first.
+func (f Found) From() int { return (max(f.Page, 1)-1)*searchLimit + 1 }
 
 // SettingsView is the /settings screen: storage state and document counts.
 type SettingsView struct {
@@ -148,7 +163,9 @@ type SettingsView struct {
 	// when access to it was lost and the user has to connect it again.
 	Chosen Provider
 	Total  int
-	// InDrive is saved documents backed up to the active cloud; 0 without one.
+	// InDrive is saved documents with a copy recorded in the active cloud, in
+	// its account or one not known yet; 0 without one. A recorded copy, not a
+	// live check: the file may have gone since.
 	InDrive int
 	// OtherClouds is saved documents backed up to clouds other than the active
 	// one, by provider, without empty entries; nil without an active cloud.
@@ -156,9 +173,8 @@ type SettingsView struct {
 	// OtherAccount is saved documents backed up to the active cloud, but in
 	// another account than the connection's; 0 without an active cloud.
 	OtherAccount int
-	// Unverified copies have no confirmed ownership under this connection.
-	Unverified int
-	// AccountUnknown means the chosen grant works but identity is unknown.
+	// AccountUnknown means the chosen grant works but its account is unknown,
+	// and failed uploads wait on it: their retry needs the account.
 	AccountUnknown bool
 	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud copy.
 	OnlyTelegram int
@@ -195,6 +211,64 @@ type Export struct {
 
 // NextPage is how many documents the next page of the export will send.
 func (e Export) NextPage() int { return min(e.Remaining, exportLimit) }
+
+// CopyCheckStop is why a page of the explicit copy check ended.
+type CopyCheckStop int
+
+// Copy check stops.
+const (
+	// CopyCheckDone: every copy of the page was looked at.
+	CopyCheckDone CopyCheckStop = iota
+	// CopyCheckNotConnected: no active cloud, nothing was checked.
+	CopyCheckNotConnected
+	// CopyCheckInterrupted: stopped by the user or out of time; continuing
+	// from Next starts with the copy that was not checked.
+	CopyCheckInterrupted
+	// CopyCheckUnavailable: the cloud did not answer (network, timeout,
+	// throttling); the rest of the page is left for later.
+	CopyCheckUnavailable
+	// CopyCheckRevoked: access to the cloud is lost; the user must reconnect.
+	CopyCheckRevoked
+	// CopyCheckChanged: the connection changed during the check; its results
+	// speak for the old one, so the check starts over.
+	CopyCheckChanged
+)
+
+// CopyCheck is one page of the explicit check of recorded copies in the active
+// cloud. Each checked copy is counted once. Nothing of it is stored: the only
+// lasting effect is the sync status a card check sets (ok <-> missing, manual).
+type CopyCheck struct {
+	Provider Provider // the active cloud
+	Stop     CopyCheckStop
+	// Present: the cloud confirmed the file. Missing: the cloud said it is
+	// not there; MissingDocs are those documents, to open their cards.
+	Present, Missing int
+	MissingDocs      []Document
+	// Unknown: the cloud gave no definite answer, which is not a missing file.
+	Unknown int
+	// OtherAccount: the copy turned out to be another account's.
+	OtherAccount int
+	// Skipped: copies the bot does not check (a Yandex Disk copy of an unknown
+	// account, one waiting for manual recovery or a write of unclear outcome).
+	Skipped int
+	// Recent: copies, among Present, Missing and OtherAccount, looked up less
+	// than a minute ago and reported by that lookup's answer.
+	Recent int
+	// Next continues the check after the last copy looked at; Total is every
+	// copy the check goes through, Remaining those after Next.
+	Next             ExportCursor
+	Total, Remaining int
+	// CheckedAt is when the check ran, in the service's time zone.
+	CheckedAt time.Time
+}
+
+// Checked is how many copies the page looked at.
+func (c CopyCheck) Checked() int {
+	return c.Present + c.Missing + c.Unknown + c.OtherAccount + c.Skipped
+}
+
+// NextPage is how many copies the next page will check.
+func (c CopyCheck) NextPage() int { return min(c.Remaining, copyCheckPage) }
 
 // StatusView is what the channel needs to render/refresh a batch status message.
 // Grouped is false when the document is not part of a status message (then the

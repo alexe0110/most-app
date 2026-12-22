@@ -96,8 +96,9 @@ func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(disconnectConfirmKeyboard()))
 }
 
-// onDisconnectNo puts the settings screen back in place of the confirmation.
-func (d *docs) onDisconnectNo(ctx context.Context, b *bot.Bot, p press) {
+// onSettingsBack puts the settings screen back in place of the message: a
+// declined disconnect, a copy check's result.
+func (d *docs) onSettingsBack(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}

@@ -37,8 +37,9 @@ type notificationLocker interface {
 	AcquireWait(ctx context.Context, key string, wait time.Duration) (context.Context, func(), error)
 }
 
-// Notifier posts upload outcomes to the user in Telegram. It satisfies
-// docsbot/jobs.Notifier (checked where it is bound to the worker in cmd).
+// Notifier posts upload outcomes and expiry reminders to the user in Telegram.
+// It satisfies docsbot/jobs.Notifier and the other notifiers of the workers
+// (checked where it is bound to them in cmd).
 type Notifier struct {
 	out    tg.Sender
 	users  userLookup
@@ -237,6 +238,22 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	}
 	_, err = n.out.TrySend(ctx, chatID, cardText(card), tg.WithHTML(), tg.WithKeyboard(kb))
 	return n.out.IgnoreBlocked(ctx, err)
+}
+
+// ExpiryReminder sends the reminder of a document's expiry. The text names no
+// document, since the notification preview shows it outside the bot; the
+// button opens the card, which the callback scopes to the user who presses it.
+// A chat Telegram refuses is docsbot.ErrChatUnreachable.
+func (n *Notifier) ExpiryReminder(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error {
+	chatID, err := n.users.TgUserID(ctx, string(user))
+	if err != nil {
+		return fmt.Errorf("resolve tg user: %w", err)
+	}
+	_, err = n.out.TrySend(ctx, chatID, textReminderDue, tg.WithKeyboard(reminderDueKeyboard(doc)))
+	if tg.IsBlocked(err) {
+		return fmt.Errorf("send reminder: %w", docsbot.ErrChatUnreachable)
+	}
+	return err
 }
 
 // RemoteKept tells the user a deleted document's remote file in provider could

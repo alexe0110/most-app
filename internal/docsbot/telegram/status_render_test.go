@@ -23,7 +23,7 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	require.Contains(t, text, "🗂 Паспорт и ID")
 	require.Contains(t, text, fmt.Sprintf(textStoragePending, cloudGoogleAcc))
 	require.Equal(t, docCB(actSend, "d"), kb.InlineKeyboard[0][0].CallbackData)
-	require.Len(t, kb.InlineKeyboard, 3, "card buttons only")
+	require.Len(t, kb.InlineKeyboard, 4, "card buttons only")
 
 	text, kb = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)},
 		map[docsbot.Category]string{docsbot.CatPassport: "FOLD"})
@@ -41,10 +41,10 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
 		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex, Account: "a"}, "")
 	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
-	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
+	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
 
 	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files")
-	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
+	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
 	require.Equal(t, yandexPassportURL, kb.InlineKeyboard[0][1].URL)
 
 	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)

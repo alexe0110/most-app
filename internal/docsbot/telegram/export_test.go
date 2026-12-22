@@ -14,7 +14,21 @@ const (
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
 	BtnCardOpenFolder        = btnCardOpenFolder
+	BtnChangeCat             = btnChangeCat
+	BtnSortInbox             = btnSortInbox
+	BtnToInbox               = btnToInbox
 	BtnRetryBackup           = btnRetryBackup
+	BtnCheckCopies           = btnCheckCopies
+	BtnCheckMore             = btnCheckMore
+	BtnCheckRestart          = btnCheckRestart
+	BtnCheckAgain            = btnCheckAgain
+	TextCheckAllDone         = textCheckAllDone
+	TextCheckChanged         = textCheckChanged
+	TextCheckInterrupted     = textCheckInterrupted
+	TextCheckNotConnected    = textCheckNotConnected
+	TextCheckRunning         = textCheckRunning
+	TextCheckUnknownHint     = textCheckUnknownHint
+	ToastCheckRunning        = toastCheckRunning
 	PluralDocumentFew        = pluralDocumentFew
 	PluralDocumentMany       = pluralDocumentMany
 	PluralDocumentOne        = pluralDocumentOne
@@ -43,6 +57,8 @@ const (
 	TextDeleteWrongWord      = textDeleteWrongWord
 	TextDriveConnected       = textDriveConnected
 	TextFoundTitle           = textFoundTitle
+	TextFoundMore            = textFoundMore
+	TextFoundRange           = textFoundRange
 	TextGone                 = textGone
 	TextNoFailed             = textNoFailed
 	TextNothingToTransfer    = textNothingToTransfer
@@ -62,6 +78,17 @@ const (
 	TextStorageTooLarge      = textStorageTooLarge
 	TextUnsupported          = textUnsupported
 	ToastNotRetryable        = toastNotRetryable
+	BtnReminderAdd           = btnReminderAdd
+	BtnReminderUntil         = btnReminderUntil
+	BtnReminderOpenDoc       = btnReminderOpenDoc
+	TextExpiryPrompt         = textExpiryPrompt
+	TextExpiryFormat         = textExpiryFormat
+	TextExpiryNoSuchDate     = textExpiryNoSuchDate
+	TextExpiryPast           = textExpiryPast
+	TextReminderLeadGone     = textReminderLeadGone
+	TextReminderDue          = textReminderDue
+	TextUpcomingTitle        = textUpcomingTitle
+	TextUpcomingCount        = textUpcomingCount
 )
 
 // Cloud names by case, for the texts that take one through %s.

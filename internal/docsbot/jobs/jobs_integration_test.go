@@ -131,6 +131,7 @@ func newServiceWithMedia(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.
 	return docsbot.NewService(docsbot.Ports{
 		Media: media, Repo: docs, Storages: docsbot.Storages{docsbot.ProviderGoogle: storage}, Files: fakeFiles{}, Uploads: docs, Jobs: jq,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
+		Reminders: postgres.NewReminders(pool, jq),
 	})
 }
 
@@ -163,9 +164,9 @@ func setupUploadWithMedia(t *testing.T, storage docsbot.Storage, log *slog.Logge
 	svc := newServiceWithMedia(pool, enq, jq, storage, media)
 	spy = &spyNotifier{}
 	workers := river.NewWorkers()
-	jobs.RegisterUploadDocument(workers, log, svc, spy)
-	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{})
-	jobs.RegisterStorageTrash(workers, log, svc, &keptNotifier{})
+	jobs.RegisterUploadDocument(workers, log, svc, spy, nil)
+	jobs.RegisterStorageSync(workers, log, svc, quietSyncNotifier{}, nil)
+	jobs.RegisterStorageTrash(workers, log, svc, &keptNotifier{}, nil)
 	queue, err = pjobs.New(pool, log, workers, map[string]river.QueueConfig{jobs.UploadQueue: {MaxWorkers: 1}})
 	require.NoError(t, err)
 	return pool, user, id, spy, enq, queue

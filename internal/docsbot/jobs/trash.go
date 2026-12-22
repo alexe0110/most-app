@@ -43,6 +43,7 @@ type trashWorker struct {
 	river.WorkerDefaults[StorageTrashArgs]
 	svc    Trasher
 	notify TrashNotifier
+	gate   *OwnerGate
 	log    *slog.Logger
 }
 
@@ -67,11 +68,12 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 	} else {
 		target = nil
 	}
-	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.log, user, id)
+	ctx, release, lockErr := acquireCloudWork(ctx, w.svc, w.gate, w.log, user, id)
 	if lockErr != nil {
 		return lockErr
 	}
 	defer release()
+	logStarted(ctx, w.log, "trash started", job.JobRow, "user_id", user, "doc_id", id, "provider", job.Args.Provider)
 	if job.Attempt > 1 {
 		// River may have rescued a worker that dispatched trash before dying.
 		// The deleted document has no durable row to fence a second mutation.
@@ -102,7 +104,7 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 	return fmt.Errorf("trash remote: %w", err)
 }
 
-// RegisterStorageTrash registers the trash worker.
-func RegisterStorageTrash(workers *river.Workers, log *slog.Logger, svc Trasher, notify TrashNotifier) {
-	river.AddWorker(workers, &trashWorker{svc: svc, notify: notify, log: log})
+// RegisterStorageTrash registers the trash worker; gate as in RegisterUploadDocument.
+func RegisterStorageTrash(workers *river.Workers, log *slog.Logger, svc Trasher, notify TrashNotifier, gate *OwnerGate) {
+	river.AddWorker(workers, &trashWorker{svc: svc, notify: notify, gate: gate, log: log})
 }

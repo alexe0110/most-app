@@ -308,6 +308,47 @@ func (q *Queries) CompleteRemoteSync(ctx context.Context, arg CompleteRemoteSync
 	return i, err
 }
 
+const countCopiesToCheck = `-- name: CountCopiesToCheck :one
+select count(*) as total,
+       count(*) filter (where $1::uuid is null
+           or (created_at, id) > ($2::timestamptz, $1::uuid)) as after
+from documents
+where user_id = $3
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $4
+  and (coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
+`
+
+type CountCopiesToCheckParams struct {
+	AfterID        pgtype.UUID
+	AfterCreatedAt pgtype.Timestamptz
+	UserID         pgtype.UUID
+	Provider       pgtype.Text
+	Account        string
+}
+
+type CountCopiesToCheckRow struct {
+	Total int64
+	After int64
+}
+
+// The documents ListCopiesToCheck goes through: all of them, and those after
+// the keyset cursor (created_at, id).
+func (q *Queries) CountCopiesToCheck(ctx context.Context, arg CountCopiesToCheckParams) (CountCopiesToCheckRow, error) {
+	row := q.db.QueryRow(ctx, countCopiesToCheck,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+		arg.UserID,
+		arg.Provider,
+		arg.Account,
+	)
+	var i CountCopiesToCheckRow
+	err := row.Scan(&i.Total, &i.After)
+	return i, err
+}
+
 const countDocumentsNotBackedUp = `-- name: CountDocumentsNotBackedUp :one
 select count(*)
 from documents
@@ -691,85 +732,6 @@ func (q *Queries) GetDocumentByUniqueID(ctx context.Context, arg GetDocumentByUn
 	return i, err
 }
 
-const inlineSearchDocuments = `-- name: InlineSearchDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
-from documents
-where user_id = $1
-  and status = 'saved'
-  and (
-      title ilike '%' || $2 || '%' escape '\'
-      or similarity(title, $3) > 0.3
-      or category = any($4::text[])
-  )
-order by similarity(title, $3) desc, created_at desc, id desc
-limit $6 offset $5
-`
-
-type InlineSearchDocumentsParams struct {
-	UserID  pgtype.UUID
-	Pattern pgtype.Text
-	Query   string
-	Cats    []string
-	Off     int32
-	Lim     int32
-}
-
-// Inline-mode search: the title matches like SearchDocuments, or the category is
-// one of @cats (categories whose label matched the query). @pattern is the escaped query.
-func (q *Queries) InlineSearchDocuments(ctx context.Context, arg InlineSearchDocumentsParams) ([]Document, error) {
-	rows, err := q.db.Query(ctx, inlineSearchDocuments,
-		arg.UserID,
-		arg.Pattern,
-		arg.Query,
-		arg.Cats,
-		arg.Off,
-		arg.Lim,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Document{}
-	for rows.Next() {
-		var i Document
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.Status,
-			&i.Category,
-			&i.Title,
-			&i.TgFileID,
-			&i.TgFileUniqueID,
-			&i.RemoteID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Kind,
-			&i.BackupStatus,
-			&i.StatusMessageID,
-			&i.FileSize,
-			&i.MimeType,
-			&i.MediaGroupID,
-			&i.SyncStatus,
-			&i.SyncReason,
-			&i.MetaVersion,
-			&i.ContentDirty,
-			&i.PageCount,
-			&i.ImageWidth,
-			&i.ImageHeight,
-			&i.BackupReason,
-			&i.BackupProvider,
-			&i.BackupAccount,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const insertDocument = `-- name: InsertDocument :one
 insert into documents (user_id, status, kind, category, title, tg_file_id, tg_file_unique_id, file_size, mime_type, media_group_id, page_count, image_width, image_height)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11::integer, 0), nullif($12::integer, 0), nullif($13::integer, 0))
@@ -843,6 +805,88 @@ func (q *Queries) InsertDocument(ctx context.Context, arg InsertDocumentParams) 
 		&i.BackupAccount,
 	)
 	return i, err
+}
+
+const listCopiesToCheck = `-- name: ListCopiesToCheck :many
+select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
+from documents
+where user_id = $1
+  and status = 'saved'
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $2
+  and (coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
+  and ($4::uuid is null
+    or (created_at, id) > ($5::timestamptz, $4::uuid))
+order by created_at, id
+limit $6
+`
+
+type ListCopiesToCheckParams struct {
+	UserID         pgtype.UUID
+	Provider       pgtype.Text
+	Account        string
+	AfterID        pgtype.UUID
+	AfterCreatedAt pgtype.Timestamptz
+	Lim            int32
+}
+
+// One page of the explicit copy check: the user's saved documents with a copy
+// recorded in the provider, not known to be in another account than @account
+// (” unknown matches every copy), after the keyset cursor (created_at, id),
+// oldest first; a null cursor starts from the beginning.
+func (q *Queries) ListCopiesToCheck(ctx context.Context, arg ListCopiesToCheckParams) ([]Document, error) {
+	rows, err := q.db.Query(ctx, listCopiesToCheck,
+		arg.UserID,
+		arg.Provider,
+		arg.Account,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Document{}
+	for rows.Next() {
+		var i Document
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Status,
+			&i.Category,
+			&i.Title,
+			&i.TgFileID,
+			&i.TgFileUniqueID,
+			&i.RemoteID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Kind,
+			&i.BackupStatus,
+			&i.StatusMessageID,
+			&i.FileSize,
+			&i.MimeType,
+			&i.MediaGroupID,
+			&i.SyncStatus,
+			&i.SyncReason,
+			&i.MetaVersion,
+			&i.ContentDirty,
+			&i.PageCount,
+			&i.ImageWidth,
+			&i.ImageHeight,
+			&i.BackupReason,
+			&i.BackupProvider,
+			&i.BackupAccount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDocumentsByCategory = `-- name: ListDocumentsByCategory :many
@@ -1204,17 +1248,16 @@ from documents
 where user_id = $1
   and status = 'saved'
 order by created_at desc, id desc
-limit $3 offset $2
+limit $2
 `
 
 type RecentSavedDocumentsParams struct {
 	UserID pgtype.UUID
-	Off    int32
 	Lim    int32
 }
 
 func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocumentsParams) ([]Document, error) {
-	rows, err := q.db.Query(ctx, recentSavedDocuments, arg.UserID, arg.Off, arg.Lim)
+	rows, err := q.db.Query(ctx, recentSavedDocuments, arg.UserID, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -1419,24 +1462,53 @@ select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remo
 from documents
 where user_id = $1
   and status = 'saved'
-  and (title ilike '%' || $2 || '%' escape '\' or similarity(title, $3) > 0.3)
-order by similarity(title, $3) desc, created_at desc
-limit $4
+  and (
+      title ilike '%' || $2 || '%' escape '\'
+      or category = any($3::text[])
+      or ('other' = any($3::text[]) and category <> all($4::text[]))
+      or ($5::boolean and similarity(title, $6) > 0.3)
+  )
+order by case
+             when title ilike $2 escape '\' then 0
+             when title ilike $2 || '%' escape '\' then 1
+             when title ilike '%' || $2 || '%' escape '\' then 2
+             when category = any($3::text[])
+                  or ('other' = any($3::text[]) and category <> all($4::text[])) then 3
+             else 4
+             end,
+         case when $5::boolean then similarity(title, $6) else 0 end desc,
+         created_at desc,
+         id desc
+limit $8 offset $7
 `
 
 type SearchDocumentsParams struct {
 	UserID  pgtype.UUID
 	Pattern pgtype.Text
+	Cats    []string
+	Known   []string
+	Fuzzy   bool
 	Query   string
+	Off     int32
 	Lim     int32
 }
 
-// @pattern is the query with LIKE metacharacters escaped (backslash escape); @query is raw, for trigram similarity.
+// One search for the chat and inline mode; docsbot.SearchQuery is the rule.
+// @pattern is the query with LIKE metacharacters escaped (backslash escape);
+// @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
+// categories whose label matches the query (docsbot.categoriesMatching); with
+// 'other' among them a slug outside @known (retired, shown as «Другое»)
+// matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+// Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, searchDocuments,
 		arg.UserID,
 		arg.Pattern,
+		arg.Cats,
+		arg.Known,
+		arg.Fuzzy,
 		arg.Query,
+		arg.Off,
 		arg.Lim,
 	)
 	if err != nil {

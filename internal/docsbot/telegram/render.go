@@ -12,9 +12,10 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// renderCatalog lists categories with counts; nil keyboard means an empty list.
+// renderCatalog lists «Входящие» and the categories with counts, then the
+// upcoming expiries when there are any; nil keyboard means an empty list.
 func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
-	if len(c.Counts) == 0 {
+	if len(c.Counts) == 0 && c.Inbox == 0 {
 		return textCatalogEmpty, nil
 	}
 	b := &strings.Builder{}
@@ -28,12 +29,22 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 		counts[cc.Category] = cc.Count
 		cats = append(cats, cc.Category)
 	}
-	rows := categoryRows(cats, func(cat docsbot.Category) models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	if c.Inbox > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{
+			Text:         fmt.Sprintf(textInboxCount, docsbot.CatInbox.Label(), c.Inbox),
+			CallbackData: docCB(actListCat, "", string(docsbot.CatInbox), "1"),
+		}})
+	}
+	rows = append(rows, categoryRows(cats, func(cat docsbot.Category) models.InlineKeyboardButton {
 		return models.InlineKeyboardButton{
 			Text:         fmt.Sprintf("%s (%d)", cat.Label(), counts[cat]),
 			CallbackData: docCB(actListCat, "", string(cat), "1"),
 		}
-	})
+	})...)
+	if c.Expiries > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(textUpcomingCount, c.Expiries), CallbackData: docCB(actUpcoming, "")}})
+	}
 	if c.Storage != "" && c.NotInDrive > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnTransfer, CallbackData: docCB(actTransfer, "")}})
 	}
@@ -78,9 +89,6 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	fmt.Fprintf(b, "\n\n"+textSettingsTotal, v.Total)
 	if v.Storage != "" {
 		fmt.Fprintf(b, "\n"+textSettingsInDrive, v.InDrive)
-		if v.Unverified > 0 {
-			fmt.Fprintf(b, "\n"+textSettingsUnverified, v.Unverified)
-		}
 		if v.OtherAccount > 0 {
 			fmt.Fprintf(b, "\n"+textSettingsInOtherAccount, cloudOf(v.Storage).Loc, v.OtherAccount)
 		}
@@ -124,6 +132,9 @@ func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, i
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: fmt.Sprintf("%s (%d)", btnRetryAll, v.Retryable), CallbackData: docCB(actRetryAll, ""),
 		}})
+	}
+	if v.Storage != "" && v.InDrive > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnCheckCopies, CallbackData: docCB(actCheckCopies, "")}})
 	}
 	rows = append(rows, inlineToggleRow(v.InlineEnabled))
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnFeedback, CallbackData: docCB(actFeedback, "", fbSettings)}})
@@ -199,24 +210,32 @@ func paginationRow(p docsbot.CategoryPage) []models.InlineKeyboardButton {
 	if p.Pages <= 1 {
 		return nil
 	}
-	var row []models.InlineKeyboardButton
+	var prev, next string
 	if p.Page > 1 {
-		row = append(row, models.InlineKeyboardButton{
-			Text: "◀", CallbackData: docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page-1)),
-		})
+		prev = docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page-1))
 	}
-	row = append(row, models.InlineKeyboardButton{
-		Text: fmt.Sprintf("%d/%d", p.Page, p.Pages), CallbackData: docCB(actNoop, ""),
-	})
 	if p.Page < p.Pages {
-		row = append(row, models.InlineKeyboardButton{
-			Text: "▶", CallbackData: docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page+1)),
-		})
+		next = docCB(actListCat, "", string(p.Category), strconv.Itoa(p.Page+1))
+	}
+	return pagerRow(fmt.Sprintf("%d/%d", p.Page, p.Pages), prev, next)
+}
+
+// pagerRow is ◀ label ▶ of a paged list; an arrow appears only with its data.
+func pagerRow(label, prev, next string) []models.InlineKeyboardButton {
+	var row []models.InlineKeyboardButton
+	if prev != "" {
+		row = append(row, models.InlineKeyboardButton{Text: "◀", CallbackData: prev})
+	}
+	row = append(row, models.InlineKeyboardButton{Text: label, CallbackData: docCB(actNoop, "")})
+	if next != "" {
+		row = append(row, models.InlineKeyboardButton{Text: "▶", CallbackData: next})
 	}
 	return row
 }
 
-// renderFound lists search results; nil keyboard means nothing was found.
+// renderFound lists one page of search results; nil keyboard means nothing
+// was found. The pages re-run the remembered query (searchCB), and a card
+// opened from a page returns to it.
 func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	if f.BlankQuery {
 		return textSearchHint, nil
@@ -224,14 +243,38 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 	if len(f.Docs) == 0 {
 		return fmt.Sprintf(textNothingFound, f.Query), nil
 	}
+	page := strconv.Itoa(f.Page)
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range f.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text:         listLabel(doc, activeCloud(f.Storage, f.Account)),
-			CallbackData: docCB(actOpenCard, doc.ID, "s"),
+			CallbackData: docCB(actOpenCard, doc.ID, "s", page),
 		}})
 	}
-	return fmt.Sprintf(textFoundTitle, len(f.Docs), plural(len(f.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	if f.Page > 1 || f.More {
+		var prev, next string
+		if f.Page > 1 {
+			prev = searchCB(f.Page - 1)
+		}
+		if f.More {
+			next = searchCB(f.Page + 1)
+		}
+		rows = append(rows, pagerRow(page, prev, next))
+	}
+	return foundTitle(f), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+// foundTitle heads a search page: the exact count when it is known (a single
+// page, or the last one), otherwise how many are shown and that more exist.
+func foundTitle(f docsbot.Found) string {
+	from, to := f.From(), f.From()+len(f.Docs)-1
+	switch {
+	case f.More:
+		return fmt.Sprintf(textFoundMore, to, from, to)
+	case f.Page > 1:
+		return fmt.Sprintf(textFoundRange, to, plural(to, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), from, to)
+	}
+	return fmt.Sprintf(textFoundTitle, to, plural(to, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 }
 
 // listTitleRunes is how many runes of a title one list or search button shows.

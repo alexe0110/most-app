@@ -11,6 +11,8 @@
 | Переменная | Обязательна | По умолчанию | Описание |
 |---|---|---|---|
 | `APP_ENV` | нет | есть | dev \| prod |
+| `CLOUD_WORKERS` | нет | есть | cloud jobs (drive_upload) this process works at once |
+| `CLOUD_WORKERS_PER_OWNER` | нет | есть | cloud jobs of one user running at once across all processes |
 | `DATABASE_URL` | да | есть | Postgres DSN |
 | `DRIVE_ROOT_FOLDER` | нет | есть | Drive root folder name |
 | `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the chat that receives user feedback and where replies are written: a private chat or a group. Zero disables feedback. |
@@ -21,6 +23,7 @@
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `MIGRATE_ON_START` | нет | есть | apply schema migrations at runtime startup |
 | `PORT` | нет | есть | listen address, ":" + PORT |
+| `PROCESS_ROLE` | нет | есть | all \| worker: worker runs only the cloud queue and health probes, without Telegram intake or web pages |
 | `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook and the OAuth callback. |
 | `TELEGRAM_BOT_USERNAME` | нет | — | bot username, optional: checked against getMe at startup, empty takes getMe's |
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |

@@ -90,7 +90,7 @@ func exportCursor(c docsbot.ExportCursor) (pgtype.UUID, pgtype.Timestamptz, erro
 	return id, pgtype.Timestamptz{Time: c.CreatedAt, Valid: true}, nil
 }
 
-// DeleteUserData deletes the user's documents, drive_folders, integrations,
+// DeleteUserData deletes the user's reminders, documents, drive_folders, integrations,
 // settings, events and feedback links, clears their acquisition source and first-start mark and soft-deletes the
 // user, all in one transaction.
 func (r *Documents) DeleteUserData(ctx context.Context, user docsbot.UserID) error {
@@ -104,6 +104,11 @@ func (r *Documents) DeleteUserData(ctx context.Context, user docsbot.UserID) err
 		}
 		if err := q.DeleteUserOAuthStates(ctx, uid); err != nil {
 			return fmt.Errorf("delete oauth states: %w", err)
+		}
+		// The documents' cascade would take them too; deleting them by owner
+		// does not depend on it.
+		if err := q.DeleteUserReminders(ctx, uid); err != nil {
+			return fmt.Errorf("delete user reminders: %w", err)
 		}
 		if err := q.DeleteUserDocuments(ctx, uid); err != nil {
 			return fmt.Errorf("delete user documents: %w", err)
@@ -134,7 +139,7 @@ func (r *Documents) DeleteUserData(ctx context.Context, user docsbot.UserID) err
 }
 
 // InlineEnabled reports whether the user allows sending documents from any chat;
-// a user without a settings row has it on.
+// a user without a settings row has it off.
 func (r *Documents) InlineEnabled(ctx context.Context, user docsbot.UserID) (bool, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {

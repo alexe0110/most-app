@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"fmt"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -26,6 +27,19 @@ func TestRestart_renameTextWithoutArmedRenameIsASearch(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdateID(9, "Новое имя"))
 
 	require.Equal(t, "Старое", repo.Docs[doc.ID].Title, "title untouched")
+	require.Zero(t, sent.deletes, "the message is not deleted")
+	require.Len(t, sent.texts, 1, "answered as a search")
+}
+
+// The armed date prompt is lost too: the date is searched for, nothing is set.
+func TestRestart_expiryDateWithoutArmedPromptIsASearch(t *testing.T) {
+	b, sent, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedPassport(repo, "Паспорт", "u1")
+
+	b.ProcessUpdate(ctx, textUpdateID(9, "31.12.2030"))
+
+	require.Empty(t, repo.Reminders.Scheduled(), "no reminder")
 	require.Zero(t, sent.deletes, "the message is not deleted")
 	require.Len(t, sent.texts, 1, "answered as a search")
 }
@@ -61,6 +75,21 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	// the delete confirmation was never armed: "yes" on a missing document.
 	b.ProcessUpdate(ctx, dataCallback("d:dy:missing"))
 	require.True(t, has(sent.edits, telegram.TextGone), "edits %q", sent.edits)
+
+	// the reminder's choice carries the document, the date and the lead: it
+	// saves without any memory of the prompt.
+	expires := time.Now().AddDate(1, 0, 0).Format("20060102")
+	b.ProcessUpdate(ctx, dataCallback("d:rms:"+id+":"+expires+":0"))
+	require.Len(t, repo.Reminders.Scheduled(), 1)
+	require.Contains(t, sent.edits[len(sent.edits)-1], "⏰ Напомню ")
+
+	// the copy check died with the old process: its «Остановить» shows the
+	// settings again, and a new check is not refused as already running.
+	b.ProcessUpdate(ctx, dataCallback("d:cks"))
+	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextSettingsTotal, 1))
+	b.ProcessUpdate(ctx, dataCallback("d:ck"))
+	require.NotContains(t, sent.answers, telegram.ToastCheckRunning)
+	require.Contains(t, sent.edits[len(sent.edits)-1], telegram.TextCheckNotConnected)
 }
 
 func TestRestart_deleteWordWithoutArmedConfirmationIsASearch(t *testing.T) {

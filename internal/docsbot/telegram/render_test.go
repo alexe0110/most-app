@@ -74,14 +74,15 @@ func TestRenderCategoryPage_openCardData(t *testing.T) {
 }
 
 func TestRenderFound_opensCards(t *testing.T) {
-	text, kb := renderFound(docsbot.Found{Storage: docsbot.ProviderGoogle, Docs: []docsbot.Document{
+	text, kb := renderFound(docsbot.Found{Storage: docsbot.ProviderGoogle, Page: 1, Docs: []docsbot.Document{
 		{ID: "x1", Title: "Паспорт", Category: docsbot.CatPassport},
 	}})
 	require.Equal(t, fmt.Sprintf(textFoundTitle, 1, pluralDocumentOne), text)
 	btn := kb.InlineKeyboard[0][0]
 	require.Equal(t, "📥 📄 Паспорт", btn.Text, "same row format as the list, no category")
 	require.True(t, strings.HasPrefix(btn.CallbackData, "d:oc:"))
-	require.True(t, strings.HasSuffix(btn.CallbackData, ":s"))
+	require.True(t, strings.HasSuffix(btn.CallbackData, ":s:1"), "the card returns to this page")
+	require.Len(t, kb.InlineKeyboard, 1, "a single page has no pager")
 
 	text, kb = renderFound(docsbot.Found{Query: "привет"})
 	require.Equal(t, fmt.Sprintf(textNothingFound, "привет"), text)
@@ -254,19 +255,45 @@ func TestTruncateMiddle(t *testing.T) {
 }
 
 func TestRenderCatalog_layout(t *testing.T) {
-	_, kb := renderCatalog(docsbot.Catalog{Counts: []docsbot.CategoryCount{
+	counts := []docsbot.CategoryCount{
 		{Category: docsbot.CatPassport, Count: 2},
 		{Category: docsbot.CatAuto, Count: 1},
 		{Category: docsbot.CatWork, Count: 3},
 		{Category: docsbot.CatOther, Count: 4},
-	}})
-	require.Len(t, kb.InlineKeyboard, 3)
-	require.Equal(t, "Паспорт и ID (2)", kb.InlineKeyboard[0][0].Text)
-	require.Equal(t, "Авто (1)", kb.InlineKeyboard[0][1].Text)
-	require.Equal(t, "Работа (3)", kb.InlineKeyboard[1][0].Text)
-	require.Len(t, kb.InlineKeyboard[2], 1)
-	require.Equal(t, "Другое (4)", kb.InlineKeyboard[2][0].Text)
-	require.Equal(t, "d:lc:other:1", kb.InlineKeyboard[2][0].CallbackData)
+	}
+	categories := [][]string{{"Паспорт и ID (2)", "Авто (1)"}, {"Работа (3)"}, {"Другое (4)"}}
+	inbox := []string{"📨 Входящие (5)"}
+	tests := []struct {
+		name string
+		c    docsbot.Catalog
+		want [][]string // button texts by row
+	}{
+		{"categories two per row, Other alone", docsbot.Catalog{Counts: counts}, categories},
+		{"Inbox is its own first row", docsbot.Catalog{Counts: counts, Inbox: 5}, append([][]string{inbox}, categories...)},
+		{"Inbox alone is not an empty catalog", docsbot.Catalog{Inbox: 5}, [][]string{inbox}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, kb := renderCatalog(tt.c)
+
+			require.Equal(t, textCatalogTitle, text)
+			var got [][]string
+			for _, row := range kb.InlineKeyboard {
+				var texts []string
+				for _, btn := range row {
+					texts = append(texts, btn.Text)
+				}
+				got = append(got, texts)
+			}
+			require.Equal(t, tt.want, got)
+			if tt.c.Inbox > 0 {
+				require.Equal(t, "d:lc:inbox:1", kb.InlineKeyboard[0][0].CallbackData)
+			}
+			if len(tt.c.Counts) > 0 {
+				require.Equal(t, "d:lc:other:1", kb.InlineKeyboard[len(kb.InlineKeyboard)-1][0].CallbackData)
+			}
+		})
+	}
 }
 
 // pluralCases are counts around every Russian plural boundary with the noun

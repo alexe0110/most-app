@@ -36,6 +36,8 @@ func TestReceive_asksCategory(t *testing.T) {
 	b.ProcessUpdate(ctx, update)
 
 	require.True(t, has(sent.texts, "категори"), "sent %q", sent.texts)
+	require.True(t, has(sent.markups, telegram.BtnToInbox), "markups %q", sent.markups)
+	require.True(t, has(sent.markups, ":inbox"), "markups %q", sent.markups)
 }
 
 func TestReceive_duplicateShowsFolderButton(t *testing.T) {
@@ -78,29 +80,41 @@ func TestReceive_duplicateBackedUpLinksFileOnly(t *testing.T) {
 }
 
 func TestChooseCategory_savesAndShowsCard(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	tests := []struct {
+		cat     docsbot.Category
+		wantBtn string // the card's button that opens the category picker
+	}{
+		{docsbot.CatOther, telegram.BtnChangeCat},
+		{docsbot.CatInbox, telegram.BtnSortInbox},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.cat), func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-	doc := repo.Seed(docsbot.Document{
-		UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, Kind: docsbot.KindDocument,
-		Title: "Паспорт", TgFileID: "f1", TgFileUniqueID: "u1", BackupStatus: docsbot.BackupNone,
-	})
-	update := &models.Update{CallbackQuery: &models.CallbackQuery{
-		ID:   "cb1",
-		From: models.User{ID: 100},
-		Data: "d:cat:" + string(doc.ID) + ":" + string(docsbot.CatOther),
-		Message: models.MaybeInaccessibleMessage{
-			Message: &models.Message{ID: 7, Chat: models.Chat{ID: 100, Type: models.ChatTypePrivate}},
-		},
-	}}
-	b.ProcessUpdate(ctx, update)
+			doc := repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, Kind: docsbot.KindDocument,
+				Title: "Паспорт", TgFileID: "f1", TgFileUniqueID: "u1", BackupStatus: docsbot.BackupNone,
+			})
+			update := &models.Update{CallbackQuery: &models.CallbackQuery{
+				ID:   "cb1",
+				From: models.User{ID: 100},
+				Data: "d:cat:" + string(doc.ID) + ":" + string(tt.cat),
+				Message: models.MaybeInaccessibleMessage{
+					Message: &models.Message{ID: 7, Chat: models.Chat{ID: 100, Type: models.ChatTypePrivate}},
+				},
+			}}
+			b.ProcessUpdate(ctx, update)
 
-	require.Len(t, sent.texts, 2, "the first-document hint and the Drive nudge: %q", sent.texts)
-	require.Contains(t, sent.texts[0], "Чтобы найти его потом", "the hint comes before the nudge")
-	require.True(t, has(sent.edits, "🗂 "), "edits %q", sent.edits)
-	require.False(t, has(sent.edits, "✅"), "edits %q", sent.edits)
-	require.Equal(t, docsbot.StatusSaved, repo.Docs[doc.ID].Status)
-	require.Equal(t, docsbot.CatOther, repo.Docs[doc.ID].Category)
+			require.Len(t, sent.texts, 2, "the first-document hint and the Drive nudge: %q", sent.texts)
+			require.Contains(t, sent.texts[0], "Чтобы найти его потом", "the hint comes before the nudge")
+			require.True(t, has(sent.edits, "🗂 "+tt.cat.Label()), "edits %q", sent.edits)
+			require.False(t, has(sent.edits, "✅"), "edits %q", sent.edits)
+			require.True(t, has(sent.editMarkups, tt.wantBtn), "markups %q", sent.editMarkups)
+			require.Equal(t, docsbot.StatusSaved, repo.Docs[doc.ID].Status)
+			require.Equal(t, tt.cat, repo.Docs[doc.ID].Category)
+		})
+	}
 }
 
 func TestReceive_photoPickerOffersConvert(t *testing.T) {

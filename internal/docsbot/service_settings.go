@@ -42,15 +42,14 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{Storage: active, Chosen: b.Provider, InlineEnabled: inline, AccountUnknown: b.Active && b.Account == ""}
+	view := SettingsView{Storage: active, Chosen: b.Provider, InlineEnabled: inline}
 	others := map[Provider]int{}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch {
 		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
 			// Legacy independent acknowledgements have no recorded account.
-			independent := c.Reason == BackupReasonIndependent
-			if independent {
+			if c.Reason == BackupReasonIndependent {
 				c.Provider = ProviderYandex
 			}
 			switch {
@@ -59,9 +58,10 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 				others[c.Provider] += c.Count
 			case b.Classify(c.Provider, c.Account) == CopyOtherAccount:
 				view.OtherAccount += c.Count
-			case !independent && b.Classify(c.Provider, c.Account) == CopyUnverified:
-				view.Unverified += c.Count
 			default:
+				// Own and unverified copies alike: a copy recorded in the active
+				// cloud. An unknown account is not proof that it is gone or
+				// another's; the card or an explicit check settles it.
 				view.InDrive += c.Count
 			}
 		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && active == ProviderYandex:
@@ -77,6 +77,8 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 		}
 	}
 	view.OtherClouds = otherClouds(others)
+	// The unknown account only matters to the user while it blocks a retry.
+	view.AccountUnknown = b.Active && b.Account == "" && view.Failed > 0
 	return view, nil
 }
 

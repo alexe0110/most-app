@@ -74,11 +74,12 @@ func (r *Documents) ListByCategory(ctx context.Context, user docsbot.UserID, cat
 	return toDocuments(rows), nil
 }
 
-// knownCategories are the current category slugs; "other" also collects the rows
-// whose slug is not among them.
+// knownCategories are the registered category slugs, Inbox included; "other"
+// also collects the rows whose slug is not among them.
 func knownCategories() []string {
-	out := make([]string, len(docsbot.AllCategories))
-	for i, c := range docsbot.AllCategories {
+	known := docsbot.KnownCategories()
+	out := make([]string, len(known))
+	for i, c := range known {
 		out[i] = string(c)
 	}
 	return out
@@ -88,17 +89,25 @@ func knownCategories() []string {
 // the query's ILIKE uses the default backslash escape.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// Search finds saved documents matching query by title (ILIKE + trigram).
-func (r *Documents) Search(ctx context.Context, user docsbot.UserID, query string, limit int) ([]docsbot.Document, error) {
+// Search finds one page of saved documents matching q, best match first.
+func (r *Documents) Search(ctx context.Context, user docsbot.UserID, q docsbot.SearchQuery) ([]docsbot.Document, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return nil, err
 	}
+	cats := make([]string, len(q.Cats))
+	for i, c := range q.Cats {
+		cats[i] = string(c)
+	}
 	rows, err := r.q.SearchDocuments(ctx, SearchDocumentsParams{
 		UserID:  uid,
-		Pattern: pgtype.Text{String: likeEscaper.Replace(query), Valid: true},
-		Query:   query,
-		Lim:     int32(limit),
+		Pattern: pgtype.Text{String: likeEscaper.Replace(q.Text), Valid: true},
+		Query:   q.Text,
+		Cats:    cats,
+		Known:   knownCategories(),
+		Fuzzy:   q.Fuzzy,
+		Lim:     int32(q.Limit),
+		Off:     int32(q.Offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search documents: %w", err)
@@ -106,38 +115,13 @@ func (r *Documents) Search(ctx context.Context, user docsbot.UserID, query strin
 	return toDocuments(rows), nil
 }
 
-// InlineSearch finds saved documents whose title matches query or whose category
-// is in cats, best match first.
-func (r *Documents) InlineSearch(ctx context.Context, user docsbot.UserID, query string, cats []docsbot.Category, limit, offset int) ([]docsbot.Document, error) {
+// RecentSaved lists up to limit of the user's saved documents, newest first.
+func (r *Documents) RecentSaved(ctx context.Context, user docsbot.UserID, limit int) ([]docsbot.Document, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return nil, err
 	}
-	slugs := make([]string, len(cats))
-	for i, c := range cats {
-		slugs[i] = string(c)
-	}
-	rows, err := r.q.InlineSearchDocuments(ctx, InlineSearchDocumentsParams{
-		UserID:  uid,
-		Pattern: pgtype.Text{String: likeEscaper.Replace(query), Valid: true},
-		Query:   query,
-		Cats:    slugs,
-		Lim:     int32(limit),
-		Off:     int32(offset),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("inline search documents: %w", err)
-	}
-	return toDocuments(rows), nil
-}
-
-// RecentSaved lists the user's saved documents, newest first.
-func (r *Documents) RecentSaved(ctx context.Context, user docsbot.UserID, limit, offset int) ([]docsbot.Document, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.q.RecentSavedDocuments(ctx, RecentSavedDocumentsParams{UserID: uid, Lim: int32(limit), Off: int32(offset)})
+	rows, err := r.q.RecentSavedDocuments(ctx, RecentSavedDocumentsParams{UserID: uid, Lim: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("recent saved documents: %w", err)
 	}

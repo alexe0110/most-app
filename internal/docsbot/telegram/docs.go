@@ -32,7 +32,8 @@ type docs struct {
 	// Yandex's consent page.
 	yandexFolder string
 	log          *slog.Logger
-	// renames: the document a user is renaming and the message showing the prompt.
+	// renames: the document a user is renaming or giving an expiry date, and the
+	// message showing the prompt.
 	renames *tg.TTLMap[int64, renameEntry]
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
@@ -67,6 +68,10 @@ type docs struct {
 	exports        map[docsbot.UserID]bool
 	exportProgress *tg.TTLMap[docsbot.UserID, exportProgress]
 	exportStarts   *tg.TTLMap[originKey, struct{}]
+	// copyChecks holds each user's running copy check, one at a time;
+	// copyChecksMu makes its claim atomic.
+	copyChecksMu sync.Mutex
+	copyChecks   *tg.TTLMap[int64, copyCheckRun]
 }
 
 func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Option) *docs {
@@ -85,6 +90,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		exports:        map[docsbot.UserID]bool{},
 		exportProgress: tg.NewTTLMap[docsbot.UserID, exportProgress](exportTTL, tg.MaxStoreEntries, time.Now),
 		exportStarts:   tg.NewTTLMap[originKey, struct{}](exportTTL, tg.MaxStoreEntries, time.Now),
+		copyChecks:     tg.NewTTLMap[int64, copyCheckRun](copyCheckTTL, tg.MaxStoreEntries, time.Now),
 	}
 	for _, opt := range opts {
 		opt(d)
@@ -135,8 +141,8 @@ func (d *docs) onUnsupported(ctx context.Context, b *bot.Bot, u *models.Update) 
 }
 
 // onText handles the text no other handler took: an unknown command, a pending
-// rename, otherwise a search. A text sent after the rename expired (or the bot
-// restarted) is just a search.
+// rename or expiry date, otherwise a search. A text sent after the prompt
+// expired (or the bot restarted) is just a search.
 func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if u.Message == nil || u.Message.From == nil {
 		return
@@ -156,7 +162,11 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if e, ok := d.renames.Take(u.Message.From.ID); ok {
-		d.applyRename(ctx, b, user, e, u.Message)
+		if e.expiry {
+			d.applyExpiry(ctx, b, e, u.Message)
+		} else {
+			d.applyRename(ctx, b, user, e, u.Message)
+		}
 		return
 	}
 	if isConfirmWord(u.Message.Text) {
@@ -216,6 +226,18 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onListCat(ctx, b, p)
 	case actOpenCard:
 		d.onOpenCard(ctx, b, p)
+	case actReminder:
+		d.onReminder(ctx, b, p)
+	case actReminderDate:
+		d.onReminderDate(ctx, b, p)
+	case actReminderLeads:
+		d.onReminderLeads(ctx, b, p)
+	case actReminderSet:
+		d.onReminderSet(ctx, b, p)
+	case actReminderDelete:
+		d.onReminderDelete(ctx, b, p)
+	case actUpcoming:
+		d.onUpcoming(ctx, b, p)
 	case actSearchBack:
 		d.onSearchBack(ctx, b, p)
 	case actListBack:
@@ -232,8 +254,6 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onDisconnectAsk(ctx, b, p)
 	case actDisconnect:
 		d.onDisconnect(ctx, b, p)
-	case actDisconnectNo:
-		d.onDisconnectNo(ctx, b, p)
 	case actConnectAsk:
 		d.onConnectAsk(ctx, b, p)
 	case actConnectNo:
@@ -258,6 +278,12 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onFeedbackButton(ctx, b, p)
 	case actFeedbackCancel:
 		d.onFeedbackCancel(ctx, b, p)
+	case actCheckCopies:
+		d.onCheckCopies(ctx, b, p)
+	case actCheckStop:
+		d.onCheckStop(ctx, b, p)
+	case actSettings, actDisconnectNo:
+		d.onSettingsBack(ctx, b, p)
 	case actNoop:
 	}
 }
@@ -265,7 +291,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // answersItself reports whether the action handler answers the callback query
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
-	return c.action == actRetry || c.action == actRetrySync
+	return c.action == actRetry || c.action == actRetrySync || c.action == actCheckCopies
 }
 
 // toastFor is the short pop-up shown for an action, "" for none.

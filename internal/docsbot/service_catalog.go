@@ -2,8 +2,8 @@ package docsbot
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -26,7 +26,10 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 	if err != nil {
 		return Card{}, Binding{}, nil, err
 	}
-	card := Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
+	card := cardOf(b, doc)
+	if card.Reminder, err = s.cardReminder(ctx, user, id); err != nil {
+		return Card{}, Binding{}, nil, err
+	}
 	if doc.InDrive() || doc.BackupReason.Manual() {
 		// The file may still sit in an older category folder until the sync worker
 		// moves it, so link only to the file itself.
@@ -36,6 +39,11 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 		return Card{}, Binding{}, nil, err
 	}
 	return card, b, storage, nil
+}
+
+// cardOf is the card of doc with its copy placed relative to the binding.
+func cardOf(b Binding, doc Document) Card {
+	return Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
 }
 
 // categoryFolder returns the cached id of the category's folder in the chosen
@@ -54,9 +62,7 @@ func (s *Service) categoryFolder(ctx context.Context, user UserID, b Binding, ca
 // OpenCard is Card for a card the user opens from a list or search: when the
 // document has a live remote file it also checks, at most once a minute and within
 // remoteCheckTimeout, that the file still exists, and flips the sync status
-// ok <-> missing accordingly. An unverified Google copy is checked by its owner
-// instead, which also records whose it is. A copy in another account is not
-// checked: the connection cannot see it. A failure of the check itself
+// ok <-> missing accordingly (checkCopy). A failure of the check itself
 // (network, timeout, revoked or disconnected storage) is not an error: the card
 // stays as it is. A database error comes back together with the card read so
 // far (Card.Doc.ID set), which the caller may still show; nothing is
@@ -67,132 +73,8 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 		return Card{}, err
 	}
 	s.track(ctx, Event{User: user, Name: EventDocOpened})
-	doc := card.Doc
-	if doc.SyncReason == SyncReasonUncertain || doc.SyncReason == SyncReasonInFlight {
-		return card, nil
-	}
-	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
-		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
-	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing && !recoverable) {
-		return card, nil
-	}
-	if !b.Acts(doc) || !s.allowRemoteCheck(doc.ID, b) {
-		// A file outside the active cloud or its account is not ours to check.
-		return card, nil
-	}
-	ctx = WithBinding(ctx, b)
-	if b.Provider == ProviderYandex && b.Copy(doc) != CopyOwn {
-		return card, nil
-	}
-	if needsProof(b, doc) || recoverable {
-		return s.checkOwner(ctx, user, card, b, storage)
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
-	defer cancel()
-	exists, err := storage.FileExists(checkCtx, user, remotePlacement(doc))
-	if err != nil && !errors.Is(err, ErrStorageManual) {
-		return card, nil
-	}
-	to, reason := SyncMissing, ""
-	switch {
-	case errors.Is(err, ErrStorageManual):
-		to, reason = SyncFailed, SyncReasonManual
-	case exists && doc.ContentDirty:
-		return card, nil
-	case exists:
-		to = SyncOK
-	}
-	return s.moveCardSync(ctx, user, card, b, to, reason)
-}
-
-// checkOwner is OpenCard's check of an unverified Google copy: its owner,
-// within remoteCheckTimeout. The owner's account is recorded on the copy;
-// another account's copy is shown as such, never as missing. A gone file is
-// missing as with FileExists.
-func (s *Service) checkOwner(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (Card, error) {
-	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
-	defer cancel()
-	own, err := s.proveCopy(checkCtx, user, b, storage, card.Doc)
-	switch {
-	case errors.Is(err, ErrRemoteMissing):
-		return s.moveCardSync(ctx, user, card, b, SyncMissing, "")
-	case err != nil:
-		return card, nil
-	case !own:
-		card.Unverified = false
-		card.OtherAccount = true
-		return card, nil
-	}
-	card.Unverified = false
-	if card.Doc.SyncStatus == SyncFailed && card.Doc.SyncReason == SyncReasonManual {
-		// The owner has now been verified. Keep the dirty content and let the
-		// user explicitly retry the failed sync.
-		moved, err := s.transitionSync(ctx, user, b, card.Doc, SyncFailed, "")
-		if errors.Is(err, ErrBindingChanged) {
-			return card, nil
-		}
-		if err != nil {
-			return card, err
-		}
-		if moved {
-			card.Doc.SyncReason = ""
-		}
-		return card, nil
-	}
-	return s.moveCardSync(ctx, user, card, b, SyncOK, "")
-}
-
-// moveCardSync applies a check's verdict to the card's document, fenced like
-// transitionSync: ok <-> missing, or to manual from whatever the card read.
-func (s *Service) moveCardSync(ctx context.Context, user UserID, card Card, b Binding, to SyncStatus, reason string) (Card, error) {
-	doc := card.Doc
-	from := SyncOK
-	switch {
-	case reason == SyncReasonManual:
-		from = doc.SyncStatus
-	case to == SyncOK:
-		from = SyncMissing
-	}
-	if doc.SyncStatus != from {
-		return card, nil
-	}
-	moved, err := s.transitionSync(ctx, user, b, doc, to, reason)
-	if errors.Is(err, ErrBindingChanged) {
-		return card, nil
-	}
-	if err != nil || !moved {
-		return card, err
-	}
-	card.Doc.SyncStatus, card.Doc.SyncReason = to, reason
-	return card, nil
-}
-
-// allowRemoteCheck reports whether the document's remote file may be checked now,
-// and records the attempt. Entries older than the throttle window are dropped on
-// the way, so the map does not grow without bound.
-type remoteCheckKey struct {
-	id      DocumentID
-	binding Binding
-}
-
-func (s *Service) allowRemoteCheck(id DocumentID, b Binding) bool {
-	key := remoteCheckKey{id: id, binding: b}
-	now := s.now()
-	s.checksMu.Lock()
-	defer s.checksMu.Unlock()
-	for k, t := range s.checks {
-		if now.Sub(t) >= remoteCheckEvery {
-			delete(s.checks, k)
-		}
-	}
-	if _, recent := s.checks[key]; recent {
-		return false
-	}
-	if len(s.checks) >= MaxDocumentsPerUser {
-		return false
-	}
-	s.checks[key] = now
-	return true
+	checked, err := s.checkCopy(ctx, user, card, b, storage)
+	return checked.card, err
 }
 
 // Rename changes a document's title to a normalized, non-blank value of at most
@@ -218,9 +100,12 @@ func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title 
 
 // Recategorize moves a document to another category. The file of a document
 // backed up to the active cloud is moved by the sync worker; a file in no active
-// cloud or another one stays in its old folder and the card says so.
+// cloud or another one stays in its old folder and the card says so. Moving a
+// document out of CatInbox records doc_organized. The target is a regular
+// category: CatInbox only receives new files, so a stale or forged button
+// never puts a sorted document back there.
 func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, cat Category) (Card, error) {
-	if !cat.Valid() {
+	if !slices.Contains(AllCategories, cat) {
 		return Card{}, ErrUnknownCategory
 	}
 	old, err := s.repo.DocumentByID(ctx, user, id)
@@ -233,6 +118,9 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 	}
 	if _, err = s.syncs.SetCategory(ctx, user, id, cat, b); err != nil {
 		return Card{}, fmt.Errorf("recategorize document: %w", err)
+	}
+	if old.Category == CatInbox {
+		s.track(ctx, Event{User: user, Name: EventDocOrganized, Props: EventProps{Category: cat}})
 	}
 	card, err := s.Card(ctx, user, id)
 	if err != nil {
@@ -282,7 +170,19 @@ func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("count not backed up: %w", err)
 		}
 	}
-	return Catalog{Counts: foldCategoryCounts(counts), NotInDrive: notInDrive, Storage: active}, nil
+	expiries, err := s.countUpcoming(ctx, user)
+	if err != nil {
+		return Catalog{}, err
+	}
+	out := Catalog{NotInDrive: notInDrive, Expiries: expiries, Storage: active}
+	for _, cc := range foldCategoryCounts(counts) {
+		if cc.Category == CatInbox {
+			out.Inbox = cc.Count
+			continue
+		}
+		out.Counts = append(out.Counts, cc)
+	}
+	return out, nil
 }
 
 // CategoryPage returns one page (pageSize) of a category, newest first. page is
@@ -319,22 +219,43 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 	}, nil
 }
 
-// Search finds up to searchLimit saved documents matching query. The query is
-// trimmed and cut to maxQueryRunes; a blank one is not searched (BlankQuery).
-func (s *Service) Search(ctx context.Context, user UserID, query string) (Found, error) {
+// Search finds one page (searchLimit) of saved documents matching query, best
+// match first (SearchQuery); page is 1-based. A page past the last match, as a
+// stale button after deletions asks for, shows the first page instead. The
+// query is trimmed and cut to maxQueryRunes; a blank one is not searched
+// (BlankQuery).
+func (s *Service) Search(ctx context.Context, user UserID, query string, page int) (Found, error) {
 	query = normalizeQuery(query)
 	if query == "" {
 		return Found{BlankQuery: true}, nil
 	}
-	docs, err := s.repo.Search(ctx, user, query, searchLimit)
+	// The upper bound keeps the offset in range; no user has more documents.
+	page = clamp(page, 1, MaxDocumentsPerUser/searchLimit+1)
+	docs, err := s.searchPage(ctx, user, query, page)
+	if err == nil && len(docs) == 0 && page > 1 {
+		page = 1
+		docs, err = s.searchPage(ctx, user, query, page)
+	}
 	if err != nil {
-		return Found{}, fmt.Errorf("search documents: %w", err)
+		return Found{}, err
 	}
 	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return Found{}, err
 	}
-	return Found{Query: query, Docs: docs, Storage: b.Cloud(), Account: b.Account}, nil
+	return Found{
+		Query: query, Docs: docs[:min(len(docs), searchLimit)], Storage: b.Cloud(), Account: b.Account,
+		Page: page, More: len(docs) > searchLimit,
+	}, nil
+}
+
+// searchPage reads one page of matches and one more, to tell whether more exist.
+func (s *Service) searchPage(ctx context.Context, user UserID, query string, page int) ([]Document, error) {
+	docs, err := s.repo.Search(ctx, user, newSearchQuery(query, searchLimit+1, (page-1)*searchLimit))
+	if err != nil {
+		return nil, fmt.Errorf("search documents: %w", err)
+	}
+	return docs, nil
 }
 
 // normalizeQuery trims a search query and cuts it to maxQueryRunes.

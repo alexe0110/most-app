@@ -18,6 +18,11 @@ type Config struct {
 	MediaSlots     int    // heavy media operations per process
 	MigrateOnStart bool   // apply schema migrations at runtime startup
 	IntakeGuard    bool   // off | advisory: one replica at a time takes Telegram updates, under a PostgreSQL advisory lock
+	ProcessRole    string // all | worker: worker runs only the cloud queue and health probes, without Telegram intake or web pages
+
+	// Cloud queue capacity, bounded by maxCloudWorkers.
+	CloudWorkers         int // cloud jobs (drive_upload) this process works at once
+	CloudWorkersPerOwner int // cloud jobs of one user running at once across all processes
 
 	// Telegram
 	TelegramToken         string // bot API token, required
@@ -65,7 +70,22 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	migrateOnStart, err := optionalBool("MIGRATE_ON_START", getenv("MIGRATE_ON_START", "true"))
+	role := getenv("PROCESS_ROLE", RoleAll)
+	// A worker never applies migrations, so its default is off; an explicit true
+	// is still refused by validateRole.
+	migrateDefault := "true"
+	if role == RoleWorker {
+		migrateDefault = "false"
+	}
+	migrateOnStart, err := optionalBool("MIGRATE_ON_START", getenv("MIGRATE_ON_START", migrateDefault))
+	if err != nil {
+		return Config{}, err
+	}
+	cloudWorkers, err := cloudCapacity("CLOUD_WORKERS", getenv("CLOUD_WORKERS", "1"))
+	if err != nil {
+		return Config{}, err
+	}
+	perOwner, err := cloudCapacity("CLOUD_WORKERS_PER_OWNER", getenv("CLOUD_WORKERS_PER_OWNER", "1"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -73,10 +93,14 @@ func Load() (Config, error) {
 		MediaSlots:     slots,
 		MigrateOnStart: migrateOnStart,
 		IntakeGuard:    guard,
+		ProcessRole:    role,
 		Env:            env,
 		LogLevel:       getenv("LOG_LEVEL", defaultLogLevel),
 		HTTPAddr:       ":" + getenv("PORT", defaultPort),
 		DatabaseURL:    getenv("DATABASE_URL", defaultDatabaseURL),
+
+		CloudWorkers:         cloudWorkers,
+		CloudWorkersPerOwner: perOwner,
 
 		DriveRootFolder: getenv("DRIVE_ROOT_FOLDER", gdrive.DefaultRootFolder),
 
@@ -124,6 +148,25 @@ func (c Config) validate() error {
 		return fmt.Errorf("YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET: set both or neither")
 	}
 
+	return c.validateRole()
+}
+
+// validateRole checks the process role and the cloud capacity against each other.
+func (c Config) validateRole() error {
+	switch c.ProcessRole {
+	case RoleAll:
+	case RoleWorker:
+		// Schema changes belong to the pre-deploy command or the intake process;
+		// a worker only verifies the schema, so a scaled-out fleet never races DDL.
+		if c.MigrateOnStart {
+			return fmt.Errorf("MIGRATE_ON_START: must be false when PROCESS_ROLE=worker")
+		}
+	default:
+		return fmt.Errorf("PROCESS_ROLE: unknown value %q", c.ProcessRole)
+	}
+	if c.CloudWorkersPerOwner > c.CloudWorkers {
+		return fmt.Errorf("CLOUD_WORKERS_PER_OWNER: must not exceed CLOUD_WORKERS")
+	}
 	return nil
 }
 
@@ -207,6 +250,35 @@ func intakeGuard(raw string) (bool, error) {
 	default:
 		return false, fmt.Errorf("INTAKE_GUARD: unknown value %q", raw)
 	}
+}
+
+// PROCESS_ROLE values: all takes Telegram updates, serves the web pages and
+// works the queue in one process; worker only works the queue, next to an
+// intake process of the same bot and environment.
+const (
+	RoleAll    = "all"
+	RoleWorker = "worker"
+)
+
+// maxCloudWorkers bounds CLOUD_WORKERS (and so CLOUD_WORKERS_PER_OWNER) per
+// process. Every running cloud job holds one dedicated cloud-lock session
+// outside the pgx pool (postgres.CloudLocks caps those at 16 per process, shared
+// with user actions and notices), so 4 jobs leave most of them to interactive
+// work; the job's short reads and River's own fetches use the pool, which pgx
+// sizes to max(4, CPUs). File bytes stay bounded by MEDIA_SLOTS, not by this:
+// an upload downloads only inside a media admission slot, and a job that gets
+// none is snoozed. Provider rate limits are per user and per app; one job per
+// owner (CLOUD_WORKERS_PER_OWNER) keeps each user's request rate where it is
+// today. Raise it only with the measurements in docs/operations.md.
+const maxCloudWorkers = 4
+
+// cloudCapacity reads a cloud worker count in 1..maxCloudWorkers.
+func cloudCapacity(key, raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxCloudWorkers {
+		return 0, fmt.Errorf("%s: must be 1..%d", key, maxCloudWorkers)
+	}
+	return n, nil
 }
 
 // mediaSlots permits only the conservative capacity and the measured candidate.

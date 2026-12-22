@@ -30,9 +30,10 @@ type FakeRepo struct {
 	lastCreated       time.Time
 	Deleted           []docsbot.UserID                 // users passed to DeleteUserData
 	Updated           map[docsbot.DocumentID]time.Time // last update time, set by tests for the sweeper
-	InlineOff         map[docsbot.UserID]bool          // users who turned inline mode off
+	InlineOn          map[docsbot.UserID]bool          // users who turned inline mode on; off by default
 	InlineErr         error                            // returned by InlineEnabled when set
 	Status            *FakeStatus                      // set by NewDeps
+	Reminders         *FakeReminders                   // set by NewDeps
 	Events            []docsbot.Event                  // recorded product events, in order
 	EventsErr         error                            // returned by Record and RecordStart when set
 	CountSavedErr     error                            // returned by CountSaved when set

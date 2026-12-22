@@ -77,13 +77,27 @@ func TestRenderSettings_screenInfoLines(t *testing.T) {
 		{
 			"username and url", docsbot.SettingsView{},
 			screenInfo{botUsername: "most_files_bot", privacyURL: "https://x.example/privacy"},
-			[]string{"набери @most_files_bot в любом чате", "Как я обращаюсь с данными: https://x.example/privacy"},
+			[]string{"набери @most_files_bot и слово из названия", "Как я обращаюсь с данными: https://x.example/privacy"},
 			nil,
 		},
 		{
 			"failed uploads are counted", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 4, Retryable: 4},
 			screenInfo{},
 			[]string{"⚠️ Не загрузились: 4"},
+			[]string{textSettingsUnknownAccount},
+		},
+		{
+			"copies of an unknown account are in the cloud count, with no line of their own",
+			docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 84, InDrive: 84},
+			screenInfo{},
+			[]string{"☁️ В облаке: 84"},
+			[]string{"неизвестным аккаунтом", "Аккаунт не проверен", "провер"},
+		},
+		{
+			"an unknown account is explained where it blocks a retry",
+			docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 3, InDrive: 2, OnlyTelegram: 1, Failed: 1, AccountUnknown: true},
+			screenInfo{},
+			[]string{textSettingsUnknownAccount, "⚠️ Не загрузились: 1"},
 			nil,
 		},
 	}
@@ -125,6 +139,36 @@ func TestRenderSettings_retryOnlyEligible(t *testing.T) {
 				for _, btn := range row {
 					if btn.CallbackData == docCB(actRetryAll, "") {
 						got = btn.Text
+					}
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestRenderSettings_checkCopiesButton(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		view docsbot.SettingsView
+		want bool
+	}{
+		{"active cloud with copies", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 84, InDrive: 84}, true},
+		{"active cloud without copies", docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Total: 2, OnlyTelegram: 2}, false},
+		{"copies only in another account or cloud", docsbot.SettingsView{
+			Storage: docsbot.ProviderGoogle, Total: 3, OtherAccount: 1,
+			OtherClouds: []docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}},
+		}, false},
+		{"cloud without access", docsbot.SettingsView{Chosen: docsbot.ProviderGoogle, Total: 2}, false},
+		{"no cloud", docsbot.SettingsView{Total: 2}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, kb := renderSettings(tt.view, "", false, screenInfo{})
+			var got bool
+			for _, row := range kb.InlineKeyboard {
+				for _, btn := range row {
+					if btn.CallbackData == docCB(actCheckCopies, "") {
+						got = btn.Text == btnCheckCopies
 					}
 				}
 			}

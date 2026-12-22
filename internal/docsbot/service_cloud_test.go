@@ -325,7 +325,8 @@ func TestService_Backup_queuedConnection(t *testing.T) {
 }
 
 // Rename, Delete and Settings act on, or count, a copy the binding acts on;
-// another account's copy is left where it is and counted apart.
+// another account's copy is left where it is and counted apart. Settings
+// counts an unverified copy as recorded in the active cloud.
 func TestService_requests_accounts(t *testing.T) {
 	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
 	tests := []struct {
@@ -342,10 +343,10 @@ func TestService_requests_accounts(t *testing.T) {
 			docsbot.Deleted{RemoteKept: true, Provider: google, OtherAccount: true}, 0, 1},
 		{accountCase{name: "yandex other account", provider: yandex, copy: accountB}, false, false,
 			docsbot.Deleted{RemoteKept: true, Provider: yandex, OtherAccount: true}, 0, 1},
-		{accountCase{name: "google unverified: the job proves the owner", provider: google}, true, true, docsbot.Deleted{}, 0, 0},
-		{accountCase{name: "yandex unverified", provider: yandex}, false, false, docsbot.Deleted{RemoteKept: true, Provider: yandex}, 0, 0},
-		{accountCase{name: "google unknown key", provider: google, copy: accountB, unknownKey: true}, true, true, docsbot.Deleted{}, 0, 0},
-		{accountCase{name: "yandex unknown key", provider: yandex, copy: accountB, unknownKey: true}, false, false, docsbot.Deleted{RemoteKept: true, Provider: yandex}, 0, 0},
+		{accountCase{name: "google unverified: the job proves the owner", provider: google}, true, true, docsbot.Deleted{}, 1, 0},
+		{accountCase{name: "yandex unverified", provider: yandex}, false, false, docsbot.Deleted{RemoteKept: true, Provider: yandex}, 1, 0},
+		{accountCase{name: "google unknown key", provider: google, copy: accountB, unknownKey: true}, true, true, docsbot.Deleted{}, 1, 0},
+		{accountCase{name: "yandex unknown key", provider: yandex, copy: accountB, unknownKey: true}, false, false, docsbot.Deleted{RemoteKept: true, Provider: yandex}, 1, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -49,13 +49,13 @@ type Repo interface {
 	CountNotBackedUp(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
 	ListByCategory(ctx context.Context, user UserID, cat Category, limit, offset int) ([]Document, error)
-	Search(ctx context.Context, user UserID, query string, limit int) ([]Document, error)
-	// InlineSearch lists the user's saved documents whose title matches query or
-	// whose category is in cats, best match first (inline mode).
-	InlineSearch(ctx context.Context, user UserID, query string, cats []Category, limit, offset int) ([]Document, error)
-	// RecentSaved lists the user's saved documents, newest first (inline mode).
-	RecentSaved(ctx context.Context, user UserID, limit, offset int) ([]Document, error)
-	// InlineEnabled reports whether the user allows inline mode; true until they turn it off.
+	// Search lists one page of the user's saved documents matching q, best
+	// match first; SearchQuery defines matching and order.
+	Search(ctx context.Context, user UserID, q SearchQuery) ([]Document, error)
+	// RecentSaved lists up to limit of the user's newest saved documents (inline mode).
+	RecentSaved(ctx context.Context, user UserID, limit int) ([]Document, error)
+	// InlineEnabled reports whether the user allows inline mode; false until
+	// they turn it on.
 	InlineEnabled(ctx context.Context, user UserID) (bool, error)
 	// SetInlineEnabled stores the user's inline-mode switch.
 	SetInlineEnabled(ctx context.Context, user UserID, on bool) error
@@ -83,14 +83,21 @@ type Repo interface {
 	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
 	// CountSavedAfter counts the user's saved documents after the cursor.
 	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
+	// CopiesToCheck lists up to q.Limit of the user's saved documents with a
+	// recorded copy in q.Provider (backed up, remote id set) not known to be in
+	// another account than q.Account, after q.After, ordered by (CreatedAt, ID).
+	CopiesToCheck(ctx context.Context, user UserID, q CopyQuery) ([]Document, error)
+	// CountCopiesToCheck counts the documents CopiesToCheck goes through: all
+	// of them, and those after q.After.
+	CountCopiesToCheck(ctx context.Context, user UserID, q CopyQuery) (total, after int, err error)
 	// StuckUploads lists saved documents stuck in pending/uploading since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
 	// StuckSyncs lists backed-up documents whose sync has been pending since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckSyncs(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
-	// DeleteUserData deletes the user's documents, drive_folders, integrations,
-	// events and feedback links, clears users.source and users.first_start_at and
+	// DeleteUserData deletes the user's documents with their reminders,
+	// drive_folders, integrations, events and feedback links, clears users.source and users.first_start_at and
 	// soft-deletes the user (users.deleted_at), all in one transaction.
 	DeleteUserData(ctx context.Context, user UserID) error
 }
@@ -109,6 +116,16 @@ type StuckUpload struct {
 type CategoryCount struct {
 	Category Category
 	Count    int
+}
+
+// CopyQuery selects the recorded copies the explicit copy check goes through:
+// in Provider, held by Account or an account not known ("" unknown matches
+// every copy), after the keyset cursor After, at most Limit of them.
+type CopyQuery struct {
+	Provider Provider
+	Account  AccountKey
+	After    ExportCursor
+	Limit    int
 }
 
 // BackupStatusCount is the number of saved documents in one backup_status,
@@ -326,8 +343,8 @@ type SaveChoice struct {
 // JobCanceler removes a user's queued jobs. Unlike Uploads and Syncs it touches
 // the queue only, not document rows.
 type JobCanceler interface {
-	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs and
-	// remote trashes. Used when the user's data is deleted.
+	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs,
+	// remote trashes and expiry reminders. Used when the user's data is deleted.
 	CancelUserJobs(ctx context.Context, user UserID) error
 }
 
@@ -405,7 +422,9 @@ type Events interface {
 	// still empty, and it is set then. That mark is durable: neither the rollout of
 	// event tracking (existing users are backfilled) nor the expiry of old events
 	// makes a user new. Only on a first start is source (if not empty) written to
-	// users.source, and never over a stored one.
+	// users.source, and never over a stored one; a first start also records inline
+	// mode off when the user has no setting yet (rollback safety, see migration
+	// 0020), never over a stored one.
 	RecordStart(ctx context.Context, user UserID, source string) (first bool, err error)
 }
 
@@ -421,6 +440,33 @@ type Feedback interface {
 	// FeedbackAuthor returns the Telegram id of the user behind a message of the
 	// feedback chat, or ErrFeedbackNotFound if it is unknown or the user is deleted.
 	FeedbackAuthor(ctx context.Context, chatID int64, msgID int) (tgUserID int64, err error)
+}
+
+// Reminders stores the documents' expiry reminders, one per document, and
+// schedules their notification jobs. Every method is scoped by user. Declared
+// here, at the consumer; implemented by docsbot/postgres.
+type Reminders interface {
+	// SetReminder creates or replaces the document's reminder with a new version
+	// and, in the same transaction, schedules its job at p.RemindAt. ErrNotFound
+	// if the user has no such document.
+	SetReminder(ctx context.Context, user UserID, p ReminderPlan) (Reminder, error)
+	// Reminder returns the document's reminder; false when it has none.
+	Reminder(ctx context.Context, user UserID, id DocumentID) (Reminder, bool, error)
+	// DeleteReminder removes the document's reminder, if any. Its queued job
+	// stays and does nothing.
+	DeleteReminder(ctx context.Context, user UserID, id DocumentID) error
+	// UpcomingReminders lists up to limit of the user's reminders expiring on
+	// or after from, soonest first, then by document id, with the titles.
+	UpcomingReminders(ctx context.Context, user UserID, from Date, limit int) ([]UpcomingReminder, error)
+	// CountUpcomingReminders counts the reminders UpcomingReminders goes through.
+	CountUpcomingReminders(ctx context.Context, user UserID, from Date) (int, error)
+	// DueReminder returns the reminder a job of that version was scheduled for,
+	// or ErrNotFound when it no longer stands: changed, deleted, already closed,
+	// or its document or owner is gone.
+	DueReminder(ctx context.Context, user UserID, id DocumentID, version int64) (Reminder, error)
+	// MarkReminderSent closes the reminder of that version at the given time; false
+	// when it changed or was closed meanwhile.
+	MarkReminderSent(ctx context.Context, user UserID, id DocumentID, version int64, at time.Time) (bool, error)
 }
 
 // RemoteSyncOutcome records an observed outcome of the claimed remote write.

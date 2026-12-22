@@ -45,9 +45,10 @@ func (r *Events) Record(ctx context.Context, e docsbot.Event) error {
 	return storeEvent(ctx, r.q, e)
 }
 
-// RecordStart stores the start event and, for the user's first start with a
-// source, the user's attribution, in one transaction. The user row is locked
-// first, so parallel starts agree on which one is the first.
+// RecordStart stores the start event and, for the user's first start, the
+// explicit inline-off setting and, with a source, the user's attribution, in
+// one transaction. The user row is locked first, so parallel starts agree on
+// which one is the first.
 func (r *Events) RecordStart(ctx context.Context, user docsbot.UserID, source string) (bool, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
@@ -69,6 +70,9 @@ func (r *Events) RecordStart(ctx context.Context, user docsbot.UserID, source st
 		}
 		if err := q.MarkFirstStart(ctx, uid); err != nil {
 			return fmt.Errorf("mark first start: %w", err)
+		}
+		if err := q.InsertInlineOffIfMissing(ctx, uid); err != nil {
+			return fmt.Errorf("insert inline off: %w", err)
 		}
 		if source != "" {
 			if err := q.SetUserSource(ctx, SetUserSourceParams{ID: uid, Source: pgtype.Text{String: source, Valid: true}}); err != nil {

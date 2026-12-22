@@ -26,6 +26,31 @@ func NewQueue(client *pjobs.Inserter) *Queue {
 	return &Queue{client: client}
 }
 
+// Fair ordering between owners. River fetches by priority, then schedule, then
+// id, so an owner's jobs beyond the first fairBurst live ones go in at
+// backlogPriority: another owner's first jobs then overtake a long backlog
+// without reordering anything already queued. Priority is not part of River's
+// unique key, so deduplication is unchanged.
+const (
+	fairBurst       = 3
+	backlogPriority = 3
+)
+
+// insertCloud enqueues one cloud job of user in tx, demoting it behind other
+// owners' first jobs when user already has a backlog. Concurrent transactions
+// of one owner may both see fewer than fairBurst jobs; that only lets a few
+// more jobs keep the default priority.
+func (q *Queue) insertCloud(ctx context.Context, tx pgx.Tx, user docsbot.UserID, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error) {
+	backlog, err := q.client.LiveJobsAtLeastTx(ctx, tx, UploadQueue, map[string]string{"UserID": string(user)}, fairBurst)
+	if err != nil {
+		return nil, fmt.Errorf("count owner cloud jobs: %w", err)
+	}
+	if backlog {
+		opts.Priority = backlogPriority
+	}
+	return q.client.InsertTx(ctx, tx, args, opts)
+}
+
 // uploadInsertOpts makes an upload job unique by args among live states, so a
 // repeated insert while an upload is queued or running is skipped. Finished
 // states are excluded so a retry or a post-reconnect upload still runs.
@@ -52,7 +77,7 @@ func (q *Queue) InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID
 	if b, ok := docsbot.ExpectedBinding(ctx); ok {
 		args.Target = &docsbot.CloudTarget{Provider: b.Provider, Generation: b.Generation}
 	}
-	res, err := q.client.InsertTx(ctx, tx, args, uploadInsertOpts())
+	res, err := q.insertCloud(ctx, tx, user, args, uploadInsertOpts())
 	if err != nil {
 		return false, fmt.Errorf("insert upload job: %w", err)
 	}
@@ -62,7 +87,7 @@ func (q *Queue) InsertUpload(ctx context.Context, tx pgx.Tx, user docsbot.UserID
 // InsertSync enqueues a cloud sync of the document in tx. Duplicates are fine:
 // see syncInsertOpts.
 func (q *Queue) InsertSync(ctx context.Context, tx pgx.Tx, user docsbot.UserID, id docsbot.DocumentID) error {
-	if _, err := q.client.InsertTx(ctx, tx, StorageSyncArgs{UserID: string(user), DocumentID: string(id)}, syncInsertOpts()); err != nil {
+	if _, err := q.insertCloud(ctx, tx, user, StorageSyncArgs{UserID: string(user), DocumentID: string(id)}, syncInsertOpts()); err != nil {
 		return fmt.Errorf("insert sync job: %w", err)
 	}
 	return nil
@@ -76,7 +101,7 @@ func (q *Queue) InsertTrash(ctx context.Context, tx pgx.Tx, user docsbot.UserID,
 	if b, ok := docsbot.ExpectedBinding(ctx); ok {
 		args.Generation = &b.Generation
 	}
-	if _, err := q.client.InsertTx(ctx, tx, args, trashInsertOpts()); err != nil {
+	if _, err := q.insertCloud(ctx, tx, user, args, trashInsertOpts()); err != nil {
 		return fmt.Errorf("insert trash job: %w", err)
 	}
 	return nil
@@ -98,10 +123,10 @@ func (q *Queue) CancelUploadsTx(ctx context.Context, tx pgx.Tx, user docsbot.Use
 	return nil
 }
 
-// CancelUserJobs removes the user's pending upload_document, storage_sync and
-// storage_trash jobs.
+// CancelUserJobs removes the user's pending upload_document, storage_sync,
+// storage_trash and expiry_reminder jobs.
 func (q *Queue) CancelUserJobs(ctx context.Context, user docsbot.UserID) error {
-	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind())
+	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind(), ExpiryReminderArgs{}.Kind())
 }
 
 func (q *Queue) cancel(ctx context.Context, user docsbot.UserID, kinds ...string) error {

@@ -101,6 +101,36 @@ func (r *FakeRepo) CountSavedAfter(_ context.Context, user docsbot.UserID, after
 	return len(r.savedAfter(user, after)), nil
 }
 
+// CopiesToCheck mirrors ListCopiesToCheck.
+func (r *FakeRepo) CopiesToCheck(_ context.Context, user docsbot.UserID, q docsbot.CopyQuery) ([]docsbot.Document, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	docs := r.copiesAfter(user, q, q.After)
+	if len(docs) > q.Limit {
+		docs = docs[:q.Limit]
+	}
+	return docs, nil
+}
+
+// CountCopiesToCheck mirrors CountCopiesToCheck.
+func (r *FakeRepo) CountCopiesToCheck(_ context.Context, user docsbot.UserID, q docsbot.CopyQuery) (int, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.copiesAfter(user, q, docsbot.ExportCursor{})), len(r.copiesAfter(user, q, q.After)), nil
+}
+
+// copiesAfter is savedAfter narrowed to the recorded copies q selects.
+func (r *FakeRepo) copiesAfter(user docsbot.UserID, q docsbot.CopyQuery, after docsbot.ExportCursor) []docsbot.Document {
+	var out []docsbot.Document
+	for _, d := range r.savedAfter(user, after) {
+		otherAccount := d.BackupAccount != "" && q.Account != "" && d.BackupAccount != q.Account
+		if d.BackupStatus == docsbot.BackupBackedUp && d.RemoteID != "" && d.BackupProvider == q.Provider && !otherAccount {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // savedAfter is the user's saved documents after the cursor, ordered by
 // (CreatedAt, ID). Times compare at microseconds, as Postgres stores them.
 func (r *FakeRepo) savedAfter(user docsbot.UserID, after docsbot.ExportCursor) []docsbot.Document {

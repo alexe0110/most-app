@@ -121,6 +121,26 @@ func eventScenarios() []struct {
 			_, err := svc.ChooseCategoryGroup(t.Context(), user, first.ID, docsbot.CatPassport)
 			return err
 		}, []docsbot.Event{saved, saved}},
+		{"saved to Inbox, then organized", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+			doc := pending(repo, "i1", "")
+			if _, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatInbox); err != nil {
+				return err
+			}
+			if _, err := svc.Recategorize(t.Context(), user, doc.ID, docsbot.CatAuto); err != nil {
+				return err
+			}
+			_, err := svc.Recategorize(t.Context(), user, doc.ID, docsbot.CatWork) // already organized
+			return err
+		}, []docsbot.Event{
+			{User: user, Name: docsbot.EventDocSaved, Props: docsbot.EventProps{Category: docsbot.CatInbox, Kind: docsbot.KindPhoto}},
+			{User: user, Name: docsbot.EventDocOrganized, Props: docsbot.EventProps{Category: docsbot.CatAuto}},
+		}},
+		{"Inbox to Inbox is refused, not organizing", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatInbox, Title: "Секретное название"})
+			_, err := svc.Recategorize(t.Context(), user, doc.ID, docsbot.CatInbox)
+			require.ErrorIs(t, err, docsbot.ErrUnknownCategory)
+			return nil
+		}, nil},
 		{"card opened", func(t *testing.T, svc *docsbot.Service, repo *docsbottest.FakeRepo) error {
 			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Title: "Секретное название"})
 			_, err := svc.OpenCard(t.Context(), user, doc.ID)

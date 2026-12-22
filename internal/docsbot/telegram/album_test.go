@@ -100,24 +100,32 @@ func TestAlbum_withDuplicateReportsCount(t *testing.T) {
 }
 
 func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-	var first docsbot.DocumentID
-	for _, uid := range []string{"p1", "p2", "p3"} {
-		send(albumPhoto("alb", uid))
-	}
-	ft.Fire()
-	for id, d := range repo.Docs {
-		if d.TgFileUniqueID == "p1" {
-			first = id
-		}
-	}
-	require.NotEmpty(t, first)
+	for _, cat := range []docsbot.Category{docsbot.CatReceipts, docsbot.CatInbox} {
+		t.Run(string(cat), func(t *testing.T) {
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+			var first docsbot.DocumentID
+			for _, uid := range []string{"p1", "p2", "p3"} {
+				send(albumPhoto("alb", uid))
+			}
+			ft.Fire()
+			for id, d := range repo.Docs {
+				if d.TgFileUniqueID == "p1" {
+					first = id
+				}
+			}
+			require.NotEmpty(t, first)
 
-	send(dataCallback("d:ga:" + string(first) + ":" + string(docsbot.CatReceipts)))
+			send(dataCallback("d:ga:" + string(first) + ":" + string(cat)))
 
-	require.Zero(t, pendingCount(repo))
-	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 3)
-	require.True(t, has(sent.edits, "Сохранил 3 документа"), "edits %q", sent.edits)
+			require.Zero(t, pendingCount(repo))
+			saved := repo.SavedFor(docsbottest.TestUserID)
+			require.Len(t, saved, 3)
+			for _, d := range saved {
+				require.Equal(t, cat, d.Category)
+			}
+			require.True(t, has(sent.edits, "Сохранил 3 документа в «"+cat.Label()+"»"), "edits %q", sent.edits)
+		})
+	}
 }
 
 func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
@@ -352,6 +360,8 @@ func TestAlbum_photosAndDocumentsGetOnePicker(t *testing.T) {
 	require.Equal(t, 3, pendingCount(repo))
 	require.Len(t, sent.texts, 1)
 	require.Contains(t, sent.markups[0], "d:ga:")
+	require.Contains(t, sent.markups[0], telegram.BtnToInbox)
+	require.Regexp(t, `d:ga:[^"]+:inbox`, sent.markups[0])
 }
 
 func TestAlbum_pickerAfterRestartStillSavesAlbum(t *testing.T) {
@@ -392,6 +402,38 @@ func TestAlbum_pickerDoubleTapOpensOneStatus(t *testing.T) {
 	require.Len(t, repo.Status.Msgs, 1, "one status message for the album")
 	require.Len(t, sent.edits, edits, "the batch is not redrawn by the second tap")
 	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 2)
+}
+
+// A second tap on an album picker, a different button included, changes nothing:
+// the album stays where the first tap put it.
+func TestAlbum_secondPickerTapKeepsFirstChoice(t *testing.T) {
+	tests := []struct{ first, second docsbot.Category }{
+		{docsbot.CatInbox, docsbot.CatReceipts},
+		{docsbot.CatReceipts, docsbot.CatInbox},
+		{docsbot.CatInbox, docsbot.CatInbox},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.first)+" then "+string(tt.second), func(t *testing.T) {
+			_, send, _, repo := albumBot(t, docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+			var anchor docsbot.DocumentID
+			for _, uid := range []string{"p1", "p2"} {
+				anchor = repo.Seed(docsbot.Document{
+					UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, Kind: docsbot.KindPhoto, MediaGroupID: "alb",
+					TgFileID: "f-" + uid, TgFileUniqueID: uid, CreatedAt: time.Now(),
+				}).ID
+			}
+
+			send(dataCallback("d:ga:" + string(anchor) + ":" + string(tt.first)))
+			send(dataCallback("d:ga:" + string(anchor) + ":" + string(tt.second)))
+
+			saved := repo.SavedFor(docsbottest.TestUserID)
+			require.Len(t, saved, 2)
+			for _, d := range saved {
+				require.Equal(t, tt.first, d.Category)
+			}
+			require.Zero(t, pendingCount(repo))
+		})
+	}
 }
 
 // The pending cap (20 files) keeps an album below the plural boundary of 21.

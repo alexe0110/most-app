@@ -91,7 +91,7 @@ func TestService_Settings(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, docsbot.SettingsView{
 				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 4, InDrive: tt.wantInDrive,
-				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable, InlineEnabled: true,
+				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable,
 			}, view)
 
 			chosen, err := svc.ChosenStorage(t.Context(), user)
@@ -191,15 +191,20 @@ func TestService_ExportAll(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	// seed stores n saved documents a minute apart, ids d00.., all at the same
 	// time when sameTime is set (the cursor then orders them by id).
-	seed := func(repo *docsbottest.FakeRepo, n int, sameTime bool) []docsbot.Document {
+	// The first inbox of them are saved to Inbox.
+	seed := func(repo *docsbottest.FakeRepo, n int, sameTime bool, inbox int) []docsbot.Document {
 		out := make([]docsbot.Document, 0, n)
 		for i := range n {
 			at := base
 			if !sameTime {
 				at = base.Add(time.Duration(i) * time.Minute)
 			}
+			cat := docsbot.CatOther
+			if i < inbox {
+				cat = docsbot.CatInbox
+			}
 			out = append(out, repo.Seed(docsbot.Document{
-				ID: docsbot.DocumentID(fmt.Sprintf("d%02d", i)), UserID: user, Status: docsbot.StatusSaved, CreatedAt: at,
+				ID: docsbot.DocumentID(fmt.Sprintf("d%02d", i)), UserID: user, Status: docsbot.StatusSaved, CreatedAt: at, Category: cat,
 			}))
 		}
 		return out
@@ -216,20 +221,22 @@ func TestService_ExportAll(t *testing.T) {
 		wantLen       int
 		wantRemaining int
 		wantNextPage  int
+		inbox         int // documents saved to Inbox, the oldest first
 	}{
-		{"fits one page", 3, false, nil, 0, 3, 0, 0},
-		{"first page of 51", 51, false, nil, 0, 50, 1, 1},
-		{"exactly one page", 50, false, nil, 0, 50, 0, 0},
-		{"second page of 51", 51, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 1, 0, 0},
-		{"page of 120 leaves a full next page", 120, false, nil, 0, 50, 70, 50},
-		{"same created_at: the id breaks the tie", 60, true, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 10, 0, 0},
-		{"cursor past the last document", 3, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[2]) }, -1, 0, 0, 0},
-		{"nothing saved", 0, false, nil, -1, 0, 0, 0},
+		{"fits one page", 3, false, nil, 0, 3, 0, 0, 0},
+		{"first page of 51", 51, false, nil, 0, 50, 1, 1, 0},
+		{"exactly one page", 50, false, nil, 0, 50, 0, 0, 0},
+		{"second page of 51", 51, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 1, 0, 0, 0},
+		{"page of 120 leaves a full next page", 120, false, nil, 0, 50, 70, 50, 0},
+		{"same created_at: the id breaks the tie", 60, true, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[49]) }, 50, 10, 0, 0, 0},
+		{"cursor past the last document", 3, false, func(d []docsbot.Document) docsbot.ExportCursor { return cursorAt(d[2]) }, -1, 0, 0, 0, 0},
+		{"nothing saved", 0, false, nil, -1, 0, 0, 0, 0},
+		{"Inbox documents are exported like any other", 3, false, nil, 0, 3, 0, 0, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			docs := seed(repo, tt.n, tt.sameTime)
+			docs := seed(repo, tt.n, tt.sameTime, tt.inbox)
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 			var after docsbot.ExportCursor
 			if tt.after != nil {
@@ -297,6 +304,89 @@ func TestService_Settings_retryUnavailableWithUnknownAccount(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, ok)
 			require.Empty(t, uploads.Requeued)
+		})
+	}
+}
+
+// The cloud count is the copies recorded in the active cloud, of its account
+// or of one not known yet: an unknown account is not a missing copy. Copies
+// of another account or in another cloud are counted apart, each document
+// once. Opening the screen never calls the cloud.
+func TestService_Settings_recordedCopies(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	type copies struct {
+		own, unverified, otherAccount, otherCloud, independent, failed, tooLarge, pending int
+	}
+	tests := []struct {
+		name           string
+		provider       docsbot.Provider
+		account        docsbot.AccountKey // the connection's, "" unknown
+		seed           copies
+		wantInDrive    int
+		wantOther      int
+		wantClouds     []docsbot.CloudCount
+		wantUnknownAcc bool
+	}{
+		{"6 confirmed and 78 unverified are 84", google, docsbottest.AccountA, copies{own: 6, unverified: 78}, 84, 0, nil, false},
+		{"0 confirmed and 78 unverified are 78", google, docsbottest.AccountA, copies{unverified: 78}, 78, 0, nil, false},
+		{"another account is counted apart", google, docsbottest.AccountA, copies{own: 2, unverified: 1, otherAccount: 3}, 3, 3, nil, false},
+		{"another cloud is counted apart", google, docsbottest.AccountA, copies{own: 1, otherCloud: 2}, 1, 0,
+			[]docsbot.CloudCount{{Provider: yandex, Count: 2}}, false},
+		{"yandex: own, unverified and independent copies", yandex, docsbottest.AccountA, copies{own: 2, unverified: 3, independent: 2}, 7, 0, nil, false},
+		{"unknown connection account without failed uploads: no hint", google, "", copies{own: 2}, 2, 0, nil, false},
+		{"unknown connection account blocks a retry: hint", google, "", copies{own: 2, failed: 1}, 2, 0, nil, true},
+		{"too large and pending copies are not in the cloud count", google, docsbottest.AccountA, copies{own: 1, tooLarge: 2, pending: 3}, 1, 0, nil, false},
+		{"known account with failed uploads: no hint", google, docsbottest.AccountA, copies{failed: 1}, 0, 0, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			repo.Chosen, repo.Account = tt.provider, tt.account
+			other := yandex
+			if tt.provider == yandex {
+				other = google
+			}
+			seed := func(n int, d docsbot.Document, keepUnknown bool) {
+				for range n {
+					d.UserID, d.Status = user, docsbot.StatusSaved
+					if keepUnknown {
+						repo.SeedUnverified(d)
+						continue
+					}
+					repo.Seed(d)
+				}
+			}
+			copyIn := func(p docsbot.Provider, account docsbot.AccountKey) docsbot.Document {
+				return docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: p, RemoteID: "r", BackupAccount: account}
+			}
+			seed(tt.seed.own, copyIn(tt.provider, tt.account), tt.account == "")
+			seed(tt.seed.unverified, copyIn(tt.provider, ""), true)
+			seed(tt.seed.otherAccount, copyIn(tt.provider, accountB), false)
+			seed(tt.seed.otherCloud, copyIn(other, ""), true)
+			seed(tt.seed.independent, docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent}, false)
+			seed(tt.seed.tooLarge, docsbot.Document{BackupStatus: docsbot.BackupTooLarge}, false)
+			seed(tt.seed.pending, docsbot.Document{BackupStatus: docsbot.BackupPending}, false)
+			seed(tt.seed.failed, docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}, false)
+			var calls []string
+			var exists, uploads int
+			var revoked, disconnected bool
+			cloud := docsbottest.FakeStorage{IsConnected: true, Calls: &calls, ExistsCalls: &exists, Uploads: &uploads, Revoked: &revoked, Disconnected: &disconnected}
+			svc := docsbottest.NewCloudsService(repo, docsbot.Storages{tt.provider: cloud, other: cloud}, docsbottest.Ports{
+				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
+			})
+
+			view, err := svc.Settings(t.Context(), user)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.wantInDrive, view.InDrive)
+			require.Equal(t, tt.wantOther, view.OtherAccount)
+			require.Equal(t, tt.wantClouds, view.OtherClouds)
+			require.Equal(t, tt.wantUnknownAcc, view.AccountUnknown)
+			require.Equal(t, tt.seed.failed, view.Failed)
+			require.Equal(t, view.Total, view.InDrive+view.OtherAccount+view.OnlyTelegram+view.Unknown+tt.seed.otherCloud, "each document once")
+			require.Empty(t, calls, "settings never calls the cloud")
+			require.Zero(t, exists+uploads)
+			require.False(t, revoked || disconnected)
 		})
 	}
 }

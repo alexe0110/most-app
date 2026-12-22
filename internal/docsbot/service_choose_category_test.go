@@ -38,11 +38,13 @@ func TestService_defaultTitle_usesLocation(t *testing.T) {
 	now := time.Date(2026, 11, 8, 23, 30, 0, 0, time.UTC) // already 9 Nov in Almaty (UTC+5)
 	tests := []struct {
 		name string
+		cat  docsbot.Category
 		opts []docsbot.Option
 		want string
 	}{
-		{"default Almaty", nil, "Медицина — 09.11.2026"},
-		{"fixed UTC", []docsbot.Option{docsbot.WithLocation(time.UTC)}, "Медицина — 08.11.2026"},
+		{"default Almaty", docsbot.CatMedical, nil, "Медицина — 09.11.2026"},
+		{"fixed UTC", docsbot.CatMedical, []docsbot.Option{docsbot.WithLocation(time.UTC)}, "Медицина — 08.11.2026"},
+		{"Inbox", docsbot.CatInbox, nil, "Входящие — 09.11.2026"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -53,7 +55,7 @@ func TestService_defaultTitle_usesLocation(t *testing.T) {
 			}, tt.opts...)
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo}, opts...)
 
-			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatMedical)
+			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, tt.cat)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got.Doc.Title)
 		})
@@ -135,6 +137,10 @@ func TestService_ChooseCategory(t *testing.T) {
 			cat: docsbot.CatPassport, wantBackup: docsbot.BackupPending},
 		{name: "not connected, count fails: still saved, no nudge", countErr: errors.New("db down"), cat: docsbot.CatPassport},
 		{name: "unknown category rejected", cat: docsbot.Category("bogus"), wantErr: docsbot.ErrUnknownCategory},
+		{name: "Inbox: saved like a category, first offers Drive", cat: docsbot.CatInbox, wantOffer: true},
+		{name: "Inbox, connected: queued like a category", connected: true, cat: docsbot.CatInbox, wantBackup: docsbot.BackupPending},
+		{name: "Inbox, connected, file above the Drive limit: too large, no upload", connected: true, size: docsbot.MaxDriveBytes + 1,
+			cat: docsbot.CatInbox, wantBackup: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,16 +236,31 @@ func TestService_ChooseCategory_defaultTitle(t *testing.T) {
 }
 
 func TestService_ChooseCategory_idempotent(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	doc := repo.Seed(docsbot.Document{
-		UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, TgFileUniqueID: "u",
-	})
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	tests := []struct {
+		name         string
+		first, again docsbot.Category
+	}{
+		{"category, then another", docsbot.CatPassport, docsbot.CatReceipts},
+		{"Inbox, then a category", docsbot.CatInbox, docsbot.CatReceipts},
+		{"a category, then Inbox", docsbot.CatPassport, docsbot.CatInbox},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, TgFileUniqueID: "u"})
+			uploads := &docsbottest.FakeUploads{Repo: repo}
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+			_, err := svc.ChooseCategory(t.Context(), user, doc.ID, tt.first)
+			require.NoError(t, err)
 
-	got, err := svc.ChooseCategory(t.Context(), user, doc.ID, docsbot.CatReceipts)
-	require.NoError(t, err)
-	require.False(t, got.OfferDrive)
-	require.Equal(t, docsbot.CatPassport, repo.Docs[doc.ID].Category, "a second tap must not change the category")
+			got, err := svc.ChooseCategory(t.Context(), user, doc.ID, tt.again)
+			require.NoError(t, err)
+			require.True(t, got.Already)
+			require.False(t, got.OfferDrive)
+			require.Equal(t, tt.first, repo.Docs[doc.ID].Category, "a second tap must not change the category")
+			require.Len(t, uploads.Calls, 1, "the upload is queued once")
+		})
+	}
 }
 
 // A repeated tap on a saved document changes and queues nothing, whatever its

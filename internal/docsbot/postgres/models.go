@@ -44,6 +44,18 @@ type Document struct {
 	BackupAccount   pgtype.Text
 }
 
+type DocumentReminder struct {
+	DocumentID pgtype.UUID
+	UserID     pgtype.UUID
+	ExpiresOn  pgtype.Date
+	LeadDays   int32
+	RemindAt   pgtype.Timestamptz
+	Version    int64
+	SentAt     pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type DriveFolder struct {
 	UserID        pgtype.UUID
 	Category      string
