@@ -20,6 +20,10 @@ CARD = f"🖼 {RUN}\n🗂 Другое · PNG · 1\u00a0КБ\n📅 Сохран�
 YANDEX_COPY = f"☁️ Загружен на Яндекс Диск · копия в Telegram\nФайл «{RUN}.png» в папке «Другое»."
 
 
+ADDED = f"✅ Добавил в пак «{RUN}-a» (2 из 120)."
+SIZES = ("3×3 · 9", "4×4 · 16", "6×6 · 36", "7×7 · 49")
+
+
 def screen(text: str, *labels: str) -> Message:
     rows = [types.KeyboardInlineButtonRow([types.KeyboardInlineButton(label, types.InlineButtonTypeCallback(b""))])
             for label in labels]
@@ -135,6 +139,74 @@ def test_inline_result() -> None:
     similar, exact = SimpleNamespace(title=f"{RUN}-new"), SimpleNamespace(title=RUN)
     assert screens_files.inline_result([similar, exact], RUN) is exact
     assert screens_files.inline_result([similar], RUN) is None
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    (ADDED, True),
+    (f"Удалить пак «{RUN}-a @most_dev_bot»? Он пропадёт из Telegram у всех, кто его добавил.", True),
+    (ADDED.replace("-a»", "-b»"), False),
+    (ADDED.replace("-a»", "-a 2»"), False),
+    (ADDED.replace("«e2e", "«старый e2e"), False),
+    ("✅ Добавил в пак «Мои стикеры» (2 из 120).", False),
+])
+def test_names_pack(text: str, expected: bool) -> None:
+    assert screens_stickers.names_pack(screen(text), f"{RUN}-a") is expected
+
+
+@pytest.mark.parametrize(("labels", "expected"), [
+    ((f"✅ {RUN}-b", f"📦 {RUN}-a"), f"📦 {RUN}-a"),
+    ((f"✅ {RUN}-a", "📦 Мои стикеры"), f"✅ {RUN}-a"),
+    ((f"📦 {RUN}-a @mo…",), f"📦 {RUN}-a @mo…"),
+    ((f"📦 {RUN}-a 2", f"📦 {RUN}-b", "📦 Мои стикеры"), ""),
+    ((), ""),
+])
+def test_pack_label(labels: tuple[str, ...], expected: str) -> None:
+    assert screens_stickers.pack_label(screen("Твои стикер-паки.", *labels, "🧩 Мозаики"), f"{RUN}-a") == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Твои стикер-паки. Новые стикеры попадают в текущий — он первый в списке и отмечен ✅.", True),
+    ("Твои стикер-паки. Текущего нет: следующий стикер начнёт новый пак.", True),
+    ("Стикер-паков пока нет. Пришли картинку — сделаю первый стикер.", True),
+    ("Паков пока нет. Пришли картинку — сделаю первый стикер.", True),
+    ("Твои мозаики. Каждая — отдельный набор эмодзи.", False),
+])
+def test_is_pack_list(text: str, expected: bool) -> None:
+    assert screens_stickers.is_pack_list(screen(text)) is expected
+
+
+@pytest.mark.parametrize(("text", "labels", "grid", "used_up"), [
+    ("Какого размера мозаика?", (*SIZES, "⬅️ Назад"), "3×3 · 9", False),
+    ("Какого размера мозаика?\n\nБесплатных мозаик осталось: 2 из 3 за 30 дней.", SIZES[::-1], "3×3 · 9", False),
+    ("Какого размера мозаика?\n\nБесплатных мозаик осталось: 0 из 3 за 30 дней.", SIZES, "3×3 · 9", True),
+    ("Бесплатные мозаики закончились: 3 за 30 дней.", ("⭐ Pro за 99 звёзд", "⬅️ Назад"), "", True),
+    ("Какой эмодзи у стикера?", ("😎", "🧩 Мозаика из эмодзи"), "", False),
+])
+def test_mosaic_sizes(text: str, labels: tuple[str, ...], grid: str, used_up: bool) -> None:
+    sizes = screen(text, *labels)
+    assert (screens_stickers.smallest_grid(sizes), screens_stickers.no_free_mosaics(sizes)) == (grid, used_up)
+
+
+@pytest.mark.parametrize(("attribute", "label", "expected"), [
+    (types.DocumentAttributeSticker("😎", types.InputStickerSetID(1, 1)), "↩️ Отменить добавление", True),
+    (types.DocumentAttributeSticker("😎", types.InputStickerSetID(1, 1)), "🗑 Удалить из пака", False),
+    (types.DocumentAttributeFilename("a.png"), "↩️ Отменить добавление", False),
+])
+def test_is_new_sticker(attribute: object, label: str, expected: bool) -> None:
+    message = screen("", label)
+    message.media = types.MessageMediaDocument(
+        document=types.Document(1, 1, b"", None, "image/webp", 1, 1, [attribute]))
+    assert screens_stickers.is_new_sticker(message) is expected
+
+
+def test_is_same_mosaic() -> None:
+    link = "https://t.me/addemoji/e1_by_most_dev_bot"
+    card = screen("📦 «Мозаика»\nМозаика 3×3, эмодзи: 9.", "🗑 Удалить пак")
+    card.reply_markup.rows[0].buttons.append(
+        types.KeyboardInlineButton("🧩 Открыть набор", types.InlineButtonTypeUrl(link)))
+    assert screens_stickers.is_same_mosaic(card, link)
+    assert not screens_stickers.is_same_mosaic(card, link.replace("e1", "e2"))
+    assert not screens_stickers.is_same_mosaic(None, link)
 
 
 @pytest.mark.parametrize("words", [screens_files.WORDS, screens_stickers.WORDS])

@@ -8,13 +8,12 @@ from zoneinfo import ZoneInfo
 
 from config import require
 from screens_files import (ALREADY_SAVED, GOOGLE, INLINE_ON, NO_CLOUD, TOO_LARGE, YANDEX, Cloud, Counts, category_count,
-                           counts, document_label, has_button, inline_result, is_all_loaded, is_card, is_saved,
-                           is_stored, starts)
+                           counts, document_label, inline_result, is_all_loaded, is_card, is_saved, is_stored)
 from steps_files import (change_category, delete_document, find, open_card, open_catalog, open_settings, pick_category,
                          read_counts, rename, reopen_until_stored, save_images_one_by_one, save_one, send_group,
                          send_inline_result, set_reminder)
 from synthetic import large_pdf, pdf, png
-from telegram_local import UPLOAD_TIMEOUT, BotChat, text_of
+from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, starts, text_of
 
 
 # 21 MB takes about three minutes at 1 Mbit/s.

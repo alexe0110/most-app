@@ -9,7 +9,7 @@ from telethon.tl.custom import Message
 
 from config import require
 from dump import BotWords, button_title
-from telegram_local import button_label, callback_buttons, plain, text_of
+from telegram_local import button_label, callback_buttons, plain, starts, text_of
 
 
 CATEGORIES = frozenset({
@@ -129,14 +129,6 @@ def category_count(catalog: Message, category: str) -> int:
     values = [int(match[1]) for match in matches if match]
     require(len(values) <= 1, "Неоднозначный счётчик категории в /list.")
     return values[0] if values else 0
-
-
-def starts(message: Message, *anchors: str) -> bool:
-    return text_of(message).startswith(anchors)
-
-
-def has_button(message: Message, label: str) -> bool:
-    return any(button_label(button) == label for button in callback_buttons(message))
 
 
 def document_label(page: Message, title: str) -> str:

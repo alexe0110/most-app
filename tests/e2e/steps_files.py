@@ -8,8 +8,8 @@ from typing import Any
 from telethon.tl.custom import Message
 
 from config import ScenarioFailure, require
-from screens_files import (Cloud, Counts, counts, document_label, has_button, is_card, is_deleted, is_stored, starts)
-from telegram_local import UPLOAD_TIMEOUT, BotChat, rpc, text_of
+from screens_files import Cloud, Counts, counts, document_label, is_card, is_deleted, is_stored
+from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, rpc, starts, text_of
 
 
 SYNC_CHECKS = 10

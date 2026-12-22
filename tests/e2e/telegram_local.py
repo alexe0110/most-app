@@ -109,6 +109,14 @@ def callback_buttons(message: Message) -> list[types.KeyboardInlineButton]:
             and isinstance(button.type, types.InlineButtonTypeCallback) and not button.type.requires_password]
 
 
+def starts(message: Message, *anchors: str) -> bool:
+    return text_of(message).startswith(anchors)
+
+
+def has_button(message: Message, label: str) -> bool:
+    return any(button_label(button) == label for button in callback_buttons(message))
+
+
 def button_link(message: Message, label: str) -> str:
     """The address behind a link button, e.g. of «📦 Открыть пак»."""
     links = [button.type.url for button in inline_buttons(message)
