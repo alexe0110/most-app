@@ -30,15 +30,32 @@ func (f FakeFiles) Download(_ context.Context, fileID string) ([]byte, error) {
 type FakeConverter struct {
 	W, H int
 	Err  error
+	// Transparent makes every sticker one with transparent pixels.
+	Transparent bool
+	// Script, if set, scripts the method "Sticker"; a pointer, since the fake
+	// is passed by value.
+	Script *Script
 }
 
 var _ stickerbot.Converter = FakeConverter{}
 
-func (c FakeConverter) Sticker(_ context.Context, data []byte) ([]byte, error) {
+func (c FakeConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+	if c.Script != nil {
+		if err := c.Script.before(ctx, "Sticker"); err != nil {
+			return nil, err
+		}
+	}
 	if c.Err != nil {
 		return nil, c.Err
 	}
 	return append([]byte("png:"), data...), nil
+}
+
+func (c FakeConverter) OnWhite(_ context.Context, sticker []byte) ([]byte, bool, error) {
+	if c.Err != nil {
+		return nil, false, c.Err
+	}
+	return append([]byte("white:"), sticker...), c.Transparent, nil
 }
 
 func (c FakeConverter) Size(context.Context, []byte) (int, int, error) {

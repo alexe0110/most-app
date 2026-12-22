@@ -27,6 +27,12 @@ type FakeSets struct {
 	Taken map[string]bool
 	// TakeNext makes this many next Create calls report a taken name.
 	TakeNext int
+	// NextUnique is the unique id of the next added sticker instead of a new
+	// one: Telegram may know the same picture by the id it already has.
+	NextUnique string
+	// RenewFileIDs gives every sticker of a set a new file id on each Get, and
+	// the earlier ones stop working.
+	RenewFileIDs bool
 	// StickerCovers and EmojiCovers are the covers Telegram accepted, oldest
 	// first; one without a PNG or an emoji id is a reset.
 	StickerCovers []StickerCover
@@ -143,6 +149,9 @@ func (f *FakeSets) Create(ctx context.Context, s stickerbot.NewSet) error {
 func (f *FakeSets) appendLocked(set *FakeSet, st stickerbot.InputSticker) {
 	f.seq++
 	ss := stickerbot.SetSticker{FileID: fmt.Sprintf("sticker-%d", f.seq), UniqueID: fmt.Sprintf("unique-%d", f.seq)}
+	if f.NextUnique != "" {
+		ss.UniqueID, f.NextUnique = f.NextUnique, ""
+	}
 	if set.Kind == stickerbot.KindMosaic {
 		ss.CustomEmojiID = fmt.Sprintf("emoji-%d", f.seq)
 	}
@@ -180,6 +189,12 @@ func (f *FakeSets) Get(ctx context.Context, name string) (stickerbot.Set, error)
 	set, ok := f.Sets[name]
 	if !ok {
 		return stickerbot.Set{}, stickerbot.ErrSetGone
+	}
+	if f.RenewFileIDs {
+		for i := range set.Stickers {
+			f.seq++
+			set.Stickers[i].FileID = fmt.Sprintf("sticker-%d", f.seq)
+		}
 	}
 	if err := f.after("Get"); err != nil {
 		return stickerbot.Set{}, err

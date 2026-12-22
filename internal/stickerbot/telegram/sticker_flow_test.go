@@ -29,23 +29,29 @@ func TestPhotoAsksEmojiThenAdds(t *testing.T) {
 	require.Contains(t, ask.data(t), "st:m:"+btn[len("st:e:"):len("st:e:")+16], "mosaic offered")
 
 	e.press(btn)
+	require.Empty(t, e.repo.Live(userID), "a preview adds nothing")
+	add := e.api.lastText(t).named(t, addIt)
+	e.press(add)
 
 	packs := e.repo.Live(userID)
 	require.Len(t, packs, 1)
 	require.Equal(t, "Мои стикеры @most_stickers_bot", packs[0].Title)
 	set := e.sets.Set(packs[0].Name)
 	require.Equal(t, [][]string{{"😀"}}, set.Emoji)
-	done := e.api.last(t, "editMessageText")
+	done := e.api.last(t, "editMessageCaption")
 	require.Contains(t, done.form["text"], "Создал пак «Мои стикеры»", "user sees the short title")
 	require.Contains(t, done.data(t), packs[0].Link())
 
 	st := e.api.last(t, "sendSticker")
 	require.Equal(t, set.Stickers[0].FileID, st.form["sticker"])
-	require.Len(t, st.data(t), 1, "delete button under the new sticker")
+	require.Len(t, st.data(t), 1)
+	require.NotEmpty(t, st.named(t, undoIt), "undo button under the new sticker")
 
-	// A second tap on the same button acts once.
-	e.press(btn)
-	require.Contains(t, e.lastToast(), "недоступно")
+	// A second tap on either button acts once.
+	for _, used := range []string{btn, add} {
+		e.press(used)
+		require.Contains(t, e.lastToast(), "недоступно")
+	}
 	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 1)
 }
 
@@ -60,6 +66,8 @@ func TestCaptionEmojiAddsAtOnce(t *testing.T) {
 
 	e.photo("ph2", "🙂")
 	require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Добавил в пак «Мои стикеры» (2 из 120)")
+	require.Empty(t, e.api.all("sendPhoto"), "no preview")
+	require.NotEmpty(t, e.api.last(t, "sendSticker").named(t, undoIt))
 }
 
 func TestTypedEmojiAppliesToNewestPhoto(t *testing.T) {
@@ -72,9 +80,10 @@ func TestTypedEmojiAppliesToNewestPhoto(t *testing.T) {
 	require.Contains(t, e.api.lastText(t).form["text"], "Это не эмодзи")
 
 	e.text("🔥")
+	require.NotEmpty(t, e.api.all("editMessageReplyMarkup"), "the prompt's buttons are cleared")
+	e.confirm()
 	p := e.repo.Live(userID)[0]
 	require.Equal(t, [][]string{{"🔥"}}, e.sets.Set(p.Name).Emoji)
-	require.NotEmpty(t, e.api.all("editMessageReplyMarkup"), "the prompt's buttons are cleared")
 
 	// The draft is used: its button is stale, and more emoji have no picture.
 	e.text("😂")
@@ -110,6 +119,8 @@ func TestDocuments(t *testing.T) {
 				e.press(ask.button(t, "st:e:"))
 				if !tt.wantSticker {
 					require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Не смог прочитать картинку")
+				} else {
+					e.confirm()
 				}
 			}
 			if tt.wantSticker {
@@ -154,17 +165,18 @@ func TestFailureKeepsTheDraftForRetry(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
 			e.photo("ph1", "")
-			btn := e.api.last(t, "sendMessage").button(t, "st:e:")
+			e.press(e.api.last(t, "sendMessage").button(t, "st:e:"))
+			preview := e.api.lastText(t)
 
 			tt.script(e, true)
-			e.press(btn)
-			failed := e.api.last(t, "editMessageText")
+			e.press(preview.named(t, addIt))
+			failed := e.api.last(t, "editMessageCaption")
 			require.Contains(t, failed.form["text"], tt.want)
-			require.Contains(t, failed.data(t), btn, "the same buttons come back")
+			require.Equal(t, preview.labels(t), failed.labels(t), "the same buttons come back")
 			require.Empty(t, e.repo.Live(userID))
 
 			tt.script(e, false)
-			e.press(btn)
+			e.press(failed.named(t, addIt))
 			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак")
 			packs := e.repo.Live(userID)
 			require.Len(t, packs, 1)
@@ -190,14 +202,15 @@ func TestStickerAddedButCountNotStored(t *testing.T) {
 	e := defaultEnv(t)
 	e.photo("before", "🙂")
 	e.photo("ph1", "")
-	btn := e.api.last(t, "sendMessage").button(t, "st:e:")
+	e.press(e.api.last(t, "sendMessage").button(t, "st:e:"))
+	btn := e.api.lastText(t).named(t, addIt)
 	e.repo.Fail("SetPackCount", errors.New("db down"))
 
 	e.press(btn)
 
-	done := e.api.last(t, "editMessageText")
+	done := e.api.last(t, "editMessageCaption")
 	require.Contains(t, done.form["text"], "Добавил в пак «Мои стикеры» (2 из 120)", "the sticker counts as added")
-	require.NotContains(t, done.data(t), btn, "no retry is offered")
+	require.Equal(t, []string{"📦 Открыть пак"}, done.labels(t), "no retry is offered")
 
 	e.repo.Fail("SetPackCount", nil)
 	e.press(btn)

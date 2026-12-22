@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -53,7 +54,7 @@ type handlers struct {
 // chat; then buttons, messages by what they carry, and plain text last. route
 // repeats the order of the last handlers: keep the two in sync.
 func Register(b *bot.Bot, deps Deps) func() {
-	h := &handlers{Deps: deps, st: newStores(), feedback: newFeedbackDesk(deps)}
+	h := &handlers{Deps: deps, st: newStores(time.Now), feedback: newFeedbackDesk(deps)}
 	for cmd, fn := range map[string]bot.HandlerFunc{
 		"start": h.start, "help": h.help, "packs": h.packs, "newpack": h.newPack,
 		"pro": h.pro, "terms": h.terms, "refund": h.refund,
@@ -75,7 +76,7 @@ func Register(b *bot.Bot, deps Deps) func() {
 	b.RegisterHandlerMatchFunc(ownsText, h.onText)
 	return func() {
 		h.feedback.Reset()
-		h.st = newStores()
+		h.st = newStores(time.Now)
 	}
 }
 
@@ -183,6 +184,7 @@ type route struct {
 func (h *handlers) routes() []route {
 	return []route{
 		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
+		{cbRetryView, h.onRetryPreview}, {cbAdd, h.onAdd}, {cbImageCancel, h.onImageCancel},
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},

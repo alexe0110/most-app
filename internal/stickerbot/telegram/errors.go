@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -62,6 +63,8 @@ func explain(err error) problem {
 		return problem{textMosaicTooThin, false}
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
 		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), false}
+	case errors.Is(err, stickerbot.ErrStickerCopies):
+		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
 		return problem{textStickerGone, false}
 	case errors.Is(err, stickerbot.ErrNotFound), errors.Is(err, stickerbot.ErrSetGone):
@@ -122,6 +125,19 @@ func (h *handlers) show(ctx context.Context, b *bot.Bot, chat int64, msg int, te
 		return id
 	}
 	return msg
+}
+
+// showDraft is show for the message of a draft: it edits the caption if that
+// is the preview's photo. A new message is always a text, and the draft moves
+// to it. A nil kb leaves no buttons.
+func (h *handlers) showDraft(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) {
+	opts := []tg.MsgOpt{tg.WithKeyboard(kb)}
+	if d.photo {
+		opts = append(opts, tg.OnCaption())
+	}
+	msg := h.show(ctx, b, d.chat, d.msg, text, opts...)
+	d.photo = d.photo && msg == d.msg
+	d.msg = msg
 }
 
 // editWaiting edits a message and, if Telegram answers 429, waits the

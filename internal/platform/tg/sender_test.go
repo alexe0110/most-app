@@ -156,6 +156,12 @@ func TestSender_keyboardOnTheWire(t *testing.T) {
 		{"trySend with a nil keyboard omits reply_markup", func(s Sender, ctx context.Context) {
 			_, _ = s.TrySend(ctx, 42, "hi", WithKeyboard(nil))
 		}, "sendMessage", ""},
+		{"photo without keyboard", func(s Sender, ctx context.Context) {
+			_, _ = s.TrySendPhoto(ctx, 42, []byte("png"), "cap", WithKeyboard(nil))
+		}, "sendPhoto", ""},
+		{"photo keeps the keyboard", func(s Sender, ctx context.Context) {
+			_, _ = s.TrySendPhoto(ctx, 42, []byte("png"), "cap", WithKeyboard(sendTestKeyboard))
+		}, "sendPhoto", sendTestKeyboardJSON},
 		{"edit without WithKeyboard keeps the old keyboard", func(s Sender, ctx context.Context) {
 			s.Edit(ctx, 42, 7, "hi")
 		}, "editMessageText", ""},

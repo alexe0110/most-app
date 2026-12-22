@@ -48,7 +48,7 @@ func TestCover_sticker(t *testing.T) {
 	e := defaultEnv(t)
 	card := e.ownPack()
 	p := e.repo.Live(userID)[0]
-	require.Len(t, e.api.last(t, "sendSticker").data(t), 1, "a new sticker has its delete button only")
+	require.Len(t, e.api.last(t, "sendSticker").data(t), 1, "a new sticker has its undo button only")
 
 	e.press(card.named(t, "🖼 Обложка"))
 	screen := e.api.lastText(t)
@@ -191,7 +191,7 @@ func TestCover_unsuitableStickers(t *testing.T) {
 	require.Empty(t, e.sendOwn(m).named(t, makeCover), "a mosaic takes its own emoji")
 	e.sticker(models.Sticker{FileID: "f", SetName: "someone_else"})
 	require.Empty(t, e.api.lastText(t).named(t, makeCover))
-	// The delete button under a new sticker is not a cover button.
+	// The undo button under a new sticker is not a cover button.
 	del := e.api.last(t, "sendSticker").button(t, "st:del:")
 	e.press("st:cvs:" + del[len("st:del:"):])
 	require.Contains(t, e.lastToast(), "недоступно")

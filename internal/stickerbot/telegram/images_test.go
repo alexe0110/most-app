@@ -25,10 +25,11 @@ func TestCaptionEmojiRetryKeepsEmoji(t *testing.T) {
 }
 
 func TestSecondPhotoWinsOverLateFailure(t *testing.T) {
-	conv := recordingConverter{FakeConverter: stickerbottest.FakeConverter{W: 800, H: 600}, files: make(chan string, 2)}
+	conv := recordingConverter{FakeConverter: stickerbottest.FakeConverter{W: 800, H: 600}, files: make(chan string, 4)}
 	e := newEnv(t, conv)
 	e.photo("ph1", "")
-	first := e.api.last(t, "sendMessage").button(t, "st:e:")
+	e.press(e.api.last(t, "sendMessage").button(t, "st:e:"))
+	first := e.api.lastText(t).named(t, addIt)
 	gate := e.sets.Block("Upload")
 	defer gate.Release()
 	returned := make(chan error, 1)
@@ -41,13 +42,17 @@ func TestSecondPhotoWinsOverLateFailure(t *testing.T) {
 	e.sets.Fail("Upload", errRejected)
 	gate.Release()
 	require.NoError(t, stickerbottest.RequireReturn(t, returned))
-	require.Empty(t, e.api.last(t, "editMessageText").data(t), "old failure cannot restore its buttons")
+	failed := e.api.last(t, "editMessageCaption")
+	require.Contains(t, failed.form["text"], "Что-то пошло не так")
+	require.Empty(t, failed.data(t), "old failure cannot restore its buttons")
 	e.sets.Fail("Upload", nil)
 	e.text("🔥")
+	e.confirm()
 	p := e.repo.Live(userID)[0]
 	require.Equal(t, [][]string{{"🔥"}}, e.sets.Set(p.Name).Emoji)
-	require.Equal(t, "ph1", <-conv.files)
-	require.Equal(t, "ph2", <-conv.files)
+	for _, want := range []string{"ph1", "ph1", "ph2", "ph2"} { // the preview and the sticker
+		require.Equal(t, want, <-conv.files)
+	}
 }
 
 type recordingConverter struct {

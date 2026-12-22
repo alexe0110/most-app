@@ -20,28 +20,46 @@ const (
 	receiptTTL = 10 * time.Minute
 )
 
-// draft is a file waiting for the user's choice: an image (emoji or mosaic), a
-// foreign sticker (add to my pack) or a sticker of the user's pack (delete,
-// make it the cover).
-// It holds file ids only, never the file.
+// draft is a file waiting for the user's choice: an image (emoji, mosaic, add
+// after the preview), a foreign sticker (add to my pack) or a sticker of the
+// user's pack (delete, make it the cover, undo its addition).
+// It holds file ids and choices only, never the file.
 type draft struct {
-	owner    int64  // Telegram id of the user who may press its buttons
-	fileID   string // the image or the sticker
-	uniqueID string // the sticker's stable id, to find it in its set
-	image    bool   // an image: the mosaic is offered
-	emoji    string // the foreign sticker or the failed image attempt’s emoji
-	setName  string // the user's set the sticker is in, for delete and cover
-	cover    bool   // the sticker may become the cover of setName
-	chat     int64  // where the result goes
-	revision uint64 // invalidates an in-flight grid offer when the choice changes
-	msg      int    // the message the result replaces; 0 sends a new one
+	owner       int64  // Telegram id of the user who may press its buttons
+	fileID      string // the image or the sticker; unused by a delete, which reads a fresh one
+	uniqueID    string // the sticker's stable id, to find it in its set
+	image       bool   // an image: the mosaic is offered
+	stage       stage  // of an image
+	emoji       string // the foreign sticker's or the one chosen for the image
+	setName     string // the user's set the sticker is in, for delete and cover
+	cover       bool   // the sticker may become the cover of setName
+	undo        bool   // the bot has just added the sticker: its button takes that back
+	chat        int64  // where the result goes
+	revision    uint64 // invalidates a grid offer or a preview in flight, and old «Add» buttons, when the choice changes
+	msg         int    // the message the result replaces; 0 sends a new one
+	photo       bool   // msg is the preview's photo: its text is a caption
+	transparent bool   // the sticker has transparent pixels, which the photo shows white
 }
 
-// prompt is a message that shows a draft's buttons.
-type prompt struct {
-	tok  string
-	chat int64
-	msg  int
+// stage is what an image waits for. It tells which buttons come back after a
+// failure and what a newly chosen emoji does.
+type stage int
+
+const (
+	stageEmoji   stage = iota // the user's choice of an emoji or a mosaic
+	stageCaption              // nothing: the emoji came in the caption, no preview
+	stageRender               // the preview being made
+	stagePreview              // the user's «Add»
+)
+
+// change starts another step of an image: whatever is in flight for the
+// earlier one no longer counts. The message of a preview being made stays with
+// that preview, which deletes it, so the next screen is a new message.
+func (d *draft) change() {
+	if d.stage == stageRender {
+		d.stage, d.msg = stageEmoji, 0
+	}
+	d.revision++
 }
 
 // titleWait is the title the user is typing: for the next new pack or, if
@@ -68,28 +86,28 @@ type receiptPick struct {
 	charges []string // charge ids, newest first
 }
 
-// stores is the adapter's memory. last points each user at the prompt of their
+// stores is the adapter's memory. last is the draft's token of each user's
 // newest image, so an emoji typed as text applies to it.
 type stores struct {
 	drafts   *tg.TTLMap[string, draft]
 	used     *tg.TTLMap[string, int64]
 	mu       sync.Mutex
 	locks    map[int64]*dialogLock
-	last     *tg.TTLMap[int64, prompt]
+	last     *tg.TTLMap[int64, string]
 	titles   *tg.TTLMap[int64, titleWait]
 	renames  *tg.TTLMap[int64, renameDraft] // one per user, the newest
 	receipts *tg.TTLMap[string, receiptPick]
 }
 
-func newStores() *stores {
+func newStores(now func() time.Time) *stores {
 	return &stores{
-		drafts:   tg.NewTTLMap[string, draft](draftTTL, tg.MaxStoreEntries, time.Now),
-		used:     tg.NewTTLMap[string, int64](draftTTL, tg.MaxStoreEntries, time.Now),
+		drafts:   tg.NewTTLMap[string, draft](draftTTL, tg.MaxStoreEntries, now),
+		used:     tg.NewTTLMap[string, int64](draftTTL, tg.MaxStoreEntries, now),
 		locks:    make(map[int64]*dialogLock),
-		last:     tg.NewTTLMap[int64, prompt](draftTTL, tg.MaxStoreEntries, time.Now),
-		titles:   tg.NewTTLMap[int64, titleWait](titleTTL, tg.MaxStoreEntries, time.Now),
-		renames:  tg.NewTTLMap[int64, renameDraft](draftTTL, tg.MaxStoreEntries, time.Now),
-		receipts: tg.NewTTLMap[string, receiptPick](receiptTTL, tg.MaxStoreEntries, time.Now),
+		last:     tg.NewTTLMap[int64, string](draftTTL, tg.MaxStoreEntries, now),
+		titles:   tg.NewTTLMap[int64, titleWait](titleTTL, tg.MaxStoreEntries, now),
+		renames:  tg.NewTTLMap[int64, renameDraft](draftTTL, tg.MaxStoreEntries, now),
+		receipts: tg.NewTTLMap[string, receiptPick](receiptTTL, tg.MaxStoreEntries, now),
 	}
 }
 
@@ -139,7 +157,7 @@ func (s *stores) release(user int64, l *dialogLock) {
 	}
 }
 
-// forget drops everything held for the user: drafts, the newest prompt, a
+// forget drops everything held for the user: drafts, the newest image, a
 // title wait, a rename preview and payment picks.
 func (s *stores) forget(user int64) {
 	s.drafts.DeleteFunc(func(_ string, d draft) bool { return d.owner == user })
@@ -205,9 +223,9 @@ func (s *stores) canAskTitle(user int64) bool {
 // discardImage ends the active image choice, including a choice whose
 // mutation already started. Its own result can still finish.
 func (s *stores) discardImage(user int64) {
-	if p, ok := s.last.Take(user); ok {
-		s.drafts.Delete(p.tok)
-		s.used.Set(p.tok, user)
+	if tok, ok := s.last.Take(user); ok {
+		s.drafts.Delete(tok)
+		s.used.Set(tok, user)
 	}
 }
 
@@ -215,20 +233,20 @@ func (s *stores) beginImage(d draft) string {
 	s.discardImage(d.owner)
 	s.titles.Delete(d.owner)
 	tok := tg.NewToken()
-	s.last.Set(d.owner, prompt{tok: tok, chat: d.chat})
+	s.last.Set(d.owner, tok)
 	return tok
 }
 
 func (s *stores) latest(tok string, user int64) bool {
-	p, ok := s.last.Get(user)
-	return ok && p.tok == tok
+	last, ok := s.last.Get(user)
+	return ok && last == tok
 }
 
 // prompted records the current destination before new buttons can be used.
 func (s *stores) prompted(tok string, d draft) {
 	s.drafts.Set(tok, d)
 	if d.image {
-		s.last.Set(d.owner, prompt{tok: tok, chat: d.chat, msg: d.msg})
+		s.last.Set(d.owner, tok)
 	}
 }
 
@@ -240,7 +258,7 @@ func (s *stores) take(tok string, user int64, allow func(draft) bool) (draft, bo
 	})
 	if ok {
 		s.used.Set(tok, user)
-		d.revision++
+		d.change()
 	}
 	return d, ok
 }

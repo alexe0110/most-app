@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -24,7 +25,7 @@ func TestCanRestoreRename(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newStores()
+			s := newStores(time.Now)
 			tok := s.putRename(user, want, firstPage())
 			_, ok := s.takeRename(tok, user+1)
 			require.False(t, ok, "another user's tap")

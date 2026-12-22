@@ -31,6 +31,8 @@ func TestKeyboardsFit(t *testing.T) {
 	btn := packButton{id, from}
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok),
+		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data
+		draftKeyboard(tok, draft{image: true}), draftKeyboard(tok, draft{image: true, stage: stageCaption}), draftKeyboard(tok, draft{undo: true}),
 		gridKeyboard(tok, stickerbot.Grids(800, 600)),
 		gridKeyboard(tok, stickerbot.Grids(100, 2000)),
 		packsKeyboard(stickerbot.PackPage{
@@ -136,6 +138,14 @@ func TestParseCallbackData(t *testing.T) {
 	require.Equal(t, stickerEmoji()[7], e)
 	for _, bad := range []string{"abc", "abc:8", "abc:-1", "abc:x"} {
 		_, _, ok := parseEmojiData(bad)
+		require.False(t, ok, bad)
+	}
+	tok, revision, ok := parseAddData("abc:12")
+	require.True(t, ok)
+	require.Equal(t, "abc", tok)
+	require.Equal(t, uint64(12), revision)
+	for _, bad := range []string{"abc", "abc:", "abc:-1", "abc:x"} {
+		_, _, ok := parseAddData(bad)
 		require.False(t, ok, bad)
 	}
 	tok, g, ok := parseGridData("abc:10x5")
