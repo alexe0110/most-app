@@ -24,11 +24,11 @@ const (
 
 const (
 	textStart = "Привет! Я Most Stickers — делаю стикеры из картинок.\n\n" +
-		"Пришли фото или картинку — сделаю стикер и добавлю в твой пак. " +
-		"Подпиши фото эмодзи, например 😎, — и стикер сразу получит его.\n\n" +
+		"Пришли фото или картинку — сделаю стикер, покажу его и спрошу, добавить ли в пак. " +
+		"Подпиши фото эмодзи, например 😎, — и добавлю сразу.\n\n" +
 		"А ещё режу картинку на эмодзи-мозаику: добавь набор — и картинка соберётся из эмодзи прямо в сообщении."
 	textHelp = "Что я умею:\n" +
-		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP.\n" +
+		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP. Можно альбомом: эмодзи будет один на всех.\n" +
 		"• Чужой стикер — в твой пак: перешли его мне.\n" +
 		"• 🧩 Мозаика — картинка из кастомных эмодзи (их видят все, отправлять можно с Telegram Premium).\n" +
 		"• /packs — твои паки: открыть, выбрать текущий, переименовать, сменить обложку, удалить.\n" +
@@ -172,6 +172,65 @@ const (
 	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."
 )
 
+// Albums: several images with one emoji.
+const (
+	textAlbumAsk    = "%d %s. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем." // number, noun
+	textAlbumGone   = "Этот альбом устарел — пришли его ещё раз."
+	textAlbumCancel = "Хорошо, стикеры не добавляю."
+	// textAlbumCancelRest is for an album that was added in part before.
+	textAlbumCancelRest = "Хорошо, остальные не добавляю."
+	textAlbumLate       = "Часть альбома дошла до меня слишком поздно, и я её не взял. Пришли эти картинки отдельно."
+	textSkipForeign     = "Не картинки пропустил: %d."
+	textSkipHeavy       = "Файлы больше 20 МБ не взял: %d — Telegram не даёт ботам скачивать такие."
+	textSkipExtra       = "За раз беру не больше %d картинок и %d МБ. Не взял: %d — пришли их отдельно." // images, MB, number
+
+	textBatchWait     = "⏳ Сначала закончу другой альбом, потом возьмусь за этот."
+	textBatchWork     = "⏳ Добавляю стикеры: %d из %d…"
+	textAlbumBusy     = "Сейчас добавляю твой альбом. Повтори, когда закончу, или останови его."
+	textBatchStopping = "Останавливаюсь — новые картинки не начинаю"
+
+	// The result: what was added and where, then a line for each reason why the rest was not.
+	textBatchAll  = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
+	textBatchPart = "Добавил %d из %d" // the same follows
+	textBatchSure = "Точно добавил %d из %d"
+	textBatchNone = "Не добавил ни одной картинки."
+	// textBatchRest comes first when the numbers are only about the images an
+	// earlier try left; textBatchNoneRest is textBatchNone then.
+	textBatchRest       = "Оставшиеся картинки: %d."
+	textBatchNoneRest   = "На этот раз не добавил ни одной."
+	textBatchInPack     = " в пак «%s»."                              // title
+	textBatchInPackGone = " в пак «%s», но этот пак уже удалён."      // the same
+	textBatchPack       = "• «%s» — %d"                               // title, number
+	textBatchPackGone   = "• «%s» — %d, но этот пак уже удалён"       // the same
+	textBatchNew        = "Пак «%s» новый: открой его и добавь себе." // title
+	textFailRead        = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
+	textFailHuge        = "• Больше 25 мегапикселей: %d."
+	textFailHeavy       = "• Больше 20 МБ: %d."
+	textFailOther       = "• Не добавил из-за сбоя: %d."
+	textBatchLeft       = "• Не дошла очередь: %d." // number; the reason follows
+	textBatchUnsure     = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
+		"Открой пак через /packs и посмотри последние стикеры, прежде чем продолжать."
+	textBatchUnsureSet = "⚠️ Про одну картинку я не получил ясного ответа и не знаю, создался ли для неё пак. " +
+		"Загляни в /packs: если его там нет, пришли её ещё раз."
+	// textBatchResend follows textBatchUnsureSet: there is no «Повторить» then.
+	textBatchResend = "Точно не добавил: %d %s. Сначала загляни в /packs, потом пришли ещё раз." // number, noun
+	textBatchRetry  = "«Повторить» попробует ещё раз: %d %s."                                    // number, noun
+	textBatchUnsaid = " Той, про которую нет ответа, там нет."
+
+	textHaltStopped = "Ты остановил добавление."
+	textHaltTime    = "Вышло время на обработку."
+	textHaltQueue   = "Другие твои альбомы ещё в работе."
+	textHaltBroken  = "Остановился из-за сбоя."
+	textHaltEmoji   = "Telegram не принял этот эмодзи."
+)
+
+// Nouns after a number, by plural: 1, 2, 5.
+const (
+	imageOne, imageFew, imageMany       = "картинка", "картинки", "картинок"
+	addedOne, addedFew, addedMany       = "стикер", "стикера", "стикеров"
+	retriedOne, retriedFew, retriedMany = "картинку", "картинки", "картинок"
+)
+
 // Support: /feedback and /paysupport (platform/feedback). The fallback contact
 // (Deps.Support) is shown only where a request did not reach the team.
 const (
@@ -232,6 +291,7 @@ const (
 	btnRemoveYes  = "🗑 Да, удалить"
 	btnRetry      = "Повторить"
 	btnCancel     = "Отмена"
+	btnStop       = "⏹ Остановить"
 	btnWipe       = "🗑 Удалить мои данные"
 	btnWipeYes    = "🗑 Удалить"
 	btnBack       = "⬅️ Назад"

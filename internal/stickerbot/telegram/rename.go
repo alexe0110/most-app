@@ -138,12 +138,22 @@ func (h *handlers) failRename(ctx context.Context, b *bot.Bot, q *models.Callbac
 	case p.retry:
 		h.st.renames.Set(q.From.ID, d)
 		kb = renameKeyboard(d.tok)
-	case errors.Is(err, stickerbot.ErrTitleRejected) && h.st.canAskTitle(q.From.ID):
+	case errors.Is(err, stickerbot.ErrTitleRejected) && h.canAskTitle(q.From.ID):
 		text += textAnotherTitle
 		kb = titleCancelKeyboard(h.st.askTitle(q.From.ID, renameWait(d.want.Old, btn)))
 	}
 	chat, msg := where(q)
 	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
+}
+
+// canAskTitle reports whether the bot may ask for a title by itself: the user's
+// next text must not be for a newer title request, an image or an album waiting
+// for its emoji, or support.
+func (h *handlers) canAskTitle(user int64) bool {
+	_, asked := h.st.titles.Get(user)
+	_, image := h.st.last.Get(user)
+	_, album := h.st.typedAlbum(user)
+	return !asked && !image && !album && !h.feedback.Active(user)
 }
 
 // offerAgain shows the title the plan now gives, under a new token: a preview

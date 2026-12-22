@@ -182,10 +182,13 @@ func TestNew_albumDebounce(t *testing.T) {
 
 func TestDesk_Drop(t *testing.T) {
 	e := newEnv(t, supportChat)
+	require.False(t, e.desk.Active(userChat))
 	e.start()
+	require.True(t, e.desk.Active(userChat))
 
 	e.desk.Drop(userChat)
 
+	require.False(t, e.desk.Active(userChat))
 	require.False(t, e.message(userText(55, "hi")))
 	require.Equal(t, []string{"100: prompt"}, e.api.sent(), "dropping says nothing")
 }

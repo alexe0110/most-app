@@ -119,7 +119,7 @@ func (h *handlers) changeCover(ctx context.Context, b *bot.Bot, q *models.Callba
 	var kb *models.InlineKeyboardMarkup
 	if err != nil {
 		h.logFailure(ctx, c.what, err)
-		text, kb = explain(err).text, coverFailKeyboard(c.btn, q.Data, err)
+		text, kb = h.explainTo(q.From.ID, err).text, coverFailKeyboard(c.btn, q.Data, err)
 	} else {
 		text = fmt.Sprintf(c.done, h.Svc.ShortTitle(p.Title)) + "\n\n" + h.packCard(p)
 		kb = packKeyboard(p, c.btn.from)

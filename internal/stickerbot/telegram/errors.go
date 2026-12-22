@@ -76,6 +76,17 @@ func explain(err error) problem {
 	return problem{textFailed, true}
 }
 
+// explainTo is explain for the user's own work on an image. The media budget
+// gives a user one operation at a time, so while their album is being added the
+// refusal is about that album, not about a busy bot.
+func (h *handlers) explainTo(user int64, err error) problem {
+	p := explain(err)
+	if errors.Is(err, admission.ErrUserBusy) && h.st.adding(user) {
+		p.text = textAlbumBusy
+	}
+	return p
+}
+
 // known reports an error that explain names: it is the user's input or a
 // Telegram limit, not a failure worth an error log.
 func known(err error) bool { return explain(err).text != textFailed }

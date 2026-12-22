@@ -264,11 +264,17 @@ func (b *Bot) runLease(lease, work context.Context, inbox *updateInbox) <-chan s
 // OnIntakeStart registers the adapter's dialogue reset before publishing each lease.
 func (b *Bot) OnIntakeStart(reset func()) { b.resetDialogs = reset }
 
-// AfterFunc tracks album timers through cancellation and callback completion.
+// AfterFunc tracks album timers through cancellation and callback completion. A
+// panic in f is logged, as in a handler: f runs outside the handlers' middleware.
 func (b *Bot) AfterFunc(delay time.Duration, f func()) func() bool {
 	b.albums.Add(1)
 	timer := time.AfterFunc(delay, func() {
 		defer b.albums.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				b.log.Error("panic in telegram timer", "recover", r)
+			}
+		}()
 		f()
 	})
 	return func() bool {

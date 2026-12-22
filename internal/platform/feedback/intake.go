@@ -22,7 +22,7 @@ func (d *Desk) Owns(u *models.Update) bool {
 		tg.IsPaymentService(m) {
 		return false
 	}
-	if _, ok := d.pending.Get(m.From.ID); ok {
+	if d.Active(m.From.ID) {
 		return true
 	}
 	if m.MediaGroupID == "" {

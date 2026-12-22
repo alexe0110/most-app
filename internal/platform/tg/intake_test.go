@@ -456,3 +456,13 @@ func TestIntakeDrainsAlbumsBeforeReacquiring(t *testing.T) {
 		require.NoError(t, guard.release(t.Context()))
 	})
 }
+
+func TestAfterFuncSurvivesPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out strings.Builder
+		b := &Bot{log: slog.New(slog.NewTextHandler(&out, nil))}
+		b.AfterFunc(time.Second, func() { panic("boom") })
+		b.albums.Wait() // the drain does not hang on it
+		require.Contains(t, out.String(), "panic in telegram timer")
+	})
+}

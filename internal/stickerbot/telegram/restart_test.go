@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,10 @@ func TestRestart_oldButtons(t *testing.T) {
 	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok, "st:cvs:" + tok, "st:rns:" + tok, "st:rnx:" + tok} {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "недоступно", data)
+	}
+	for _, data := range []string{"st:ae:" + tok + ":0", "st:ax:" + tok, "st:as:" + tok, "st:ar:" + tok} {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "альбом устарел", data)
 	}
 	require.Empty(t, e.api.all("editMessageReplyMarkup"), "a stale action cannot clear a newer keyboard")
 	require.Empty(t, e.repo.Live(userID))
@@ -57,6 +62,30 @@ func TestRestart_preview(t *testing.T) {
 	e.text("🔥")
 	e.confirm()
 	require.Equal(t, []int{1}, e.sets.Sizes())
+}
+
+// Albums live in memory. After a restart one whose parts were still coming is
+// gone without a word, the buttons of the others only say so, and an album sent
+// again starts over.
+func TestRestart_albums(t *testing.T) {
+	e := newAlbumEnv(t)
+	asks := e.ready(2)
+	e.conv.On("f4", func() error { return errors.New("boom") })
+	e.arrive("failed", photoPart(3, "🔥"), photoPart(4, ""))
+	e.timer.fire()
+	retry := e.api.lastText(t).button(t, "st:ar:")
+	e.arrive("coming", photoPart(5, "🔥"), photoPart(6, ""))
+	e.resetDialogs()
+
+	e.timer.fire()
+	for _, data := range []string{asks, retry} {
+		e.tap(data)
+		require.Contains(t, e.lastToast(), "альбом устарел")
+	}
+	require.Equal(t, files(3, 4), e.conv.Rendered())
+
+	e.tap(e.ready(2))
+	require.Equal(t, []int{3}, e.sets.Sizes())
 }
 
 // The buttons of /packs carry all they need, so they outlive a restart.

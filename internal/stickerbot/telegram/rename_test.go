@@ -206,6 +206,29 @@ func TestRename_waits(t *testing.T) {
 		e.text("Псы")
 		require.Empty(t, e.api.lastText(t).named(t, "Сохранить"), "the text went to support")
 	})
+	t.Run("another pack made current keeps the wait", func(t *testing.T) {
+		e := defaultEnv(t)
+		first := e.ownPack()
+		other := e.repo.Live(userID)[0]
+		e.ownPack()
+		makeCurrent := e.card(other).named(t, "✅ Сделать текущим")
+		e.startRename(first)
+		e.press(makeCurrent)
+		e.text("Псы")
+		e.press(e.api.lastText(t).named(t, "Сохранить"))
+		require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title)
+	})
+	t.Run("a pack made current ends /newpack", func(t *testing.T) {
+		e := defaultEnv(t)
+		e.ownPack()
+		other := e.repo.Live(userID)[0]
+		e.ownPack()
+		makeCurrent := e.card(other).named(t, "✅ Сделать текущим")
+		e.text("/newpack")
+		e.press(makeCurrent)
+		e.text("Псы")
+		require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку")
+	})
 	t.Run("a sticker keeps the wait", func(t *testing.T) {
 		e := defaultEnv(t)
 		e.startRename(e.ownPack())

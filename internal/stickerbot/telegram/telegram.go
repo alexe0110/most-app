@@ -27,8 +27,8 @@ type Deps struct {
 	// FeedbackChatID is the support chat of /feedback and /paysupport; zero
 	// turns sending requests off, and the fallback contact is shown instead.
 	FeedbackChatID int64
-	// AlbumTimer times the end of a support album; nil: time.AfterFunc. Tests
-	// pass a manual one.
+	// AlbumTimer times the end of an album and runs its batch, outside the update
+	// handlers; nil: time.AfterFunc. Tests pass a manual one.
 	AlbumTimer feedback.AfterFunc
 	// AdminTgID may use /refund; zero turns the command off.
 	AdminTgID int64
@@ -38,13 +38,23 @@ type Deps struct {
 }
 
 // handlers holds the adapter's state: drafts waiting for the user's choice,
-// users who are typing a pack title, rename previews and payment picks, and the
-// support desk.
+// users who are typing a pack title, rename previews, payment picks and albums,
+// and the support desk.
 // All of it is memory only (see stores.go).
 type handlers struct {
 	Deps
 	st       *stores
+	groups   *tg.Groups[albumKey, collected] // albums whose parts are arriving
 	feedback *feedback.Desk
+}
+
+func newHandlers(deps Deps) *handlers {
+	if deps.AlbumTimer == nil {
+		deps.AlbumTimer = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
+	return &handlers{
+		Deps: deps, st: newStores(time.Now), groups: newAlbumGroups(tg.AfterFunc(deps.AlbumTimer)), feedback: newFeedbackDesk(deps),
+	}
 }
 
 // Register returns a reset to run between drained intake leases.
@@ -54,7 +64,7 @@ type handlers struct {
 // chat; then buttons, messages by what they carry, and plain text last. route
 // repeats the order of the last handlers: keep the two in sync.
 func Register(b *bot.Bot, deps Deps) func() {
-	h := &handlers{Deps: deps, st: newStores(time.Now), feedback: newFeedbackDesk(deps)}
+	h := newHandlers(deps)
 	for cmd, fn := range map[string]bot.HandlerFunc{
 		"start": h.start, "help": h.help, "packs": h.packs, "newpack": h.newPack,
 		"pro": h.pro, "terms": h.terms, "refund": h.refund,
@@ -71,11 +81,13 @@ func Register(b *bot.Bot, deps Deps) func() {
 	b.RegisterHandlerMatchFunc(h.feedback.OwnsReply, h.onFeedbackReply)
 	b.RegisterHandlerMatchFunc(ownsCallback, h.callback)
 	b.RegisterHandlerMatchFunc(ownsSticker, h.onSticker)
+	b.RegisterHandlerMatchFunc(ownsAlbum, h.onAlbumPart)       // before other media: an album gets one answer
 	b.RegisterHandlerMatchFunc(ownsOtherMedia, h.onOtherMedia) // before images: an animation also carries a document
 	b.RegisterHandlerMatchFunc(ownsImage, h.onImage)
 	b.RegisterHandlerMatchFunc(ownsText, h.onText)
 	return func() {
 		h.feedback.Reset()
+		h.groups.Drop(func(albumKey) bool { return true })
 		h.st = newStores(time.Now)
 	}
 }
@@ -193,6 +205,8 @@ func (h *handlers) routes() []route {
 		{cbRename, h.onRename}, {cbRenameSave, h.onRenameSave}, {cbRenameCancel, h.onRenameCancel},
 		{cbCover, h.onCover}, {cbCoverRow, h.onCoverRow}, {cbCoverTile, h.onCoverTile},
 		{cbCoverReset, h.onCoverReset}, {cbCoverSticker, h.onCoverSticker},
+		{cbAlbumEmoji, h.onAlbumEmoji}, {cbAlbumCancel, h.onAlbumCancel},
+		{cbAlbumStop, h.onAlbumStop}, {cbAlbumRetry, h.onAlbumRetry},
 	}
 }
 

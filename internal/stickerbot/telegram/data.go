@@ -46,11 +46,13 @@ func (h *handlers) onWipeYes(ctx context.Context, b *bot.Bot, q *models.Callback
 		return
 	}
 	defer unlock()
+	h.st.stopAlbums(q.From.ID) // DeleteData waits for the image being added
 	if err := h.Svc.DeleteData(ctx, u); err != nil {
 		h.logFailure(ctx, "delete user data", err)
 		h.show(ctx, b, chat, msg, explain(err).text)
 		return
 	}
+	h.groups.Drop(func(k albumKey) bool { return k.user == q.From.ID })
 	h.st.forget(q.From.ID)
 	h.Log.InfoContext(ctx, "user data deleted", "user_id", u.ID)
 	h.show(ctx, b, chat, msg, textWiped)

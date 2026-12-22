@@ -2,19 +2,16 @@ package telegram
 
 import (
 	"time"
-)
 
-// AfterFunc schedules f to run after d and returns a function that cancels it
-// (reporting whether it was cancelled in time), like time.AfterFunc. Injected so
-// tests can fire the album debounce deterministically.
-type AfterFunc func(d time.Duration, f func()) (stop func() bool)
+	"github.com/alexe0110/most-app/internal/platform/tg"
+)
 
 // Option tunes the docs adapter at Register.
 type Option func(*docs)
 
-// WithAlbumTimer replaces the album debounce timer; used by tests.
-func WithAlbumTimer(after AfterFunc) Option {
-	return func(d *docs) { d.albums.after = after }
+// WithAlbumTimer replaces time.AfterFunc as the album debounce timer.
+func WithAlbumTimer(after tg.AfterFunc) Option {
+	return func(d *docs) { d.albumTimer = after }
 }
 
 // WithRenames shares rename state with a Notifier so a status-message redraw can
@@ -71,8 +68,4 @@ func WithDriveFolder(name string) Option {
 			d.driveFolder = name
 		}
 	}
-}
-
-func realAfterFunc(d time.Duration, f func()) func() bool {
-	return time.AfterFunc(d, f).Stop
 }
