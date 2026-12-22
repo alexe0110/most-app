@@ -1,0 +1,273 @@
+package telegram
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/stickerbot"
+)
+
+// onAlbumEmoji starts the batch with the emoji the user picked.
+func (h *handlers) onAlbumEmoji(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
+	tok, emoji, ok := parseEmojiData(rest)
+	if !ok {
+		h.out(b).Answer(ctx, q.ID)
+		return
+	}
+	h.tapAlbum(ctx, b, q, albumTap{tok: tok, stage: albumWaiting, act: func(a album) {
+		h.runLater(h.startAlbum(workOf(ctx), b, a, []string{emoji}))
+	}})
+}
+
+// onAlbumRetry adds the images that were surely not added, with the same emoji.
+func (h *handlers) onAlbumRetry(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
+	h.tapAlbum(ctx, b, q, albumTap{tok: tok, stage: albumFailed, act: func(a album) {
+		h.runLater(h.startAlbum(workOf(ctx), b, a, a.emoji))
+	}})
+}
+
+// onAlbumCancel ends the choice for the album; nothing more is added.
+func (h *handlers) onAlbumCancel(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
+	h.tapAlbum(ctx, b, q, albumTap{tok: tok, stage: albumWaiting, act: func(a album) {
+		a.stage, a.images = albumDone, nil
+		h.st.setAlbum(&a)
+		text := textAlbumCancel
+		if a.intro != "" {
+			text = a.intro + "\n\n" + textAlbumCancelRest
+		}
+		h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(nil))
+	}})
+}
+
+// onAlbumStop lets the running batch start no other image.
+func (h *handlers) onAlbumStop(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string) {
+	h.tapAlbum(ctx, b, q, albumTap{tok: tok, stage: albumRunning, toast: textBatchStopping, act: func(a album) { a.stop() }})
+}
+
+// albumTap is a tap on a button of an album's screen.
+type albumTap struct {
+	tok   string
+	stage albumStage  // when the button means something
+	act   func(album) // runs under the dialogue lock
+	toast string      // the answer, "" for none
+}
+
+// tapAlbum acts on a tap on the current screen of the user's album; a tap on any
+// other one only says so.
+func (h *handlers) tapAlbum(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, t albumTap) {
+	unlock, locked := h.st.lock(ctx, q.From.ID)
+	if !locked {
+		return
+	}
+	if a, ok := h.st.albumBy(t.tok, q.From.ID, t.stage); ok {
+		t.act(a)
+	} else {
+		t.toast = h.albumGone(t.tok)
+	}
+	unlock()
+	ctx, cancel := context.WithTimeout(ctx, replyBudget)
+	defer cancel()
+	h.out(b).Answer(ctx, q.ID, tg.WithToast(t.toast))
+}
+
+func (h *handlers) albumGone(tok string) string {
+	_, used := h.st.used.Get(tok)
+	_, active := h.st.albumToks.Get(tok)
+	if used || active {
+		return textActionGone
+	}
+	return textAlbumGone
+}
+
+// runLater runs f on a timer's goroutine: a batch takes minutes and may wait for
+// another one, so it must not hold one of the update workers all users share.
+func (h *handlers) runLater(f func()) { h.AlbumTimer(0, f) }
+
+// startAlbum makes the album's batch the current step, under the dialogue lock,
+// and returns the batch, to run without the lock.
+func (h *handlers) startAlbum(work context.Context, b *bot.Bot, a album, emoji []string) func() {
+	waits := h.st.adding(a.key.user)
+	next, stop := context.WithCancel(work)
+	a.stage, a.emoji, a.stop = albumRunning, emoji, stop
+	h.st.setAlbum(&a)
+	return func() {
+		defer stop()
+		h.runAlbum(work, next, b, a, waits)
+	}
+}
+
+// runAlbum adds the album's images and shows the result. It holds no lock of the
+// dialogue: the user goes on with other things meanwhile.
+func (h *handlers) runAlbum(work, next context.Context, b *bot.Bot, a album, waits bool) {
+	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
+	defer cancel()
+	u, ok := userOf(ctx, &models.User{ID: a.key.user})
+	if !ok {
+		return
+	}
+	if a.below {
+		h.clearQuestion(ctx, b, a)
+		a.msg = 0
+	}
+	p := &batchProgress{total: len(a.images), shown: 1, stop: oneButton(btnStop, cbAlbumStop+a.tok), flight: make(chan struct{}, 1)}
+	text := p.text(1)
+	if waits {
+		text, p.shown = textBatchWait, 0
+	}
+	a.msg = h.show(ctx, b, a.key.chat, a.msg, text, tg.WithKeyboard(p.stop))
+
+	files := make([]string, len(a.images))
+	for i, img := range a.images {
+		files[i] = img.fileID
+	}
+	res := h.Svc.AddBatch(ctx, next, u, stickerbot.Batch{Files: files, Emoji: a.emoji},
+		func(n int) { h.showProgress(ctx, b, a, p, n) })
+	h.logBatch(ctx, u, res)
+	a.msg = h.endProgress(ctx, b, a, p)
+	h.finishAlbum(ctx, b, a, res)
+}
+
+func (h *handlers) clearQuestion(ctx context.Context, b *bot.Bot, a album) {
+	ctx, cancel := context.WithTimeout(ctx, progressWait)
+	defer cancel()
+	h.out(b).ClearKeyboard(ctx, a.key.chat, a.msg)
+}
+
+// progressWait bounds an edit of the progress: nobody waits for it but the result.
+const progressWait = 3 * time.Second
+
+// batchProgress is the status message of a running batch.
+type batchProgress struct {
+	total, shown int
+	stop         *models.InlineKeyboardMarkup
+	flight       chan struct{} // holds the edit in flight, one at a time
+	off          atomic.Bool   // an edit failed: no more of them
+	unclear      atomic.Bool   // it may still arrive, over whatever the message shows then
+}
+
+func (p *batchProgress) text(n int) string { return progressText(n, p.total) }
+
+// showProgress edits the status without holding the batch up: a number that
+// comes while the last edit is still in flight is skipped.
+func (h *handlers) showProgress(ctx context.Context, b *bot.Bot, a album, p *batchProgress, n int) {
+	if a.msg == 0 || n == p.shown || p.off.Load() {
+		return
+	}
+	select {
+	case p.flight <- struct{}{}:
+	default:
+		return
+	}
+	p.shown = n
+	go func() {
+		defer func() { <-p.flight }()
+		ctx, cancel := context.WithTimeout(ctx, progressWait)
+		defer cancel()
+		out := h.out(b)
+		if err := out.TryEdit(ctx, a.key.chat, a.msg, p.text(n), tg.WithKeyboard(p.stop)); err != nil {
+			p.off.Store(true)
+			p.unclear.Store(!tg.IsRefusal(err))
+			out.LogFailure(ctx, slog.LevelInfo, "edit album progress", err)
+		}
+	}()
+}
+
+// endProgress waits for the last edit and returns the message for the result: a
+// new one if a lost edit could still cover it, the status then goes away.
+func (h *handlers) endProgress(ctx context.Context, b *bot.Bot, a album, p *batchProgress) int {
+	p.flight <- struct{}{} // never taken out: the batch is over
+	if !p.unclear.Load() {
+		return a.msg
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), progressWait)
+	defer cancel()
+	out := h.out(b)
+	out.LogFailure(ctx, slog.LevelWarn, "delete album progress", out.TryDelete(ctx, a.key.chat, a.msg))
+	return 0
+}
+
+// logBatch logs the failures of a batch, each as a lone picture's, and its
+// numbers.
+func (h *handlers) logBatch(ctx context.Context, u stickerbot.User, res stickerbot.BatchResult) {
+	for _, i := range res.Items {
+		if i.Err != nil {
+			h.logFailure(ctx, "add album sticker", i.Err)
+		}
+	}
+	level, halt := slog.LevelInfo, res.Halt
+	switch {
+	case res.Count(stickerbot.BatchUncertain) > 0:
+		halt = nil // logged above, with its image
+	case errors.Is(halt, stickerbot.ErrBatchBroken):
+		level = slog.LevelWarn
+	}
+	h.Log.Log(ctx, level, "album added", "user_id", u.ID, "images", len(res.Items),
+		"added", res.Count(stickerbot.BatchAdded), "failed", res.Count(stickerbot.BatchFailed),
+		"uncertain", res.Count(stickerbot.BatchUncertain), "not_started", res.Count(stickerbot.BatchNotStarted), "halt", halt)
+}
+
+// finishAlbum shows the result. The images that were surely not added stay with
+// the album: for «Повторить» or, if Telegram refused the emoji, for another
+// choice. Without the album (the user deleted their data) there is only the
+// text, and so without the lock: a choice then could race a newer one.
+func (h *handlers) finishAlbum(ctx context.Context, b *bot.Bot, a album, res stickerbot.BatchResult) {
+	waitCtx, cancel := replyCtx(ctx)
+	defer cancel()
+	unlock, locked := h.st.lock(waitCtx, a.key.user)
+	if locked {
+		defer unlock()
+	}
+	cur, known := h.st.albums.Get(a.key) // a late part may have changed it
+	report := batchReport{res: res, short: h.Svc.ShortTitle}
+	if !a.noted {
+		report.notes = skipText(a.skips)
+	}
+	if !locked || !known || cur.tok != a.tok {
+		if known && cur.tok == a.tok {
+			cur.stage, cur.images = albumDone, nil
+			h.st.setAlbum(&cur)
+		}
+		h.show(ctx, b, a.key.chat, a.msg, report.text(), tg.WithKeyboard(batchKeyboard(res.Packs, h.Svc.ShortTitle, "")))
+		return
+	}
+	cur.images, cur.bytes = left(a.images, res)
+	cur.msg, cur.below, cur.stop, cur.intro = a.msg, false, nil, ""
+	cur.noted, cur.skips = true, albumSkips{} // the report has them
+	switch {
+	case len(cur.images) == 0:
+		cur.stage = albumDone
+	case errors.Is(res.Halt, stickerbot.ErrBadEmoji):
+		cur.intro = report.text()
+		h.askAlbum(ctx, b, cur)
+		return
+	default:
+		cur.stage = albumFailed
+		report.retry = len(cur.images)
+	}
+	h.st.setAlbum(&cur)
+	tok := ""
+	if report.retry > 0 {
+		tok = cur.tok
+	}
+	h.show(ctx, b, a.key.chat, a.msg, report.text(), tg.WithKeyboard(batchKeyboard(res.Packs, h.Svc.ShortTitle, tok)))
+}
+
+// left is the images another try may add, in order, and their declared size.
+func left(images []albumPart, res stickerbot.BatchResult) ([]albumPart, int64) {
+	var out []albumPart
+	var size int64
+	for i, item := range res.Items {
+		if item.Retry() {
+			out = append(out, images[i])
+			size += images[i].size
+		}
+	}
+	return out, size
+}

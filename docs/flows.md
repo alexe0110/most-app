@@ -422,6 +422,44 @@ stateDiagram-v2
 - **«➕ Добавить»** несёт версию черновика. Кнопка под сообщением со старым эмодзи или под прежней попыткой не действует; если фото дошло, а ответ потерялся, его кнопка и кнопка текста ведут к одному черновику, и сработает одна.
 - Правка сообщения черновика (`showDraft`) меняет подпись, если это фото, иначе текст; не вышло — черновик переезжает в новое текстовое сообщение. Экран превью при этом собирается заново, уже без фото: без слов о белом фоне и с «Повторить».
 
+### Альбом
+
+```mermaid
+stateDiagram-v2
+    [*] --> albumEmpty: ни одной картинки
+    [*] --> albumSingle: одна картинка, дальше обычный путь
+    [*] --> albumWaiting: эмодзи в подписях нет
+    [*] --> albumRunning: эмодзи в подписи
+    albumEmpty --> albumWaiting: пришли картинки
+    albumSingle --> albumWaiting: ещё картинка, пока у первой не выбран эмодзи
+    albumWaiting --> albumRunning: эмодзи
+    albumWaiting --> albumDone: «Отмена»
+    albumRunning --> albumWaiting: Telegram не принял эмодзи
+    albumRunning --> albumFailed: есть что повторить
+    albumRunning --> albumDone: повторять нечего
+    albumFailed --> albumRunning: «Повторить»
+```
+
+- **Сборка.** Части копит `tg.Groups` ([состояние в памяти](architecture.md#состояние-в-памяти)); что это — новый альбом, опоздавшая часть или повтор апдейта, решает `placeAlbum`, когда части перестали приходить, под блокировкой диалога и по номерам сообщений. Порядок картинок — по номеру сообщения. Хранятся номера, `file_id`, размеры и эмодзи из подписи, сама подпись — нет.
+- **Добавление** (`AddBatch`) — это `AddSticker` по одной картинке: слот обработки и блокировка пака берутся на каждую заново, поэтому между картинками успевают другие пользователи и /packs. Идёт вне обработчика апдейта, на отслеживаемом таймере (`tg.Bot.AfterFunc`), и не занимает воркер приёма. На всё, вместе с ожиданием очереди, — `tg.HandlerTimeout`; новая картинка не начинается, если осталось меньше `batchReserve` (45 с: до 3 с на слот, до 30 с на скачивание, 12 с на рендер и вызовы набора).
+- **Очередь.** У пользователя идёт одно добавление, второе ждёт (`batchLine`), третье сразу получает отказ с «Повторить». Порядок блокировок: диалог → очередь альбомов → пак. Добавление блокировку диалога не держит и берёт её только в конце, для итога.
+- **Что с картинкой после ошибки** (`judge`):
+
+| Ошибка | Картинка | Дальше |
+|---|---|---|
+| Не картинка, больше 25 мегапикселей или 20 МБ | не добавлена, повтор не поможет | следующая |
+| Сбой, при котором в Telegram ничего не изменилось | не добавлена, можно повторить | следующая; вторая неудача подряд или база не отвечает — стоп |
+| Бот занят | ждём по 2 с, до 5 раз | не дождались — стоп, до неё очередь не дошла |
+| 429 | ждём сколько просит Telegram, один раз на картинку, если хватает времени | иначе стоп, до неё очередь не дошла |
+| Лимит пользователя, Telegram не принял эмодзи | очередь не дошла | стоп |
+| `ErrUnconfirmed`, `ErrSetUnconfirmed` | неизвестно, повторить не предлагаем | стоп: поздний ответ можно принять за следующую картинку или получить второй пак |
+| `ErrOrphanSet` | не добавлена, можно повторить | стоп |
+
+- **Прогресс** правится отдельно от добавления: не больше одной правки сразу, до 3 с, без повторов. Если неясно, дошла ли правка, статус удаляется, а итог приходит новым сообщением, чтобы поздняя правка его не закрыла.
+- **«Удалить мои данные»** останавливает добавление, ждёт начатую картинку и только потом удаляет: после удаления ничего не записывается.
+
+**Если процесс упал или был остановлен посреди альбома:** добавленные стикеры остаются в паке, про картинку, которая добавлялась в этот момент, верно всё сказанное выше про один стикер, остальные не добавлены. Итога и «Повторить» нет, статус остаётся прежним; прислать снова нужно только те картинки, которых нет в паке.
+
 ## Очередь
 
 Облачные задачи, скачивающие файлы, получают место в [бюджете обработки](architecture.md#обработка-файлов) до начала загрузки. При отказе River откладывает задачу без расходования попытки; копия и состояние документа остаются доступны.
@@ -445,5 +483,5 @@ stateDiagram-v2
 - Очистки: `jobs/sweep.go`, `jobs/purge_pending.go`, `platform/jobs/purge.go`, `purge_oauth.go`.
 - OAuth: `platform/oauth/oauth.go` (`AuthURL`), `callback.go`, `account.go` (ключ аккаунта, `Admit`), `revoke.go`; `docsbot/postgres/oauth.go`; `docsbot/service_settings.go` (`Disconnect`, `DeleteAllData`); `telegram/connect.go`.
 - Обратная связь: `platform/feedback` (`Desk`: режим, альбом, лимит, шапка, доставка, ответы команды); Most Files — `telegram/feedback.go` (команда и кнопки, источники, тексты, `Store` поверх `docsbot/service_feedback.go`); Most Stickers — `stickerbot/telegram/feedback.go`, `paysupport.go` (выбор платежа), `Store` поверх `stickerbot/service_support.go`.
-- Наборы Most Stickers: `stickerbot/service_create.go` (`createPack`, `settleCreate`, `settleStore`, `dropSet`, `generatedCounter`), `service_sticker.go` (`addToCurrent`, `addedSticker`, `settleAdd`, `syncCount`), `service_preview.go` (`PreviewSticker`, `renderSticker`), `service_own.go` (`removeSticker`, `settleDelete`, `forgetGone`), `service_rename.go` (`StartRename`, `PreviewRename`, `Rename`), `service_cover.go`, `errors.go` (`definitive`); экраны — `stickerbot/telegram/preview.go`, `rename.go`, `covers.go`; черновик и его шаги — `stores.go` (`draft`, `stage`); отказы Telegram — `stickerbot/telegram/outbound.go` (`stickerErr`); ответ — `stickerbot/telegram/errors.go` (`show`, `showDraft`).
+- Наборы Most Stickers: `stickerbot/service_create.go` (`createPack`, `settleCreate`, `settleStore`, `dropSet`, `generatedCounter`), `service_sticker.go` (`addToCurrent`, `addedSticker`, `settleAdd`, `syncCount`), `service_preview.go` (`PreviewSticker`, `renderSticker`), `service_own.go` (`removeSticker`, `settleDelete`, `forgetGone`), `service_rename.go` (`StartRename`, `PreviewRename`, `Rename`), `service_cover.go`, `errors.go` (`definitive`); экраны — `stickerbot/telegram/preview.go`, `rename.go`, `covers.go`; черновик и его шаги — `stores.go` (`draft`, `stage`); альбом — `stickerbot/service_batch.go`, `stickerbot/telegram/album.go` (`album`, границы), `album_collect.go`, `album_run.go`, `album_store.go`, `album_text.go`; отказы Telegram — `stickerbot/telegram/outbound.go` (`stickerErr`); ответ — `stickerbot/telegram/errors.go` (`show`, `showDraft`).
 - Платежи Stars: `platform/stars` (`OrderRef`, `Catalog.Check`, `Classify`, `Subscription`), `platform/tg/stars.go`, `stars_charge.go`; фикстуры — `platform/stars/starstest`; Stickers — `stickerbot/payment.go`, `stickerbot/telegram/pro.go`, `reconciliation.go`.

@@ -138,8 +138,15 @@ func (s *Service) setNextTitle(ctx context.Context, u User, title string) error 
 // DeleteData forgets the user in this bot only: the pack list, the pending
 // title and Pro. The packs stay in Telegram, they are the user's. Payments stay,
 // unlinked, because a refund needs them. A new pack list starts the free mosaic
-// count over: losing control of every pack costs more than three mosaics.
+// count over: losing control of every pack costs more than three mosaics. A
+// batch must not go on for a deleted user: this waits for it to end, and the
+// caller stops it first.
 func (s *Service) DeleteData(ctx context.Context, u User) error {
+	leave, err := s.batches.lock(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	unlock, err := s.locks.lock(ctx, u.ID)
 	if err != nil {
 		return err

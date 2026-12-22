@@ -43,7 +43,10 @@ type Service struct {
 	now    func() time.Time
 	log    *slog.Logger
 	locks  *userLocks
-	media  *admission.Budget
+	// batches is each user's line for AddBatch. It is taken before locks and
+	// never while holding them: a batch takes locks for each of its images.
+	batches *userLocks
+	media   *admission.Budget
 }
 
 // Option tunes a Service.
@@ -66,12 +69,13 @@ type Titles struct {
 func NewService(p Ports, botUsername string, titles Titles, opts ...Option) *Service {
 	s := &Service{
 		repo: p.Repo, files: p.Files, conv: p.Converter, sets: p.Sets, pay: p.Payments, feedback: p.Feedback,
-		bot:    strings.TrimPrefix(botUsername, "@"),
-		titles: titles,
-		now:    time.Now,
-		log:    slog.New(slog.DiscardHandler),
-		locks:  newUserLocks(),
-		media:  p.Media,
+		bot:     strings.TrimPrefix(botUsername, "@"),
+		titles:  titles,
+		now:     time.Now,
+		log:     slog.New(slog.DiscardHandler),
+		locks:   newUserLocks(),
+		batches: newUserLocks(),
+		media:   p.Media,
 	}
 	for _, o := range opts {
 		o(s)
@@ -163,11 +167,21 @@ func newUserLocks() *userLocks { return &userLocks{m: map[UserID]*userLock{}} }
 
 // lock waits for the user's turn or for ctx; the returned func releases it.
 func (l *userLocks) lock(ctx context.Context, user UserID) (func(), error) {
+	return l.lockLine(ctx, user, math.MaxInt)
+}
+
+// lockLine is lock for a line of at most limit, the holder included: beyond
+// that it is ErrBatchQueue at once.
+func (l *userLocks) lockLine(ctx context.Context, user UserID, limit int) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("wait for user lock: %w", err)
 	}
 	l.mu.Lock()
 	ul := l.m[user]
+	if ul != nil && ul.refs >= limit {
+		l.mu.Unlock()
+		return nil, ErrBatchQueue
+	}
 	if ul == nil {
 		ul = &userLock{ch: make(chan struct{}, 1)}
 		l.m[user] = ul

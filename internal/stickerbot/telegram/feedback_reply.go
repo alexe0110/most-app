@@ -22,6 +22,8 @@ func (h *handlers) route(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch {
 	case ownsSticker(u):
 		h.onSticker(ctx, b, u)
+	case ownsAlbum(u):
+		h.onAlbumPart(ctx, b, u)
 	case ownsOtherMedia(u):
 		h.onOtherMedia(ctx, b, u)
 	case ownsImage(u):

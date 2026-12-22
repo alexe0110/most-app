@@ -13,7 +13,9 @@ import (
 // draft answers textDraftGone and the user sends the picture again; a lost title
 // wait makes the title an ordinary message; a button of a lost rename preview
 // answers textActionGone and the user starts from the pack's card; a button of a
-// lost payment pick answers textPayStale and the user sends /paysupport again.
+// lost payment pick answers textPayStale and the user sends /paysupport again; a
+// button of a lost album answers textAlbumGone, and an album lost while its parts
+// were coming gets no answer at all.
 const (
 	draftTTL   = 30 * time.Minute
 	titleTTL   = 10 * time.Minute
@@ -97,17 +99,28 @@ type stores struct {
 	titles   *tg.TTLMap[int64, titleWait]
 	renames  *tg.TTLMap[int64, renameDraft] // one per user, the newest
 	receipts *tg.TTLMap[string, receiptPick]
+	// The albums, by group and by the token of their buttons (album_store.go).
+	albums    *tg.TTLMap[albumKey, album]
+	albumToks *tg.TTLMap[string, albumKey]
+	asked     *tg.TTLMap[int64, []prompt]  // each user's questions about emoji, newest last
+	wiped     *tg.TTLMap[int64, time.Time] // when the user deleted their data
+	now       func() time.Time
 }
 
 func newStores(now func() time.Time) *stores {
 	return &stores{
-		drafts:   tg.NewTTLMap[string, draft](draftTTL, tg.MaxStoreEntries, now),
-		used:     tg.NewTTLMap[string, int64](draftTTL, tg.MaxStoreEntries, now),
-		locks:    make(map[int64]*dialogLock),
-		last:     tg.NewTTLMap[int64, string](draftTTL, tg.MaxStoreEntries, now),
-		titles:   tg.NewTTLMap[int64, titleWait](titleTTL, tg.MaxStoreEntries, now),
-		renames:  tg.NewTTLMap[int64, renameDraft](draftTTL, tg.MaxStoreEntries, now),
-		receipts: tg.NewTTLMap[string, receiptPick](receiptTTL, tg.MaxStoreEntries, now),
+		drafts:    tg.NewTTLMap[string, draft](draftTTL, tg.MaxStoreEntries, now),
+		used:      tg.NewTTLMap[string, int64](draftTTL, tg.MaxStoreEntries, now),
+		locks:     make(map[int64]*dialogLock),
+		last:      tg.NewTTLMap[int64, string](draftTTL, tg.MaxStoreEntries, now),
+		titles:    tg.NewTTLMap[int64, titleWait](titleTTL, tg.MaxStoreEntries, now),
+		renames:   tg.NewTTLMap[int64, renameDraft](draftTTL, tg.MaxStoreEntries, now),
+		receipts:  tg.NewTTLMap[string, receiptPick](receiptTTL, tg.MaxStoreEntries, now),
+		albums:    tg.NewTTLMap[albumKey, album](draftTTL, tg.MaxStoreEntries, now),
+		albumToks: tg.NewTTLMap[string, albumKey](draftTTL, tg.MaxStoreEntries, now),
+		asked:     tg.NewTTLMap[int64, []prompt](draftTTL, tg.MaxStoreEntries, now),
+		wiped:     tg.NewTTLMap[int64, time.Time](draftTTL, tg.MaxStoreEntries, now),
+		now:       now,
 	}
 }
 
@@ -158,7 +171,7 @@ func (s *stores) release(user int64, l *dialogLock) {
 }
 
 // forget drops everything held for the user: drafts, the newest image, a
-// title wait, a rename preview and payment picks.
+// title wait, a rename preview, payment picks and albums.
 func (s *stores) forget(user int64) {
 	s.drafts.DeleteFunc(func(_ string, d draft) bool { return d.owner == user })
 	s.used.DeleteFunc(func(_ string, owner int64) bool { return owner == user })
@@ -166,6 +179,7 @@ func (s *stores) forget(user int64) {
 	s.titles.Delete(user)
 	s.renames.Delete(user)
 	s.dropPicks(user)
+	s.forgetAlbums(user)
 }
 
 // dropPicks forgets the payment picks offered to the user.
@@ -234,6 +248,7 @@ func (s *stores) beginImage(d draft) string {
 	s.titles.Delete(d.owner)
 	tok := tg.NewToken()
 	s.last.Set(d.owner, tok)
+	s.askedNow(d.owner, prompt{image: tok})
 	return tok
 }
 

@@ -79,17 +79,24 @@ type memoryEnv struct {
 }
 
 func newMemoryEnv(t *testing.T) memoryEnv {
+	render := &stickerbottest.Script{}
+	m := memoryEnvWith(t, stickerbottest.FakeConverter{W: 800, H: 600, Script: render})
+	m.render = render
+	return m
+}
+
+func memoryEnvWith(t *testing.T, conv stickerbot.Converter) memoryEnv {
 	api := &memoryAPI{held: map[string]chan struct{}{}}
 	b, err := bot.New("1:A", bot.WithHTTPClient(time.Minute, api), bot.WithSkipGetMe())
 	require.NoError(t, err)
-	sets, render := stickerbottest.NewFakeSets(), &stickerbottest.Script{}
+	sets := stickerbottest.NewFakeSets()
 	svc := stickerbot.NewService(stickerbot.Ports{
 		Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
-		Converter: stickerbottest.FakeConverter{W: 800, H: 600, Script: render}, Sets: sets, Payments: &stickerbottest.FakePayments{},
+		Converter: conv, Sets: sets, Payments: &stickerbottest.FakePayments{},
 	}, "most_stickers_bot", stickerbot.Titles{Stickers: TitleStickers, Mosaic: TitleMosaic})
 	deps := Deps{Log: slog.New(slog.DiscardHandler), Svc: svc}
-	h := &handlers{Deps: deps, st: newStores(time.Now), feedback: newFeedbackDesk(deps)}
-	return memoryEnv{h: h, b: b, api: api, sets: sets, render: render}
+	h := newHandlers(deps)
+	return memoryEnv{h: h, b: b, api: api, sets: sets}
 }
 
 // waiting stores an image whose preview is being made, its status in message 5.

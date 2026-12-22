@@ -106,3 +106,44 @@ func (p *FakePayments) Refund(ctx context.Context, _ int64, chargeID string) err
 	p.Refunded = append(p.Refunded, chargeID)
 	return p.after("Refund")
 }
+
+// FileConverter is a FakeConverter that lets a test act when a certain
+// file becomes a sticker: FakeFiles gives a file its id as bytes. The zero value
+// is ready.
+type FileConverter struct {
+	FakeConverter
+	mu       sync.Mutex // guards the fields below; not held while a hook runs
+	on       map[string]func() error
+	rendered []string
+}
+
+// On runs act each time the file is rendered; an error fails the render.
+func (c *FileConverter) On(file string, act func() error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.on == nil {
+		c.on = map[string]func() error{}
+	}
+	c.on[file] = act
+}
+
+// Rendered lists the files in the order of their renders, failed ones included.
+func (c *FileConverter) Rendered() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.rendered)
+}
+
+func (c *FileConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+	file := string(data)
+	c.mu.Lock()
+	c.rendered = append(c.rendered, file)
+	act := c.on[file]
+	c.mu.Unlock()
+	if act != nil {
+		if err := act(); err != nil {
+			return nil, err
+		}
+	}
+	return c.FakeConverter.Sticker(ctx, data)
+}

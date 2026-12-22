@@ -41,46 +41,67 @@ func imageOf(m *models.Message) (string, string) {
 	return d.FileID, ""
 }
 
-// onImage takes a picture. Emoji in the caption make the sticker at once;
-// otherwise the bot asks for the emoji, to show the preview, and offers the
-// mosaic.
+// picture is what the bot needs of a message with an image; the file itself stays
+// in Telegram.
+type picture struct {
+	owner, chat int64
+	fileID      string
+	labelled    bool     // a photo, or a file whose type names an image the bot reads
+	emoji       []string // the caption, if it is emoji only
+}
+
+// onImage takes a picture that came alone.
 func (h *handlers) onImage(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	if m.From == nil {
 		return
 	}
-	out := h.out(b)
+	fileID, bad := imageOf(m)
+	if bad == "" {
+		emoji, _ := stickerbot.ParseEmoji(m.Caption) // nil: another caption, or none
+		h.onPicture(ctx, b, picture{
+			owner: m.From.ID, chat: m.Chat.ID, fileID: fileID,
+			labelled: len(m.Photo) > 0 || imageMIMEHint(m.Document.MimeType), emoji: emoji,
+		})
+		return
+	}
 	unlock, locked := h.st.lock(ctx, m.From.ID)
 	if !locked {
 		return
 	}
-	fileID, bad := imageOf(m)
-	if bad != "" {
-		h.st.titles.Delete(m.From.ID)
-		h.st.discardImage(m.From.ID)
-		out.Send(ctx, m.Chat.ID, bad)
-		unlock()
+	defer unlock()
+	h.st.titles.Delete(m.From.ID)
+	h.st.discardImage(m.From.ID)
+	h.out(b).Send(ctx, m.Chat.ID, bad)
+}
+
+// onPicture starts on one picture. Emoji in the caption make the sticker at
+// once; otherwise the bot asks for the emoji, to show the preview, and offers the
+// mosaic.
+func (h *handlers) onPicture(ctx context.Context, b *bot.Bot, p picture) {
+	unlock, locked := h.st.lock(ctx, p.owner)
+	if !locked {
 		return
 	}
-	d := draft{owner: m.From.ID, fileID: fileID, image: true, chat: m.Chat.ID}
+	d := draft{owner: p.owner, fileID: p.fileID, image: true, chat: p.chat}
 	tok := h.st.beginImage(d)
-	if emoji, err := stickerbot.ParseEmoji(m.Caption); err == nil {
+	if len(p.emoji) > 0 {
 		h.st.used.Set(tok, d.owner)
 		d.stage = stageCaption
-		d.msg = out.Send(ctx, m.Chat.ID, textWorking)
+		d.msg = h.out(b).Send(ctx, d.chat, textWorking)
 		unlock()
-		h.addSticker(ctx, b, tok, d, emoji)
+		h.addSticker(ctx, b, tok, d, p.emoji)
 		return
 	}
 	unlock()
-	h.promptImage(ctx, b, m, tok, d)
+	h.promptImage(ctx, b, p, tok, d)
 }
 
-func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, m *models.Message, tok string, d draft) {
+func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, p picture, tok string, d draft) {
 	out := h.out(b)
 	var err error
-	if len(m.Photo) == 0 && !imageMIMEHint(m.Document.MimeType) {
-		u, ok := userOf(ctx, m.From)
+	if !p.labelled {
+		u, ok := userOf(ctx, &models.User{ID: d.owner})
 		if !ok {
 			return
 		}
@@ -115,7 +136,7 @@ func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, m *models.Messag
 }
 
 // onText handles plain text: a pack title the bot asked for, or emoji for the
-// newest picture.
+// newest picture or album.
 func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	out := h.out(b)
@@ -142,6 +163,16 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	emoji, parseErr := stickerbot.ParseEmoji(m.Text)
+	if a, ok := h.st.typedAlbum(m.From.ID); ok {
+		if parseErr != nil {
+			out.Send(ctx, m.Chat.ID, textNotEmoji)
+		} else {
+			a.below = true
+			h.runLater(h.startAlbum(workOf(ctx), b, a, emoji))
+		}
+		unlock()
+		return
+	}
 	tok, _ := h.st.last.Get(m.From.ID) // without one there is no draft either
 	d, active := h.st.peek(tok, m.From.ID)
 	switch {

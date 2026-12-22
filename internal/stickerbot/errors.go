@@ -55,6 +55,11 @@ var (
 	// ErrCoverUnconfirmed means Telegram may or may not have changed a cover.
 	// The Bot API gives nothing to compare it with, and repeating is safe.
 	ErrCoverUnconfirmed = errors.New("stickerbot: outcome of changing a cover is unknown")
+	// Why AddBatch ended before the last image, besides the errors of AddSticker.
+	ErrBatchStopped = errors.New("stickerbot: batch stopped by the user")
+	ErrBatchTime    = errors.New("stickerbot: no time left to start another image")
+	ErrBatchQueue   = errors.New("stickerbot: too many batches of the user wait already")
+	ErrBatchBroken  = errors.New("stickerbot: batch given up after a failure")
 	// ErrFeedbackNotFound means no request of a user of the bot sits under
 	// that message of the support chat.
 	ErrFeedbackNotFound = errors.New("stickerbot: feedback message not found")

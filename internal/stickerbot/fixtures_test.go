@@ -30,7 +30,7 @@ type env struct {
 	now  time.Time
 }
 
-func newEnv(conv stickerbottest.FakeConverter) *env {
+func newEnv(conv stickerbot.Converter) *env {
 	e := &env{now: clockStart}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
 	e.sets = stickerbottest.NewFakeSets()

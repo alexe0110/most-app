@@ -47,6 +47,10 @@ const (
 	cbCoverTile      = "st:cvt:" // <pack id><list page>:<tile, row by row>
 	cbCoverReset     = "st:cvr:" // <pack id><list page>
 	cbCoverSticker   = "st:cvs:" // <tok>
+	cbAlbumEmoji     = "st:ae:"  // <tok>:<index in stickerEmoji>
+	cbAlbumCancel    = "st:ax:"  // <tok>
+	cbAlbumStop      = "st:as:"  // <tok>
+	cbAlbumRetry     = "st:ar:"  // <tok>
 )
 
 func button(text, data string) models.InlineKeyboardButton {
@@ -67,17 +71,26 @@ func titleCancelKeyboard(tok string) *models.InlineKeyboardMarkup {
 
 // emojiKeyboard asks for the sticker's emoji and offers a mosaic instead.
 func emojiKeyboard(tok string) *models.InlineKeyboardMarkup {
+	return keyboard(append(emojiRows(cbEmoji+tok), []models.InlineKeyboardButton{button(btnMosaic, cbMosaic+tok)})...)
+}
+
+// albumKeyboard asks for the emoji of a whole album.
+func albumKeyboard(tok string) *models.InlineKeyboardMarkup {
+	return keyboard(append(emojiRows(cbAlbumEmoji+tok), []models.InlineKeyboardButton{button(btnCancel, cbAlbumCancel+tok)})...)
+}
+
+// emojiRows are the offered emoji, four per row; data is the prefix and token.
+func emojiRows(data string) [][]models.InlineKeyboardButton {
 	emoji := stickerEmoji()
 	var rows [][]models.InlineKeyboardButton
 	for start := 0; start < len(emoji); start += 4 {
 		var row []models.InlineKeyboardButton
 		for i := start; i < start+4 && i < len(emoji); i++ {
-			row = append(row, button(emoji[i], cbEmoji+tok+":"+strconv.Itoa(i)))
+			row = append(row, button(emoji[i], data+":"+strconv.Itoa(i)))
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []models.InlineKeyboardButton{button(btnMosaic, cbMosaic+tok)})
-	return keyboard(rows...)
+	return rows
 }
 
 // previewKeyboard is under the sticker shown before it is added, or under the
@@ -101,7 +114,7 @@ func parseAddData(rest string) (tok string, revision uint64, ok bool) {
 	return tok, revision, ok && err == nil
 }
 
-// parseEmojiData reads "<tok>:<i>" after cbEmoji.
+// parseEmojiData reads "<tok>:<i>" after cbEmoji or cbAlbumEmoji.
 func parseEmojiData(rest string) (string, string, bool) {
 	tok, idx, ok := strings.Cut(rest, ":")
 	i, err := strconv.Atoi(idx)
@@ -137,6 +150,27 @@ func parseGridData(rest string) (string, stickerbot.Grid, bool) {
 		return "", stickerbot.Grid{}, false
 	}
 	return tok, stickerbot.Grid{Cols: cols, Rows: rowsN}, true
+}
+
+// batchKeyboard opens each pack a batch touched and, with a token, offers the
+// images that were not added once more.
+func batchKeyboard(packs []stickerbot.BatchPack, short func(string) string, retry string) *models.InlineKeyboardMarkup {
+	var rows [][]models.InlineKeyboardButton
+	for _, p := range packs {
+		label := btnOpenPack
+		if len(packs) > 1 {
+			const icon = "📦 "
+			label = icon + cut(short(p.Pack.Title), maxPackButton-len([]rune(icon)))
+		}
+		rows = append(rows, []models.InlineKeyboardButton{urlButton(label, p.Pack.Link())})
+	}
+	if retry != "" {
+		rows = append(rows, []models.InlineKeyboardButton{button(btnRetry, cbAlbumRetry+retry)})
+	}
+	if rows == nil {
+		return nil
+	}
+	return keyboard(rows...)
 }
 
 func openKeyboard(p stickerbot.Pack) *models.InlineKeyboardMarkup {

@@ -1,0 +1,217 @@
+package stickerbot_test
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/stickerbot"
+)
+
+// packAdds are the packs of a result as "title: added", a new one marked.
+func packAdds(r stickerbot.BatchResult) map[string]int {
+	out := map[string]int{}
+	for _, p := range r.Packs {
+		title := p.Pack.Title
+		if p.New {
+			title += " (new)"
+		}
+		out[title] += p.Added
+	}
+	return out
+}
+
+func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
+	const suffix = " @" + bot
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, e batchEnv)
+		want  map[string]int
+	}{
+		{"the first pack is new", nil, map[string]int{"Мои стикеры" + suffix + " (new)": 4}},
+		{"a full pack goes on in the next one", func(t *testing.T, e batchEnv) {
+			added, err := e.svc.AddSticker(t.Context(), alice, "old", smile)
+			require.NoError(t, err)
+			e.sets.Fill(added.Pack.Name, stickerbot.MaxPackStickers-3)
+		}, map[string]int{"Мои стикеры" + suffix: 2, "Мои стикеры 2" + suffix + " (new)": 2}},
+		{"/newpack during the batch", func(t *testing.T, e batchEnv) {
+			e.before("f4", func() { require.NoError(t, e.repo.SetNextTitle(t.Context(), alice.ID, "Коты")) })
+		}, map[string]int{"Мои стикеры" + suffix + " (new)": 3, "Коты" + suffix + " (new)": 1}},
+		{"another pack chosen during the batch", func(t *testing.T, e batchEnv) {
+			first, err := e.svc.AddSticker(t.Context(), alice, "old", smile)
+			require.NoError(t, err)
+			require.NoError(t, e.repo.SetNextTitle(t.Context(), alice.ID, "Коты"))
+			_, err = e.svc.AddSticker(t.Context(), alice, "cat", smile)
+			require.NoError(t, err)
+			e.before("f3", func() { require.NoError(t, e.repo.SetCurrentPack(t.Context(), alice.ID, first.Pack.ID)) })
+		}, map[string]int{"Коты" + suffix: 2, "Мои стикеры" + suffix: 2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newBatchEnv()
+			if tt.setup != nil {
+				tt.setup(t, e)
+			}
+			res := e.add(t.Context(), 4)
+			require.NoError(t, res.Halt)
+			require.Equal(t, "AAAA", outcomes(res))
+			require.Equal(t, tt.want, packAdds(res))
+		})
+	}
+}
+
+// Every way a batch may be told to end while an image is being added: that image
+// is finished, unless its own context is gone.
+func TestAddBatchEndsInTheMiddle(t *testing.T) {
+	type run struct {
+		batchEnv
+		stop, cancel context.CancelFunc
+	}
+	long := &stickerbot.RateLimitedError{RetryAfter: 75 * time.Second}
+	tests := []struct {
+		name string
+		act  func(r run) // while the second of four images is being rendered
+		want string
+		halt error
+	}{
+		{"stopped by the user", func(r run) { r.stop() }, "AA--", stickerbot.ErrBatchStopped},
+		{"shut down", func(r run) { r.cancel() }, "AF--", context.Canceled},
+		{"enough time left", func(run) { time.Sleep(74 * time.Second) }, "AAAA", nil},
+		{"too little time left", func(run) { time.Sleep(75*time.Second + time.Millisecond) }, "AA--", stickerbot.ErrBatchTime},
+		{"a pause that does not fit", func(r run) { r.fails("f3", long) }, "AA--", long},
+		{"stopped while waiting out a pause", func(r run) {
+			r.fails("f3", &stickerbot.RateLimitedError{RetryAfter: 30 * time.Second})
+			time.AfterFunc(10*time.Second, r.stop)
+		}, "AA--", stickerbot.ErrBatchStopped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newBatchEnv()
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+				defer cancel()
+				next, stop := context.WithCancel(ctx)
+				defer stop()
+				e.conv.On("f2", func() error {
+					tt.act(run{e, stop, cancel})
+					return ctx.Err()
+				})
+
+				res := e.svc.AddBatch(ctx, next, alice, batchOf(4), func(int) {})
+
+				require.Equal(t, tt.want, outcomes(res))
+				if tt.halt == nil {
+					require.NoError(t, res.Halt)
+				} else {
+					require.ErrorIs(t, res.Halt, tt.halt)
+				}
+			})
+		})
+	}
+}
+
+func TestAddBatchesOfOneUserTakeTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newBatchEnv()
+		gate := make(chan struct{})
+		e.before("f1", func() { <-gate })
+		done := make(chan stickerbot.BatchResult, 2)
+		for range 2 {
+			go func() { done <- e.add(t.Context(), 2) }()
+			synctest.Wait()
+		}
+
+		third := e.add(t.Context(), 2)
+		require.ErrorIs(t, third.Halt, stickerbot.ErrBatchQueue)
+		require.Equal(t, "--", outcomes(third), "all of it may be tried again")
+
+		require.Equal(t, []string{"f1"}, e.conv.Rendered(), "one batch at a time")
+		close(gate)
+		for range 2 {
+			require.Equal(t, "AA", outcomes(<-done))
+		}
+		require.Equal(t, []string{"f1", "f2", "f1", "f2"}, e.conv.Rendered())
+		require.Equal(t, "AA", outcomes(e.add(t.Context(), 2)), "the line is free again")
+	})
+}
+
+func TestAddBatchWaitingForItsTurn(t *testing.T) {
+	tests := []struct {
+		name  string
+		after time.Duration // the user stops the second batch then; 0: never
+		took  time.Duration
+		halt  error
+	}{
+		{"stopped", time.Second, time.Second, stickerbot.ErrBatchStopped},
+		{"out of time", 0, 75 * time.Second, stickerbot.ErrBatchTime},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newBatchEnv()
+				gate := make(chan struct{})
+				e.before("f1", func() { <-gate })
+				first := make(chan stickerbot.BatchResult, 1)
+				go func() { first <- e.add(t.Context(), 1) }()
+				synctest.Wait()
+
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+				defer cancel()
+				next, stop := context.WithCancel(ctx)
+				defer stop()
+				if tt.after > 0 {
+					time.AfterFunc(tt.after, stop)
+				}
+				start := time.Now()
+				res := e.svc.AddBatch(ctx, next, alice, batchOf(2), func(int) { t.Error("started") })
+				require.ErrorIs(t, res.Halt, tt.halt)
+				require.Equal(t, "--", outcomes(res))
+				require.Equal(t, tt.took, time.Since(start))
+				close(gate)
+				require.Equal(t, "A", outcomes(<-first))
+			})
+		})
+	}
+}
+
+// The media slot is free between two images, so a batch does not make others
+// wait for all of it.
+func TestAddBatchesOfTwoUsersAtOnce(t *testing.T) {
+	e := newBatchEnv()
+	bob := stickerbot.User{ID: "user-2", TgID: 202}
+	res := make([]stickerbot.BatchResult, 2)
+	parallel(2, func(i int) {
+		u := []stickerbot.User{alice, bob}[i]
+		res[i] = e.svc.AddBatch(t.Context(), t.Context(), u, batchOf(5), func(int) {})
+	})
+	for i := range res {
+		require.NoError(t, res[i].Halt)
+		require.Equal(t, "AAAAA", outcomes(res[i]))
+	}
+	require.Equal(t, []int{5, 5}, e.sets.Sizes())
+}
+
+func TestDeleteDataWaitsForTheBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newBatchEnv()
+		gate := make(chan struct{})
+		e.before("f2", func() { <-gate })
+		next, stop := context.WithCancel(t.Context())
+		batch := make(chan stickerbot.BatchResult, 1)
+		go func() { batch <- e.svc.AddBatch(t.Context(), next, alice, batchOf(4), func(int) {}) }()
+		synctest.Wait()
+		stop()
+		deleted := make(chan error, 1)
+		go func() { deleted <- e.svc.DeleteData(t.Context(), alice) }()
+		synctest.Wait()
+		require.Empty(t, deleted, "an image is being added")
+
+		close(gate)
+		require.Equal(t, "AA--", outcomes(<-batch))
+		require.NoError(t, <-deleted)
+		require.Empty(t, e.repo.Live(alice.ID), "nothing is stored after the deletion")
+	})
+}
