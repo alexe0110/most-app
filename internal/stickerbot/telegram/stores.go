@@ -51,6 +51,7 @@ type titleWait struct {
 	tok    string // of the prompt's cancel button
 	prompt string // asked again when the user sends emoji instead
 	rename packButton
+	title  string // of the pack to rename, as the prompt shows it
 }
 
 // renameDraft is the new title shown to the user, until they save or cancel it.
@@ -191,6 +192,14 @@ func (s *stores) canRestoreRename(tok string, user int64) bool {
 	_, used := s.used.Take(tok)
 	_, newer := s.renames.Get(user)
 	return used && !newer
+}
+
+// canAskTitle reports whether the bot may ask for a title by itself: not over a
+// newer title request or image.
+func (s *stores) canAskTitle(user int64) bool {
+	_, asked := s.titles.Get(user)
+	_, image := s.last.Get(user)
+	return !asked && !image
 }
 
 // discardImage ends the active image choice, including a choice whose

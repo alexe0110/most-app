@@ -139,7 +139,7 @@ func TestPreviewRename(t *testing.T) {
 			p := e.namedPack(t, "Коты")
 			e.setPro(tt.pro)
 
-			got, err := e.svc.PreviewRename(t.Context(), alice, p.ID, tt.typed)
+			got, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, tt.typed)
 
 			require.ErrorIs(t, err, tt.err)
 			require.Equal(t, tt.want, got.Title)
@@ -162,15 +162,41 @@ func TestPreviewRenameToStaleStoredTitle(t *testing.T) {
 	p := e.namedPack(t, "Коты")
 	e.sets.Sets[p.Name].Title = "Псы"
 
-	got, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Коты")
+	got, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Коты")
 
 	require.NoError(t, err)
 	require.Equal(t, "Псы", got.Old)
 	require.Equal(t, "Коты"+attribution, got.Title)
 
 	e.sets.Fail("Get", errors.New("boom"))
-	_, err = e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
+	_, err = e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Псы")
 	require.NoError(t, err, "unread, the rename is still offered")
+}
+
+// Storing the title read from Telegram may have failed: the user is told of the
+// one they were shown, also when the plan changes before the save.
+func TestRenameKeepsTheShownTitle(t *testing.T) {
+	t.Parallel()
+	const shown = "Коты из @Stickers"
+	for _, typed := range []string{"Псы", "Коты"} { // «Коты» is the stored title
+		t.Run(typed, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			p := e.namedPack(t, "Коты")
+			e.sets.Sets[p.Name].Title = shown
+
+			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, shown, typed)
+
+			require.NoError(t, err)
+			require.Equal(t, typed+attribution, pr.Title)
+			require.Equal(t, shown, pr.Old)
+			e.setPro(true)
+			got, err := e.svc.Rename(t.Context(), alice, pr.Rename)
+			require.NoError(t, err)
+			require.Equal(t, typed, got.Again.Title)
+			require.Equal(t, shown, got.Again.Old)
+		})
+	}
 }
 
 func TestRename(t *testing.T) {
@@ -243,7 +269,20 @@ func TestRename(t *testing.T) {
 		{
 			name:  "telegram says gone but the set is there",
 			setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", stickerbot.ErrSetGone) },
-			want:  stickerbot.ErrRejected, telegram: old, stored: []string{old},
+			want:  stickerbot.ErrTitleRejected, telegram: old, stored: []string{old},
+		},
+		{
+			name: "telegram says gone and the set cannot be read",
+			setup: func(e *env, _ stickerbot.Pack) {
+				e.sets.Fail("SetTitle", stickerbot.ErrSetGone)
+				e.sets.Fail("Get", boom)
+			},
+			want: boom, telegram: old, stored: []string{old},
+		},
+		{
+			name:  "refused",
+			setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", stickerbot.ErrRejected) },
+			want:  stickerbot.ErrTitleRejected, telegram: old, stored: []string{old}, calls: map[string]int{"SetTitle": 1},
 		},
 		{
 			name:  "pro bought after the preview",
@@ -258,7 +297,7 @@ func TestRename(t *testing.T) {
 			p := e.namedPack(t, "Коты")
 			_, err := e.svc.StartNewPack(t.Context(), alice, "Следующий")
 			require.NoError(t, err)
-			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
+			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Псы")
 			require.NoError(t, err)
 			require.Equal(t, asked, pr.Title)
 			if tt.setup != nil {
@@ -322,7 +361,7 @@ func TestRenameAfterProExpired(t *testing.T) {
 			e := defaultEnv()
 			p := e.namedPack(t, "Коты")
 			e.setPro(true)
-			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, tt.typed)
+			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, tt.typed)
 			require.NoError(t, err)
 			e.advance(2 * day)
 

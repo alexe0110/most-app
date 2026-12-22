@@ -284,7 +284,8 @@ func (e *env) fillCurrent(t *testing.T) {
 
 func renameCurrent(title string) func(*testing.T, *env) {
 	return func(t *testing.T, e *env) {
-		pr, err := e.svc.PreviewRename(t.Context(), alice, e.current(t).ID, title)
+		p := e.current(t)
+		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, title)
 		require.NoError(t, err)
 		_, err = e.svc.Rename(t.Context(), alice, pr.Rename)
 		require.NoError(t, err)

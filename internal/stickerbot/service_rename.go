@@ -5,20 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// titleReadTimeout bounds reading a title from Telegram before a rename: the
+// user's dialogue waits meanwhile, and the title already known will do.
+const titleReadTimeout = 3 * time.Second
 
 // Rename is a new title for a pack, as the user saw it in the preview.
 type Rename struct {
 	Pack  PackID
 	Base  string // what the user typed, cleaned, without the bot's suffix
 	Title string // the exact title Telegram will show
+	Old   string // the pack's title before
 }
 
 // RenamePreview is what the user confirms before a rename.
 type RenamePreview struct {
 	Rename
-	Old        string // the pack's title now
-	Attributed bool   // Title ends with the free plan's @bot suffix
+	Attributed bool // Title ends with the free plan's @bot suffix
 }
 
 // Renamed is the result of Rename: the pack under its new title or, if the
@@ -31,6 +36,7 @@ type Renamed struct {
 
 // StartRename finds the pack to rename, with the title Telegram has: the user
 // may have changed it in @Stickers, or storing an earlier rename may have failed.
+// If Telegram does not answer in time, the title is the stored one.
 func (s *Service) StartRename(ctx context.Context, u User, id PackID) (Pack, error) {
 	unlock, err := s.locks.lock(ctx, u.ID)
 	if err != nil {
@@ -50,7 +56,9 @@ func (s *Service) StartRename(ctx context.Context, u User, id PackID) (Pack, err
 // Telegram answered, otherwise the stored title stays. A set that is gone is
 // forgotten: ErrSetGone.
 func (s *Service) refreshTitle(ctx context.Context, u User, p Pack) (_ Pack, read bool, _ error) {
-	set, err := s.sets.Get(ctx, p.Name)
+	rctx, cancel := context.WithTimeout(ctx, titleReadTimeout)
+	set, err := s.sets.Get(rctx, p.Name)
+	cancel()
 	switch {
 	case errors.Is(err, ErrSetGone):
 		return Pack{}, false, fmt.Errorf("read sticker set: %w", s.forgetGone(ctx, u, p))
@@ -69,8 +77,9 @@ func (s *Service) refreshTitle(ctx context.Context, u User, p Pack) (_ Pack, rea
 }
 
 // PreviewRename tells the exact title the pack would get for what the user
-// typed: ErrBadTitle, or ErrSameTitle if nothing would change.
-func (s *Service) PreviewRename(ctx context.Context, u User, id PackID, typed string) (RenamePreview, error) {
+// typed: ErrBadTitle, or ErrSameTitle if nothing would change. shown is the
+// title StartRename gave: the stored one may differ if storing it failed.
+func (s *Service) PreviewRename(ctx context.Context, u User, id PackID, shown, typed string) (RenamePreview, error) {
 	base, err := CleanTitle(s.stripBot(typed))
 	if err != nil {
 		return RenamePreview{}, err
@@ -85,6 +94,7 @@ func (s *Service) PreviewRename(ctx context.Context, u User, id PackID, typed st
 	if err != nil {
 		return RenamePreview{}, err
 	}
+	p.Title = shown
 	return s.renamePreview(ctx, u, p, base, pro)
 }
 
@@ -111,10 +121,11 @@ func (s *Service) packAndPlan(ctx context.Context, u User, id PackID) (Pack, boo
 	return p, settings.Pro(s.now()), nil
 }
 
+// renamePreview previews base for p, whose title is the one the user was shown.
 func (s *Service) renamePreview(ctx context.Context, u User, p Pack, base string, pro bool) (RenamePreview, error) {
 	title := s.packTitle(base, pro)
 	if title == p.Title {
-		// The stored title may lag behind Telegram's, so "nothing to change"
+		// The title may have changed in Telegram since, so "nothing to change"
 		// is said only after reading it. Unread, the rename is offered: it is
 		// harmless.
 		fresh, read, err := s.refreshTitle(ctx, u, p)
@@ -126,7 +137,7 @@ func (s *Service) renamePreview(ctx context.Context, u User, p Pack, base string
 		}
 		p = fresh
 	}
-	return RenamePreview{Rename: Rename{Pack: p.ID, Base: base, Title: title}, Old: p.Title, Attributed: !pro}, nil
+	return RenamePreview{Rename: Rename{Pack: p.ID, Base: base, Title: title, Old: p.Title}, Attributed: !pro}, nil
 }
 
 // Rename gives the pack the title the user confirmed: in Telegram first, then
@@ -144,6 +155,7 @@ func (s *Service) Rename(ctx context.Context, u User, want Rename) (Renamed, err
 		return Renamed{}, err
 	}
 	if s.packTitle(want.Base, pro) != want.Title {
+		p.Title = want.Old
 		again, err := s.renamePreview(ctx, u, p, want.Base, pro)
 		if err != nil {
 			return Renamed{}, err
@@ -167,8 +179,8 @@ func (s *Service) Rename(ctx context.Context, u User, want Rename) (Renamed, err
 }
 
 // settleTitle settles a rename Telegram did not confirm by reading the set:
-// the asked title there is a success, whatever the error was. Otherwise the
-// rename failed and may be repeated.
+// the asked title there is a success, whatever the error was. Otherwise a
+// refusal is ErrTitleRejected, and any other failure may be repeated.
 func (s *Service) settleTitle(ctx context.Context, u User, p Pack, title string, setErr error) error {
 	var rl *RateLimitedError
 	if errors.As(setErr, &rl) {
@@ -183,9 +195,12 @@ func (s *Service) settleTitle(ctx context.Context, u User, p Pack, title string,
 	case err == nil && set.Title == title:
 		s.log.WarnContext(ctx, "pack renamed despite an error", "set", p.Name, "err", setErr)
 		return nil
+	case err != nil && errors.Is(setErr, ErrSetGone):
+		// The set may be gone, and then the title is not to blame.
+		return fmt.Errorf("confirm the set is gone: %w", err)
 	case definitive(setErr):
-		// Kept as text: "the set is gone" is not true until a read confirms it.
-		return fmt.Errorf("set pack title: %w: %v", ErrRejected, setErr) //nolint:errorlint // see above
+		// Kept as text: a "set is gone" here is what the read has just refuted.
+		return fmt.Errorf("set pack title: %w: %v", ErrTitleRejected, setErr) //nolint:errorlint // see above
 	}
 	return fmt.Errorf("set pack title: %w", setErr)
 }

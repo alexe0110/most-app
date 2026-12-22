@@ -82,10 +82,13 @@ const (
 
 	textAskRename     = "Сейчас пак называется «%s». Пришли новое название — до 64 символов." // title
 	textRenamePreview = "Пак будет называться «%s».\n\nСейчас: «%s»."                         // new, old title
-	textRenameFree    = "\n\nБез Pro в конце названия остаётся @%s."                          // bot
+	textRenameFree    = "\n\nБез Pro название заканчивается на @%s."                          // bot
 	textRenameAgain   = "С тех пор Pro включился или закончился, и название будет другим. Проверь его ещё раз.\n\n"
 	textRenameStale   = "Название не сохранил: с тех пор Pro включился или закончился. Начни переименование заново."
 	textRenamed       = "✅ Теперь пак называется «%s»." // title
+	// The second part is added only when the bot does wait for another title.
+	textTitleRejected = "Telegram не принял это название, оно осталось прежним."
+	textAnotherTitle  = " Пришли другое."
 	textSameTitle     = "Пак уже так называется, менять нечего."
 
 	textCoverSticker = "Пришли сюда стикер из этого пака — предложу сделать его обложкой.\n\n" +

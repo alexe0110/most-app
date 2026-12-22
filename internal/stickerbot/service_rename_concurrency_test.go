@@ -3,6 +3,8 @@ package stickerbot_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,7 +18,7 @@ func TestRenameSurvivesExpiredRequest(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	p := e.namedPack(t, "Коты")
-	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
+	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Псы")
 	require.NoError(t, err)
 	gate := e.sets.Block("SetTitle")
 	defer gate.Release()
@@ -39,7 +41,7 @@ func TestRenameCancelledBeforeTelegram(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	p := e.namedPack(t, "Коты")
-	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
+	pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Псы")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -57,7 +59,7 @@ func TestParallelRenamesAgree(t *testing.T) {
 	p := e.namedPack(t, "Коты")
 	want := make([]stickerbot.Rename, 2)
 	for i, typed := range []string{"Псы", "Ежи"} {
-		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, typed)
+		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, typed)
 		require.NoError(t, err)
 		want[i] = pr.Rename
 	}
@@ -118,7 +120,7 @@ func TestRenameAlongsideAnotherChange(t *testing.T) {
 			t.Parallel()
 			e := defaultEnv()
 			p := e.namedPack(t, "Коты")
-			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, "Псы")
+			pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, p.Title, "Псы")
 			require.NoError(t, err)
 			gate := e.sets.Block("SetTitle")
 			defer gate.Release()
@@ -136,4 +138,29 @@ func TestRenameAlongsideAnotherChange(t *testing.T) {
 			tt.check(t, e, p)
 		})
 	}
+}
+
+// The user's dialogue waits for the read, so a Telegram that hangs is soon given
+// up on and the known title is used.
+func TestRenameDoesNotWaitForTheTitle(t *testing.T) {
+	t.Parallel()
+	const bound = 5 * time.Second
+	synctest.Test(t, func(t *testing.T) {
+		e := defaultEnv()
+		p := e.namedPack(t, "Коты")
+		gate := e.sets.Block("Get")
+		defer gate.Release()
+
+		start := time.Now()
+		got, err := e.svc.StartRename(t.Context(), alice, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, p.Title, got.Title)
+		require.LessOrEqual(t, time.Since(start), bound)
+
+		start = time.Now()
+		pr, err := e.svc.PreviewRename(t.Context(), alice, p.ID, got.Title, "Коты")
+		require.NoError(t, err, "unread, the rename is offered")
+		require.Equal(t, p.Title, pr.Old)
+		require.LessOrEqual(t, time.Since(start), bound)
+	})
 }

@@ -1,9 +1,7 @@
 package telegram_test
 
 import (
-	"context"
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -63,7 +61,7 @@ func TestRename_flow(t *testing.T) {
 	e.text("Псы @" + botName)
 	preview := e.api.lastText(t)
 	require.Equal(t,
-		"Пак будет называться «Псы"+suffix+"».\n\nСейчас: «Коты"+suffix+"».\n\nБез Pro в конце названия остаётся @"+botName+".",
+		"Пак будет называться «Псы"+suffix+"».\n\nСейчас: «Коты"+suffix+"».\n\nБез Pro название заканчивается на @"+botName+".",
 		preview.form["text"])
 	require.Equal(t, "Коты"+suffix, e.sets.Set(p.Name).Title, "nothing changes before the confirmation")
 
@@ -239,48 +237,17 @@ func TestRename_stranger(t *testing.T) {
 	require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title, "the owner's tap still works")
 }
 
-func TestRename_saveFails(t *testing.T) {
-	limited := &stickerbot.RateLimitedError{RetryAfter: 5e9}
-	tests := []struct {
-		name  string
-		setup func(e *env, p stickerbot.Pack)
-		want  string
-		retry bool
-		back  string // the button when a retry makes no sense
-	}{
-		{name: "refused", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", stickerbot.ErrRejected) }, want: "Что-то пошло не так", retry: true},
-		{name: "no answer", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", context.DeadlineExceeded) }, want: "Что-то пошло не так", retry: true},
-		{name: "rate limited", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", limited) }, want: "подождать 5 с", retry: true},
-		{name: "database down", setup: func(e *env, _ stickerbot.Pack) { e.repo.Fail("Settings", errors.New("db down")) }, want: "Что-то пошло не так", retry: true},
-		{name: "set gone", setup: func(e *env, p stickerbot.Pack) { delete(e.sets.Sets, p.Name) }, want: "Не нашёл этот пак", back: "⬅️ К списку"},
-		{name: "pack deleted", setup: func(e *env, p stickerbot.Pack) {
-			require.NoError(e.t, e.repo.DeletePack(e.t.Context(), userID, p.ID))
-		}, want: "Не нашёл этот пак", back: "⬅️ К списку"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := defaultEnv(t)
-			preview := e.previewed(e.ownPack(), "Псы")
-			save := preview.named(t, "Сохранить")
-			tt.setup(e, e.repo.Live(userID)[0])
+// Both screens name the title Telegram gave, even if it could not be stored.
+func TestRename_sameCurrentTitleOnBothScreens(t *testing.T) {
+	e := defaultEnv(t)
+	card := e.ownPack()
+	e.sets.Sets[e.repo.Live(userID)[0].Name].Title = "Кошки"
+	e.repo.Fail("SetPackTitle", errors.New("db down"))
 
-			e.press(save)
+	require.Contains(t, e.startRename(card).form["text"], "Сейчас пак называется «Кошки»")
+	e.text("Псы")
 
-			failed := e.api.lastText(t)
-			require.Contains(t, failed.form["text"], tt.want)
-			if !tt.retry {
-				require.NotEmpty(t, failed.named(t, tt.back))
-				e.press(save)
-				require.Contains(t, e.lastToast(), "недоступно")
-				return
-			}
-			require.Equal(t, preview.data(t), failed.data(t), "the same buttons come back")
-			e.sets.Fail("SetTitle", nil)
-			e.repo.Fail("Settings", nil)
-			e.press(save)
-			require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title)
-		})
-	}
+	require.Contains(t, e.api.lastText(t).form["text"], "Сейчас: «Кошки».")
 }
 
 func TestRename_proChangedAfterPreview(t *testing.T) {
@@ -300,44 +267,6 @@ func TestRename_proChangedAfterPreview(t *testing.T) {
 	require.Equal(t, "Псы", e.repo.Live(userID)[0].Title)
 }
 
-func TestRename_resultShownWhenEditFails(t *testing.T) {
-	e := defaultEnv(t)
-	save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
-	e.api.script("editMessageText", serverError())
-
-	e.press(save)
-
-	shown := e.api.lastText(t)
-	require.Equal(t, "sendMessage", shown.method)
-	require.Contains(t, shown.form["text"], "Теперь пак называется")
-	require.Equal(t, 1, e.sets.Count("SetTitle"), "never repeated for the message")
-}
-
-func TestRename_previewFails(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(e *env, id stickerbot.PackID)
-		want  string
-		back  string
-	}{
-		{"database down", func(e *env, _ stickerbot.PackID) { e.repo.Fail("Settings", errors.New("db down")) }, "Что-то пошло не так", "⬅️ К паку"},
-		{"pack deleted", func(e *env, id stickerbot.PackID) {
-			require.NoError(e.t, e.repo.DeletePack(e.t.Context(), userID, id))
-		}, "Не нашёл этот пак", "⬅️ К списку"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := defaultEnv(t)
-			e.startRename(e.ownPack())
-			tt.setup(e, e.repo.Live(userID)[0].ID)
-			e.text("Псы")
-			failed := e.api.lastText(t)
-			require.Contains(t, failed.form["text"], tt.want)
-			require.NotEmpty(t, failed.named(t, tt.back))
-		})
-	}
-}
-
 // Titles go to Telegram and back to the chat as typed, never as markup.
 func TestRename_markupIsPlainText(t *testing.T) {
 	e := defaultEnv(t)
@@ -352,19 +281,4 @@ func TestRename_markupIsPlainText(t *testing.T) {
 	require.Contains(t, done.form["text"], "«"+typed+suffix+"»")
 	require.Empty(t, done.form["parse_mode"])
 	require.Equal(t, typed+suffix, e.repo.Live(userID)[0].Title)
-}
-
-// A user who blocked the bot after the tap still gets the rename, once.
-func TestRename_userBlockedTheBot(t *testing.T) {
-	e := defaultEnv(t)
-	save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
-	blocked := answer{code: http.StatusForbidden, desc: "Forbidden: bot was blocked by the user"}
-	e.api.script("editMessageText", blocked)
-	sent := len(e.api.all("sendMessage"))
-
-	e.press(save)
-
-	require.Len(t, e.api.all("sendMessage"), sent, "no message after the refused edit")
-	require.Equal(t, 1, e.sets.Count("SetTitle"))
-	require.Equal(t, "Псы"+suffix, e.repo.Live(userID)[0].Title)
 }

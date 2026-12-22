@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,6 +194,30 @@ func TestSetsErrorsBecomeDomainErrors(t *testing.T) {
 		require.True(t, strings.HasPrefix(err.Error(), "deleteStickerSet"), err.Error())
 		require.Equal(t, tc.rejected, errors.Is(err, stickerbot.ErrRejected), tc.desc)
 	}
+}
+
+// The SDK quotes an answer it cannot decode, and the error goes to the log.
+func TestSetsErrorsHideTheAnswer(t *testing.T) {
+	const title = "Мамины рецепты"
+	for _, body := range []string{
+		"<html>" + title + "</html>",
+		`{"ok":true,"result":{"name":"s_by_bot","title":"` + title,
+		`{"ok":true,"result":"` + title + `"}`,
+	} {
+		_, b := newRawAPI(t, 200, body)
+		_, err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).Get(t.Context(), "s_by_bot")
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), title)
+		require.True(t, strings.HasPrefix(err.Error(), "getStickerSet"), err.Error())
+		require.NotErrorIs(t, err, stickerbot.ErrRejected, "Telegram may have acted")
+	}
+
+	_, b := newRawAPI(t, 200, `{"ok":true,"result":true}`)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := telegram.NewSets(b, slog.New(slog.DiscardHandler)).SetTitle(ctx, "s_by_bot", title)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotContains(t, err.Error(), "123:ABC")
 }
 
 func TestSetsGet(t *testing.T) {

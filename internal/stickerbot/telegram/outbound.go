@@ -229,8 +229,9 @@ func stickerErr(op string, err error) error {
 	case rejected(err):
 		return fmt.Errorf("%w: %w", tg.APIError(op, err), stickerbot.ErrRejected)
 	default:
-		// A 5xx, a transport or a context error: Telegram may have acted.
-		return tg.APIError(op, err)
+		// A 5xx, a transport or a context error: Telegram may have acted. The
+		// SDK quotes an answer it cannot decode, and that has pack titles.
+		return tg.PrivateAPIError(op, err)
 	}
 	return fmt.Errorf("%s: %w", op, domain)
 }

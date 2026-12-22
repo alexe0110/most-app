@@ -37,6 +37,8 @@ var (
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
+	// ErrTitleRejected means Telegram refused a pack's new title: the old one stays.
+	ErrTitleRejected = errors.New("stickerbot: Telegram refused the title")
 	// ErrCoverKind means the pack's kind takes its cover another way.
 	ErrCoverKind = errors.New("stickerbot: cover does not suit the pack's kind")
 	// ErrSetChanged means a mosaic's set no longer matches its grid: its emoji

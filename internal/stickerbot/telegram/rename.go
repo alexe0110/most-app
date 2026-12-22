@@ -26,20 +26,25 @@ func (h *handlers) onRename(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 			return "", nil, err
 		}
 		h.st.discardImage(u.TgID)
-		prompt := fmt.Sprintf(textAskRename, p.Title)
-		tok := h.st.askTitle(u.TgID, titleWait{prompt: prompt, rename: btn})
-		return prompt, titleCancelKeyboard(tok), nil
+		w := renameWait(p.Title, btn)
+		return w.prompt, titleCancelKeyboard(h.st.askTitle(u.TgID, w)), nil
 	}})
 }
 
-// previewRename shows the title the pack would get for what the user typed.
+// renameWait is the wait for a new title of the pack now called title.
+func renameWait(title string, btn packButton) titleWait {
+	return titleWait{prompt: fmt.Sprintf(textAskRename, title), rename: btn, title: title}
+}
+
+// previewRename shows the title the pack would get for what the user typed; the
+// bot waits for a title again if another one, or the same later, may work.
 // The caller holds the dialogue lock.
 func (h *handlers) previewRename(ctx context.Context, b *bot.Bot, m *models.Message, w titleWait) {
 	u, ok := userOf(ctx, m.From)
 	if !ok {
 		return
 	}
-	pr, err := h.Svc.PreviewRename(ctx, u, w.rename.id, m.Text)
+	pr, err := h.Svc.PreviewRename(ctx, u, w.rename.id, w.title, m.Text)
 	var text string
 	var kb *models.InlineKeyboardMarkup
 	switch {
@@ -47,7 +52,11 @@ func (h *handlers) previewRename(ctx context.Context, b *bot.Bot, m *models.Mess
 		text, kb = textBadTitle, titleCancelKeyboard(h.st.askTitle(u.TgID, w))
 	case err != nil:
 		h.logFailure(ctx, "preview rename", err)
-		text, kb = explain(err).text, packFailKeyboard(w.rename, err)
+		p := explain(err)
+		text, kb = p.text, packFailKeyboard(w.rename, err)
+		if p.retry {
+			kb = titleCancelKeyboard(h.st.askTitle(u.TgID, w))
+		}
 	default:
 		text, kb = h.renameText(pr), renameKeyboard(h.st.putRename(u.TgID, pr.Rename, w.rename.from))
 	}
@@ -117,19 +126,24 @@ func (h *handlers) onRenameSave(ctx context.Context, b *bot.Bot, q *models.Callb
 	}
 }
 
-// failRename tells why a rename failed; the same buttons come back if
-// repeating may work and the user has not moved on.
+// failRename tells why a rename failed. If the user has not moved on, the same
+// buttons come back when repeating may work, and a refused title is asked anew.
 func (h *handlers) failRename(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, d renameDraft, err error) {
 	unlock, restore := h.lockRestore(ctx, d, q.From.ID)
 	defer unlock()
-	p := explain(err)
-	kb := packFailKeyboard(packButton{d.want.Pack, d.from}, err)
-	if p.retry && restore {
+	p, btn := explain(err), packButton{d.want.Pack, d.from}
+	text, kb := p.text, packFailKeyboard(btn, err)
+	switch {
+	case !restore:
+	case p.retry:
 		h.st.renames.Set(q.From.ID, d)
 		kb = renameKeyboard(d.tok)
+	case errors.Is(err, stickerbot.ErrTitleRejected) && h.st.canAskTitle(q.From.ID):
+		text += textAnotherTitle
+		kb = titleCancelKeyboard(h.st.askTitle(q.From.ID, renameWait(d.want.Old, btn)))
 	}
 	chat, msg := where(q)
-	h.show(ctx, b, chat, msg, p.text, tg.WithKeyboard(kb))
+	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
 }
 
 // offerAgain shows the title the plan now gives, under a new token: a preview

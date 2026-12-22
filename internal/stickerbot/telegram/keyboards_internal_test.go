@@ -205,6 +205,7 @@ func TestExplain(t *testing.T) {
 	require.True(t, explain(fmt.Errorf("%w: %w", stickerbot.ErrCoverUnconfirmed, context.DeadlineExceeded)).retry)
 	require.True(t, explain(stickerbot.ErrCoverRejected).retry)
 	require.False(t, explain(stickerbot.ErrSetChanged).retry)
+	require.False(t, explain(stickerbot.ErrTitleRejected).retry)
 	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
 	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
 }

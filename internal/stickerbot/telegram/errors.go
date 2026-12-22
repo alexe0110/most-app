@@ -42,6 +42,8 @@ func explain(err error) problem {
 		return problem{textCoverKind, false}
 	case errors.Is(err, stickerbot.ErrSetChanged):
 		return problem{textSetChanged, false}
+	case errors.Is(err, stickerbot.ErrTitleRejected):
+		return problem{textTitleRejected, false}
 	case errors.Is(err, stickerbot.ErrSameTitle):
 		return problem{textSameTitle, false}
 	case errors.As(err, &rl):
@@ -74,9 +76,9 @@ func known(err error) bool { return explain(err).text != textFailed }
 
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,
-// whatever the cause) at Error, an unconfirmed sticker add and a cover that
-// was refused or left unconfirmed at Warn, the rest at Info. Content and file
-// ids are never logged.
+// whatever the cause) at Error, an unconfirmed sticker add, a refused title and
+// a cover that was refused or left unconfirmed at Warn, the rest at Info.
+// Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
 	switch {
@@ -84,7 +86,7 @@ func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 		!known(err) && !errors.Is(err, context.Canceled):
 		level = slog.LevelError
 	case errors.Is(err, stickerbot.ErrUnconfirmed), errors.Is(err, stickerbot.ErrCoverUnconfirmed),
-		errors.Is(err, stickerbot.ErrCoverRejected):
+		errors.Is(err, stickerbot.ErrCoverRejected), errors.Is(err, stickerbot.ErrTitleRejected):
 		level = slog.LevelWarn
 	}
 	h.Log.Log(ctx, level, what, "err", err)
