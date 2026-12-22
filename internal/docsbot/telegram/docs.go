@@ -59,7 +59,7 @@ type docs struct {
 	privacyURL string
 	// albumPDFs makes the "one PDF" offer of an album; set by Register (the
 	// converter owns the PDF work). Nil: albums are always saved one by one.
-	albumPDFs albumPDFs
+	albumPDFs *converter.Converter
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
 	pauseFile, pauseAlbum time.Duration
 	// exports holds the users with an export in flight: one at a time per user.
@@ -97,12 +97,6 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 	}
 	d.feedback = newFeedbackDesk(svc, d.feedbackChat, d.albums.after, log)
 	return d
-}
-
-// albumPDFs remembers an album's images for the "one PDF" button and returns the
-// button's token. Declared here, at the consumer; the converter implements it.
-type albumPDFs interface {
-	RegisterAlbum(user docsbot.UserID, tgUser int64, group string, images []converter.AlbumImage) string
 }
 
 // ownsCallback matches this feature's inline buttons.

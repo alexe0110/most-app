@@ -16,11 +16,6 @@ type userLookup interface {
 	TgUserID(ctx context.Context, userID string) (int64, error)
 }
 
-// driveCounter counts documents not yet in the cloud.
-type driveCounter interface {
-	NotBackedUpCount(ctx context.Context, user docsbot.UserID) (int, error)
-}
-
 // settingsReader is the part of docsbot.Service that redraws the /settings
 // screen once cloud storage is connected.
 type settingsReader interface {
@@ -56,7 +51,7 @@ func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) Conn
 
 // NotifyConnected reports the committed outcome, checking the current grant
 // again before each Telegram operation.
-func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
+func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
 	var cs connectSettings
 	for _, opt := range opts {
 		opt(&cs)
@@ -96,7 +91,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, counter driveCounter, log *slo
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", notice.UserID, "provider", notice.Provider)
 		cs.refresh(ctx, out, chatID, notice)
-		n, err := counter.NotBackedUpCount(ctx, docsbot.UserID(notice.UserID))
+		n, err := svc.NotBackedUpCount(ctx, docsbot.UserID(notice.UserID))
 		if err != nil {
 			return fmt.Errorf("count not backed up: %w", err)
 		}

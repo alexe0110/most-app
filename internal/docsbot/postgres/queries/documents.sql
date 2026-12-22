@@ -310,20 +310,6 @@ where id = @id
   and coalesce(sync_reason, '') <> 'uncertain'
 returning content_dirty as queued;
 
--- name: MarkSyncPending :execrows
--- 0 rows: the document is gone, not backed up, or its Drive file is missing.
--- meta_version moves on, so a stale remote completion cannot settle the edit.
-update documents
-set sync_status  = 'pending',
-    sync_reason  = null,
-    meta_version = meta_version + 1,
-    updated_at   = now()
-where id = @id
-  and user_id = @user_id
-  and backup_status = 'backed_up'
-  and sync_status <> 'missing'
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain');
-
 -- name: ClaimSyncFailed :execrows
 -- Atomically takes a failed sync for retry; 0 rows means it is not failed.
 update documents

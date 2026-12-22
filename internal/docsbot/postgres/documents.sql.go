@@ -1188,34 +1188,6 @@ func (q *Queries) MarkDocumentUploading(ctx context.Context, arg MarkDocumentUpl
 	return result.RowsAffected(), nil
 }
 
-const markSyncPending = `-- name: MarkSyncPending :execrows
-update documents
-set sync_status  = 'pending',
-    sync_reason  = null,
-    meta_version = meta_version + 1,
-    updated_at   = now()
-where id = $1
-  and user_id = $2
-  and backup_status = 'backed_up'
-  and sync_status <> 'missing'
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
-`
-
-type MarkSyncPendingParams struct {
-	ID     pgtype.UUID
-	UserID pgtype.UUID
-}
-
-// 0 rows: the document is gone, not backed up, or its Drive file is missing.
-// meta_version moves on, so a stale remote completion cannot settle the edit.
-func (q *Queries) MarkSyncPending(ctx context.Context, arg MarkSyncPendingParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markSyncPending, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
 update documents d
 set title = $1::text || ' (' || n.num || ')'

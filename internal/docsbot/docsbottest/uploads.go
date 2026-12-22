@@ -189,23 +189,6 @@ func (s *FakeSyncs) SetCategory(_ context.Context, user docsbot.UserID, id docsb
 	return s.change(user, id, cloud, func(d *docsbot.Document) { d.Category = cat })
 }
 
-func (s *FakeSyncs) EnqueueSync(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) error {
-	if s.Err != nil {
-		return s.Err
-	}
-	s.Repo.mu.Lock()
-	defer s.Repo.mu.Unlock()
-	d, ok := s.Repo.Docs[id]
-	if !ok || d.UserID != user || d.BackupStatus != docsbot.BackupBackedUp || d.SyncStatus == docsbot.SyncMissing {
-		return nil
-	}
-	d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
-	d.MetaVersion++ // like MarkSyncPending: a stale parallel MarkSynced must lose
-	s.Repo.Docs[id] = d
-	s.addJob(id)
-	return nil
-}
-
 func (s *FakeSyncs) MarkBackedUp(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, up docsbot.BackedUp) (bool, error) {
 	if s.Err != nil {
 		return false, s.Err

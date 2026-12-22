@@ -361,8 +361,6 @@ type Syncs interface {
 	SetTitle(ctx context.Context, user UserID, id DocumentID, title string, cloud Binding) (queued bool, err error)
 	// SetCategory recategorizes the document, queuing a sync like SetTitle.
 	SetCategory(ctx context.Context, user UserID, id DocumentID, cat Category, cloud Binding) (queued bool, err error)
-	// EnqueueSync marks a backed-up document sync-pending and queues a sync.
-	EnqueueSync(ctx context.Context, user UserID, id DocumentID) error
 	// RetrySync moves a failed sync back to pending and queues it; false when it was not failed.
 	RetrySync(ctx context.Context, user UserID, id DocumentID) (bool, error)
 	// MarkBackedUp records a successful upload (backup_status=backed_up, the cloud

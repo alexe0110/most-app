@@ -236,9 +236,6 @@ func TestSyncs_failedInsertRollsBackTheChange(t *testing.T) {
 	require.ErrorIs(t, m.deleteDoc(ctx, e, e.user, id), boom)
 	require.True(t, e.exists(t, id), "delete rolled back with the failed job insert")
 
-	require.ErrorIs(t, e.with(m).EnqueueSync(ctx, e.user, id), boom)
-	require.Equal(t, "ok", e.row(t, id).Sync)
-
 	failed := e.seed(t, e.user, "f", "backed_up", "failed")
 	_, err = e.with(m).RetrySync(ctx, e.user, failed)
 	require.ErrorIs(t, err, boom)
@@ -322,7 +319,6 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	_, err = e.with(m).SetCategory(ctx, e.otherUser, id, docsbot.CatPassport, active(docsbot.ProviderGoogle))
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	require.NoError(t, e.with(m).EnqueueSync(ctx, e.otherUser, id))
 	queued, err := e.with(m).RetrySync(ctx, e.otherUser, id)
 	require.NoError(t, err)
 	require.False(t, queued)
@@ -344,33 +340,41 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.Zero(t, m.calls, "and queues nothing")
 }
 
-func TestSyncs_enqueueSyncGuards(t *testing.T) {
+func TestSyncs_retrySyncGuards(t *testing.T) {
 	tests := []struct {
-		name, backup, sync string
-		wantCalls          int
-		wantSync           string
+		name, backup, sync, reason string
+		wantQueued                 bool
+		wantSync                   string
 	}{
-		{"backed up ok", "backed_up", "ok", 1, "pending"},
-		{"backed up failed", "backed_up", "failed", 1, "pending"},
-		{"missing file", "backed_up", "missing", 0, "missing"},
-		{"not backed up", "pending", "ok", 0, "ok"},
+		{"backed up failed", "backed_up", "failed", "", true, "pending"},
+		{"backed up ok", "backed_up", "ok", "", false, "ok"},
+		{"missing file", "backed_up", "missing", "", false, "missing"},
+		{"not backed up", "pending", "failed", "", false, "failed"},
+		{"left to the user", "backed_up", "failed", "manual", false, "failed"},
+		{"outcome unknown", "backed_up", "failed", "uncertain", false, "failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSyncEnv(t)
 			id := e.seed(t, e.user, "a", tt.backup, tt.sync)
+			_, err := e.pool.Exec(t.Context(), `update documents set sync_reason = nullif($2, '') where id = $1::uuid`, string(id), tt.reason)
+			require.NoError(t, err)
 			m := &marker{pool: e.pool}
 
-			require.NoError(t, e.with(m).EnqueueSync(t.Context(), e.user, id))
+			queued, err := e.with(m).RetrySync(t.Context(), e.user, id)
 
-			require.Equal(t, tt.wantCalls, m.calls)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantQueued, queued)
+			require.Equal(t, btoi(tt.wantQueued), m.calls, "job inserted exactly when queued")
 			require.Equal(t, tt.wantSync, e.row(t, id).Sync)
 		})
 	}
 	t.Run("gone document", func(t *testing.T) {
 		e := newSyncEnv(t)
 		m := &marker{pool: e.pool}
-		require.NoError(t, e.with(m).EnqueueSync(t.Context(), e.user, "00000000-0000-0000-0000-000000000001"))
+		queued, err := e.with(m).RetrySync(t.Context(), e.user, "00000000-0000-0000-0000-000000000001")
+		require.NoError(t, err)
+		require.False(t, queued)
 		require.Zero(t, m.calls)
 	})
 }
@@ -620,20 +624,49 @@ func TestSyncs_transitionSyncStatusStoresAndClearsReason(t *testing.T) {
 	require.Empty(t, got.SyncReason)
 }
 
-func TestSyncs_enqueueSyncBumpsVersionAndClock(t *testing.T) {
-	e := newSyncEnv(t)
-	id := e.seed(t, e.user, "a", "backed_up", "ok")
-	_, err := e.pool.Exec(t.Context(), `update documents set updated_at = now() - interval '2 days' where id = $1::uuid`, string(id))
-	require.NoError(t, err)
-	before := e.row(t, id)
+// An edit also moves meta_version on, so a remote completion that started before
+// it cannot settle it; a retry sends the same version again.
+func TestSyncs_queuedSyncRestartsTheStuckClock(t *testing.T) {
+	google := active(docsbot.ProviderGoogle)
+	tests := []struct {
+		name, sync string
+		wantMeta   int
+		run        func(ctx context.Context, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) (bool, error)
+	}{
+		{"set title", "ok", 1, func(ctx context.Context, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+			return repo.SetTitle(ctx, user, id, "Новое", google)
+		}},
+		{"set category", "ok", 1, func(ctx context.Context, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+			return repo.SetCategory(ctx, user, id, docsbot.CatPassport, google)
+		}},
+		{"replace content", "ok", 1, func(ctx context.Context, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+			return repo.ReplaceContent(ctx, user, id, docsbot.IncomingFile{Kind: docsbot.KindDocument, FileID: "new", FileUniqueID: "new-u"}, google)
+		}},
+		{"retry sync", "failed", 0, func(ctx context.Context, repo *adapters, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+			return repo.RetrySync(ctx, user, id)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t)
+			id := e.seed(t, e.user, "a", "backed_up", tt.sync)
+			_, err := e.pool.Exec(t.Context(), `update documents set updated_at = now() - interval '2 days' where id = $1::uuid`, string(id))
+			require.NoError(t, err)
+			m := &marker{pool: e.pool}
 
-	require.NoError(t, e.with(&marker{pool: e.pool}).EnqueueSync(t.Context(), e.user, id))
+			changed, err := tt.run(t.Context(), e.with(m), e.user, id)
 
-	after := e.row(t, id)
-	require.Equal(t, before.Meta+1, after.Meta, "a stale parallel MarkSynced must lose")
-	var fresh bool
-	require.NoError(t, e.pool.QueryRow(t.Context(), `select updated_at > now() - interval '1 minute' from documents where id = $1::uuid`, string(id)).Scan(&fresh))
-	require.True(t, fresh, "the stuck clock starts at enqueue")
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.Equal(t, 1, m.calls)
+			r := e.row(t, id)
+			require.Equal(t, "pending", r.Sync)
+			require.Equal(t, tt.wantMeta, r.Meta)
+			var fresh bool
+			require.NoError(t, e.pool.QueryRow(t.Context(), `select updated_at > now() - interval '1 minute' from documents where id = $1::uuid`, string(id)).Scan(&fresh))
+			require.True(t, fresh, "the stuck clock starts when the sync is queued")
+		})
+	}
 }
 
 func TestSyncs_stuckSyncsListsOnlyOldPendingBackedUp(t *testing.T) {
@@ -661,21 +694,6 @@ func TestSyncs_stuckSyncsListsOnlyOldPendingBackedUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, stuck, got[0].ID)
-}
-
-func TestSyncs_claimFailedRetryKeepsClockFresh(t *testing.T) {
-	e := newSyncEnv(t)
-	id := e.seed(t, e.user, "a", "backed_up", "failed")
-	_, err := e.pool.Exec(t.Context(), `update documents set updated_at = now() - interval '2 days' where id = $1::uuid`, string(id))
-	require.NoError(t, err)
-
-	queued, err := e.with(&marker{pool: e.pool}).RetrySync(t.Context(), e.user, id)
-
-	require.NoError(t, err)
-	require.True(t, queued)
-	var fresh bool
-	require.NoError(t, e.pool.QueryRow(t.Context(), `select updated_at > now() - interval '1 minute' from documents where id = $1::uuid`, string(id)).Scan(&fresh))
-	require.True(t, fresh)
 }
 
 func TestSyncs_transitionSyncStatusIsConditional(t *testing.T) {
