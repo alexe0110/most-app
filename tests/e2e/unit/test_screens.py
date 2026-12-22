@@ -20,6 +20,8 @@ CARD = f"🖼 {RUN}\n🗂 Другое · PNG · 1\u00a0КБ\n📅 Сохран�
 YANDEX_COPY = f"☁️ Загружен на Яндекс Диск · копия в Telegram\nФайл «{RUN}.png» в папке «Другое»."
 
 
+UNCONFIRMED = "Документ удалён. Не удалось подтвердить удаление файла на Google Диске. Проверь облако."
+LEFT_IN_CLOUD = "Документ удалён. Файл остался на Google Диске — удали его вручную."
 ADDED = f"✅ Добавил в пак «{RUN}-a» (2 из 120)."
 SIZES = ("3×3 · 9", "4×4 · 16", "6×6 · 36", "7×7 · 49")
 
@@ -140,12 +142,26 @@ def test_document_label(label: str, expected: str) -> None:
     ("Нашёл 1 документ:", (f"📄 {RUN}-2",), True),
     (f"Ничего не нашёл по «{RUN}».", (), True),
     ("Документ удалён 🗑", ("📂 Мои документы",), True),
+    ("Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию.", (), True),
+    (UNCONFIRMED, (), False),
+    (LEFT_IN_CLOUD, (), False),
     ("Нашёл 1 документ:", (f"📄 {RUN}",), False),
     (f"Удалить «{RUN}»? Вернуть его будет нельзя.", ("Да, удалить", "Отмена"), False),
     ("Что-то пошло не так. Попробуй ещё раз через минуту — твои документы на месте.", (), False),
 ])
 def test_is_deleted(text: str, labels: tuple[str, ...], expected: bool) -> None:
     assert screens_files.is_deleted(screen(text, *labels), RUN) is expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    (UNCONFIRMED, True),
+    (LEFT_IN_CLOUD, True),
+    ("Документ удалён 🗑", False),
+    ("Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию.", False),
+    (f"Удалить «{RUN}»? Файл на Google Диске попадёт в корзину.", False),
+])
+def test_is_file_left(text: str, expected: bool) -> None:
+    assert screens_files.is_file_left(screen(text)) is expected
 
 
 def test_inline_result() -> None:

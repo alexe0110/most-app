@@ -8,7 +8,8 @@ from typing import Any
 from telethon.tl.custom import Message
 
 from config import ScenarioFailure, require
-from screens_files import Cloud, Counts, counts, document_label, is_card, is_deleted, is_stored
+from screens_files import (BACK, CHANGE_CATEGORY, CONFIRM_DELETE, DELETE, ONE_BY_ONE, OTHER, RENAME, Cloud, Counts,
+                           counts, document_label, is_card, is_deleted, is_stored)
 from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, rpc, starts, text_of
 
 
@@ -43,12 +44,12 @@ async def send_group(chat: BotChat, files: list[BytesIO], caption: str) -> tuple
     return sent, titles
 
 
-async def pick_category(chat: BotChat, sent: Message, question: str, category: str = "Другое") -> None:
+async def pick_category(chat: BotChat, sent: Message, question: str, category: str = OTHER) -> None:
     picker = await chat.wait(sent, lambda m: starts(m, question) and has_button(m, category), "Выбор категории")
     await chat.click(picker, category)
 
 
-async def save_one(chat: BotChat, file: BytesIO, title: str, category: str = "Другое",
+async def save_one(chat: BotChat, file: BytesIO, title: str, category: str = OTHER,
                    timeout: float = UPLOAD_TIMEOUT) -> Message:
     """Sends a file and picks its category. Returns the sent message: the picker may disappear in a common status."""
     sent = await chat.upload([file], title, timeout)
@@ -60,7 +61,7 @@ async def save_one(chat: BotChat, file: BytesIO, title: str, category: str = "Д
 async def save_images_one_by_one(chat: BotChat, images: list[BytesIO], caption: str) -> tuple[Message, list[str]]:
     sent, titles = await send_group(chat, images, caption)
     choice = await chat.wait(sent, lambda m: starts(m, f"Альбом: {len(images)} изображения"), "Выбор для альбома")
-    await chat.click(choice, "💾 Сохранить по одному")
+    await chat.click(choice, ONE_BY_ONE)
     await pick_category(chat, sent, "Выбери категорию для альбома:")
     return sent, titles
 
@@ -74,7 +75,7 @@ async def find(chat: BotChat, title: str) -> Message:
 async def open_card(chat: BotChat, page: Message, title: str) -> Message:
     """Opens a document from a page of a list or a search."""
     await chat.click(page, document_label(page, title))
-    return await chat.wait(page, lambda m: is_card(m, title) and has_button(m, "⬅ Назад"), "Карточка из списка")
+    return await chat.wait(page, lambda m: is_card(m, title) and has_button(m, BACK), "Карточка из списка")
 
 
 async def reopen_until_stored(chat: BotChat, title: str, cloud: Cloud, file: str, folder: str) -> None:
@@ -92,7 +93,7 @@ async def answer(chat: BotChat, text: str) -> None:
 
 
 async def rename(chat: BotChat, card: Message, old: str, new: str) -> Message:
-    await chat.click(card, "✏ Название")
+    await chat.click(card, RENAME)
     prompt = await chat.wait(card, lambda m: starts(m, f"Сейчас: «{old}»"), "Запрос названия")
     await answer(chat, new)
     renamed = await chat.wait(prompt, lambda m: is_card(m, new), "Карточка с новым названием")
@@ -101,16 +102,15 @@ async def rename(chat: BotChat, card: Message, old: str, new: str) -> Message:
 
 
 async def change_category(chat: BotChat, card: Message, title: str, category: str) -> Message:
-    await chat.click(card, "🗂 Категория")
+    await chat.click(card, CHANGE_CATEGORY)
     picker = await chat.wait(card, lambda m: starts(m, f"Новая категория для «{title}»"), "Выбор новой категории")
     await chat.click(picker, category)
     return await chat.wait(picker, lambda m: is_card(m, title, category), "Карточка с новой категорией")
 
 
-async def set_reminder(chat: BotChat, screen: Message, button: str, title: str, expires: date, days: int) -> Message:
-    """Types the expiry date and picks «За N дней»; returns the card with this reminder."""
+async def set_reminder(chat: BotChat, screen: Message, title: str, expires: date, days: int) -> Message:
+    """Types the expiry date after «⏰ Срок» or «⏰ Изменить дату» and picks «За N дней»; returns the card."""
     remind = f"{expires - timedelta(days=days):%d.%m.%Y}"
-    await chat.click(screen, button)
     prompt = await chat.wait(screen, lambda m: starts(m, "Пришли дату окончания срока"), "Запрос даты")
     await answer(chat, f"{expires:%d.%m.%Y}")
     leads = await chat.wait(prompt, lambda m: starts(m, f"Срок: {expires:%d.%m.%Y}"), "Выбор напоминания")
@@ -129,10 +129,10 @@ async def delete_document(chat: BotChat, title: str, note: str = "Вернуть
         note: What the confirmation says about the consequences.
     """
     card = await open_card(chat, await find(chat, title), title)
-    await chat.click(card, "🗑 Удалить")
+    await chat.click(card, DELETE)
     question = await chat.wait(card, lambda m: starts(m, f"Удалить «{title}»"), "Подтверждение удаления")
     require(note in text_of(question), "Подтверждение не говорит, что будет с файлом.")
-    await chat.click(question, "Да, удалить")
+    await chat.click(question, CONFIRM_DELETE)
     await chat.wait(question, lambda m: is_deleted(m, title), "Документ удалён")
     sent = await chat.send(title)
     page = await chat.wait(sent, lambda m: starts(m, "Нашёл", "Ничего не нашёл"), "Поиск после удаления")
@@ -142,6 +142,8 @@ async def delete_document(chat: BotChat, title: str, note: str = "Вернуть
 
 async def send_inline_result(chat: BotChat, result: Any) -> bytes:
     """Sends an inline result to Saved Messages, the one other chat nobody else reads, and removes it again."""
+    # Said before the file is sent: if the answer is lost, its message is not known and stays there.
+    chat.dump.check_by_hand("Telegram: в «Избранном» нет файла этого запуска. Если есть, удали его.")
     chat.dump.action("inline_send")
     saved = await rpc("Отправка в «Избранное»", result.click("me"))
     require(saved is not None, "Не подтверждена отправка в «Избранное».")

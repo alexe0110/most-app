@@ -6,7 +6,8 @@ from telethon import functions, types
 from telethon.tl.custom import Message
 
 from config import require
-from screens_stickers import MOSAIC, MOSAIC_TITLE, OPEN_PACK, is_new_sticker, is_pack_list, names_pack, pack_label
+from screens_stickers import (CONFIRM_DELETE, DELETE_PACK, EMOJI, MAKE_MOSAIC, MOSAIC_TITLE, MOSAICS, OPEN_PACK,
+                              is_new_sticker, is_pack_list, names_pack, pack_label)
 from synthetic import png
 from telegram_local import BotChat, button_link, has_button, rpc, starts, text_of
 
@@ -37,7 +38,7 @@ async def check_sticker_is_from(chat: BotChat, sticker: Message, link: str) -> N
 async def send_image(chat: BotChat, name: str) -> Message:
     """Sends an image without a caption; the bot asks for an emoji."""
     sent = await chat.upload([png(name)])
-    return await chat.wait(sent, lambda m: starts(m, "Какой эмодзи") and has_button(m, MOSAIC), "Выбор эмодзи")
+    return await chat.wait(sent, lambda m: starts(m, "Какой эмодзи") and has_button(m, MAKE_MOSAIC), "Выбор эмодзи")
 
 
 async def wait_added(chat: BotChat, since: Message, title: str) -> str:
@@ -57,7 +58,7 @@ async def start_pack(chat: BotChat, title: str, image: str) -> str:
     chat.dump.check_by_hand(f"Telegram: пак «{title}» не остался. Если остался, удали его через @Stickers.")
     sent = await chat.send(f"/newpack {title}")
     await chat.wait(sent, lambda m: names_pack(m, title), "Название следующего пака")
-    sent = await chat.upload([png(image)], "😎")
+    sent = await chat.upload([png(image)], EMOJI)
     link = await wait_added(chat, sent, title)
     chat.dump.created(title, link)
     await wait_sticker(chat, sent)
@@ -74,7 +75,7 @@ async def open_pack(chat: BotChat, title: str, link: str) -> Message:
     page = await open_packs(chat)
     require(pack_label(page, title), "Пака нет в /packs.")
     await chat.click(page, pack_label(page, title))
-    card = await chat.wait(page, lambda m: names_pack(m, title) and has_button(m, "🗑 Удалить пак"), "Карточка пака")
+    card = await chat.wait(page, lambda m: names_pack(m, title) and has_button(m, DELETE_PACK), "Карточка пака")
     require(button_link(card, OPEN_PACK) == link, "Карточка ведёт на другой пак.")
     return card
 
@@ -82,24 +83,24 @@ async def open_pack(chat: BotChat, title: str, link: str) -> Message:
 async def open_top_mosaic(chat: BotChat) -> Message | None:
     """Opens the newest mosaic with the default title; None if there is none."""
     packs = await open_packs(chat)
-    if not has_button(packs, "🧩 Мозаики"):
+    if not has_button(packs, MOSAICS):
         return None
-    await chat.click(packs, "🧩 Мозаики")
+    await chat.click(packs, MOSAICS)
     page = await chat.wait(packs, lambda m: starts(m, "Твои мозаики"), "Список мозаик")
     label = pack_label(page, MOSAIC_TITLE)
     if not label:
         return None
     await chat.click(page, label, first=True)
-    return await chat.wait(page, lambda m: names_pack(m, MOSAIC_TITLE) and has_button(m, "🗑 Удалить пак"),
+    return await chat.wait(page, lambda m: names_pack(m, MOSAIC_TITLE) and has_button(m, DELETE_PACK),
                            "Карточка мозаики")
 
 
 async def confirm_deletion(chat: BotChat, card: Message, title: str, *, vouched: bool = False) -> None:
     """Deletes the pack whose card is open. vouched: see BotChat.click."""
-    await chat.click(card, "🗑 Удалить пак", vouched=vouched)
+    await chat.click(card, DELETE_PACK, vouched=vouched)
     question = await chat.wait(card, lambda m: starts(m, "Удалить пак") and names_pack(m, title),
                                "Подтверждение удаления")
-    await chat.click(question, "🗑 Да, удалить", vouched=vouched)
+    await chat.click(question, CONFIRM_DELETE, vouched=vouched)
     await chat.wait(question, lambda m: "Удалил пак" in text_of(m) and names_pack(m, title), "Пак удалён", WORK_TIMEOUT)
 
 

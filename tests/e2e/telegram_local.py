@@ -1,7 +1,8 @@
 """Local user session and bounded interactions with the verified dev bot."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 import getpass
 from io import BytesIO
 import mimetypes
@@ -9,7 +10,8 @@ import time
 from typing import Any
 
 from telethon import TelegramClient, functions, types
-from telethon.errors import NetworkMigrateError, PhoneMigrateError, SessionPasswordNeededError
+from telethon.errors import (BotResponseTimeoutError, NetworkMigrateError, PhoneMigrateError,
+                             SessionPasswordNeededError)
 from telethon.tl.custom import Message
 from telethon.tl.custom.file import File
 
@@ -20,6 +22,8 @@ from dump import Attachment, Dump, Screen, button_title, numberless
 RPC_TIMEOUT = 20
 REPLY_TIMEOUT = 30
 UPLOAD_TIMEOUT = 120
+UPLOAD_FLOOD_WAIT = 60
+UPLOAD_RETRIES = 5
 POLL_INTERVAL = 1
 HISTORY_LIMIT = 100
 LAST_SCREENS = 10
@@ -35,6 +39,22 @@ async def rpc(phase: str, operation: Awaitable[Any], timeout: float = RPC_TIMEOU
         raise ScenarioFailure(f"{phase}: истекло время ожидания.") from None
     except Exception:
         raise ScenarioFailure(f"{phase}: ошибка Telegram или соединения.") from None
+
+
+@contextmanager
+def patient_upload(client: TelegramClient) -> Iterator[None]:
+    """Lets Telegram slow an upload down: without Premium it asks to wait between the parts of a large file.
+
+    Only an upload may be repeated: a part is stored under its number, and the message keeps its random_id.
+    """
+    # Telethon sleeps out a wait within the threshold, but repeats the request only if it has attempts left.
+    # Their number has no public setter; the version of the library is pinned.
+    before = client.flood_sleep_threshold, client._request_retries
+    client.flood_sleep_threshold, client._request_retries = UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES
+    try:
+        yield
+    finally:
+        client.flood_sleep_threshold, client._request_retries = before
 
 
 def confirm(question: str) -> None:
@@ -167,9 +187,10 @@ class BotChat:
         info = [Attachment(mimetypes.guess_type(file.name)[0] or "", len(file.getbuffer()), file.name)
                 for file in files]
         self.dump.action("upload", text=caption, files=info)
-        result = await rpc("Отправка синтетического файла", self.client.send_file(
-            self.peer, files if len(files) > 1 else files[0], caption=caption, force_document=True, parse_mode=None),
-            timeout)
+        with patient_upload(self.client):
+            result = await rpc("Отправка синтетического файла", self.client.send_file(
+                self.peer, files if len(files) > 1 else files[0], caption=caption, force_document=True,
+                parse_mode=None), timeout)
         messages = result if isinstance(result, list) else [result]
         require(len(messages) == len(files), "Не подтверждена отправка всех файлов в dev-чат.")
         if len(messages) > 1:
@@ -201,16 +222,14 @@ class BotChat:
         require(fresh is not None, "Сообщение с кнопкой исчезло.")
         buttons = [button for button in callback_buttons(fresh) if button_label(button) == label]
         require(len(buttons) == 1 or first and buttons, "Ожидаемая кнопка отсутствует или неоднозначна.")
-        require(numberless(label) in self.dump.words.clickable or button_title(label).startswith(self.dump.run_name),
-                "Этой кнопки нет в списке разрешённых.")
+        words = self.dump.words
+        require(numberless(words.unsigned(label)) in words.clickable
+                or button_title(label).startswith(self.dump.run_name), "Этой кнопки нет в списке разрешённых.")
         if "удалить" in label.casefold():
             same = text_of(fresh) == text_of(message) and fresh.reply_markup == message.reply_markup
             require(len(buttons) == 1 and (vouched and same or self.dump.run_name in text_of(fresh)),
                     "Удалять можно только то, что создано этим запуском.")
-        answer = await rpc("Нажатие кнопки", self.client(functions.messages.GetBotCallbackAnswerRequest(
-            peer=self.peer, msg_id=fresh.id, data=buttons[0].type.data)))
-        if answer.message:
-            self.dump.toast(plain(answer.message))
+        await rpc("Нажатие кнопки", self._press(fresh.id, buttons[0].type.data))
 
     async def wait(
         self, since: Message, matches: Matcher, expected: str, timeout: float = REPLY_TIMEOUT
@@ -233,6 +252,12 @@ class BotChat:
             return found
 
         return await self._poll(read, lambda: [screen_of(m) for m in seen[:LAST_SCREENS]], expected, timeout)
+
+    async def check_never_said(self, since: Message, matches: Matcher, expected: str) -> None:
+        """Fails if the bot has sent such a message since then: background jobs report their errors on their own."""
+        said = [m for m in await self._history(since.id) if self._from_bot(m) and matches(m)]
+        self.dump.answer([screen_of(m) for m in said], expected, 0, "fail" if said else "ok")
+        require(not said, f"{expected}: бот сообщил обратное.")
 
     async def wait_deleted(self, message: Message, expected: str, timeout: float = REPLY_TIMEOUT) -> None:
         """Waits until the bot removes a message, e.g. the new title the user has typed."""
@@ -260,6 +285,17 @@ class BotChat:
         require(message.file is not None, "В сообщении нет файла.")
         self.dump.action("download", files=[attachment_of(message.file)])
         return await rpc("Получение файла", self.client.download_media(message, file=bytes), UPLOAD_TIMEOUT)
+
+    async def _press(self, message_id: int, data: bytes) -> None:
+        try:
+            answer = await self.client(functions.messages.GetBotCallbackAnswerRequest(
+                peer=self.peer, msg_id=message_id, data=data))
+        except BotResponseTimeoutError:
+            # The bot has the press and may still act on it, so it is the next wait that decides.
+            self.dump.late_toast()
+        else:
+            if answer.message:
+                self.dump.toast(plain(answer.message))
 
     def _own(self, messages: list[Message]) -> Message:
         require(all(m.out and m.chat_id == self.peer.user_id for m in messages), "Не подтверждена отправка в dev-чат.")

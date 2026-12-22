@@ -4,8 +4,8 @@ Expectations come from docs/products/most-stickers.md. Run one at a time: make t
 """
 
 from config import LocalConfig, require
-from screens_stickers import (ADD_TO_MINE, DELETE_STICKER, MAKE_CURRENT, MOSAIC, MOSAIC_TITLE, OPEN_MOSAIC,
-                              is_same_mosaic, names_pack, no_free_mosaics, pack_label, smallest_grid)
+from screens_stickers import (ADD, ADD_TO_MINE, DELETE_STICKER, EMOJI, MAKE_CURRENT, MAKE_MOSAIC, MOSAIC_TITLE,
+                              OPEN_MOSAIC, is_same_mosaic, names_pack, no_free_mosaics, pack_label, smallest_grid)
 from steps_stickers import (WORK_TIMEOUT, check_sticker_is_from, confirm_deletion, delete_pack, open_pack, open_packs,
                             open_top_mosaic, public_sticker, send_image, start_pack, wait_added, wait_sticker)
 from synthetic import png
@@ -28,10 +28,10 @@ async def test_s1(chat: BotChat, local_config: LocalConfig, run_name: str) -> No
 
     chat.stage("Стикер через превью")
     question = await send_image(chat, f"{run_name}-2")
-    await chat.click(question, "😎")
-    preview = await chat.wait(question, lambda m: m.photo and has_button(m, "➕ Добавить"), "Превью стикера",
+    await chat.click(question, EMOJI)
+    preview = await chat.wait(question, lambda m: m.photo and has_button(m, ADD), "Превью стикера",
                               WORK_TIMEOUT)
-    await chat.click(preview, "➕ Добавить")
+    await chat.click(preview, ADD)
     require(await wait_added(chat, question, first) == link, "Второй стикер попал в другой пак.")
     sticker = await wait_sticker(chat, question)
 
@@ -61,7 +61,7 @@ async def test_s1(chat: BotChat, local_config: LocalConfig, run_name: str) -> No
     require("Стикеров: 2 " in text_of(card), "В первом паке должно быть 2 стикера.")
     await chat.click(card, MAKE_CURRENT)
     await chat.wait(card, lambda m: names_pack(m, first) and not has_button(m, MAKE_CURRENT), "Первый пак стал текущим")
-    sent = await chat.upload([png(f"{run_name}-4")], "😎")
+    sent = await chat.upload([png(f"{run_name}-4")], EMOJI)
     require(await wait_added(chat, sent, first) == link, "Стикер попал не в текущий пак.")
     await wait_sticker(chat, sent)
 
@@ -83,7 +83,7 @@ async def test_s2(chat: BotChat, run_name: str) -> None:
 
     chat.stage("Выбор сетки")
     question = await send_image(chat, f"{run_name}-1")
-    await chat.click(question, MOSAIC)
+    await chat.click(question, MAKE_MOSAIC)
     sizes = await chat.wait(question, lambda m: smallest_grid(m) or no_free_mosaics(m), "Размеры мозаики",
                             WORK_TIMEOUT)
     require(not no_free_mosaics(sizes), "Бесплатные мозаики закончились: подожди или запусти на аккаунте с Pro.")

@@ -12,22 +12,39 @@ from dump import BotWords, button_title
 from telegram_local import button_label, callback_buttons, plain, starts, text_of
 
 
+OTHER = "Другое"
+WORK = "Работа"
 CATEGORIES = frozenset({
     "Паспорт и ID", "Справки", "Страховки", "Недвижимость", "Чеки и гарантии", "Авто", "Медицина", "Путешествия",
-    "Учёба", "Работа", "Другое",
+    "Учёба", WORK, OTHER,
 })
 
-CLICKABLE = CATEGORIES | {f"{category} (N)" for category in CATEGORIES} | {
-    "📨 Во входящие", "📨 Входящие (N)", "💾 Сохранить по одному",
-    "📤 Прислать", "✏ Название", "🗂 Категория", "🗂 Разложить", "⬅ Назад", "⬅ Категории",
-    "⏰ Срок", "⏰ до N.N.N", "За N дней · N.N.N", "⏰ Изменить дату", "🗑 Удалить напоминание",
-    "🗑 Удалить", "Да, удалить",
-}
+INBOX = "📨 Входящие"
+TO_INBOX = "📨 Во входящие"
+ONE_BY_ONE = "💾 Сохранить по одному"
+SEND = "📤 Прислать"
+RENAME = "✏ Название"
+CHANGE_CATEGORY = "🗂 Категория"
+SORT = "🗂 Разложить"
+SET_EXPIRY = "⏰ Срок"
+CHANGE_DATE = "⏰ Изменить дату"
+DELETE_REMINDER = "🗑 Удалить напоминание"
+DELETE = "🗑 Удалить"
+CONFIRM_DELETE = "Да, удалить"
+BACK = "⬅ Назад"
+INLINE_ON = "🔗 Из любого чата: вкл"
+
+# Only what the scenarios press: a wrong step then stops at the guard, not at a document of the owner.
+CLICKABLE = frozenset({
+    OTHER, WORK, f"{WORK} (N)", f"{INBOX} (N)", TO_INBOX, ONE_BY_ONE, SEND, RENAME, CHANGE_CATEGORY,
+    SET_EXPIRY, "⏰ до N.N.N", "За N дней · N.N.N", CHANGE_DATE, DELETE_REMINDER, DELETE, CONFIRM_DELETE, BACK,
+})
 
 WORDS = BotWords(
     # Besides the categories: words the texts put in quotes and the folder of old Yandex Disk copies.
     titles=CATEGORIES | {"Входящие", "Повторить", "Название", "полис", "паспорт", "Копии Most"},
-    labels=CLICKABLE | {
+    labels=CLICKABLE | CATEGORIES | {f"{category} (N)" for category in CATEGORIES} | {
+        SORT, "⬅ Категории",
         "Отмена", "📂 Мои документы", "Открыть документ", "Сообщить о проблеме", "💬 Написать разработчикам",
         "🛠 Преобразовать", "🛠 Сжать или в PDF", "🛠 Действия с PDF", "ℹ О файле", "📄 Собрать в один PDF",
         "За N день · N.N.N", "В день срока · N.N.N", "⏰ Когда напомнить", "⏰ Сроки (N)", "N", "N/N",
@@ -36,13 +53,13 @@ WORDS = BotWords(
         "☁ Открыть", "☁ Открыть папку", "📁 Папка на Google Диске", "📁 Папка категории",
         "☁ Загрузить заново", "☁ Загрузить в облако",
         "🔁 Повторить", "🔁 Повторить (N)", "🔁 Повторить загрузку (N)", "🔎 Проверить копии",
-        "🔗 Из любого чата: вкл", "🔗 Из любого чата: выкл", "📤 Прислать все документы", "🗑 Удалить мои данные",
+        INLINE_ON, "🔗 Из любого чата: выкл", "📤 Прислать все документы", "🗑 Удалить мои данные",
     },
     clickable=CLICKABLE,
     reasons=frozenset({
         "нет места на Google Диске", "нет места на Яндекс Диске", "доступ отозван", "Google Диск не отвечает",
         "Яндекс Диск не отвечает", "больше N МБ", "аккаунт копии не проверен", "копия в другом аккаунте",
-        "копия в другом облаке", "только в Telegram",
+        "копия в другом облаке", "только в Telegram", "копию нужно проверить вручную",
     }),
     between_titles=frozenset({
         " в папке ", " и файл ", ". Ищу по названию и категории: попробуй часть названия, например ",
@@ -52,7 +69,6 @@ WORDS = BotWords(
 
 ON_GOOGLE = "☁ Google Диск · копия в Telegram"
 NO_CLOUD = "Облако: не подключено"
-INLINE_ON = "🔗 Из любого чата: вкл"
 ALREADY_SAVED = "Этот документ у тебя уже есть:"
 TOO_LARGE = "📥 Только в Telegram: больше 20 МБ"
 
@@ -87,7 +103,7 @@ GOOGLE = Cloud(
     stored=(ON_GOOGLE,),
     edited=("⏳ Обновляю на Google Диске", ON_GOOGLE),
     edited_file="{new}.png",
-    edited_folder="Работа",
+    edited_folder=WORK,
     delete_note="Файл на Google Диске попадёт в корзину",
     check="Google Диск: «{file}» лежит в папке «{folder}», а если документ уже удалён через бота, то в корзине.",
     check_large="Google Диск: файла «{file}» нет ни в папках, ни в корзине, он больше 20 МБ.",
@@ -97,7 +113,7 @@ YANDEX = Cloud(
     stored=("☁ Загружен на Яндекс Диск · копия в Telegram", "{file}", "{folder}"),
     edited=("вручную",),
     edited_file="{old}.png",
-    edited_folder="Другое",
+    edited_folder=OTHER,
     delete_note="Файл на Яндекс Диске я не меняю",
     check="Яндекс Диск: «{file}» лежит в папке «{folder}», бот его не удаляет: удали вручную.",
     check_large="Яндекс Диск: файла «{file}» нет ни в одной папке, он больше 20 МБ.",
@@ -169,8 +185,18 @@ def is_saved(message: Message, title: str) -> bool:
 
 
 def is_deleted(message: Message, title: str) -> bool:
-    """True once a search page without the document or a note about the deletion has replaced the question."""
-    return starts(message, "Нашёл", "Ничего не нашёл", "Документ удал") and not document_label(message, title)
+    """True once a search page without the document or a note about the deletion has replaced the question.
+
+    A note that the file is still in the cloud also begins with «Документ удалён», but it is not a success.
+    """
+    done = (starts(message, "Нашёл", "Ничего не нашёл", "Документ удалён 🗑")
+            or "Файл на Яндекс Диске не менял" in text_of(message))
+    return done and not document_label(message, title)
+
+
+def is_file_left(message: Message) -> bool:
+    """True if the bot says that it has not removed the file from the cloud or does not know that."""
+    return any(note in text_of(message) for note in ("Не удалось подтвердить удаление файла", "Файл остался"))
 
 
 def inline_result(results: Iterable[Any], title: str) -> Any | None:

@@ -15,8 +15,8 @@ HIDDEN = "<скрыто>"
 FOREIGN = "<чужой документ>"
 
 OWN_TITLE = re.compile(r"e2e-[a-z0-9-]+(?: \(\d+\))?(?:\.[a-z0-9]{2,5})?")
-# How Most Stickers ends pack titles without Pro.
-BOT_SUFFIX = re.compile(r" @\w*bot$", re.IGNORECASE)
+# How Most Stickers ends pack titles without Pro; a long title on a button is cut.
+BOT_SUFFIX = re.compile(r" @\w*(?:bot|…)$", re.IGNORECASE)
 PACK_LINK = re.compile(r"https://t\.me/add(?:stickers|emoji)/\w+")
 # «☁ 📄 title» in lists, «31.12.2030 · title» among the reminders.
 TITLE_BUTTON = re.compile(r"(?:[^\w\s]+ )*(?:\d\d\.\d\d\.\d{4} · )?(.*)", re.DOTALL)
@@ -55,6 +55,10 @@ class BotWords:
     reasons: frozenset[str] = frozenset()
     between_titles: frozenset[str] = frozenset()
     signs_titles: bool = False
+
+    def unsigned(self, title: str) -> str:
+        """The title without the name of the bot, if this bot adds it."""
+        return BOT_SUFFIX.sub("", title) if self.signs_titles else title
 
 
 @dataclass(frozen=True)
@@ -132,7 +136,7 @@ class Redactor:
         return {**name, "type": self.scrub(file.type), "size": file.size}
 
     def _known(self, title: str) -> bool:
-        bare = BOT_SUFFIX.sub("", title) if self.words.signs_titles else title
+        bare = self.words.unsigned(title)
         return bool(OWN_TITLE.fullmatch(bare)) or numberless(bare) in self.words.titles or bare in self.words.labels
 
     def _by_lines(self, text: str, read: Callable[[str], str]) -> str:
@@ -216,6 +220,10 @@ class Dump:
     def toast(self, text: str) -> None:
         """Adds the pop-up that answered the last click."""
         self._pending["answer"] = {"toast": self._redactor.text(text)}
+
+    def late_toast(self) -> None:
+        """Notes that the bot was late to answer the last click; the next screens show whether it worked."""
+        self._pending["answer"] = {"toast_late": True}
 
     def answer(self, screens: Iterable[Screen], expected: str, waited: float, result: str) -> None:
         """Writes the line of a wait: what was expected and what the bot showed."""

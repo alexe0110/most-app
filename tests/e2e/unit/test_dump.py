@@ -86,6 +86,7 @@ def test_buttons(files: Redactor, label: str, shown: bool) -> None:
     # Status lines.
     (f"• ✅ {RUN} (1)", None),
     (f"• ⚠ {RUN} — больше 20 МБ", None),
+    (f"• ⚠ {RUN} — копию нужно проверить вручную", None),
     ("• ✅ Паспорт Иванова", f"• ✅ {FOREIGN}"),
     ("• ⚠ Паспорт Иванова — доступ отозван", f"• ⚠ {FOREIGN}"),
     (f"• ⚠ {RUN} — Паспорт Иванова", f"• ⚠ {RUN} — {FOREIGN}"),

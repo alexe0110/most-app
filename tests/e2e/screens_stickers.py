@@ -8,18 +8,31 @@ from dump import BotWords, button_title
 from telegram_local import button_label, button_link, callback_buttons, has_button, starts, text_of
 
 
-# «🗑 Удалить» is not here: in this bot it confirms wiping all the data of the user.
+EMOJI = "😎"
+ADD = "➕ Добавить"
+ADD_TO_MINE = "➕ В мой пак"
+UNDO = "↩ Отменить добавление"
+DELETE_STICKER = "🗑 Удалить из пака"
+MAKE_CURRENT = "✅ Сделать текущим"
+DELETE_PACK = "🗑 Удалить пак"
+CONFIRM_DELETE = "🗑 Да, удалить"
+OPEN_PACK = "📦 Открыть пак"
+MAKE_MOSAIC = "🧩 Мозаика из эмодзи"
+MOSAICS = "🧩 Мозаики"
+MOSAIC_TITLE = "Мозаика"
+OPEN_MOSAIC = "🧩 Открыть набор"
+
+# Only what the scenarios press. «🗑 Удалить» must never be here: in this bot it confirms wiping all the data.
 CLICKABLE = frozenset({
-    "😀", "😂", "😍", "😎", "👍", "❤", "🔥", "😢",
-    "➕ Добавить", "➕ В мой пак", "🗑 Удалить из пака",
-    "✅ Сделать текущим", "🗑 Удалить пак", "🗑 Да, удалить", "⬅ К списку",
-    "🧩 Мозаика из эмодзи", "N×N · N", "🧩 Мозаики", "🧩 Мозаика",
+    EMOJI, ADD, ADD_TO_MINE, DELETE_STICKER, MAKE_CURRENT, DELETE_PACK, CONFIRM_DELETE,
+    MAKE_MOSAIC, "N×N · N", MOSAICS, f"🧩 {MOSAIC_TITLE}",
 })
 
 WORDS = BotWords(
-    titles=frozenset({"Мои стикеры", "Мои стикеры N", "Мозаика", "Повторить"}),
+    titles=frozenset({"Мои стикеры", "Мои стикеры N", MOSAIC_TITLE, "Повторить"}),
     labels=CLICKABLE | {
-        "✏ Изменить эмодзи", "↩ Отменить добавление", "📦 Открыть пак", "🧩 Открыть набор", "📦 Стикер-паки",
+        "😀", "😂", "😍", "👍", "❤", "🔥", "😢", "⬅ К списку",
+        "✏ Изменить эмодзи", UNDO, OPEN_PACK, OPEN_MOSAIC, "📦 Стикер-паки",
         "✏ Переименовать", "Сохранить", "🖼 Обложка", "🖼 Сделать обложкой", "Сбросить обложку",
         "Повторить", "Отмена", "⏹ Остановить", "⬅ Назад", "Дальше ➡", "⬅ К паку",
         "⭐ Pro за N звёзд", "⭐ Продлить за N", "🗑 Удалить мои данные", "🗑 Удалить",
@@ -31,24 +44,16 @@ WORDS = BotWords(
     signs_titles=True,
 )
 
-ADD_TO_MINE = "➕ В мой пак"
-DELETE_STICKER = "🗑 Удалить из пака"
-MAKE_CURRENT = "✅ Сделать текущим"
-MOSAIC = "🧩 Мозаика из эмодзи"
-MOSAIC_TITLE = "Мозаика"
-OPEN_PACK = "📦 Открыть пак"
-OPEN_MOSAIC = "🧩 Открыть набор"
-
 
 def names_pack(message: Message, title: str) -> bool:
     """True if the text names the pack; without Pro its title may be shown with the name of the bot at the end."""
-    return bool(re.search(rf"«{re.escape(title)}(?: @\w+)?»", text_of(message)))
+    return title in map(WORDS.unsigned, re.findall("«([^«»]*)»", text_of(message)))
 
 
 def pack_label(page: Message, title: str) -> str:
     """The label of the top button of a pack with this title in /packs; "" if there is none."""
     labels = [button_label(button) for button in callback_buttons(page)]
-    return next((label for label in labels if re.fullmatch(rf"{re.escape(title)}(?: @\S*)?", button_title(label))), "")
+    return next((label for label in labels if WORDS.unsigned(button_title(label)) == title), "")
 
 
 def is_pack_list(message: Message) -> bool:
@@ -57,7 +62,7 @@ def is_pack_list(message: Message) -> bool:
 
 def is_new_sticker(message: Message) -> bool:
     """True for the sticker that the bot sends after it has put it into a pack."""
-    return message.sticker is not None and has_button(message, "↩ Отменить добавление")
+    return message.sticker is not None and has_button(message, UNDO)
 
 
 def smallest_grid(message: Message) -> str:

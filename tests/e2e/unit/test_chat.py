@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from telethon import types
+from telethon import TelegramClient, functions, types
+from telethon.errors import BotResponseTimeoutError, FloodPremiumWaitError
+from telethon.sessions import MemorySession
 from telethon.tl.custom import Message
 
 from config import ScenarioFailure
@@ -16,7 +18,7 @@ from dump import FOREIGN, Dump
 import screens_files
 import screens_stickers
 import telegram_local
-from telegram_local import BotChat, button_link
+from telegram_local import UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES, BotChat, button_link, patient_upload
 
 
 RUN = "e2e-f1-1a2b3c4d"
@@ -48,15 +50,26 @@ class FakeClient:
         self.pressed: list[bytes] = []
         self.inline_answers: list[list[Any]] = []
         self.toast: str | None = None
+        self.error: Exception | None = None
+        self.flood_sleep_threshold = 0
+        self._request_retries = 0
+        self.patience: list[tuple[int, int]] = []  # what the settings were during each request that changes something
+
+    def request(self) -> None:
+        self.patience.append((self.flood_sleep_threshold, self._request_retries))
+        if self.error:
+            raise self.error
 
     def put(self, *messages: Message) -> Message:
         self.chat |= {message.id: message for message in messages}
         return messages[-1]
 
     async def send_message(self, peer: Any, text: str, **_: Any) -> Message:
+        self.request()
         return self.put(make_message(max(self.chat) + 1, text, out=True))
 
     async def send_file(self, peer: Any, file: Any, **_: Any) -> Message | list[Message]:
+        self.request()
         files = file if isinstance(file, list) else [file]
         sent = [make_message(max(self.chat) + i, out=True, media=types.MessageMediaDocument(document=document("a.png")))
                 for i, _ in enumerate(files, 1)]
@@ -77,6 +90,7 @@ class FakeClient:
 
     async def __call__(self, request: Any) -> Any:
         self.pressed.append(request.data)
+        self.request()
         return types.messages.BotCallbackAnswer(0, message=self.toast)
 
 
@@ -165,6 +179,26 @@ async def test_click_reads_the_screen_again(chat: BotChat, client: FakeClient) -
     del client.chat[20]
     with pytest.raises(ScenarioFailure, match="исчезло"):
         await chat.click(screen, "📤 Прислать")
+
+
+@pytest.mark.parametrize(("words", "label", "allowed"), [
+    (screens_stickers.WORDS, "🧩 Мозаика @most_dev_bot", True),
+    (screens_stickers.WORDS, "🧩 Мозаика @most_stickers…", True),
+    (screens_stickers.WORDS, "🧩 Мозаика из Рима", False),
+    (screens_stickers.WORDS, "🧩 Свадьба @most_dev_bot", False),
+    (screens_files.WORDS, "Другое @most_dev_bot", False),
+])
+async def test_a_button_may_end_with_the_name_of_the_bot(
+    client: FakeClient, tmp_path: Path, words: Any, label: str, allowed: bool
+) -> None:
+    chat = await open_chat(client, tmp_path, words)
+    screen = client.put(make_message(20, "Твои мозаики.", buttons=(label,)))
+    if allowed:
+        await chat.click(screen, label)
+    else:
+        with pytest.raises(ScenarioFailure, match="разрешённых"):
+            await chat.click(screen, label)
+    assert len(client.pressed) == allowed
 
 
 async def test_click_can_take_the_first_of_equal_buttons(client: FakeClient, tmp_path: Path) -> None:
@@ -262,6 +296,50 @@ async def test_sending_files(chat: BotChat, client: FakeClient) -> None:
         "type": "resend", "files": [{"name": FOREIGN, "type": "image/png", "size": 5}]}
 
 
+async def test_only_an_upload_waits_and_repeats(chat: BotChat, client: FakeClient) -> None:
+    image = BytesIO(b"12345")
+    image.name = f"{RUN}.png"
+    sent = await chat.upload([image], RUN)
+    client.error = RuntimeError()
+    with pytest.raises(ScenarioFailure):
+        await chat.upload([image], RUN)
+    client.error = None
+    await chat.resend(sent)
+    await chat.send("/list")
+    await chat.click(client.put(make_message(40, "Карточка", buttons=("📤 Прислать",))), "📤 Прислать")
+    patient = (UPLOAD_FLOOD_WAIT, UPLOAD_RETRIES)
+    assert client.patience == [patient, patient, (0, 0), (0, 0), (0, 0)]
+
+
+async def test_telethon_repeats_a_part_after_a_premium_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The attempts are a private attribute, so an update of the library must not break this silently."""
+    async def no_sleep(_: float) -> None:
+        pass
+
+    class Sender:
+        def __init__(self) -> None:
+            self.sent = 0
+
+        def send(self, request: Any, ordered: bool) -> asyncio.Future[bool]:
+            self.sent += 1
+            answer = asyncio.get_running_loop().create_future()
+            if self.sent % 2:
+                answer.set_exception(FloodPremiumWaitError(request, 3))
+            else:
+                answer.set_result(True)
+            return answer
+
+    monkeypatch.setattr("telethon.client.users.asyncio.sleep", no_sleep)
+    client = TelegramClient(MemorySession(), 1, "hash", request_retries=0, flood_sleep_threshold=0,
+                            raise_last_call_error=True)
+    sender, part = Sender(), functions.upload.SaveBigFilePartRequest(1, 0, 1, b"")
+    with patient_upload(client):
+        assert await client._call(sender, part) is True
+    with pytest.raises(FloodPremiumWaitError):
+        await client._call(sender, part)
+    assert sender.sent == 3
+
+
 async def test_wait_deleted(chat: BotChat, client: FakeClient) -> None:
     sent = await chat.send(f"{RUN}-new")
     with pytest.raises(ScenarioFailure, match="истекло"):
@@ -283,6 +361,32 @@ async def test_toast_gets_into_the_dump(chat: BotChat, client: FakeClient) -> No
     await chat.click(screen, "📤 Прислать")
     await chat.wait(screen, lambda m: True, "Файл")
     assert steps(chat)[0]["answer"]["toast"] == "Отправляю…"
+
+
+async def test_a_late_answer_to_a_click_is_not_a_failure(chat: BotChat, client: FakeClient) -> None:
+    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
+    client.error = BotResponseTimeoutError(None)
+    await chat.click(screen, "📤 Прислать")
+    client.put(make_message(21, "Готово"))
+    await chat.wait(screen, lambda m: m.raw_text == "Готово", "Файл")
+    (step,) = steps(chat)
+    assert step["answer"] == {"toast_late": True, "messages": [{"text": "Готово"}]} and len(client.pressed) == 1
+    client.error = RuntimeError()
+    with pytest.raises(ScenarioFailure, match="Нажатие кнопки"):
+        await chat.click(screen, "📤 Прислать")
+
+
+async def test_check_never_said(chat: BotChat, client: FakeClient) -> None:
+    client.put(make_message(OLD, "Файл остался"))
+    since = client.put(make_message(20, "Карточка"))
+    client.put(make_message(21, "Документ удалён 🗑"))
+    await chat.check_never_said(since, lambda m: "остался" in m.raw_text, "Файлы удалены")
+    client.put(make_message(22, "Файл остался"))
+    with pytest.raises(ScenarioFailure, match="Файлы удалены: бот сообщил обратное"):
+        await chat.check_never_said(since, lambda m: "остался" in m.raw_text, "Файлы удалены")
+    fine, failed = steps(chat)
+    assert (fine["result"], fine["answer"]["messages"]) == ("ok", [])
+    assert (failed["result"], failed["answer"]["messages"]) == ("fail", [{"text": "Файл остался"}])
 
 
 def test_button_link() -> None:
