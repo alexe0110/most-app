@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,14 +81,49 @@ func TestSelectPages(t *testing.T) {
 	}
 }
 
-func TestSelectPages_cannotEmptyTheDocument(t *testing.T) {
-	_, err := convert.SelectPages(t.Context(), makePDF(t, 3), "1-3", false)
-	require.ErrorIs(t, err, convert.ErrBadPageRange)
-}
-
-func TestSelectPages_badRange(t *testing.T) {
-	_, err := convert.SelectPages(t.Context(), makePDF(t, 3), "4", true)
-	require.ErrorIs(t, err, convert.ErrBadPageRange)
+// The check without the file and the selection itself follow one rule.
+func TestCheckPageSelection_agreesWithSelectPages(t *testing.T) {
+	tests := []struct {
+		name    string
+		sel     string
+		pages   int
+		keep    bool
+		wantErr bool
+	}{
+		{"keep some", "1-2", 3, true, false},
+		{"keep all", "1-3", 3, true, false},
+		{"keep past the end", "4", 3, true, true},
+		{"keep a range past the end", "2-4", 3, true, true},
+		{"keep words", "abc", 3, true, true},
+		{"keep nothing typed", "", 3, true, true},
+		{"remove some", "1,3", 3, false, false},
+		{"remove all", "1-3", 3, false, true},
+		{"remove all by parts", "3,1-2", 3, false, true},
+		{"remove past the end", "4", 3, false, true},
+		{"keep the only page", "1", 1, true, false},
+		{"remove the only page", "1", 1, false, true},
+		{"only spaces", " \n\t ", 3, true, true},
+		{"spaces around", " 1 - 2 , 3 ", 3, true, false},
+		{"page zero", "0", 3, true, true},
+		{"huge page number", "99999999999999999999", 3, true, true},
+		{"huge list", strings.Repeat("1,", 2000) + "1", 3, true, false},
+		{"last page at the limit", "500", convert.MaxPDFPages, true, false},
+		{"past the limit", "501", convert.MaxPDFPages, true, true},
+		{"remove all at the limit", "1-500", convert.MaxPDFPages, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkErr := convert.CheckPageSelection(tt.sel, tt.pages, tt.keep)
+			_, selectErr := convert.SelectPages(t.Context(), makePDF(t, tt.pages), tt.sel, tt.keep)
+			if tt.wantErr {
+				require.ErrorIs(t, checkErr, convert.ErrBadPageRange)
+				require.ErrorIs(t, selectErr, convert.ErrBadPageRange)
+				return
+			}
+			require.NoError(t, checkErr)
+			require.NoError(t, selectErr)
+		})
+	}
 }
 
 func TestRotatePDF(t *testing.T) {
