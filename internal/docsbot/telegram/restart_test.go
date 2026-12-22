@@ -116,23 +116,21 @@ func TestRestart_feedbackModeIsLost(t *testing.T) {
 	require.Equal(t, []string{telegram.TextFeedbackCanceled}, e.sent.edits, "a stale cancel button still answers")
 }
 
-// The Notifier's throttle and reconnect debounce are lost on restart: the new
-// process edits the status message at once and prompts to reconnect again. One
-// extra edit or prompt is harmless.
-func TestRestart_notifierForgetsThrottleAndDebounce(t *testing.T) {
+// A second worker shares notification times through the same store.
+func TestRestart_notifierSharesThrottleAndDebounce(t *testing.T) {
 	e := newNotifierEnv(t)
 	_, docs := e.batch(t, docsbot.BackupUploading, docsbot.BackupUploading)
+	start := time.Now()
 	require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, docs[0].ID))
 	require.NoError(t, e.n.Reconnect(t.Context(), docsbottest.TestUserID))
 
-	restarted := telegram.NewNotifier(e.bot, chatLookup{}, docsbottest.FakeAuth{}, e.svc, slog.New(slog.DiscardHandler))
-	start := time.Now()
+	restarted := telegram.NewNotifier(e.bot, e.notifierDeps())
 	require.NoError(t, restarted.UploadOutcome(t.Context(), docsbottest.TestUserID, docs[1].ID))
 	require.NoError(t, restarted.Reconnect(t.Context(), docsbottest.TestUserID))
 
-	require.Less(t, time.Since(start), 500*time.Millisecond, "the edit is not throttled")
+	require.GreaterOrEqual(t, time.Since(start), 800*time.Millisecond, "the edit is throttled across processes")
 	require.Len(t, e.api.callsOf("editMessageText"), 2)
-	require.Len(t, e.api.callsOf("sendMessage"), 2, "the reconnect prompt is sent again")
+	require.Len(t, e.api.callsOf("sendMessage"), 1, "the reconnect prompt stays debounced")
 }
 
 func TestRestart_exportPartialStateIsLost(t *testing.T) {

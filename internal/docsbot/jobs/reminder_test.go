@@ -102,7 +102,7 @@ func TestReminderWorker_work(t *testing.T) {
 		{"chat refused: closed, not retried", nil, fmt.Errorf("send reminder: %w", docsbot.ErrChatUnreachable),
 			1, nil, 0, true, "expiry reminder undeliverable"},
 		{"transient failure: retried", nil, boom, 1, boom, 0, false, "expiry reminder retry"},
-		{"last attempt fails", nil, boom, 5, boom, 0, false, "expiry reminder failed permanently"},
+		{"last attempt closes the reminder", nil, boom, 5, boom, 0, true, "expiry reminder failed permanently"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

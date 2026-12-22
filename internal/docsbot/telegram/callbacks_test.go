@@ -308,6 +308,20 @@ func TestCallbackData_categoryReadsTheSlugAfterTheDocID(t *testing.T) {
 	}
 }
 
+func TestCallbackData_copyCursorFitsWithFullGeneration(t *testing.T) {
+	for _, provider := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
+		cursor := docsbot.CopyCursor{
+			ExportCursor: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1).UTC()},
+			Target:       docsbot.CloudTarget{Provider: provider, Generation: math.MaxInt64},
+		}
+		data := copyCursorCB(cursor)
+		require.LessOrEqual(t, len(data), 64)
+		cd, ok := parseCallback(data)
+		require.True(t, ok)
+		require.Equal(t, cursor, cd.copyCursor())
+	}
+}
+
 func TestCallbackData_exportCursor(t *testing.T) {
 	at := time.Date(2026, 3, 1, 12, 30, 15, 123456000, time.UTC)
 	last := time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)

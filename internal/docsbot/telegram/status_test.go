@@ -64,6 +64,11 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docsbot.StatusSingle, sm.Kind)
 	require.Equal(t, 11, sm.MessageID)
+
+	expires := serviceToday().AddDate(1, 0, 0)
+	b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rms:"+string(id)+":"+expires.Format("20060102")+":0"))
+	require.Contains(t, last(sent.edits), "Напомню "+expires.Format("02.01.2006"))
+	require.Contains(t, last(sent.editMarkups), expires.Format("02.01.2006"))
 }
 
 func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {

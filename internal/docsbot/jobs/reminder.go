@@ -69,8 +69,8 @@ type reminderWorker struct {
 }
 
 // Work sends one reminder, at least once: the reminder is closed only after
-// Telegram took the message. If the process dies in between, or Telegram
-// times out after it got the message, River runs the job again and the user
+// Telegram took the message or retries are exhausted. A crash or a Telegram
+// timeout after delivery can make River run the job again and the user
 // may get it twice; that is preferred to losing it. A transient failure is
 // retried up to River's attempts; a refused chat is closed without retries.
 func (w *reminderWorker) Work(ctx context.Context, job *river.Job[ExpiryReminderArgs]) error {
@@ -91,13 +91,19 @@ func (w *reminderWorker) Work(ctx context.Context, job *river.Job[ExpiryReminder
 		w.log.InfoContext(ctx, "expiry reminder undeliverable: chat refused", attrs...)
 	case job.Attempt >= job.MaxAttempts:
 		w.log.ErrorContext(ctx, "expiry reminder failed permanently", append(attrs, "err", sendErr)...)
-		return fmt.Errorf("send reminder: %w", sendErr)
 	default:
 		w.log.WarnContext(ctx, "expiry reminder retry", append(attrs, "err", sendErr)...)
 		return fmt.Errorf("send reminder: %w", sendErr)
 	}
-	if err := w.svc.MarkReminderSent(ctx, user, id, version); err != nil {
+	// A send timeout or shutdown must not cancel the final version-guarded
+	// write: on the last attempt there is no subsequent job to close it.
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.svc.MarkReminderSent(closeCtx, user, id, version); err != nil {
 		return fmt.Errorf("close reminder: %w", err)
+	}
+	if sendErr != nil && !errors.Is(sendErr, docsbot.ErrChatUnreachable) {
+		return fmt.Errorf("send reminder: %w", sendErr)
 	}
 	if sendErr == nil {
 		w.log.InfoContext(ctx, "expiry reminder sent", append(attrs, "late_ms", time.Since(job.ScheduledAt).Milliseconds())...)

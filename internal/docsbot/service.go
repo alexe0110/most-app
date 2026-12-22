@@ -48,7 +48,7 @@ const (
 	pendingTTL = 24 * time.Hour
 	// remoteCheckTimeout bounds the remote existence check made when a card opens.
 	remoteCheckTimeout = 3 * time.Second
-	// remoteCheckEvery is the minimum gap between existence checks of one document.
+	// remoteCheckEvery is the minimum gap between existence checks of one remote copy.
 	remoteCheckEvery = time.Minute
 	// copyCheckPage is how many cloud copies one explicit check goes through.
 	copyCheckPage = 5
@@ -100,7 +100,6 @@ type Service struct {
 	storages Storages
 	files    FileSource
 	uploads  Uploads
-	jobs     JobCanceler
 	folders  Folders
 	status   StatusMessages
 	syncs    Syncs
@@ -154,7 +153,6 @@ type Ports struct {
 	Storages  Storages
 	Files     FileSource
 	Uploads   Uploads
-	Jobs      JobCanceler
 	Folders   Folders
 	Status    StatusMessages
 	Syncs     Syncs
@@ -166,7 +164,7 @@ type Ports struct {
 // NewService wires the service around its ports.
 func NewService(p Ports, opts ...Option) *Service {
 	s := &Service{
-		media: p.Media, repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads, jobs: p.Jobs,
+		media: p.Media, repo: p.Repo, storages: p.Storages, files: p.Files, uploads: p.Uploads,
 		folders: p.Folders, status: p.Status, syncs: p.Syncs, events: p.Events, feedback: p.Feedback, remind: p.Reminders,
 		log: slog.New(slog.DiscardHandler),
 		now: time.Now,

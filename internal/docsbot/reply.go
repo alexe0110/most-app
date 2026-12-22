@@ -234,6 +234,12 @@ const (
 	CopyCheckChanged
 )
 
+// CopyCursor continues a check only within the original connection.
+type CopyCursor struct {
+	ExportCursor
+	Target CloudTarget
+}
+
 // CopyCheck is one page of the explicit check of recorded copies in the active
 // cloud. Each checked copy is counted once. Nothing of it is stored: the only
 // lasting effect is the sync status a card check sets (ok <-> missing, manual).
@@ -256,7 +262,7 @@ type CopyCheck struct {
 	Recent int
 	// Next continues the check after the last copy looked at; Total is every
 	// copy the check goes through, Remaining those after Next.
-	Next             ExportCursor
+	Next             CopyCursor
 	Total, Remaining int
 	// CheckedAt is when the check ran, in the service's time zone.
 	CheckedAt time.Time
@@ -280,6 +286,7 @@ type StatusView struct {
 	Lines       []Document
 	FolderByCat map[Category]string
 	AllTerminal bool
+	Reminder    *Reminder // only for a single-document card
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where
 	// the uploads go and FolderByCat's folders are.
 	Chosen Provider
@@ -291,7 +298,7 @@ type StatusView struct {
 func (v StatusView) Card(doc Document) Card {
 	b := Binding{Provider: v.Chosen, Account: v.Account}
 	class := b.Copy(doc)
-	card := Card{Doc: doc, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
+	card := Card{Doc: doc, Reminder: v.Reminder, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
 	if !doc.BackupReason.Manual() && (class == CopyOwn || class == CopyNone) {
 		card.CategoryFolderID = v.FolderByCat[doc.Category]
 	}

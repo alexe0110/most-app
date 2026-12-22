@@ -27,18 +27,24 @@ func (s *Service) binding(ctx context.Context, user UserID) (Binding, Storage, e
 	return b, st, nil
 }
 
+// ownerLookupError distinguishes a provider failure from a failed local
+// read or write in the same ownership check.
+type ownerLookupError struct{ error }
+
+func (e *ownerLookupError) Unwrap() error { return e.error }
+
 // ownerProof asks the provider who owns a copy and compares it with the
 // binding's account. owner is that account's key, own whether it is the
 // binding's. A connection whose account is not known yet is read once more:
 // the lookup itself refreshed the token, which learns a Google account. A
-// failed lookup is returned wrapped (ErrRemoteMissing for a gone file).
+// missing file gives no proof of ownership.
 func (s *Service) ownerProof(ctx context.Context, user UserID, b Binding, storage Storage, file RemoteRef) (owner AccountKey, own bool, err error) {
 	owner, err = storage.Owner(ctx, user, file)
 	if errors.Is(err, ErrRemoteMissing) {
 		return "", false, ErrAccountUnknown
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("copy owner: %w", err)
+		return "", false, &ownerLookupError{fmt.Errorf("copy owner: %w", err)}
 	}
 	if b.Account == "" {
 		cur, _, err := s.binding(ctx, user)

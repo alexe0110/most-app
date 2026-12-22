@@ -180,13 +180,14 @@ type Document struct {
 
 // StatusMessage is the single Telegram message that tracks a batch of uploads.
 type StatusMessage struct {
-	ID        StatusMessageID
-	UserID    UserID
-	ChatID    int64
-	MessageID int
-	CreatedAt time.Time
-	Closed    bool
-	Kind      StatusKind
+	ID         StatusMessageID
+	UserID     UserID
+	ChatID     int64
+	MessageID  int
+	CreatedAt  time.Time
+	LastEditAt time.Time // last worker edit attempt across all processes
+	Closed     bool
+	Kind       StatusKind
 }
 
 // StatusKind distinguishes how a status message renders.

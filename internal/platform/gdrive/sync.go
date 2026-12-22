@@ -75,6 +75,11 @@ func (s *Service) place(ctx context.Context, httpc *http.Client, fileID string, 
 	if !meta.OwnedByMe {
 		return ErrNotOwner
 	}
+	ctx, release, err := s.lockNames(ctx, target)
+	if err != nil {
+		return fmt.Errorf("lock placement names: %w", err)
+	}
+	defer release()
 	final, err := s.uniqueName(ctx, httpc, target, name, fileID)
 	if err != nil {
 		return fmt.Errorf("pick file name: %w", err)

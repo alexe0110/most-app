@@ -25,9 +25,7 @@ func TwoClouds(google, yandex docsbot.Storage) docsbot.Storages {
 }
 
 // NewService is the one place tests build a Service from fakes, with storage as
-// the only cloud (Google). uploads doubles as the JobCanceler when it is one
-// (FakeUploads records the cancels); repo doubles as the Events and Feedback ports
-// too (FakeRepo records the events and the feedback).
+// the only cloud (Google). The repository also records events and feedback.
 func NewService(repo repoWithPorts, storage docsbot.Storage, files docsbot.FileSource, uploads docsbot.Uploads, folders docsbot.Folders, status docsbot.StatusMessages, syncs docsbot.Syncs, opts ...docsbot.Option) *docsbot.Service {
 	return NewCloudsService(repo, Google(storage), Ports{Files: files, Uploads: uploads, Folders: folders, Status: status, Syncs: syncs}, opts...)
 }
@@ -46,10 +44,6 @@ type Ports struct {
 
 // NewCloudsService is NewService with several clouds.
 func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, opts ...docsbot.Option) *docsbot.Service {
-	jobs, ok := p.Uploads.(docsbot.JobCanceler)
-	if !ok {
-		jobs = NoJobs{}
-	}
 	// A FakeRepo, or a test type embedding one, reads the connection from storages.
 	if r, ok := repo.(interface{ LinkClouds(docsbot.Storages) }); ok {
 		r.LinkClouds(storages)
@@ -64,7 +58,7 @@ func NewCloudsService(repo repoWithPorts, storages docsbot.Storages, p Ports, op
 		p.Reminders = NewFakeReminders(repo)
 	}
 	return docsbot.NewService(docsbot.Ports{
-		Repo: repo, Storages: storages, Files: p.Files, Uploads: p.Uploads, Jobs: jobs,
+		Repo: repo, Storages: storages, Files: p.Files, Uploads: p.Uploads,
 		Folders: p.Folders, Status: p.Status, Syncs: p.Syncs, Events: repo, Feedback: repo, Reminders: p.Reminders,
 	}, opts...)
 }
@@ -102,8 +96,3 @@ func (NoEvents) Record(context.Context, docsbot.Event) error { return nil }
 func (NoEvents) RecordStart(context.Context, docsbot.UserID, string) (bool, error) {
 	return false, nil
 }
-
-// NoJobs is a JobCanceler that cancels nothing.
-type NoJobs struct{}
-
-func (NoJobs) CancelUserJobs(context.Context, docsbot.UserID) error { return nil }

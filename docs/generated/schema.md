@@ -27,6 +27,7 @@ erDiagram
         boolean inline_enabled
         timestamptz updated_at
         text storage_provider
+        timestamptz reconnect_prompt_at
     }
     document_reminders {
         uuid document_id PK, FK
@@ -120,6 +121,7 @@ erDiagram
         timestamptz created_at
         timestamptz closed_at
         text kind
+        timestamptz last_edit_at
     }
     users {
         uuid id PK
@@ -140,6 +142,7 @@ erDiagram
 | docs_settings | inline_enabled | boolean | нет | — |
 | docs_settings | updated_at | timestamptz | нет | — |
 | docs_settings | storage_provider | text | да | — |
+| docs_settings | reconnect_prompt_at | timestamptz | да | — |
 | document_reminders | document_id | uuid | нет | PK, FK → documents |
 | document_reminders | user_id | uuid | нет | FK → users |
 | document_reminders | expires_on | date | нет | — |
@@ -217,6 +220,7 @@ erDiagram
 | status_messages | created_at | timestamptz | нет | — |
 | status_messages | closed_at | timestamptz | да | — |
 | status_messages | kind | text | нет | — |
+| status_messages | last_edit_at | timestamptz | да | — |
 | users | id | uuid | нет | PK |
 | users | tg_user_id | bigint | нет | UK |
 | users | lang | text | нет | — |

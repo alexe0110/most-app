@@ -207,10 +207,11 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	}
 	auth = cl.auth(d.documents)
 	media := admission.New(cfg.MediaSlots, d.log, nil)
+	status := postgres.NewStatusMessages(d.pool)
 	svc = docsbot.NewService(docsbot.Ports{
 		Media: media,
-		Repo:  d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents, Jobs: d.queue,
-		Folders: folders, Status: postgres.NewStatusMessages(d.pool), Syncs: d.documents,
+		Repo:  d.documents, Storages: cl.storages, Files: tgFiles{bot: d.bot}, Uploads: d.documents,
+		Folders: folders, Status: status, Syncs: d.documents,
 		Events: postgres.NewEvents(d.pool), Feedback: postgres.NewFeedback(d.pool),
 		Reminders: postgres.NewReminders(d.pool, d.queue),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
@@ -223,7 +224,9 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	}
 	tgOpts = append(tgOpts, telegram.WithAlbumTimer(d.bot.AfterFunc))
 	d.bot.OnIntakeStart(telegram.Register(d.bot.Client(), telegram.Deps{Log: d.log, Svc: svc, Auth: auth, Files: d.bot, Media: media}, tgOpts...))
-	notifier := telegram.NewNotifier(d.bot, d.users, auth, svc, d.log, notifierOpts...)
+	notifier := telegram.NewNotifier(d.bot, telegram.NotifierDeps{
+		Users: d.users, Auth: auth, Service: svc, History: status, Log: d.log,
+	}, notifierOpts...)
 
 	return telegramConnections{svc: svc, notifier: notifier, clouds: cl}, nil
 }

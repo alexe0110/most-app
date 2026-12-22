@@ -2,11 +2,14 @@ package telegram
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -35,7 +38,7 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 	defer d.copyChecks.TakeIf(p.tgUser, func(r copyCheckRun) bool { return r.token == token })
 	d.out(b).Answer(ctx, p.queryID)
 	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
-	after, _ := p.data.exportCursor()                 // none or garbled: from the oldest copy
+	after := p.data.copyCursor()
 	d.out(b).Edit(ctx, p.chatID, p.msgID, textCheckRunning, tg.WithKeyboard(checkStopKeyboard()))
 	res, err := d.svc.CheckCopies(checkCtx, p.user, after)
 	if err != nil {
@@ -50,6 +53,39 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 	}
 	text, kb := renderCopyCheck(res, url, haveURL)
 	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+}
+
+// Compact the UUID to leave room for the provider and a full int64 generation
+// within Telegram's 64 bytes. The button carries no account identifier.
+func copyCursorCB(c docsbot.CopyCursor) string {
+	id, err := uuid.Parse(string(c.ID))
+	if err != nil {
+		return docCB(actCheckCopies, "")
+	}
+	return docCB(actCheckCopies, docsbot.DocumentID(base64.RawURLEncoding.EncodeToString(id[:])),
+		strconv.FormatInt(c.CreatedAt.UnixMicro(), 36), string(c.Target.Provider), strconv.FormatInt(c.Target.Generation, 36))
+}
+
+// Buttons without a binding (including older buttons) restart at the oldest file.
+func (c callbackData) copyCursor() docsbot.CopyCursor {
+	if len(c.args) != 3 {
+		return docsbot.CopyCursor{}
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(string(c.docID))
+	if err != nil || len(raw) != len(uuid.UUID{}) {
+		return docsbot.CopyCursor{}
+	}
+	gen, err := strconv.ParseInt(c.args[2], 36, 64)
+	if err != nil || gen < 0 {
+		return docsbot.CopyCursor{}
+	}
+	target := docsbot.CloudTarget{Provider: docsbot.Provider(c.args[1]), Generation: gen}
+	c.docID, c.args = docsbot.DocumentID(uuid.UUID(raw).String()), c.args[:1]
+	pos, ok := c.exportCursor()
+	if !ok {
+		return docsbot.CopyCursor{}
+	}
+	return docsbot.CopyCursor{ExportCursor: pos, Target: target}
 }
 
 // claimCopyCheck records the user's check as running, with its stop; false
@@ -176,7 +212,7 @@ func copyCheckKeyboard(res docsbot.CopyCheck, reconnectURL string, haveURL bool)
 	case continues(res.Stop) && res.Remaining > 0:
 		data := docCB(actCheckCopies, "")
 		if !res.Next.IsZero() {
-			data = cursorCB(actCheckCopies, res.Next)
+			data = copyCursorCB(res.Next)
 		}
 		label := fmt.Sprintf(btnCheckMore, res.NextPage())
 		if res.Stop == docsbot.CopyCheckUnavailable {

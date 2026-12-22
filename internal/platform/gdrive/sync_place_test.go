@@ -2,6 +2,7 @@ package gdrive
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -9,6 +10,32 @@ import (
 
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
+
+type occupiedFolder struct {
+	busy error
+}
+
+func (l occupiedFolder) Acquire(ctx context.Context, key string) (context.Context, func(), error) {
+	if key == "names:google:target" {
+		return ctx, nil, l.busy
+	}
+	return ctx, func() {}, nil
+}
+
+func TestPlace_andUploadShareDestinationNameLock(t *testing.T) {
+	busy := errors.New("concurrent placement")
+	drive := &syncDrive{folderID: "target", name: "old.pdf"}
+	svc := newSyncSvc(t, drive, fakeClients{}, WithFolderLocker(occupiedFolder{busy}))
+	up := testUpload()
+	_, err := svc.Place(t.Context(), "u1", "f1", Placement{Account: testAccount, FolderName: up.FolderName, Name: up.Name})
+	require.ErrorIs(t, err, busy)
+	_, err = svc.Upload(t.Context(), "u1", up)
+	require.ErrorIs(t, err, busy)
+	require.Empty(t, drive.patches)
+	for _, q := range drive.listQs {
+		require.Contains(t, q, folderMIME, "a busy folder prevents even the filename lookup")
+	}
+}
 
 func TestPlace(t *testing.T) {
 	t.Parallel()

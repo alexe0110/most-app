@@ -120,6 +120,29 @@ func (q *Queries) InsertInlineOffIfMissing(ctx context.Context, userID pgtype.UU
 	return err
 }
 
+const lastReconnectPrompt = `-- name: LastReconnectPrompt :one
+select reconnect_prompt_at from docs_settings where user_id = $1
+`
+
+func (q *Queries) LastReconnectPrompt(ctx context.Context, userID pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lastReconnectPrompt, userID)
+	var reconnect_prompt_at pgtype.Timestamptz
+	err := row.Scan(&reconnect_prompt_at)
+	return reconnect_prompt_at, err
+}
+
+const markReconnectPrompt = `-- name: MarkReconnectPrompt :exec
+update docs_settings
+set reconnect_prompt_at = now()
+where user_id = $1
+`
+
+// A chosen cloud already has settings. Never re-create them after deletion.
+func (q *Queries) MarkReconnectPrompt(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, markReconnectPrompt, userID)
+	return err
+}
+
 const setInlineEnabled = `-- name: SetInlineEnabled :exec
 insert into docs_settings (user_id, inline_enabled)
 values ($1, $2)

@@ -17,6 +17,12 @@ from status_messages
 where id = @id
   and user_id = @user_id;
 
+-- name: MarkStatusEdit :exec
+update status_messages
+set last_edit_at = now()
+where id = @id
+  and user_id = @user_id;
+
 -- name: CloseStatusMessage :exec
 update status_messages
 set closed_at = now()

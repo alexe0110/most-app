@@ -14,12 +14,10 @@ import (
 
 // Queue puts this bot's jobs on the River queue. Its Insert* methods run inside
 // the caller's transaction (they satisfy postgres.JobInserter, checked where the
-// two are wired in cmd/docsbot); the cancel methods implement docsbot.JobCanceler.
+// two are wired in cmd/docsbot).
 type Queue struct {
 	client *pjobs.Inserter
 }
-
-var _ docsbot.JobCanceler = (*Queue)(nil)
 
 // NewQueue wraps the insert-only job client.
 func NewQueue(client *pjobs.Inserter) *Queue {
@@ -123,15 +121,11 @@ func (q *Queue) CancelUploadsTx(ctx context.Context, tx pgx.Tx, user docsbot.Use
 	return nil
 }
 
-// CancelUserJobs removes the user's pending upload_document, storage_sync,
-// storage_trash and expiry_reminder jobs.
-func (q *Queue) CancelUserJobs(ctx context.Context, user docsbot.UserID) error {
-	return q.cancel(ctx, user, UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind(), ExpiryReminderArgs{}.Kind())
-}
-
-func (q *Queue) cancel(ctx context.Context, user docsbot.UserID, kinds ...string) error {
+// CancelUserJobsTx removes pending jobs together with their owner's data.
+func (q *Queue) CancelUserJobsTx(ctx context.Context, tx pgx.Tx, user docsbot.UserID) error {
+	kinds := []string{UploadDocumentArgs{}.Kind(), StorageSyncArgs{}.Kind(), StorageTrashArgs{}.Kind(), ExpiryReminderArgs{}.Kind()}
 	for _, kind := range kinds {
-		if _, err := q.client.DeleteJobsByArg(ctx, kind, "UserID", string(user)); err != nil {
+		if _, err := q.client.DeleteJobsByArgTx(ctx, tx, kind, "UserID", string(user)); err != nil {
 			return fmt.Errorf("cancel jobs: %w", err)
 		}
 	}

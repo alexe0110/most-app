@@ -29,9 +29,13 @@ type notifierService interface {
 // under Telegram's per-chat rate limits.
 const editInterval = time.Second
 
-// lastEditTTL is how long the time of a status message's last edit is kept. It
-// only has to outlive editInterval: an older edit no longer delays the next one.
-const lastEditTTL = time.Minute
+// notificationHistory is shared by workers. The caller holds the notification
+// lock across the read, the Telegram call and the update.
+type notificationHistory interface {
+	MarkStatusEdit(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error
+	LastReconnectPrompt(ctx context.Context, user docsbot.UserID) (time.Time, error)
+	MarkReconnectPrompt(ctx context.Context, user docsbot.UserID) error
+}
 
 type notificationLocker interface {
 	AcquireWait(ctx context.Context, key string, wait time.Duration) (context.Context, func(), error)
@@ -41,30 +45,35 @@ type notificationLocker interface {
 // It satisfies docsbot/jobs.Notifier and the other notifiers of the workers
 // (checked where it is bound to them in cmd).
 type Notifier struct {
-	out    tg.Sender
-	users  userLookup
-	auth   Authorizer
-	svc    notifierService
-	log    *slog.Logger
-	locker notificationLocker
+	out     tg.Sender
+	users   userLookup
+	auth    Authorizer
+	svc     notifierService
+	log     *slog.Logger
+	locker  notificationLocker
+	history notificationHistory
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
 
 	yandexFolder string // the app folder on Yandex Disk; "" when Yandex is off
-
-	lastEdit  *tg.TTLMap[docsbot.StatusMessageID, time.Time]
-	revokedAt *tg.TTLMap[docsbot.UserID, time.Time] // last reconnect prompt per user; lives reconnectDebounce
 }
 
 // reconnectDebounce limits the reconnect prompt to once per user per this period,
 // so a revoked grant does not prompt for every document of a batch.
 const reconnectDebounce = 10 * time.Minute
 
+// NotifierDeps connects worker notifications to Telegram and their shared state.
+type NotifierDeps struct {
+	Users   userLookup
+	Auth    Authorizer
+	Service notifierService
+	History notificationHistory
+	Log     *slog.Logger
+}
+
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
-func NewNotifier(b *tg.Bot, users userLookup, auth Authorizer, svc notifierService, log *slog.Logger, opts ...NotifierOption) *Notifier {
-	n := &Notifier{out: tg.NewSender(b.Client(), log), users: users, auth: auth, svc: svc, log: log,
-		lastEdit:  tg.NewTTLMap[docsbot.StatusMessageID, time.Time](lastEditTTL, tg.MaxStoreEntries, time.Now),
-		revokedAt: tg.NewTTLMap[docsbot.UserID, time.Time](reconnectDebounce, tg.MaxStoreEntries, time.Now)}
+func NewNotifier(b *tg.Bot, d NotifierDeps, opts ...NotifierOption) *Notifier {
+	n := &Notifier{out: tg.NewSender(b.Client(), d.Log), users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
 	for _, opt := range opts {
 		opt(n)
 	}
@@ -139,7 +148,9 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		return n.singleOutcome(ctx, user, view)
 	}
 	text, kb := renderStatusMessage(view, n.yandexFolder)
-	n.throttle(view.Message.ID)
+	if err := n.throttle(ctx, view.Message); err != nil {
+		return err
+	}
 	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
 		return err
 	}
@@ -162,7 +173,6 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		errs = append(errs, fmt.Errorf("edit status message: %w", err))
 	}
 	if view.AllTerminal {
-		n.lastEdit.Delete(view.Message.ID)
 		if cerr := n.svc.CloseStatus(ctx, user, view.Message.ID); cerr != nil {
 			errs = append(errs, fmt.Errorf("close status message: %w", cerr))
 		}
@@ -268,16 +278,18 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
-// throttle sleeps so consecutive edits of one status message are at least
-// editInterval apart. The upload queue runs one worker, so callers are serial.
-// The map is not locked while sleeping: other messages are not delayed.
-func (n *Notifier) throttle(id docsbot.StatusMessageID) {
-	if last, ok := n.lastEdit.Get(id); ok {
-		if wait := editInterval - time.Since(last); wait > 0 {
-			time.Sleep(wait)
+// Under the user's status lock, each process sees the previous edit attempt.
+func (n *Notifier) throttle(ctx context.Context, msg docsbot.StatusMessage) error {
+	if wait := editInterval - time.Since(msg.LastEditAt); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
-	n.lastEdit.Set(id, time.Now())
+	return n.history.MarkStatusEdit(ctx, msg.UserID, msg.ID)
 }
 
 // Reconnect asks the user to re-link cloud storage after access was revoked. At most one
@@ -296,8 +308,9 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 	if current, err := n.noticeCurrent(ctx, user, true); err != nil || !current {
 		return err
 	}
-	if _, prompted := n.revokedAt.Get(user); prompted {
-		return nil
+	last, err := n.history.LastReconnectPrompt(ctx, user)
+	if err != nil || time.Since(last) < reconnectDebounce {
+		return err
 	}
 	chatID, err := n.users.TgUserID(ctx, string(user))
 	if err != nil {
@@ -322,6 +335,5 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 	if err = n.out.IgnoreBlocked(ctx, err); err != nil {
 		return err
 	}
-	n.revokedAt.Set(user, time.Now())
-	return nil
+	return n.history.MarkReconnectPrompt(ctx, user)
 }

@@ -25,11 +25,17 @@ func TestRepo_CopiesToCheck(t *testing.T) {
 		saveDocIn(t, repo, u, uniq, docsbot.ProviderGoogle)
 	}
 	saveDocIn(t, repo, u, "yandex", docsbot.ProviderYandex)
+	saveDocIn(t, repo, u, "independent", docsbot.ProviderYandex)
+	saveDoc(t, repo, u, "legacy", "failed")
+	_, err := pool.Exec(ctx, `update documents set backup_status = 'failed', backup_reason = 'independent',
+		created_at = now() - case tg_file_unique_id when 'independent' then interval '2 days' else interval '1 day' end
+		where tg_file_unique_id in ('independent', 'legacy')`)
+	require.NoError(t, err)
 	saveDoc(t, repo, u, "failed", "failed")
 	saveDoc(t, repo, u, "too-large", "too_large")
 	saveDoc(t, repo, u, "no-remote", "backed_up")
 	saveDocIn(t, repo, other, "other-user", docsbot.ProviderGoogle)
-	_, err := pool.Exec(ctx, `update documents set backup_account = case tg_file_unique_id
+	_, err = pool.Exec(ctx, `update documents set backup_account = case tg_file_unique_id
 		when 'own' then 'k' when 'foreign-account' then 'j' when 'other-user' then 'k' end,
 		created_at = now() - case tg_file_unique_id when 'own' then interval '3 days' when 'unverified' then interval '2 days' else interval '1 day' end
 		where tg_file_unique_id in ('own', 'unverified', 'foreign-account', 'other-user')`)
@@ -60,7 +66,7 @@ func TestRepo_CopiesToCheck(t *testing.T) {
 		{"an unknown connection account lists every copy", docsbot.CopyQuery{Provider: docsbot.ProviderGoogle, Limit: 10},
 			[]string{"own", "unverified", "foreign-account"}, 3, 3},
 		{"the provider filters", docsbot.CopyQuery{Provider: docsbot.ProviderYandex, Account: "k", Limit: 10},
-			[]string{"yandex"}, 1, 1},
+			[]string{"independent", "legacy", "yandex"}, 3, 3},
 		{"the limit keeps the oldest", docsbot.CopyQuery{Provider: docsbot.ProviderGoogle, Account: "k", Limit: 1},
 			[]string{"own"}, 2, 2},
 		{"the cursor skips what was checked", docsbot.CopyQuery{Provider: docsbot.ProviderGoogle, Account: "k", After: cursorAt("own"), Limit: 10},

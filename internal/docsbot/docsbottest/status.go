@@ -11,16 +11,17 @@ import (
 )
 
 type FakeStatus struct {
-	mu   sync.Mutex // guards msgs and seq; documents are guarded by repo.mu
-	Repo *FakeRepo
-	Msgs map[docsbot.StatusMessageID]docsbot.StatusMessage
-	seq  int
+	mu      sync.Mutex // guards msgs and seq; documents are guarded by repo.mu
+	Repo    *FakeRepo
+	Msgs    map[docsbot.StatusMessageID]docsbot.StatusMessage
+	prompts map[docsbot.UserID]time.Time
+	seq     int
 }
 
 var _ docsbot.StatusMessages = (*FakeStatus)(nil)
 
 func NewFakeStatus(repo *FakeRepo) *FakeStatus {
-	return &FakeStatus{Repo: repo, Msgs: map[docsbot.StatusMessageID]docsbot.StatusMessage{}}
+	return &FakeStatus{Repo: repo, prompts: make(map[docsbot.UserID]time.Time), Msgs: map[docsbot.StatusMessageID]docsbot.StatusMessage{}}
 }
 
 func (s *FakeStatus) OpenForUser(_ context.Context, user docsbot.UserID) (docsbot.StatusMessage, bool, error) {
@@ -78,6 +79,23 @@ func (s *FakeStatus) update(user docsbot.UserID, id docsbot.StatusMessageID, fn 
 		fn(&m)
 		s.Msgs[id] = m
 	}
+	return nil
+}
+
+func (s *FakeStatus) MarkStatusEdit(_ context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error {
+	return s.update(user, id, func(m *docsbot.StatusMessage) { m.LastEditAt = time.Now() })
+}
+
+func (s *FakeStatus) LastReconnectPrompt(_ context.Context, user docsbot.UserID) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.prompts[user], nil
+}
+
+func (s *FakeStatus) MarkReconnectPrompt(_ context.Context, user docsbot.UserID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prompts[user] = time.Now()
 	return nil
 }
 

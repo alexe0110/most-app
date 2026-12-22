@@ -109,7 +109,13 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 			folders[l.Category] = fid
 		}
 	}
-	return StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: b.Provider, Account: b.Account}, nil
+	v := StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: b.Provider, Account: b.Account}
+	if sm.Kind == StatusSingle && len(lines) == 1 {
+		if v.Reminder, err = s.cardReminder(ctx, user, lines[0].ID); err != nil {
+			return StatusView{}, err
+		}
+	}
+	return v, nil
 }
 
 // SetStatusMessageID records the new Telegram message id after the status

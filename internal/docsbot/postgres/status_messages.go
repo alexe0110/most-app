@@ -65,6 +65,46 @@ func (r *StatusMessages) Close(ctx context.Context, user docsbot.UserID, id docs
 	return nil
 }
 
+// MarkStatusEdit timestamps an edit attempt under the worker's status lock.
+func (r *StatusMessages) MarkStatusEdit(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID) error {
+	sid, uid, err := statusIDs(id, user)
+	if err != nil {
+		return err
+	}
+	if err := r.q.MarkStatusEdit(ctx, MarkStatusEditParams{ID: sid, UserID: uid}); err != nil {
+		return fmt.Errorf("mark status edit: %w", err)
+	}
+	return nil
+}
+
+// LastReconnectPrompt returns zero if the user has never been prompted.
+func (r *StatusMessages) LastReconnectPrompt(ctx context.Context, user docsbot.UserID) (time.Time, error) {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return time.Time{}, err
+	}
+	at, err := r.q.LastReconnectPrompt(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read last reconnect prompt: %w", err)
+	}
+	return at.Time, nil
+}
+
+// MarkReconnectPrompt starts the shared cooldown after a reconnect prompt.
+func (r *StatusMessages) MarkReconnectPrompt(ctx context.Context, user docsbot.UserID) error {
+	uid, err := parseUUID(string(user))
+	if err != nil {
+		return err
+	}
+	if err := r.q.MarkReconnectPrompt(ctx, uid); err != nil {
+		return fmt.Errorf("mark reconnect prompt: %w", err)
+	}
+	return nil
+}
+
 // SetMessageID records the Telegram message id after the message was resent.
 func (r *StatusMessages) SetMessageID(ctx context.Context, user docsbot.UserID, id docsbot.StatusMessageID, messageID int) error {
 	sid, uid, err := statusIDs(id, user)
@@ -139,12 +179,13 @@ func statusIDs(id docsbot.StatusMessageID, user docsbot.UserID) (sid, uid pgtype
 
 func toStatusMessage(m StatusMessage) docsbot.StatusMessage {
 	return docsbot.StatusMessage{
-		ID:        docsbot.StatusMessageID(m.ID.String()),
-		UserID:    docsbot.UserID(m.UserID.String()),
-		ChatID:    m.ChatID,
-		MessageID: int(m.MessageID),
-		CreatedAt: m.CreatedAt.Time,
-		Closed:    m.ClosedAt.Valid,
-		Kind:      docsbot.StatusKind(m.Kind),
+		ID:         docsbot.StatusMessageID(m.ID.String()),
+		UserID:     docsbot.UserID(m.UserID.String()),
+		ChatID:     m.ChatID,
+		MessageID:  int(m.MessageID),
+		CreatedAt:  m.CreatedAt.Time,
+		LastEditAt: m.LastEditAt.Time,
+		Closed:     m.ClosedAt.Valid,
+		Kind:       docsbot.StatusKind(m.Kind),
 	}
 }

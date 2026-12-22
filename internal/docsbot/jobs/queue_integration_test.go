@@ -300,7 +300,7 @@ func TestQueue_cancelUserJobsRemovesOnlyTheUsersPendingJobs(t *testing.T) {
 	}
 	require.Equal(t, 3, e.jobCount(t, ""))
 
-	require.NoError(t, e.jq.CancelUserJobs(ctx, e.user))
+	require.NoError(t, e.docs(e.jq).DeleteUserData(ctx, e.user))
 
 	require.Zero(t, e.jobCount(t, ""), "upload, sync and trash jobs are cancelled")
 	require.Equal(t, 3, other.jobCount(t, ""), "another user's jobs are untouched")

@@ -84,7 +84,7 @@ type Repo interface {
 	// CountSavedAfter counts the user's saved documents after the cursor.
 	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
 	// CopiesToCheck lists up to q.Limit of the user's saved documents with a
-	// recorded copy in q.Provider (backed up, remote id set) not known to be in
+	// recorded copy in q.Provider (including independent copies) not known to be in
 	// another account than q.Account, after q.After, ordered by (CreatedAt, ID).
 	CopiesToCheck(ctx context.Context, user UserID, q CopyQuery) ([]Document, error)
 	// CountCopiesToCheck counts the documents CopiesToCheck goes through: all
@@ -96,7 +96,7 @@ type Repo interface {
 	// StuckSyncs lists backed-up documents whose sync has been pending since before
 	// olderThan, for users with an active storage integration, oldest first.
 	StuckSyncs(ctx context.Context, olderThan time.Time, limit int) ([]StuckUpload, error)
-	// DeleteUserData deletes the user's documents with their reminders,
+	// DeleteUserData deletes the user's queued jobs, documents with their reminders,
 	// drive_folders, integrations, events and feedback links, clears users.source and users.first_start_at and
 	// soft-deletes the user (users.deleted_at), all in one transaction.
 	DeleteUserData(ctx context.Context, user UserID) error
@@ -338,14 +338,6 @@ type SaveChoice struct {
 	// Backup is BackupNone (storage not connected), BackupPending (queue the upload)
 	// or BackupTooLarge (connected, but the file exceeds MaxDriveBytes).
 	Backup BackupStatus
-}
-
-// JobCanceler removes a user's queued jobs. Unlike Uploads and Syncs it touches
-// the queue only, not document rows.
-type JobCanceler interface {
-	// CancelUserJobs removes all of the user's pending jobs: uploads, syncs,
-	// remote trashes and expiry reminders. Used when the user's data is deleted.
-	CancelUserJobs(ctx context.Context, user UserID) error
 }
 
 // Syncs applies changes that the cloud copy must follow. Every method commits
