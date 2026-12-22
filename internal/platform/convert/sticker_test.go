@@ -92,6 +92,57 @@ func TestStickerPNGRejects(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidTarget)
 }
 
+func TestThumbnailPNG(t *testing.T) {
+	t.Parallel()
+	const side, limit = 100, 128 * 1024
+	opaque := func(w, h int) image.Image {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(img, img.Bounds(), image.NewUniform(color.NRGBA{R: 255, A: 255}), image.Point{}, draw.Src)
+		return img
+	}
+	tests := []struct {
+		name  string
+		img   image.Image
+		jpeg  bool
+		limit int
+		want  image.Rectangle // where the picture is; transparent around it
+	}{
+		{"sticker", opaque(512, 512), false, limit, image.Rect(0, 0, 100, 100)},
+		{"wide", opaque(512, 256), false, limit, image.Rect(0, 25, 100, 75)},
+		{"wide jpeg", opaque(512, 256), true, limit, image.Rect(0, 25, 100, 75)},
+		{"tall", opaque(128, 512), false, limit, image.Rect(37, 0, 62, 100)},
+		{"tiny is scaled up", opaque(2, 1), false, limit, image.Rect(0, 25, 100, 75)},
+		{"one pixel", opaque(1, 1), false, limit, image.Rect(0, 0, 100, 100)},
+		{"thin line", opaque(2000, 3), false, limit, image.Rect(0, 49, 100, 50)},
+		{"noise", noise(512, 512, false), false, limit, image.Rect(0, 0, 100, 100)},
+		{"noise over the limit in full color", noise(512, 512, false), false, 20 * 1024, image.Rect(0, 0, 100, 100)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := ThumbnailPNG(t.Context(), encodeTest(t, tt.img, tt.jpeg), side, tt.limit)
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(out), tt.limit)
+			dec, err := png.Decode(bytes.NewReader(out))
+			require.NoError(t, err)
+			require.Equal(t, image.Rect(0, 0, side, side), dec.Bounds())
+			for y := range side {
+				for x := range side {
+					_, _, _, a := dec.At(x, y).RGBA()
+					require.Equal(t, image.Pt(x, y).In(tt.want), a == 0xffff, "%d,%d", x, y)
+					require.True(t, a == 0 || a == 0xffff, "%d,%d", x, y)
+				}
+			}
+		})
+	}
+	_, err := ThumbnailPNG(t.Context(), encodeTest(t, noise(512, 512, true), false), side, 1024)
+	require.ErrorIs(t, err, ErrImageTooLarge)
+	_, err = ThumbnailPNG(t.Context(), []byte("not an image"), side, limit)
+	require.ErrorIs(t, err, ErrUnsupportedFormat)
+	_, err = ThumbnailPNG(t.Context(), []byte("x"), 0, limit)
+	require.ErrorIs(t, err, ErrInvalidTarget)
+}
+
 func TestStickerScaler(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
@@ -146,6 +197,8 @@ func TestStickerRenderCanceled(t *testing.T) {
 	_, err := StickerPNG(ctx, data, stickerSide, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
 	_, err = TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
+	require.ErrorIs(t, err, ErrTimeout)
+	_, err = ThumbnailPNG(ctx, data, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
 }
 

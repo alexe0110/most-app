@@ -117,6 +117,16 @@ func (h *handlers) onPack(ctx context.Context, b *bot.Bot, q *models.CallbackQue
 	}})
 }
 
+// cardScreen is a pack's card, or why there is none with the way to the list.
+func (h *handlers) cardScreen(ctx context.Context, u stickerbot.User, btn packButton) (string, *models.InlineKeyboardMarkup) {
+	p, err := h.Svc.Pack(ctx, u, btn.id)
+	if err != nil {
+		h.logFailure(ctx, "open pack", err)
+		return explain(err).text, packFailKeyboard(btn, err)
+	}
+	return h.packCard(p), packKeyboard(p, btn.from)
+}
+
 func (h *handlers) onMakeCurrent(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
@@ -166,15 +176,19 @@ func (h *handlers) newPack(ctx context.Context, b *bot.Bot, upd *models.Update) 
 		title = strings.TrimSpace(m.Text[i:])
 	}
 	if title == "" {
-		tok := h.st.askTitle(m.From.ID)
+		tok := h.st.askTitle(m.From.ID, titleWait{prompt: textAskTitle})
 		h.out(b).Send(ctx, m.Chat.ID, textAskTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
 		return
 	}
 	h.applyTitle(ctx, b, m.From, m.Chat.ID, title)
 }
 
-// setTitle takes the title the bot asked for.
-func (h *handlers) setTitle(ctx context.Context, b *bot.Bot, m *models.Message) {
+// setTitle takes the title the bot asked for: a pack's new one or the next pack's.
+func (h *handlers) setTitle(ctx context.Context, b *bot.Bot, m *models.Message, w titleWait) {
+	if w.rename.id != "" {
+		h.previewRename(ctx, b, m, w)
+		return
+	}
 	h.applyTitle(ctx, b, m.From, m.Chat.ID, m.Text)
 }
 
@@ -187,7 +201,7 @@ func (h *handlers) applyTitle(ctx context.Context, b *bot.Bot, from *models.User
 	title, err := h.Svc.StartNewPack(ctx, u, title)
 	switch {
 	case errors.Is(err, stickerbot.ErrBadTitle):
-		tok := h.st.askTitle(from.ID)
+		tok := h.st.askTitle(from.ID, titleWait{prompt: textAskTitle})
 		out.Send(ctx, chat, textBadTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
 	case err != nil:
 		h.logFailure(ctx, "start new pack", err)
@@ -197,14 +211,16 @@ func (h *handlers) applyTitle(ctx context.Context, b *bot.Bot, from *models.User
 	}
 }
 
+// onTitleCancel ends the title wait its button belongs to. Only the wait for a
+// new pack's title clears the pending one: a rename has nothing to do with it.
 func (h *handlers) onTitleCancel(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	unlock, locked := h.st.lock(ctx, q.From.ID)
 	if !locked {
 		return
 	}
 	defer unlock()
-	tok, ok := h.st.titles.Get(q.From.ID)
-	if !ok || rest != ":"+tok {
+	w, ok := h.st.titles.Get(q.From.ID)
+	if !ok || rest != ":"+w.tok {
 		h.out(b).Answer(ctx, q.ID, tg.WithToast(textActionGone))
 		return
 	}
@@ -214,9 +230,15 @@ func (h *handlers) onTitleCancel(ctx context.Context, b *bot.Bot, q *models.Call
 		return
 	}
 	chat, msg := where(q)
+	if w.rename.id != "" {
+		h.st.titles.Delete(q.From.ID)
+		text, kb := h.cardScreen(ctx, u, w.rename)
+		h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
+		return
+	}
 	if err := h.Svc.CancelNewPack(ctx, u); err != nil {
 		h.logFailure(ctx, "cancel new pack", err)
-		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(titleCancelKeyboard(tok)))
+		h.show(ctx, b, chat, msg, explain(err).text, tg.WithKeyboard(titleCancelKeyboard(w.tok)))
 		return
 	}
 	h.st.titles.Delete(q.From.ID)

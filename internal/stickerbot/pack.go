@@ -31,6 +31,10 @@ const (
 	MaxPackStickers = 120
 	// MaxTitleLen is the longest sticker set title, in characters.
 	MaxTitleLen = 64
+	// CoverSide is the side of a sticker pack's cover, in pixels.
+	CoverSide = 100
+	// MaxCoverBytes is the largest file of a sticker pack's cover.
+	MaxCoverBytes = 128 * 1024
 )
 
 // PacksPerPage is how many packs a page of /packs lists besides the current one.

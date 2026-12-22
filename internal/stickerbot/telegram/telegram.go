@@ -37,7 +37,8 @@ type Deps struct {
 }
 
 // handlers holds the adapter's state: drafts waiting for the user's choice,
-// users who are typing a pack title and payment picks, and the support desk.
+// users who are typing a pack title, rename previews and payment picks, and the
+// support desk.
 // All of it is memory only (see stores.go).
 type handlers struct {
 	Deps
@@ -172,25 +173,35 @@ func (h *handlers) onOtherMedia(ctx context.Context, b *bot.Bot, u *models.Updat
 	h.out(b).Send(ctx, u.Message.Chat.ID, text)
 }
 
-// callback routes the bot's buttons by their prefix.
-func (h *handlers) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
-	q := u.CallbackQuery
-	data := q.Data
-	routes := []struct {
-		prefix string
-		fn     func(context.Context, *bot.Bot, *models.CallbackQuery, string)
-	}{
+// route is what handles the buttons whose data starts with prefix.
+type route struct {
+	prefix string
+	fn     func(context.Context, *bot.Bot, *models.CallbackQuery, string)
+}
+
+// routes lists the bot's buttons; no prefix may begin with another.
+func (h *handlers) routes() []route {
+	return []route{
 		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},
 		{cbWipeAsk, h.onWipeAsk}, {cbWipeYes, h.onWipeYes}, {cbWipeNo, h.onWipeNo},
 		{cbFeedbackCancel, h.onFeedbackCancel}, {cbReceipt, h.onReceipt},
+		{cbRename, h.onRename}, {cbRenameSave, h.onRenameSave}, {cbRenameCancel, h.onRenameCancel},
+		{cbCover, h.onCover}, {cbCoverRow, h.onCoverRow}, {cbCoverTile, h.onCoverTile},
+		{cbCoverReset, h.onCoverReset}, {cbCoverSticker, h.onCoverSticker},
 	}
+}
+
+// callback routes the bot's buttons by their prefix.
+func (h *handlers) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
+	q := u.CallbackQuery
+	data := q.Data
 	if !strings.HasPrefix(data, cbFeedbackCancel) && !strings.HasPrefix(data, cbReceipt) {
 		h.feedback.Drop(q.From.ID) // any other button abandons the support prompt
 	}
-	for _, r := range routes {
+	for _, r := range h.routes() {
 		if rest, ok := strings.CutPrefix(data, r.prefix); ok {
 			r.fn(ctx, b, q, rest)
 			return

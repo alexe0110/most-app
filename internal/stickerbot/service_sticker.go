@@ -94,7 +94,11 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 	}
 	switch {
 	case errors.Is(err, ErrSetFull):
-		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title), s.continuedPack(cur)), pro), packContinuation{continued: true})
+		counted, err := s.generatedCounter(ctx, u, cur)
+		if err != nil {
+			return Added{}, err
+		}
+		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title), counted), pro), packContinuation{continued: true})
 	case errors.Is(err, ErrSetGone):
 		// The user deleted the set in @Stickers: the new set keeps its title
 		// and its pack replaces this one.

@@ -172,12 +172,12 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if !locked {
 		return
 	}
-	if tok, ok := h.st.titles.Get(m.From.ID); ok {
+	if w, ok := h.st.titles.Get(m.From.ID); ok {
 		if stickerbot.IsEmojiText(m.Text) {
-			out.Send(ctx, m.Chat.ID, textAskTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
+			out.Send(ctx, m.Chat.ID, w.prompt, tg.WithKeyboard(titleCancelKeyboard(w.tok)))
 		} else {
 			h.st.titles.Delete(m.From.ID)
-			h.setTitle(ctx, b, m)
+			h.setTitle(ctx, b, m, w)
 		}
 		unlock()
 		return
@@ -270,6 +270,11 @@ func draftKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 			kb.InlineKeyboard = append([][]models.InlineKeyboardButton{{button(btnRetry, cbRetryEmoji+tok)}}, kb.InlineKeyboard...)
 		}
 		return kb
+	case d.cover:
+		return keyboard(
+			[]models.InlineKeyboardButton{button(btnMakeCover, cbCoverSticker+tok)},
+			[]models.InlineKeyboardButton{button(btnDelete, cbDelSticker+tok)},
+		)
 	case d.setName != "":
 		return oneButton(btnDelete, cbDelSticker+tok)
 	}

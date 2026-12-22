@@ -27,14 +27,40 @@ func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, er
 			return nil, err
 		}
 		b := src.Bounds()
-		w, h := side, side
-		if b.Dx() > b.Dy() {
-			h = max(1, b.Dy()*side/b.Dx())
-		} else {
-			w = max(1, b.Dx()*side/b.Dy())
-		}
+		w, h := fitSide(b, side)
 		return fitPNG(ctx, resize(src, b, w, h), maxBytes)
 	})
+}
+
+// ThumbnailPNG fits the whole JPEG, PNG or WEBP image into a transparent
+// square of side pixels, in the middle and with its proportions kept, and
+// encodes a PNG of at most maxBytes.
+func ThumbnailPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
+	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
+		return nil, ErrInvalidTarget
+	}
+	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
+		src, err := decodeUpright(img)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		w, h := fitSide(src.Bounds(), side)
+		canvas := image.NewNRGBA(image.Rect(0, 0, side, side))
+		at := image.Pt((side-w)/2, (side-h)/2)
+		draw.Draw(canvas, image.Rect(0, 0, w, h).Add(at), resize(src, src.Bounds(), w, h), image.Point{}, draw.Src)
+		return fitPNG(ctx, canvas, maxBytes)
+	})
+}
+
+// fitSide is the size of b scaled so its longer side is exactly side.
+func fitSide(b image.Rectangle, side int) (w, h int) {
+	if b.Dx() > b.Dy() {
+		return side, max(1, b.Dy()*side/b.Dx())
+	}
+	return max(1, b.Dx()*side/b.Dy()), side
 }
 
 // TilesPNG crops the image's center to the proportions of a cols×rows grid,

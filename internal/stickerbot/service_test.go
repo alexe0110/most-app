@@ -116,6 +116,10 @@ func (f *faultyImages) Tiles(ctx context.Context, data []byte, g stickerbot.Grid
 	return stickerbottest.FakeConverter{}.Tiles(ctx, data, g)
 }
 
+func (f *faultyImages) Cover(ctx context.Context, data []byte) ([]byte, error) {
+	return stickerbottest.FakeConverter{}.Cover(ctx, data)
+}
+
 func TestImageSlotIsReturned(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"download", "convert", "panic"} {

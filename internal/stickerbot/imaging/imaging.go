@@ -4,9 +4,11 @@
 package imaging
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/stickerbot"
@@ -53,6 +55,23 @@ func (Converter) Tiles(ctx context.Context, data []byte, g stickerbot.Grid) ([][
 	out, err := convert.TilesPNG(ctx, data, g.Cols, g.Rows, stickerbot.TileSize, maxFileSize)
 	if err != nil {
 		return nil, mapErr("cut tiles", err)
+	}
+	return out, nil
+}
+
+// Cover makes a sticker pack's cover. The result is checked against
+// Telegram's contract: a cover it breaks must not reach the API.
+func (Converter) Cover(ctx context.Context, data []byte) ([]byte, error) {
+	out, err := convert.ThumbnailPNG(ctx, data, stickerbot.CoverSide, stickerbot.MaxCoverBytes)
+	if err != nil {
+		return nil, mapErr("make cover", err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(out))
+	if err != nil {
+		return nil, fmt.Errorf("check cover: %w", err)
+	}
+	if cfg.Width != stickerbot.CoverSide || cfg.Height != stickerbot.CoverSide || len(out) > stickerbot.MaxCoverBytes {
+		return nil, fmt.Errorf("check cover: %d×%d, %d bytes", cfg.Width, cfg.Height, len(out))
 	}
 	return out, nil
 }

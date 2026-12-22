@@ -223,6 +223,35 @@ func (r *FakeRepo) SetPackCount(ctx context.Context, user stickerbot.UserID, id 
 	return r.after("SetPackCount")
 }
 
+func (r *FakeRepo) SetPackTitle(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID, title string) error {
+	if err := r.before(ctx, "SetPackTitle"); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, err := r.find(user, func(p stickerbot.Pack) bool { return p.ID == id })
+	if err != nil {
+		return err
+	}
+	p.Title = title
+	return r.after("SetPackTitle")
+}
+
+func (r *FakeRepo) OtherStickerTitles(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) ([]string, error) {
+	if err := r.before(ctx, "OtherStickerTitles"); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, p := range r.packs {
+		if p.User == user && p.Kind == stickerbot.KindStickers && p.ID != id && !slices.Contains(out, p.Title) {
+			out = append(out, p.Title)
+		}
+	}
+	return out, r.after("OtherStickerTitles")
+}
+
 func (r *FakeRepo) SetCurrentPack(ctx context.Context, user stickerbot.UserID, id stickerbot.PackID) error {
 	if err := r.before(ctx, "SetCurrentPack"); err != nil {
 		return err

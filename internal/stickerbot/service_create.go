@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,6 +43,36 @@ func (s *Service) setName(kind Kind, continued bool) string {
 func (s *Service) continuedPack(p Pack) bool {
 	name, ok := strings.CutSuffix(p.Name, "_by_"+s.bot)
 	return ok && p.Kind == KindStickers && len(name) == 14 && strings.HasPrefix(name, "sc")
+}
+
+// generatedCounter reports whether the bot gave cur the number its title ends
+// with. The name prefix alone does not prove it, since the user may have
+// renamed the pack: another pack of theirs, a deleted one too, must have the
+// title that cur's continues.
+func (s *Service) generatedCounter(ctx context.Context, u User, cur Pack) (bool, error) {
+	if !s.continuedPack(cur) {
+		return false, nil
+	}
+	titles, err := s.repo.OtherStickerTitles(ctx, u.ID, cur.ID)
+	if err != nil {
+		return false, fmt.Errorf("titles of other packs: %w", err)
+	}
+	return slices.ContainsFunc(titles, func(prev string) bool { return s.continues(cur.Title, prev) }), nil
+}
+
+// continues reports whether the bot would have named the pack after prev
+// title. Both plans are tried, since each cuts a long title its own way, and
+// the @bot suffix is ignored: a rename may have added or dropped it.
+func (s *Service) continues(title, prev string) bool {
+	for _, counted := range []bool{true, false} {
+		next := nextTitle(s.baseTitle(prev), counted)
+		for _, pro := range []bool{true, false} {
+			if s.baseTitle(s.packTitle(next, pro)) == s.baseTitle(title) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // createAttempts bounds the retries on a taken name; with 48 random bits a

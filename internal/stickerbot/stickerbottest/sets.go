@@ -1,8 +1,10 @@
 package stickerbottest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +16,8 @@ import (
 const maxEmojiSet = 200
 
 // FakeSets is Telegram's sticker set API in memory, with its limits. Its Script
-// scripts the methods "Upload", "Create", "Add", "Get", "DeleteSticker" and
-// "DeleteSet".
+// scripts the methods "Upload", "Create", "Add", "Get", "DeleteSticker",
+// "DeleteSet", "SetTitle", "SetStickerCover" and "SetEmojiCover".
 type FakeSets struct {
 	Script
 	mu   sync.Mutex // guards every field below
@@ -25,7 +27,21 @@ type FakeSets struct {
 	Taken map[string]bool
 	// TakeNext makes this many next Create calls report a taken name.
 	TakeNext int
+	// StickerCovers and EmojiCovers are the covers Telegram accepted, oldest
+	// first; one without a PNG or an emoji id is a reset.
+	StickerCovers []StickerCover
+	EmojiCovers   []EmojiCover
 }
+
+// StickerCover is an accepted SetStickerCover call.
+type StickerCover struct {
+	User int64
+	Name string
+	PNG  []byte
+}
+
+// EmojiCover is an accepted SetEmojiCover call.
+type EmojiCover struct{ Name, EmojiID string }
 
 // FakeSet is one set as Telegram stores it.
 type FakeSet struct {
@@ -126,7 +142,7 @@ func (f *FakeSets) Create(ctx context.Context, s stickerbot.NewSet) error {
 
 func (f *FakeSets) appendLocked(set *FakeSet, st stickerbot.InputSticker) {
 	f.seq++
-	ss := stickerbot.SetSticker{FileID: fmt.Sprintf("sticker-%d", f.seq)}
+	ss := stickerbot.SetSticker{FileID: fmt.Sprintf("sticker-%d", f.seq), UniqueID: fmt.Sprintf("unique-%d", f.seq)}
 	if set.Kind == stickerbot.KindMosaic {
 		ss.CustomEmojiID = fmt.Sprintf("emoji-%d", f.seq)
 	}
@@ -206,6 +222,67 @@ func (f *FakeSets) DeleteSet(ctx context.Context, name string) error {
 	}
 	delete(f.Sets, name)
 	return f.after("DeleteSet")
+}
+
+func (f *FakeSets) SetTitle(ctx context.Context, name, title string) error {
+	if err := f.before(ctx, "SetTitle"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	set, ok := f.Sets[name]
+	if !ok {
+		return stickerbot.ErrSetGone
+	}
+	if n := len([]rune(title)); n == 0 || n > stickerbot.MaxTitleLen {
+		return stickerbot.ErrRejected
+	}
+	set.Title = title
+	return f.after("SetTitle")
+}
+
+// SetStickerCover accepts only what the Bot API does: a cover of the user's
+// own sticker pack in the documented format and size, or none.
+func (f *FakeSets) SetStickerCover(ctx context.Context, user int64, name string, cover []byte) error {
+	if err := f.before(ctx, "SetStickerCover"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	set, ok := f.Sets[name]
+	if !ok || set.Owner != user {
+		return stickerbot.ErrSetGone
+	}
+	if set.Kind != stickerbot.KindStickers {
+		return stickerbot.ErrRejected
+	}
+	if cover != nil {
+		cfg, err := png.DecodeConfig(bytes.NewReader(cover))
+		if err != nil || cfg.Width != stickerbot.CoverSide || cfg.Height != stickerbot.CoverSide || len(cover) > stickerbot.MaxCoverBytes {
+			return fmt.Errorf("cover breaks the contract: %w", stickerbot.ErrRejected)
+		}
+	}
+	f.StickerCovers = append(f.StickerCovers, StickerCover{User: user, Name: name, PNG: cover})
+	return f.after("SetStickerCover")
+}
+
+// SetEmojiCover accepts an emoji of the same custom-emoji set, or none.
+func (f *FakeSets) SetEmojiCover(ctx context.Context, name, emojiID string) error {
+	if err := f.before(ctx, "SetEmojiCover"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	set, ok := f.Sets[name]
+	if !ok {
+		return stickerbot.ErrSetGone
+	}
+	own := slices.ContainsFunc(set.Stickers, func(s stickerbot.SetSticker) bool { return s.CustomEmojiID == emojiID })
+	if set.Kind != stickerbot.KindMosaic || (emojiID != "" && !own) {
+		return stickerbot.ErrRejected
+	}
+	f.EmojiCovers = append(f.EmojiCovers, EmojiCover{Name: name, EmojiID: emojiID})
+	return f.after("SetEmojiCover")
 }
 
 // Fill adds n stickers to a set directly, as if the user did it in @Stickers.

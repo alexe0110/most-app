@@ -55,8 +55,14 @@ func (s *Service) stickerGone(ctx context.Context, u User, p Pack, err error) er
 	if _, getErr := s.sets.Get(ctx, p.Name); !errors.Is(getErr, ErrSetGone) {
 		return fmt.Errorf("delete sticker: %w", err)
 	}
+	return fmt.Errorf("delete sticker: %w", s.forgetGone(ctx, u, p))
+}
+
+// forgetGone forgets the pack of a set that reading confirmed as deleted; the
+// result is ErrSetGone, unless forgetting fails.
+func (s *Service) forgetGone(ctx context.Context, u User, p Pack) error {
 	if err := s.repo.DeletePack(ctx, u.ID, p.ID); err != nil {
 		return fmt.Errorf("forget deleted pack: %w", err)
 	}
-	return fmt.Errorf("delete sticker: %w", ErrSetGone)
+	return ErrSetGone
 }

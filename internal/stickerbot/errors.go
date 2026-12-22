@@ -19,6 +19,7 @@ var (
 	ErrBadEmoji         = errors.New("stickerbot: not an emoji")
 	ErrStickerGone      = errors.New("stickerbot: sticker no longer exists")
 	ErrBadTitle         = errors.New("stickerbot: bad pack title")
+	ErrSameTitle        = errors.New("stickerbot: pack already has this title")
 	ErrBadGrid          = errors.New("stickerbot: mosaic grid out of bounds")
 	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
@@ -36,6 +37,18 @@ var (
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
+	// ErrTitleRejected means Telegram refused a pack's new title: the old one stays.
+	ErrTitleRejected = errors.New("stickerbot: Telegram refused the title")
+	// ErrCoverKind means the pack's kind takes its cover another way.
+	ErrCoverKind = errors.New("stickerbot: cover does not suit the pack's kind")
+	// ErrSetChanged means a mosaic's set no longer matches its grid: its emoji
+	// cannot be told by row and column.
+	ErrSetChanged = errors.New("stickerbot: mosaic set was changed")
+	// ErrCoverRejected means Telegram refused a cover: the old one stays.
+	ErrCoverRejected = errors.New("stickerbot: Telegram refused the cover")
+	// ErrCoverUnconfirmed means Telegram may or may not have changed a cover.
+	// The Bot API gives nothing to compare it with, and repeating is safe.
+	ErrCoverUnconfirmed = errors.New("stickerbot: outcome of changing a cover is unknown")
 	// ErrFeedbackNotFound means no request of a user of the bot sits under
 	// that message of the support chat.
 	ErrFeedbackNotFound = errors.New("stickerbot: feedback message not found")

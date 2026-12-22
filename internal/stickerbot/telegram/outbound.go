@@ -121,7 +121,7 @@ func (s Sets) Get(ctx context.Context, name string) (stickerbot.Set, error) {
 		out.Kind = stickerbot.KindMosaic
 	}
 	for i, st := range set.Stickers {
-		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, CustomEmojiID: st.CustomEmojiID}
+		out.Stickers[i] = stickerbot.SetSticker{FileID: st.FileID, UniqueID: st.FileUniqueID, CustomEmojiID: st.CustomEmojiID}
 	}
 	return out, nil
 }
@@ -145,6 +145,38 @@ func (s Sets) DeleteSet(ctx context.Context, name string) error {
 	_, err := s.api.DeleteStickerSet(ctx, &bot.DeleteStickerSetParams{Name: name})
 	tg.TraceAPI(ctx, s.log, "deleteStickerSet", start)
 	return stickerErr("deleteStickerSet", err)
+}
+
+// SetTitle renames a set.
+func (s Sets) SetTitle(ctx context.Context, name, title string) error {
+	start := time.Now()
+	_, err := s.api.SetStickerSetTitle(ctx, &bot.SetStickerSetTitleParams{Name: name, Title: title})
+	tg.TraceAPI(ctx, s.log, "setStickerSetTitle", start)
+	return stickerErr("setStickerSetTitle", err)
+}
+
+// SetStickerCover uploads the cover of a sticker set. Without a file the field
+// is left out of the request, which is how the Bot API drops a cover.
+func (s Sets) SetStickerCover(ctx context.Context, user int64, name string, png []byte) error {
+	params := &bot.SetStickerSetThumbnailParams{Name: name, UserID: user, Format: staticFormat}
+	if png != nil {
+		params.Thumbnail = &models.InputFileUpload{Filename: "cover.png", Data: bytes.NewReader(png)}
+	}
+	start := time.Now()
+	_, err := s.api.SetStickerSetThumbnail(ctx, params)
+	tg.TraceAPI(ctx, s.log, "setStickerSetThumbnail", start)
+	return stickerErr("setStickerSetThumbnail", err)
+}
+
+// SetEmojiCover makes an emoji of a custom-emoji set its cover; an empty id is
+// left out of the request, which drops the cover.
+func (s Sets) SetEmojiCover(ctx context.Context, name, emojiID string) error {
+	start := time.Now()
+	_, err := s.api.SetCustomEmojiStickerSetThumbnail(ctx, &bot.SetCustomEmojiStickerSetThumbnailParams{
+		Name: name, CustomEmojiID: emojiID,
+	})
+	tg.TraceAPI(ctx, s.log, "setCustomEmojiStickerSetThumbnail", start)
+	return stickerErr("setCustomEmojiStickerSetThumbnail", err)
 }
 
 // Payments is the stickerbot.Payments port over the Bot API Stars methods.
@@ -197,8 +229,9 @@ func stickerErr(op string, err error) error {
 	case rejected(err):
 		return fmt.Errorf("%w: %w", tg.APIError(op, err), stickerbot.ErrRejected)
 	default:
-		// A 5xx, a transport or a context error: Telegram may have acted.
-		return tg.APIError(op, err)
+		// A 5xx, a transport or a context error: Telegram may have acted. The
+		// SDK quotes an answer it cannot decode, and that has pack titles.
+		return tg.PrivateAPIError(op, err)
 	}
 	return fmt.Errorf("%s: %w", op, domain)
 }

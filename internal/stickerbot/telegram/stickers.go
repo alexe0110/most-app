@@ -12,8 +12,10 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// onSticker takes a sticker the user sent: one of their own packs gets a
-// delete button, any other static sticker is offered for their pack.
+// onSticker takes a sticker the user sent: one of their own packs may be
+// deleted or, in a sticker pack, become its cover; any other is offered for
+// their pack. An animated or video one is refused before all that: the bot makes
+// static packs only, and a cover in another format needs another upload.
 func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	m := upd.Message
 	s := m.Sticker
@@ -26,13 +28,13 @@ func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update
 	if !ok {
 		return
 	}
-	d := draft{owner: u.TgID, fileID: s.FileID, emoji: s.Emoji, chat: m.Chat.ID}
+	d := draft{owner: u.TgID, fileID: s.FileID, uniqueID: s.FileUniqueID, emoji: s.Emoji, chat: m.Chat.ID}
 	text := textForeign
 	if s.SetName != "" {
 		p, err := h.Svc.OwnPack(ctx, u, s.SetName)
 		switch {
 		case err == nil:
-			d.setName = p.Name
+			d.setName, d.cover = p.Name, p.Kind == stickerbot.KindStickers
 			text = fmt.Sprintf(textOwn, h.Svc.ShortTitle(p.Title))
 		case !errors.Is(err, stickerbot.ErrNotFound):
 			h.logFailure(ctx, "find own pack", err)
