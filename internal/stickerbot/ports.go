@@ -39,15 +39,16 @@ type Repo interface {
 	Allowance(ctx context.Context, user UserID, at time.Time) (Allowance, error)
 	// ReserveUse decides what a mosaic takes (Allowance.Choose) and records the
 	// attempt with it, in one transaction under the user's lock: two attempts
-	// never take the same unit. ErrMosaicLimit and ErrPaidNotShown record
-	// nothing.
+	// never take the same unit. ErrMosaicLimit, ErrPaidNotShown and ErrNotFound,
+	// if the user is gone, record nothing.
 	ReserveUse(ctx context.Context, u NewUse) error
 	// ReleaseUse gives back what an unsettled attempt took. false: it was
 	// settled before or never recorded, and nothing changed.
 	ReleaseUse(ctx context.Context, id UseID) (bool, error)
 	// StaleUses lists the unsettled attempts of all users made before t, oldest
-	// first, at most limit.
-	StaleUses(ctx context.Context, t time.Time, limit int) ([]StaleUse, error)
+	// first (equal times by id): at most limit of those that come after the
+	// given one; the zero StaleUse begins.
+	StaleUses(ctx context.Context, t time.Time, after StaleUse, limit int) ([]StaleUse, error)
 	// DeleteEventsBefore deletes the product events of all users made before t.
 	DeleteEventsBefore(ctx context.Context, t time.Time) error
 	Settings(ctx context.Context, user UserID) (Settings, error)

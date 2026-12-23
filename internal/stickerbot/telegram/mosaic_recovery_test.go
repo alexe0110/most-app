@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -30,13 +31,14 @@ func (e *env) recoverMosaics() {
 // notices lists what the recovery told the users, oldest first.
 func (e *env) notices() []call {
 	return slices.DeleteFunc(e.api.all("sendMessage"), func(c call) bool {
-		return !strings.Contains(c.form["text"], "Проверил: мозаик")
+		return !strings.Contains(c.form["text"], "Проверил")
 	})
 }
 
 const (
 	noticeMade = "✅ Проверил: мозаика 2×1 создалась. Открой пак и добавь его себе."
-	noticeNone = "Проверил: мозаики 2×1 в Telegram нет, и за неё ничего не списано. Чтобы сделать её снова, пришли картинку ещё раз."
+	noticeNone = "Проверил одну попытку сделать мозаику 2×1: пака от неё в Telegram нет, и за неё ничего не списано. " +
+		"Если мозаика ещё нужна, пришли картинку ещё раз."
 )
 
 // abandon leaves the user an attempt whose set is in Telegram and whose pack is
@@ -71,6 +73,19 @@ func TestMosaicRecovery_pass(t *testing.T) {
 			want: map[string]string{"201": noticeNone, "202": noticeMade}, reads: 2,
 		},
 		{
+			name:  "the packs are stored, the answers lost",
+			setup: func(e *env, _ []string) { e.repo.Lose("CreatePack", context.DeadlineExceeded) },
+			want:  map[string]string{"201": noticeMade, "202": noticeMade}, reads: 2,
+		},
+		{
+			name: "one has no set and is released, the answer lost",
+			setup: func(e *env, sets []string) {
+				require.NoError(e.t, e.sets.DeleteSet(e.t.Context(), sets[0]))
+				e.repo.Lose("ReleaseUse", context.DeadlineExceeded)
+			},
+			want: map[string]string{"201": noticeNone, "202": noticeMade}, reads: 2,
+		},
+		{
 			name:  "telegram is down: nobody is told anything",
 			setup: func(e *env, _ []string) { e.sets.Fail("Get", down) },
 			want:  map[string]string{}, reads: 2, left: 2,
@@ -100,7 +115,9 @@ func TestMosaicRecovery_pass(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
-			sets := []string{e.abandon("first", first), e.abandon("second", second)}
+			sets := []string{e.abandon("first", first)}
+			e.now = e.now.Add(time.Second)
+			sets = append(sets, e.abandon("second", second))
 			e.now = e.now.Add(20 * time.Minute)
 			if tt.setup != nil {
 				tt.setup(e, sets)
@@ -124,7 +141,7 @@ func TestMosaicRecovery_pass(t *testing.T) {
 				}
 			}
 			require.Equal(t, tt.want, got)
-			left, err := e.svc.StaleMosaics(t.Context())
+			left, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
 			require.NoError(t, err)
 			require.Len(t, left, tt.left)
 			require.Equal(t, reads+tt.reads, e.sets.Count("Get"))
@@ -136,6 +153,66 @@ func TestMosaicRecovery_pass(t *testing.T) {
 			}
 		})
 	}
+}
+
+// More attempts than a batch, none of which can be read: the pass gets to the
+// last of them all the same, and once they can be read, tells every user.
+func TestMosaicRecovery_moreThanABatch(t *testing.T) {
+	e := defaultEnv(t)
+	const users = stickerbot.RecoveryBatch + 1
+	for i := range users {
+		e.abandon(stickerbot.UserID(fmt.Sprintf("user-%d", i)), int64(300+i))
+		e.now = e.now.Add(time.Second)
+	}
+	e.now = e.now.Add(20 * time.Minute)
+	reads := e.sets.Count("Get")
+
+	e.sets.Fail("Get", errors.New("telegram is down"))
+	e.recoverMosaics()
+	require.Equal(t, reads+users, e.sets.Count("Get"), "each is asked about once a pass")
+	require.Empty(t, e.notices())
+
+	e.sets.Fail("Get", nil)
+	e.recoverMosaics()
+	e.recoverMosaics()
+	require.Len(t, e.notices(), users)
+}
+
+// A 429 in the middle of a batch: those settled before it are told, the rest
+// wait for the next pass and are told then, each once.
+func TestMosaicRecovery_rateLimitMidway(t *testing.T) {
+	e := defaultEnv(t)
+	for i, id := range []stickerbot.UserID{"first", "second", "third"} {
+		e.abandon(id, int64(201+i))
+		e.now = e.now.Add(time.Second)
+	}
+	e.now = e.now.Add(20 * time.Minute)
+	told := func() (chats []string) {
+		for _, c := range e.notices() {
+			chats = append(chats, c.form["chat_id"])
+		}
+		return chats
+	}
+	reads := e.sets.Count("Get")
+	first := e.sets.Block("Get")
+	recovery := e.recovery()
+	done := make(chan error, 1)
+	go func() { done <- recovery.Pass(t.Context()) }()
+	first.RequireEntered(t)
+	second := e.sets.Block("Get") // lets the first read through
+	t.Cleanup(second.Release)
+	second.RequireEntered(t)
+	e.sets.Fail("Get", &stickerbot.RateLimitedError{RetryAfter: time.Minute})
+	second.Release()
+
+	require.NoError(t, stickerbottest.RequireReturn(t, done))
+	require.Equal(t, []string{"201"}, told())
+	require.Equal(t, reads+2, e.sets.Count("Get"), "the third is not asked about")
+
+	e.sets.Fail("Get", nil)
+	e.recoverMosaics()
+	e.recoverMosaics()
+	require.Equal(t, []string{"201", "202", "203"}, told())
 }
 
 // The first pass comes at once, the next ones on schedule; a database that is

@@ -249,6 +249,19 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			want:  context.DeadlineExceeded, uses: []stickerbottest.UseStatus{released}, left: 3,
 		},
 		{
+			name:  "rate limited: nothing was made",
+			setup: func(e *env) { e.sets.Fail("Create", &stickerbot.RateLimitedError{}) },
+			want:  &stickerbot.RateLimitedError{}, creates: 1, uses: []stickerbottest.UseStatus{released}, left: 3,
+		},
+		{
+			name: "reserved, the answer and the release both lost their way: left to the recovery",
+			setup: func(e *env) {
+				e.repo.Lose("ReserveUse", context.DeadlineExceeded)
+				e.repo.Fail("ReleaseUse", boom)
+			},
+			want: context.DeadlineExceeded, uses: []stickerbottest.UseStatus{reserved}, left: 2,
+		},
+		{
 			name:  "not reserved",
 			setup: func(e *env) { e.repo.Fail("ReserveUse", boom) },
 			want:  boom, left: 3,
@@ -262,7 +275,12 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 
 			m, err := e.svc.MakeMosaic(t.Context(), alice, "p", g, stickerbot.UseFree)
 
-			require.ErrorIs(t, err, tt.want)
+			var limited *stickerbot.RateLimitedError
+			if errors.As(tt.want, &limited) {
+				require.ErrorAs(t, err, &limited)
+			} else {
+				require.ErrorIs(t, err, tt.want)
+			}
 			require.Equal(t, tt.creates, e.sets.Count("Create"))
 			require.Equal(t, tt.sets, e.sets.Sizes())
 			require.Zero(t, e.sets.Count("DeleteSet"))
@@ -271,8 +289,12 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			require.NoError(t, statusErr)
 			require.Equal(t, tt.left, st.FreeLeft)
 			require.Equal(t, slices.Contains(tt.uses, reserved), st.Pending == 1)
-			if tt.want != nil {
+			e.requireRecovered(t)
+			if tt.want != nil && !slices.Contains(tt.uses, reserved) {
 				require.Empty(t, e.repo.Live(alice.ID))
+				return
+			}
+			if tt.want != nil {
 				return
 			}
 			require.Len(t, m.EmojiIDs, g.Tiles())
@@ -281,6 +303,65 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			require.Equal(t, m.Pack.ID, uses[len(uses)-1].Pack)
 		})
 	}
+}
+
+// requireRecovered lets the backends answer again and makes a recovery pass:
+// after it nothing is pending, every set has its pack and only those are spent.
+func (e *env) requireRecovered(t *testing.T) {
+	t.Helper()
+	for _, method := range []string{"Create", "Get"} {
+		e.sets.Fail(method, nil)
+		e.sets.Lose(method, nil)
+	}
+	for _, method := range []string{"ReserveUse", "ReleaseUse", "CreatePack", "PackByName"} {
+		e.repo.Fail(method, nil)
+		e.repo.Lose(method, nil)
+	}
+	e.advance(recoveryAge)
+	uses, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
+	require.NoError(t, err)
+	for _, use := range uses {
+		_, err := e.svc.RecoverMosaic(t.Context(), use)
+		require.NoError(t, err)
+	}
+	st, err := e.svc.Status(t.Context(), alice)
+	require.NoError(t, err)
+	made := len(e.sets.Sizes())
+	require.Zero(t, st.Pending)
+	require.Len(t, e.repo.Live(alice.ID), made)
+	require.Equal(t, stickerbot.FreeMosaics-made, st.FreeLeft)
+}
+
+// The pack and the attempt were committed, the answer was lost and the lookup
+// that follows failed too, as in one database outage. Nothing is left to recover,
+// so no message will follow: the mosaic is among the user's packs, made and paid
+// for once.
+func TestPendingMosaicIsStoredAlready(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	e.repo.Lose("CreatePack", context.DeadlineExceeded)
+	e.repo.Fail("PackByName", errors.New("db down"))
+
+	_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+
+	require.ErrorIs(t, err, stickerbot.ErrMosaicPending)
+	requireMade := func() {
+		t.Helper()
+		page, err := e.svc.PackPage(t.Context(), alice, stickerbot.KindMosaic, 1)
+		require.NoError(t, err)
+		require.Len(t, page.Packs, 1)
+		require.Equal(t, []string{page.Packs[0].Name}, e.sets.Names())
+		require.Equal(t, []stickerbottest.UseStatus{stickerbottest.UseCommitted}, e.useStatuses())
+		st, err := e.svc.Status(t.Context(), alice)
+		require.NoError(t, err)
+		require.Equal(t, stickerbot.ProStatus{FreeLeft: stickerbot.FreeMosaics - 1}, st)
+	}
+	requireMade()
+	e.repo.Lose("CreatePack", nil)
+	e.repo.Fail("PackByName", nil)
+	e.advance(recoveryAge)
+	require.Zero(t, e.pass(t, e.svc), "nobody is told anything")
+	requireMade()
 }
 
 // useStatuses lists how alice's attempts stand, oldest first; nil if none.
@@ -320,16 +401,18 @@ func TestMakeMosaicNotSent(t *testing.T) {
 	require.Equal(t, []stickerbottest.UseStatus{stickerbottest.UseReleased}, e.useStatuses())
 }
 
-// Another process deleted the user's data while Telegram made the set: nobody
-// is left to recover it for, so it is deleted.
+// Another process deleted the user's data while the mosaic was being made: nobody
+// is left to recover a set for, so it is deleted.
 func TestMakeMosaicOfDeletedUser(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
+		early bool // before Telegram is asked for the set
 		setup func(e *env)
 		want  error
 		sets  []int
 	}{
+		{name: "Telegram is not asked for a set", early: true, want: stickerbot.ErrUseGone},
 		{name: "the set is deleted", want: stickerbot.ErrUseGone},
 		{
 			name:  "the set cannot be deleted",
@@ -345,6 +428,9 @@ func TestMakeMosaicOfDeletedUser(t *testing.T) {
 				tt.setup(e)
 			}
 			gate := e.sets.Block("Create")
+			if tt.early {
+				gate = e.files.Block("Download")
+			}
 			t.Cleanup(gate.Release)
 			done := make(chan error, 1)
 			go func() {

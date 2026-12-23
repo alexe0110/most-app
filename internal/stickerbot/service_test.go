@@ -199,8 +199,10 @@ func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			budget := admission.New(1, nil, nil)
 			sets := stickerbottest.NewFakeSets()
+			repo := stickerbottest.NewFakeRepo(time.Now)
+			repo.TgUsers[alice.ID] = alice.TgID
 			svc := stickerbot.NewService(stickerbot.Ports{
-				Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
+				Repo: repo, Files: stickerbottest.FakeFiles{},
 				Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Media: budget, Sets: sets,
 			}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
 			require.NoError(t, svc.CheckImage(t.Context(), alice, "photo"))

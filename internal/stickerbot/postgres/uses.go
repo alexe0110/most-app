@@ -59,7 +59,7 @@ func (r *Repo) ReserveUse(ctx context.Context, u stickerbot.NewUse) error {
 	}
 	return inTx(ctx, r.pool, func(q *Queries) error {
 		if _, err := q.LockUser(ctx, uid); err != nil {
-			return fmt.Errorf("lock user: %w", err)
+			return notFound("lock user", err)
 		}
 		a, err := allowance(ctx, q, uid, u.At)
 		if err != nil {
@@ -111,9 +111,19 @@ func (r *Repo) ReleaseUse(ctx context.Context, id stickerbot.UseID) (bool, error
 	return n > 0, nil
 }
 
-// StaleUses lists everyone's unsettled attempts made before t, oldest first.
-func (r *Repo) StaleUses(ctx context.Context, t time.Time, limit int) ([]stickerbot.StaleUse, error) {
-	rows, err := r.q.ListStaleUses(ctx, ListStaleUsesParams{Before: ts(t), MaxRows: int32(limit)}) //nolint:gosec // limit is a small constant
+// StaleUses lists everyone's unsettled attempts made before t, oldest first, a
+// page of those that come after the given one.
+func (r *Repo) StaleUses(ctx context.Context, t time.Time, after stickerbot.StaleUse, limit int) ([]stickerbot.StaleUse, error) {
+	afterID := pgtype.UUID{Valid: true} // with the zero time, before any attempt
+	if after.ID != "" {
+		var err error
+		if afterID, err = parseUUID(string(after.ID)); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := r.q.ListStaleUses(ctx, ListStaleUsesParams{
+		Before: ts(t), AfterAt: ts(after.At), AfterID: afterID, MaxRows: int32(limit), //nolint:gosec // limit is a small constant
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list stale mosaic uses: %w", err)
 	}
@@ -122,7 +132,7 @@ func (r *Repo) StaleUses(ctx context.Context, t time.Time, limit int) ([]sticker
 		out[i] = stickerbot.StaleUse{
 			ID:   stickerbot.UseID(row.ID.String()),
 			User: stickerbot.User{ID: stickerbot.UserID(row.UserID.String()), TgID: row.TgUserID},
-			Set:  row.SetName, Grid: stickerbot.Grid{Cols: int(row.Cols), Rows: int(row.Rows)},
+			Set:  row.SetName, Grid: stickerbot.Grid{Cols: int(row.Cols), Rows: int(row.Rows)}, At: row.CreatedAt.Time,
 		}
 	}
 	return out, nil

@@ -82,14 +82,18 @@ const (
 	textMosaicByHand = "\n\nЧтобы собрать картинку, отправь эмодзи из пака одним сообщением, по порядку. " +
 		"Рядов: %d, эмодзи в каждом: %d, новый ряд — с новой строки. Нужен Telegram Premium." // rows, columns
 	// textMosaicPending: the bot settles it by itself and answers with
-	// textMosaicRecovered or textMosaicNotMade. The answer may not get through,
-	// hence /packs.
+	// textMosaicRecovered or textMosaicNotMade. It promises no message: none comes
+	// if the pack was stored and only the answer was lost, or if the message does
+	// not get through. Hence /packs.
 	textMosaicPending = "⏳ Не получил ясного ответа и пока не знаю, создалась ли мозаика. " +
-		"Проверю сам, обычно в течение получаса, и напишу. Если она создалась, то появится и в /packs. " +
-		"Заново делать не нужно: дважды за эту мозаику ничего не спишется."
-	textMosaicRecovered = "✅ Проверил: мозаика %s создалась. Открой пак и добавь его себе."                                                   // grid
-	textMosaicNotMade   = "Проверил: мозаики %s в Telegram нет, и за неё ничего не списано. Чтобы сделать её снова, пришли картинку ещё раз." // grid
-	textMosaicTooThin   = "Картинка слишком вытянутая для мозаики. Пришли другую."
+		"Обычно проверяю сам и пишу в течение получаса. Не напишу — загляни в /packs: если создалась, будет там. " +
+		"Заново пока не делай: дважды за эту мозаику ничего не спишется."
+	textMosaicRecovered = "✅ Проверил: мозаика %s создалась. Открой пак и добавь его себе." // grid
+	// textMosaicNotMade is about one attempt: the user may have made the same
+	// mosaic with another one since.
+	textMosaicNotMade = "Проверил одну попытку сделать мозаику %s: пака от неё в Telegram нет, и за неё ничего не списано. " +
+		"Если мозаика ещё нужна, пришли картинку ещё раз." // grid
+	textMosaicTooThin = "Картинка слишком вытянутая для мозаики. Пришли другую."
 
 	textNoPacks     = "Паков пока нет. Пришли картинку — сделаю первый стикер."
 	textNoStickers  = "Стикер-паков пока нет. Пришли картинку — сделаю первый стикер."

@@ -120,11 +120,13 @@ func TestPreviewMatchesTheMosaic(t *testing.T) {
 			var src bytes.Buffer
 			require.NoError(t, png.Encode(&src, tt.img))
 			sets := &tiles{FakeSets: stickerbottest.NewFakeSets()}
+			u := stickerbot.User{ID: "user-1", TgID: 1}
+			repo := stickerbottest.NewFakeRepo(time.Now)
+			repo.TgUsers[u.ID] = u.TgID
 			svc := stickerbot.NewService(stickerbot.Ports{
-				Repo: stickerbottest.NewFakeRepo(time.Now), Files: oneFile(src.Bytes()), Converter: imaging.Converter{},
+				Repo: repo, Files: oneFile(src.Bytes()), Converter: imaging.Converter{},
 				Sets: sets, Payments: &stickerbottest.FakePayments{},
 			}, "most_stickers_bot", stickerbot.Titles{Stickers: "s", Mosaic: "m"})
-			u := stickerbot.User{ID: "user-1", TgID: 1}
 
 			p, err := svc.PreviewMosaic(t.Context(), u, stickerbot.MosaicChoice{FileID: "f", Grid: tt.grid})
 			require.NoError(t, err)

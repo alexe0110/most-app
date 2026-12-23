@@ -109,9 +109,11 @@ func (s *Service) storePack(ctx context.Context, set NewSet, np NewPack) (Pack, 
 // Telegram. The store may have committed and lost its answer, so the pack is
 // looked up first: found, it is the result. A mosaic whose attempt is still
 // recorded is left to RecoverMosaic with ErrMosaicPending: the store may yet
-// commit, and what the mosaic took is not lost either way. Otherwise a pack
-// not found means the set is deleted; a set that cannot be deleted is reported
-// with ErrOrphanSet. If the lookup fails too, the set is kept and reported with
+// commit, and what the mosaic took is not lost either way. If it had committed
+// and only the lookup failed, RecoverMosaic has nothing to do and the user gets
+// no message: the mosaic is among their packs. Otherwise a pack not found means
+// the set is deleted; a set that cannot be deleted is reported with
+// ErrOrphanSet. If the lookup fails too, the set is kept and reported with
 // ErrSetUnconfirmed.
 func (s *Service) settleStore(ctx context.Context, np NewPack, storeErr error) (Pack, error) {
 	ctx, cancel := settleCtx(ctx) // a fresh budget: the store may have used up its own
@@ -179,10 +181,12 @@ func (s *Service) createMosaic(ctx context.Context, set NewSet, use NewUse) (Pac
 // may exist with its answer lost, so it is released.
 func (s *Service) reserve(ctx context.Context, use NewUse) error {
 	err := s.repo.ReserveUse(ctx, use)
-	if err == nil {
+	switch {
+	case err == nil:
 		return nil
-	}
-	if !errors.Is(err, ErrMosaicLimit) && !errors.Is(err, ErrPaidNotShown) {
+	case errors.Is(err, ErrNotFound): // the user deleted their data meanwhile
+		return fmt.Errorf("reserve mosaic: %w: %w", ErrUseGone, err)
+	case !errors.Is(err, ErrMosaicLimit) && !errors.Is(err, ErrPaidNotShown):
 		s.release(ctx, use.ID)
 	}
 	return fmt.Errorf("reserve mosaic: %w", err)

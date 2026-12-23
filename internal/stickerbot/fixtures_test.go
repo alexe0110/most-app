@@ -35,6 +35,7 @@ type env struct {
 func newEnv(conv stickerbot.Converter) *env {
 	e := &env{now: clockStart, files: &stickerbottest.Script{}}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
+	registered(nil, e)
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
 	e.svc = stickerbot.NewService(stickerbot.Ports{
@@ -109,6 +110,9 @@ func paidBy(u stickerbot.User, charge string) func(t *testing.T, e *env) {
 		require.NoError(t, err)
 	}
 }
+
+// registered makes alice a user, as her first update does.
+func registered(_ *testing.T, e *env) { e.repo.TgUsers[alice.ID] = alice.TgID }
 
 func deletedData(t *testing.T, e *env) {
 	require.NoError(t, e.svc.DeleteData(context.Background(), alice))

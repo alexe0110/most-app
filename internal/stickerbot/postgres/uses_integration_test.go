@@ -210,7 +210,8 @@ func TestReserveUse_source(t *testing.T) {
 
 func TestReserveUse_noUser(t *testing.T) {
 	f := newFixture(t)
-	require.Error(t, f.repo.ReserveUse(t.Context(), newUse(stickerbot.UserID(uuid.NewString()), stickerbot.UseFree, time.Now())))
+	err := f.repo.ReserveUse(t.Context(), newUse(stickerbot.UserID(uuid.NewString()), stickerbot.UseFree, time.Now()))
+	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 }
 
 // A pack is stored only with its attempt committed, and only once.
@@ -273,25 +274,44 @@ func TestStaleUses(t *testing.T) {
 	require.NoError(t, err)
 	u := stickerbot.UserID(id)
 	old := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
-	second := f.reserve(t, u, old.Add(time.Minute))
-	first := f.reserve(t, u, old)
+	third := f.reserve(t, u, old.Add(time.Minute))
+	first, second := f.reserve(t, u, old), f.reserve(t, u, old)
+	if first.ID > second.ID {
+		first, second = second, first
+	}
 	edge := f.reserve(t, f.user(t), old.Add(2*time.Minute))
 	settled := f.reserve(t, f.user(t), old)
 	_, err = f.repo.ReleaseUse(ctx, settled.ID)
 	require.NoError(t, err)
 
-	got, err := f.repo.StaleUses(ctx, edge.At, 10)
-	require.NoError(t, err)
-	want := make([]stickerbot.StaleUse, 0, 2)
-	for _, use := range []stickerbot.NewUse{first, second} {
+	want := make([]stickerbot.StaleUse, 0, 3)
+	for _, use := range []stickerbot.NewUse{first, second, third} {
 		want = append(want, stickerbot.StaleUse{
-			ID: use.ID, User: stickerbot.User{ID: u, TgID: tgID}, Set: use.Set, Grid: use.Grid,
+			ID: use.ID, User: stickerbot.User{ID: u, TgID: tgID}, Set: use.Set, Grid: use.Grid, At: use.At,
 		})
 	}
-	require.Equal(t, want, got)
-	got, err = f.repo.StaleUses(ctx, edge.At, 1)
-	require.NoError(t, err)
-	require.Equal(t, want[:1], got)
+	tests := []struct {
+		name  string
+		after stickerbot.StaleUse
+		limit int
+		want  []stickerbot.StaleUse
+	}{
+		{"from the start", stickerbot.StaleUse{}, 10, want},
+		{"a full page", stickerbot.StaleUse{}, 1, want[:1]},
+		{"the next page, made at the same time", want[0], 1, want[1:2]},
+		{"the rest", want[1], 10, want[2:]},
+		{"nothing after the last", want[2], 10, []stickerbot.StaleUse{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := f.repo.StaleUses(ctx, edge.At, tt.after, tt.limit)
+			require.NoError(t, err)
+			for i := range got {
+				got[i].At = got[i].At.Local() // the same moment, whatever zone the driver gives
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestDeleteEventsBefore(t *testing.T) {

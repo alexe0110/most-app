@@ -45,10 +45,11 @@ var (
 	// was not told so: nothing is reserved.
 	ErrPaidNotShown = errors.New("stickerbot: a purchase would be spent unannounced")
 	// ErrMosaicPending means a mosaic's set may exist without a stored pack. What
-	// it takes stays reserved and the set is kept: RecoverMosaic settles both.
+	// it takes stays reserved and the set is kept: RecoverMosaic settles both,
+	// unless the pack was stored after all and only the answer was lost.
 	ErrMosaicPending = errors.New("stickerbot: outcome of making a mosaic is unknown")
-	// ErrUseGone means there is no unsettled attempt to commit: the user deleted
-	// their data or it was settled before.
+	// ErrUseGone means there is no unsettled attempt to commit, or no user to
+	// record one for: the user deleted their data or it was settled before.
 	ErrUseGone = errors.New("stickerbot: mosaic attempt is settled or gone")
 	// ErrStickerCopies means the set has the same sticker several times, so the
 	// one to undo cannot be told: nothing was deleted.

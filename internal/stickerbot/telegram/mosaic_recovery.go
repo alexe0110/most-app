@@ -38,28 +38,35 @@ func (r MosaicRecovery) Watch(ctx context.Context, s Schedule) {
 
 // Pass settles the abandoned attempts and deletes the events past their
 // retention. An attempt that cannot be settled now is logged and left for the
-// next pass; a 429 leaves the rest too.
+// next pass; a 429 leaves the rest too. The pass goes through all the attempts,
+// a batch at a time, so those that never settle do not hold up the newer ones.
 func (r MosaicRecovery) Pass(ctx context.Context) error {
-	listCtx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
-	uses, err := r.svc.StaleMosaics(listCtx)
-	cancel()
-	if err != nil {
-		return err
-	}
-	for _, use := range uses {
-		err := r.settle(ctx, use)
-		var limited *stickerbot.RateLimitedError
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case errors.As(err, &limited):
-			r.log.WarnContext(ctx, "mosaic recovery stopped by a rate limit", "retry_after", limited.RetryAfter)
-			return r.purge(ctx)
-		case err != nil:
-			r.log.WarnContext(ctx, "recover mosaic", "err", err, "use_id", use.ID, "user_id", use.User.ID, "set", use.Set)
+	var last stickerbot.StaleUse
+	for {
+		listCtx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+		uses, err := r.svc.StaleMosaics(listCtx, last)
+		cancel()
+		if err != nil {
+			return err
 		}
+		for _, use := range uses {
+			err := r.settle(ctx, use)
+			var limited *stickerbot.RateLimitedError
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case errors.As(err, &limited):
+				r.log.WarnContext(ctx, "mosaic recovery stopped by a rate limit", "retry_after", limited.RetryAfter)
+				return r.purge(ctx)
+			case err != nil:
+				r.log.WarnContext(ctx, "recover mosaic", "err", err, "use_id", use.ID, "user_id", use.User.ID, "set", use.Set)
+			}
+		}
+		if len(uses) < stickerbot.RecoveryBatch {
+			return r.purge(ctx)
+		}
+		last = uses[len(uses)-1]
 	}
-	return r.purge(ctx)
 }
 
 // settle settles one attempt and tells its user, unless someone else did.

@@ -74,12 +74,14 @@ where id = @id
   and status = 'reserved';
 
 -- name: ListStaleUses :many
--- Everyone's attempts nobody settled, oldest first, for the recovery pass.
-select m.id, m.user_id, u.tg_user_id, m.set_name, m.cols, m.rows
+-- Everyone's attempts nobody settled, oldest first, for the recovery pass: a
+-- page of those that come after the given one.
+select m.id, m.user_id, u.tg_user_id, m.set_name, m.cols, m.rows, m.created_at
 from stickers.mosaic_uses m
          join stickers.users u on u.id = m.user_id
 where m.status = 'reserved'
   and m.created_at < @before
+  and (m.created_at, m.id) > (@after_at::timestamptz, @after_id::uuid)
 order by m.created_at, m.id
 limit @max_rows;
 

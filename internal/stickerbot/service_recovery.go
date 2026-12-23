@@ -12,8 +12,9 @@ const (
 	// settles its own within its handler's minutes and a few settleTimeouts, in
 	// any process, so past it no one else works on the attempt.
 	recoveryAge = 15 * time.Minute
-	// recoveryBatch bounds one pass; the rest waits for the next one.
-	recoveryBatch = 50
+	// RecoveryBatch is how many attempts StaleMosaics lists at once: a shorter
+	// list is the last one.
+	RecoveryBatch = 50
 )
 
 // Recovery is how RecoverMosaic ended.
@@ -25,10 +26,10 @@ type Recovery struct {
 }
 
 // StaleMosaics lists the attempts no request settled, oldest first, at most
-// recoveryBatch: their process died, or Telegram or the database gave no clear
-// answer.
-func (s *Service) StaleMosaics(ctx context.Context) ([]StaleUse, error) {
-	uses, err := s.repo.StaleUses(ctx, s.now().Add(-recoveryAge), recoveryBatch)
+// RecoveryBatch of those that come after the given one; the zero StaleUse
+// begins. Their process died, or Telegram or the database gave no clear answer.
+func (s *Service) StaleMosaics(ctx context.Context, after StaleUse) ([]StaleUse, error) {
+	uses, err := s.repo.StaleUses(ctx, s.now().Add(-recoveryAge), after, RecoveryBatch)
 	if err != nil {
 		return nil, fmt.Errorf("stale mosaics: %w", err)
 	}
@@ -50,11 +51,7 @@ func (s *Service) RecoverMosaic(ctx context.Context, use StaleUse) (Recovery, er
 	defer cancel()
 	switch {
 	case errors.Is(err, ErrSetGone):
-		released, err := s.repo.ReleaseUse(sctx, use.ID)
-		if err != nil {
-			return Recovery{}, fmt.Errorf("release mosaic attempt: %w", err)
-		}
-		return Recovery{Settled: released}, nil
+		return s.releaseStale(sctx, use.ID)
 	case err != nil:
 		return Recovery{}, fmt.Errorf("read mosaic set: %w", err)
 	case set.Kind != KindMosaic:
@@ -63,10 +60,29 @@ func (s *Service) RecoverMosaic(ctx context.Context, use StaleUse) (Recovery, er
 	return s.adoptMosaic(sctx, use, set)
 }
 
+// releaseStale releases an abandoned attempt that has no set. The release may
+// go through and lose its answer, so it is tried once more. An attempt settled
+// by then counts as settled here, though another process may have done it at the
+// same moment: a second message does no harm, while no message leaves the user
+// waiting for one.
+func (s *Service) releaseStale(ctx context.Context, id UseID) (Recovery, error) {
+	released, err := s.repo.ReleaseUse(ctx, id)
+	if err == nil {
+		return Recovery{Settled: released}, nil
+	}
+	ctx, cancel := settleCtx(ctx) // a fresh budget: the first try may have used up its own
+	defer cancel()
+	if _, againErr := s.repo.ReleaseUse(ctx, id); againErr != nil {
+		return Recovery{}, fmt.Errorf("release mosaic attempt: %w; again: %w", err, againErr)
+	}
+	return Recovery{Settled: true}, nil
+}
+
 // adoptMosaic stores the pack of an abandoned attempt's set. The name is random
 // and only the bot makes sets under it, so the set is the attempt's whatever is
 // in it now: the user may have changed it since, and the pack is stored as
-// Telegram has it.
+// Telegram has it. The store may go through and lose its answer, so after an
+// error the pack is looked up: no later pass would find the attempt.
 func (s *Service) adoptMosaic(ctx context.Context, use StaleUse, set Set) (Recovery, error) {
 	p, err := s.repo.CreatePack(ctx, NewPack{
 		User: use.User.ID, Kind: set.Kind, Name: use.Set, Title: set.Title, Count: len(set.Stickers),
@@ -75,9 +91,16 @@ func (s *Service) adoptMosaic(ctx context.Context, use StaleUse, set Set) (Recov
 	switch {
 	case errors.Is(err, ErrUseGone):
 		return Recovery{}, nil
-	case err != nil:
-		return Recovery{}, fmt.Errorf("store recovered mosaic: %w", err)
+	case err == nil:
+		return Recovery{Settled: true, Pack: &p}, nil
 	}
+	ctx, cancel := settleCtx(ctx) // a fresh budget: the store may have used up its own
+	defer cancel()
+	p, lookErr := s.repo.PackByName(ctx, use.User.ID, use.Set)
+	if lookErr != nil {
+		return Recovery{}, fmt.Errorf("store recovered mosaic: %w; look up: %w", err, lookErr)
+	}
+	s.log.WarnContext(ctx, "recovered mosaic stored despite an error", "set", use.Set, "err", err)
 	return Recovery{Settled: true, Pack: &p}, nil
 }
 

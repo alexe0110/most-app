@@ -176,7 +176,7 @@ func TestMosaicTakes(t *testing.T) {
 		},
 		{
 			name:  "deleted data: a new user without the purchases",
-			setup: steps(mosaics(1), bought("a", 5), deletedData),
+			setup: steps(mosaics(1), bought("a", 5), deletedData, registered),
 			plan:  stickerbot.ProStatus{FreeLeft: all}, want: stickerbot.UseFree,
 		},
 	}
@@ -217,13 +217,36 @@ func TestMosaicTakes(t *testing.T) {
 // another process while the picture was cut.
 func TestMosaicTakesTheLatest(t *testing.T) {
 	t.Parallel()
+	usedUp := legacyMosaics(stickerbot.FreeMosaics)
+	// Pro that ends a second after the request begins.
+	endingPro := steps(paidBy(alice, "pro"), later(stickerbot.ProPeriod-time.Second))
 	tests := []struct {
-		name  string
-		setup func(*testing.T, *env)
-		err   error
+		name   string
+		setup  func(*testing.T, *env) // before the request
+		during func(*testing.T, *env) // while the picture is downloaded
+		shown  stickerbot.UseSource   // free if empty
+		want   stickerbot.UseSource   // if it is made
+		err    error
 	}{
-		{name: "no free ones left by then", err: stickerbot.ErrMosaicLimit},
-		{name: "only a purchase left by then", setup: bought("a", 1), err: stickerbot.ErrPaidNotShown},
+		{name: "no free ones left by then", during: usedUp, err: stickerbot.ErrMosaicLimit},
+		{
+			name: "only a purchase left by then", setup: bought("a", 1), during: usedUp,
+			err: stickerbot.ErrPaidNotShown,
+		},
+		{
+			name: "the purchase shown is refunded by then", setup: steps(usedUp, bought("a", 1)),
+			during: refunded("a"), shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
+		},
+		{name: "Pro bought by then", during: paidBy(alice, "pro"), want: stickerbot.UsePro},
+		{name: "Pro over by then", setup: endingPro, during: later(2 * time.Second), want: stickerbot.UseFree},
+		{
+			name: "Pro over by then and no free one", setup: steps(endingPro, usedUp), during: later(2 * time.Second),
+			err: stickerbot.ErrMosaicLimit,
+		},
+		{
+			name: "Pro over by then and a purchase nobody was shown", setup: steps(endingPro, usedUp, bought("a", 1)),
+			during: later(2 * time.Second), err: stickerbot.ErrPaidNotShown,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -232,20 +255,85 @@ func TestMosaicTakesTheLatest(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(t, e)
 			}
+			if tt.shown == "" {
+				tt.shown = stickerbot.UseFree
+			}
 			gate := e.files.Block("Download")
 			t.Cleanup(gate.Release)
 			done := make(chan error, 1)
 			go func() {
-				_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+				_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, tt.shown)
 				done <- err
 			}()
 			gate.RequireEntered(t)
-			legacyMosaics(stickerbot.FreeMosaics)(t, e)
+			tt.during(t, e)
 			gate.Release()
 
 			require.ErrorIs(t, stickerbottest.RequireReturn(t, done), tt.err)
-			require.Empty(t, e.repo.Uses(alice.ID))
-			require.Zero(t, e.sets.Count("Create"))
+			if tt.err != nil {
+				require.Empty(t, e.repo.Uses(alice.ID))
+				require.Zero(t, e.sets.Count("Create"))
+				return
+			}
+			uses := e.repo.Uses(alice.ID)
+			require.Len(t, uses, 1)
+			require.Equal(t, tt.want, uses[0].Source)
 		})
 	}
+}
+
+// Two processes share the database but not the locks: both pass the early check,
+// and the reservation gives the last mosaic to one.
+func TestLastMosaicInTwoProcesses(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *env)
+		shown stickerbot.UseSource
+	}{
+		{name: "the last free one", setup: mosaics(stickerbot.FreeMosaics - 1), shown: stickerbot.UseFree},
+		{
+			name: "the last paid one", setup: steps(legacyMosaics(stickerbot.FreeMosaics), bought("a", 1)),
+			shown: stickerbot.UsePaid,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			tt.setup(t, e)
+			made := len(e.repo.Live(alice.ID))
+			gate := e.files.Block("Download")
+			t.Cleanup(gate.Release)
+			done := make(chan error, 2)
+			for _, svc := range []*stickerbot.Service{e.svc, e.process(e.sets)} {
+				go func() {
+					_, err := svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, tt.shown)
+					done <- err
+				}()
+				gate.RequireEntered(t)
+			}
+			gate.Release()
+
+			first, second := stickerbottest.RequireReturn(t, done), stickerbottest.RequireReturn(t, done)
+			if first != nil {
+				first, second = second, first
+			}
+			require.NoError(t, first)
+			require.ErrorIs(t, second, stickerbot.ErrMosaicLimit)
+			require.Len(t, e.repo.Live(alice.ID), made+1)
+			st, err := e.svc.Status(t.Context(), alice)
+			require.NoError(t, err)
+			require.Equal(t, stickerbot.ProStatus{}, st, "nothing left, nothing pending")
+		})
+	}
+}
+
+// process is another instance of the service over the same database: it shares
+// none of the in-memory locks.
+func (e *env) process(sets stickerbot.Sets) *stickerbot.Service {
+	return stickerbot.NewService(stickerbot.Ports{
+		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files},
+		Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Sets: sets,
+	}, bot, stickerbot.Titles{Mosaic: "Мозаика"}, stickerbot.WithClock(e.clock))
 }

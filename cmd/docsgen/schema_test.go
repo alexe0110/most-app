@@ -65,13 +65,14 @@ alter table folders drop constraint folders_pkey, add primary key (user_id, prov
 			pk:    []string{"user_id", "provider", "category"},
 		},
 		{
-			name: "statement blocks, indexes and checks are skipped",
+			name: "statement blocks, indexes, checks and locks are skipped",
 			sql: `-- +goose Up
 -- +goose StatementBegin
 create function f() returns int language sql as $$ select 1; $$;
 -- +goose StatementEnd
 create table t (id uuid primary key);
 create index t_idx on t (id);
+lock table t in share row exclusive mode;
 alter table t add constraint t_check check (id is not null);
 alter table t alter column id drop default;
 alter table t drop constraint t_check;

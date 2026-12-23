@@ -1,6 +1,7 @@
 package stickerbottest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -110,6 +111,9 @@ func (r *FakeRepo) ReserveUse(ctx context.Context, u stickerbot.NewUse) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.TgUsers[u.User]; !ok {
+		return stickerbot.ErrNotFound
+	}
 	source, charge, err := r.allowance(u.User, u.At).Choose(u.At, u.Shown)
 	if err != nil {
 		return err
@@ -125,30 +129,34 @@ func (r *FakeRepo) ReleaseUse(ctx context.Context, id stickerbot.UseID) (bool, e
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	u := r.reserved(id)
-	if u != nil {
-		u.Status = UseReleased
+	if u == nil {
+		return false, nil // no effect whose answer Lose could lose
 	}
+	u.Status = UseReleased
 	if err := r.after("ReleaseUse"); err != nil {
 		return false, err
 	}
-	return u != nil, nil
+	return true, nil
 }
 
-func (r *FakeRepo) StaleUses(ctx context.Context, t time.Time, limit int) ([]stickerbot.StaleUse, error) {
+func (r *FakeRepo) StaleUses(ctx context.Context, t time.Time, after stickerbot.StaleUse, limit int) ([]stickerbot.StaleUse, error) {
 	if err := r.before(ctx, "StaleUses"); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	byPlace := func(a, b stickerbot.StaleUse) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) }
 	var out []stickerbot.StaleUse
 	for _, u := range r.uses {
-		if u.Status == UseReserved && u.At.Before(t) && len(out) < limit {
-			out = append(out, stickerbot.StaleUse{
-				ID: u.ID, User: stickerbot.User{ID: u.User, TgID: r.TgUsers[u.User]}, Set: u.Set, Grid: u.Grid,
-			})
+		use := stickerbot.StaleUse{
+			ID: u.ID, User: stickerbot.User{ID: u.User, TgID: r.TgUsers[u.User]}, Set: u.Set, Grid: u.Grid, At: u.At,
+		}
+		if u.Status == UseReserved && u.At.Before(t) && byPlace(use, after) > 0 {
+			out = append(out, use)
 		}
 	}
-	return out, r.after("StaleUses")
+	slices.SortFunc(out, byPlace)
+	return out[:min(limit, len(out))], r.after("StaleUses")
 }
 
 func (r *FakeRepo) DeleteEventsBefore(ctx context.Context, t time.Time) error {

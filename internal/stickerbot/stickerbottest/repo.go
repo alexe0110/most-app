@@ -33,6 +33,7 @@ type FakeRepo struct {
 	// Feedbacks are the recorded support requests.
 	Feedbacks []FeedbackEntry
 	// TgUsers maps users to their Telegram ids, for the methods that return one.
+	// Only a user in it can reserve a mosaic.
 	TgUsers map[stickerbot.UserID]int64
 	// Now stamps created packs and support requests; tests move it with the
 	// service clock.
@@ -340,6 +341,7 @@ func (r *FakeRepo) DeleteUserData(ctx context.Context, user stickerbot.UserID) e
 	}
 	r.packs = kept
 	delete(r.SettingsByUser, user)
+	delete(r.TgUsers, user)
 	for id, p := range r.PaymentsByCharge {
 		if p.User == user {
 			p.User = ""

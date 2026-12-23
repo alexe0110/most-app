@@ -1,4 +1,11 @@
 -- +goose Up
+-- The version running meanwhile may be deleting a user's data, which locks users
+-- and then payments. The statements below take the two the other way round and
+-- would deadlock with it, so both are locked here in its order, each in the
+-- strongest mode a statement needs: a new foreign key, a change of the table.
+lock table stickers.users in share row exclusive mode;
+lock table stickers.payments in access exclusive mode;
+
 -- How many mosaics a charge bought; null for a Pro period, for charges recorded
 -- before mosaics were sold and for charges that bought nothing. The payment row
 -- is the purchase itself and never changes; what is left of it is counted from
@@ -62,6 +69,12 @@ create index events_user_created_at on stickers.events (user_id, created_at);
 create index events_created_at on stickers.events (created_at);
 
 -- +goose Down
+-- As in Up: the first lock keeps data deletions out. It lets through the inserts
+-- into payments and packs, which check their user last: they end before the
+-- drops, whose foreign keys lock users exclusively. The version that uses the
+-- tables below must be stopped.
+lock table stickers.users in share row exclusive mode;
+lock table stickers.payments, stickers.packs in access exclusive mode;
 drop table stickers.events;
 drop table stickers.mosaic_uses;
 alter table stickers.payments

@@ -3,7 +3,9 @@
 package migrations_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
@@ -56,6 +58,92 @@ func TestMosaicUsesMigration_upDownUp(t *testing.T) {
 	}
 	oldVersion("2")
 	require.Equal(t, [][]string{{"2"}}, queryRows(t, pool, `select count(*) from stickers.payments where units is null`))
+}
+
+// Rolling back with attempts, events and a purchase of mosaics recorded drops
+// them and leaves the payments, and the migration applies again.
+func TestMosaicUsesMigration_downWithData(t *testing.T) {
+	pool := dbtest.New(t)
+	provider := setProvider(t, pool, migrations.Stickerbot())
+	ctx := t.Context()
+	var user, pack string
+	require.NoError(t, pool.QueryRow(ctx, `insert into stickers.users (tg_user_id) values (1) returning id::text`).Scan(&user))
+	require.NoError(t, pool.QueryRow(ctx,
+		`insert into stickers.packs (user_id, kind, name, title) values ($1::uuid, 'mosaic', 'm', 't') returning id::text`, user).Scan(&pack))
+	exec(t, pool, `insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, units)
+		values ($1::uuid, 1, 'lot', 'p', 49, 5)`, user)
+	exec(t, pool, `insert into stickers.mosaic_uses
+		(id, user_id, source, status, set_name, title, cols, rows, created_at, payment_id, pack_id, settled_at)
+		values (gen_random_uuid(), $1::uuid, 'paid', 'committed', 'm', 't', 2, 1, now(),
+		        (select id from stickers.payments), $2::uuid, now())`, user, pack)
+	exec(t, pool, `insert into stickers.events (user_id, name) values ($1::uuid, 'e')`, user)
+
+	_, err := provider.DownTo(ctx, mosaicUses-1)
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, mosaicUses)
+	require.NoError(t, err)
+
+	require.Equal(t, [][]string{{"lot", "49", "true"}},
+		queryRows(t, pool, `select charge_id, amount::text, (units is null)::text from stickers.payments`))
+	require.Equal(t, [][]string{{"m"}}, queryRows(t, pool, `select name from stickers.packs`))
+	require.Equal(t, [][]string{{"0", "0"}}, queryRows(t, pool,
+		`select (select count(*) from stickers.mosaic_uses)::text, (select count(*) from stickers.events)::text`))
+}
+
+// The bot keeps running while the migration goes either way. Its transactions
+// lock users before other tables or after them; one that began first ends before
+// the migration does, and neither is ended by a deadlock.
+func TestMosaicUsesMigration_besideTheBot(t *testing.T) {
+	const pay = `insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
+		select id, 1, 'new', 'p', 99 from stickers.users`
+	const pack = `insert into stickers.packs (user_id, kind, name, title) select id, 'stickers', 'new', 't' from stickers.users`
+	tests := []struct {
+		name  string
+		locks string // the table the transaction locks first
+		then  string
+		down  bool
+	}{
+		{name: "up, a data deletion", locks: "users", then: `delete from stickers.users`},
+		{name: "up, a payment", locks: "payments", then: pay},
+		{name: "up, a pack", locks: "packs", then: pack},
+		{name: "down, a data deletion", locks: "users", then: `delete from stickers.users`, down: true},
+		{name: "down, a payment", locks: "payments", then: pay, down: true},
+		{name: "down, a pack", locks: "packs", then: pack, down: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			provider := setProvider(t, pool, migrations.Stickerbot())
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			migrate := func() error { _, err := provider.DownTo(ctx, mosaicUses-1); return err }
+			if !tt.down {
+				require.NoError(t, migrate())
+				migrate = func() error { _, err := provider.UpTo(ctx, mosaicUses); return err }
+			}
+			exec(t, pool, `insert into stickers.users (tg_user_id) values (1)`)
+			exec(t, pool, `insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount)
+				select id, 1, 'old', 'p', 99 from stickers.users`)
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }() // no-op once committed
+			_, err = tx.Exec(ctx, "lock table stickers."+tt.locks+" in row exclusive mode")
+			require.NoError(t, err)
+
+			migrated := make(chan error, 1)
+			go func() { migrated <- migrate() }()
+			require.Eventually(t, func() bool {
+				var waits bool
+				err := pool.QueryRow(ctx, `select exists (select 1 from pg_locks where not granted and locktype = 'relation'
+					and database = (select oid from pg_database where datname = current_database()))`).Scan(&waits)
+				return err == nil && waits
+			}, 10*time.Second, 10*time.Millisecond, "the migration waits for the transaction")
+			_, err = tx.Exec(ctx, tt.then)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit(ctx))
+			require.NoError(t, <-migrated)
+		})
+	}
 }
 
 // The tables refuse what the bot must never write: an attempt paid for from

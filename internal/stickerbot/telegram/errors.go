@@ -75,6 +75,10 @@ func explain(err error) problem {
 		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
 		return problem{textStickerGone, false}
+	// The user deleted their data while the mosaic was being made, the picture's
+	// draft with it. Before ErrNotFound, which it may wrap: no pack is missing.
+	case errors.Is(err, stickerbot.ErrUseGone):
+		return problem{textDraftGone, false}
 	case errors.Is(err, stickerbot.ErrNotFound), errors.Is(err, stickerbot.ErrSetGone):
 		return problem{textPackGone, false}
 	}

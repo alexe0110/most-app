@@ -161,32 +161,42 @@ func (q *Queries) ListLots(ctx context.Context, userID pgtype.UUID) ([]ListLotsR
 }
 
 const listStaleUses = `-- name: ListStaleUses :many
-select m.id, m.user_id, u.tg_user_id, m.set_name, m.cols, m.rows
+select m.id, m.user_id, u.tg_user_id, m.set_name, m.cols, m.rows, m.created_at
 from stickers.mosaic_uses m
          join stickers.users u on u.id = m.user_id
 where m.status = 'reserved'
   and m.created_at < $1
+  and (m.created_at, m.id) > ($2::timestamptz, $3::uuid)
 order by m.created_at, m.id
-limit $2
+limit $4
 `
 
 type ListStaleUsesParams struct {
 	Before  pgtype.Timestamptz
+	AfterAt pgtype.Timestamptz
+	AfterID pgtype.UUID
 	MaxRows int32
 }
 
 type ListStaleUsesRow struct {
-	ID       pgtype.UUID
-	UserID   pgtype.UUID
-	TgUserID int64
-	SetName  string
-	Cols     int32
-	Rows     int32
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	TgUserID  int64
+	SetName   string
+	Cols      int32
+	Rows      int32
+	CreatedAt pgtype.Timestamptz
 }
 
-// Everyone's attempts nobody settled, oldest first, for the recovery pass.
+// Everyone's attempts nobody settled, oldest first, for the recovery pass: a
+// page of those that come after the given one.
 func (q *Queries) ListStaleUses(ctx context.Context, arg ListStaleUsesParams) ([]ListStaleUsesRow, error) {
-	rows, err := q.db.Query(ctx, listStaleUses, arg.Before, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listStaleUses,
+		arg.Before,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +211,7 @@ func (q *Queries) ListStaleUses(ctx context.Context, arg ListStaleUsesParams) ([
 			&i.SetName,
 			&i.Cols,
 			&i.Rows,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

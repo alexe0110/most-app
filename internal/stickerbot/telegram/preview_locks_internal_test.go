@@ -106,8 +106,10 @@ func memoryEnvWith(t *testing.T, conv stickerbot.Converter) memoryEnv {
 	b, err := bot.New("1:A", bot.WithHTTPClient(time.Minute, api), bot.WithSkipGetMe())
 	require.NoError(t, err)
 	sets := stickerbottest.NewFakeSets()
+	repo := stickerbottest.NewFakeRepo(time.Now)
+	repo.TgUsers["user-1"] = lockUser
 	svc := stickerbot.NewService(stickerbot.Ports{
-		Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
+		Repo: repo, Files: stickerbottest.FakeFiles{},
 		Converter: conv, Sets: sets, Payments: &stickerbottest.FakePayments{},
 	}, "most_stickers_bot", stickerbot.Titles{Stickers: TitleStickers, Mosaic: TitleMosaic})
 	deps := Deps{Log: slog.New(slog.DiscardHandler), Svc: svc}

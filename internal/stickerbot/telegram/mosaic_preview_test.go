@@ -354,20 +354,58 @@ func TestMosaicPreview_makingFailsAndIsRetried(t *testing.T) {
 }
 
 // The set may exist after all, so there is no button that would make another: the
-// bot settles it by itself.
+// bot settles it by itself. What the user reads holds with a message after it and
+// without one: either way the mosaic is in /packs, made and paid for once.
 func TestMosaicPreview_unconfirmedOffersNoRetry(t *testing.T) {
-	e := defaultEnv(t)
-	preview := e.mosaicOf("ph1")
-	e.sets.Lose("Create", context.DeadlineExceeded)
-	e.sets.Fail("Get", errors.New("telegram is down"))
+	const pending = "⏳ Не получил ясного ответа и пока не знаю, создалась ли мозаика. " +
+		"Обычно проверяю сам и пишу в течение получаса. Не напишу — загляни в /packs: если создалась, будет там. " +
+		"Заново пока не делай: дважды за эту мозаику ничего не спишется."
+	down := errors.New("down")
+	tests := []struct {
+		name    string
+		setup   func(e *env)
+		notices int // from the recovery
+	}{
+		{"telegram gave no answer", func(e *env) {
+			e.sets.Lose("Create", context.DeadlineExceeded)
+			e.sets.Fail("Get", down)
+		}, 1},
+		{"stored, the answer lost and the lookup failed", func(e *env) {
+			e.repo.Lose("CreatePack", context.DeadlineExceeded)
+			e.repo.Fail("PackByName", down)
+		}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			preview := e.mosaicOf("ph1")
+			tt.setup(e)
 
-	e.press(preview.named(t, makeIt))
+			e.press(preview.named(t, makeIt))
 
-	require.Contains(t, e.api.lastText(t).form["text"], "Проверю сам")
-	require.Empty(t, e.api.lastText(t).data(t))
-	e.press(preview.named(t, makeIt))
-	require.Contains(t, e.lastToast(), "недоступно")
-	require.Equal(t, 1, e.sets.Count("Create"))
+			require.Equal(t, pending, e.api.lastText(t).form["text"])
+			require.Empty(t, e.api.lastText(t).data(t))
+			e.press(preview.named(t, makeIt))
+			require.Contains(t, e.lastToast(), "недоступно")
+			require.Equal(t, 1, e.sets.Count("Create"))
+
+			e.sets.Fail("Get", nil)
+			e.repo.Lose("CreatePack", nil)
+			e.repo.Fail("PackByName", nil)
+			e.now = e.now.Add(20 * time.Minute)
+			e.recoverMosaics()
+			require.Len(t, e.notices(), tt.notices)
+			packs := e.repo.Live(userID)
+			require.Len(t, packs, 1)
+			require.Equal(t, []string{packs[0].Name}, e.sets.Names())
+			uses := e.repo.Uses(userID)
+			require.Len(t, uses, 1)
+			require.Equal(t, stickerbottest.UseCommitted, uses[0].Status)
+			e.text("/packs")
+			e.press(e.api.lastText(t).named(t, "🧩 Мозаики"))
+			require.NotEmpty(t, e.api.lastText(t).button(t, "st:p:"+string(packs[0].ID)))
+		})
+	}
 }
 
 func TestMosaicPreview_editAnswers(t *testing.T) {

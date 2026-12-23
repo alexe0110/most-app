@@ -1,6 +1,7 @@
 package stickerbot_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -19,13 +20,12 @@ const recoveryAge = 15*time.Minute + 1
 // it.
 func (e *env) abandoned(t *testing.T) stickerbot.StaleUse {
 	t.Helper()
-	e.repo.TgUsers[alice.ID] = alice.TgID
 	e.repo.Fail("CreatePack", errors.New("the process died"))
 	_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 3, Rows: 2}, stickerbot.UseFree)
 	require.ErrorIs(t, err, stickerbot.ErrMosaicPending)
 	e.repo.Fail("CreatePack", nil)
 	e.advance(recoveryAge)
-	uses, err := e.svc.StaleMosaics(t.Context())
+	uses, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
 	require.NoError(t, err)
 	require.Len(t, uses, 1)
 	require.Equal(t, alice, uses[0].User)
@@ -54,6 +54,22 @@ func TestRecoverMosaic(t *testing.T) {
 				require.NoError(t, e.sets.DeleteSticker(t.Context(), e.sets.Set(use.Set).Stickers[0].FileID))
 			},
 			settled: true, title: "Кот", count: 5, status: committed,
+		},
+		{
+			name: "the user added stickers to the set",
+			setup: func(_ *testing.T, e *env, use stickerbot.StaleUse) {
+				e.sets.Fill(use.Set, 4)
+			},
+			settled: true, title: "Мозаика @" + bot, count: 10, status: committed,
+		},
+		{
+			name: "the user emptied the set, so Telegram dropped it",
+			setup: func(t *testing.T, e *env, use stickerbot.StaleUse) {
+				for _, st := range e.sets.Set(use.Set).Stickers {
+					require.NoError(t, e.sets.DeleteSticker(t.Context(), st.FileID))
+				}
+			},
+			settled: true, status: released,
 		},
 		{
 			name: "no set: nothing is spent",
@@ -200,7 +216,7 @@ func (e *env) unanswered(t *testing.T, n int, gap time.Duration) []stickerbot.Us
 // stale lists the attempts a pass would take now.
 func (e *env) stale(t *testing.T) []stickerbot.UseID {
 	t.Helper()
-	uses, err := e.svc.StaleMosaics(t.Context())
+	uses, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
 	require.NoError(t, err)
 	var ids []stickerbot.UseID
 	for _, u := range uses {
@@ -225,12 +241,18 @@ func TestStaleMosaics_age(t *testing.T) {
 	require.Equal(t, ids, e.stale(t))
 }
 
-func TestStaleMosaics_oldestFirstUpToABatch(t *testing.T) {
+func TestStaleMosaics_oldestFirstByBatches(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ids := e.unanswered(t, 52, time.Minute) // a minute apart to stay within the media limits
 	e.advance(time.Hour)
 	require.Equal(t, ids[:50], e.stale(t))
+	first, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
+	require.NoError(t, err)
+	rest, err := e.svc.StaleMosaics(t.Context(), first[len(first)-1])
+	require.NoError(t, err)
+	require.Len(t, rest, 2)
+	require.Equal(t, ids[50:], []stickerbot.UseID{rest[0].ID, rest[1].ID})
 }
 
 func TestPurgeEvents(t *testing.T) {
@@ -245,4 +267,123 @@ func TestPurgeEvents(t *testing.T) {
 
 	e.repo.Fail("DeleteEventsBefore", errors.New("db down"))
 	require.Error(t, e.svc.PurgeEvents(t.Context()))
+}
+
+// pass recovers what is stale now and counts the attempts whose users would be
+// told how they ended.
+func (e *env) pass(t *testing.T, svc *stickerbot.Service) (told int) {
+	t.Helper()
+	var last stickerbot.StaleUse
+	for {
+		uses, err := svc.StaleMosaics(t.Context(), last)
+		require.NoError(t, err)
+		for _, use := range uses {
+			res, err := svc.RecoverMosaic(t.Context(), use)
+			if err == nil && res.Settled {
+				told++
+			}
+		}
+		if len(uses) < stickerbot.RecoveryBatch {
+			return told
+		}
+		last = uses[len(uses)-1]
+	}
+}
+
+// The recovery's own write may commit and lose its answer. The user still has to
+// hear how their mosaic ended: they were promised a message.
+func TestRecoverMosaicLostAnswer(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		noSet  bool
+		method string
+	}{
+		{name: "the pack is stored", method: "CreatePack"},
+		{name: "the attempt is released", noSet: true, method: "ReleaseUse"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			use := e.abandoned(t)
+			if tt.noSet {
+				require.NoError(t, e.sets.DeleteSet(t.Context(), use.Set))
+			}
+			e.repo.Lose(tt.method, context.DeadlineExceeded)
+			told := e.pass(t, e.svc)
+			e.repo.Lose(tt.method, nil)
+			told += e.pass(t, e.svc)
+
+			require.NotContains(t, e.useStatuses(), stickerbottest.UseReserved)
+			require.Equal(t, 1, told)
+		})
+	}
+}
+
+// onlyReadable fails to read every set but one.
+type onlyReadable struct {
+	*stickerbottest.FakeSets
+	name string
+}
+
+func (s onlyReadable) Get(ctx context.Context, name string) (stickerbot.Set, error) {
+	if name != s.name {
+		return stickerbot.Set{}, errors.New("unreadable for good")
+	}
+	return s.FakeSets.Get(ctx, name)
+}
+
+// A full batch of attempts that never become readable must not keep the newer
+// ones from being settled.
+func TestRecoveryIsNotStarvedByUnreadableSets(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	ids := e.unanswered(t, 51, time.Minute)
+	uses := e.repo.Uses(alice.ID)
+	newest := uses[len(uses)-1]
+	require.Equal(t, ids[50], newest.ID)
+	svc := e.process(onlyReadable{e.sets, newest.Set})
+	e.advance(time.Hour)
+
+	for range 3 {
+		e.pass(t, svc)
+		e.advance(5 * time.Minute)
+	}
+
+	got := e.repo.Uses(alice.ID)
+	require.Equal(t, stickerbottest.UseReleased, got[len(got)-1].Status, "it has no set and reads fine")
+}
+
+// An attempt old enough to look abandoned may still have its request running:
+// the recovery waits for it and then finds nothing to do.
+func TestRecoverMosaicWaitsForTheRequest(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	gate := e.sets.Block("Create")
+	t.Cleanup(gate.Release)
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+		done <- err
+	}()
+	gate.RequireEntered(t)
+	e.advance(recoveryAge)
+	uses, err := e.svc.StaleMosaics(t.Context(), stickerbot.StaleUse{})
+	require.NoError(t, err)
+	require.Len(t, uses, 1)
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err = e.svc.RecoverMosaic(short, uses[0])
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Zero(t, e.sets.Count("Get"), "the set is not looked at under the request's feet")
+	gate.Release()
+	require.NoError(t, stickerbottest.RequireReturn(t, done))
+	res, err := e.svc.RecoverMosaic(t.Context(), uses[0])
+	require.NoError(t, err)
+	require.False(t, res.Settled)
+	require.Equal(t, []stickerbottest.UseStatus{stickerbottest.UseCommitted}, e.useStatuses())
+	require.Len(t, e.repo.Live(alice.ID), 1)
 }

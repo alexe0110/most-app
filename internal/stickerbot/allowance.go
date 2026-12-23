@@ -86,4 +86,5 @@ type StaleUse struct {
 	User User
 	Set  string
 	Grid Grid
+	At   time.Time // when it was made: with ID, its place in the list
 }

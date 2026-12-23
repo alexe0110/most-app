@@ -256,4 +256,6 @@ func TestExplain(t *testing.T) {
 	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
 	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
 	require.Equal(t, problem{textMosaicPending, false}, explain(fmt.Errorf("%w: %w", stickerbot.ErrMosaicPending, setUnconfirmed)))
+	userGone := fmt.Errorf("%w: %w", stickerbot.ErrUseGone, stickerbot.ErrNotFound)
+	require.Equal(t, problem{textDraftGone, false}, explain(userGone), "the picture is needed again, no pack is missing")
 }

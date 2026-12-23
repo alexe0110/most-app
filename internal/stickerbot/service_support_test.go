@@ -75,7 +75,6 @@ func TestService_FeedbackAuthor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			e := defaultEnv()
-			e.repo.TgUsers[alice.ID] = alice.TgID
 			require.NoError(t, e.svc.RecordFeedback(ctx, alice.ID, supportChat, []int{10, 11}))
 			if tt.deleted {
 				require.NoError(t, e.svc.DeleteData(ctx, alice))
