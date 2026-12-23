@@ -2,7 +2,7 @@
 
 Most is a series of Telegram bots built on a shared Go core. The first bot, Most Files (`docsbot`), keeps documents in Telegram and, once the user connects a cloud, copies them to the user's own Google Drive or Yandex Disk.
 
-Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `products/most-files.md` (Most Files), `products/most-stickers.md` (Most Stickers), `architecture.md`, `flows.md`, `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `learning.md` (Python → Go cheat sheet), `generated/` (`make docs`, never edit by hand). Tasks: GitHub Issues (milestone MVP).
+Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `products/most-files.md` (Most Files), `products/most-stickers.md` (Most Stickers), `architecture.md`, `flows/` (background flows; `flows/README.md` says which file), `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `learning.md` (Python → Go cheat sheet), `generated/` (`make docs`, never edit by hand). Tasks: GitHub Issues (milestone MVP).
 
 An unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
 
@@ -39,7 +39,7 @@ Layers, adapters and import boundaries — [docs/architecture.md](docs/architect
 7. Every external call has a timeout; `http.DefaultClient` is forbidden; heavy CPU or memory work goes under a semaphore.
 8. Never drop an error silently: `_ = f()` only with a log next to it or a comment saying why it cannot fail.
 9. No cleverness: generics only for containers, no `init()`, no package-level mutable variables, no callbacks in port signatures. An exception needs a comment saying why.
-10. When you replace something, delete the old query, constant, text or error. One value, one constant (bot name, folder name, 20 MB); a copy forced by layering says so in a comment. Update docs in the same PR: new or changed screens, buttons, texts → the affected bot's `docs/products/most-files.md` or `docs/products/most-stickers.md` (both when affected); ports, queues, flows → `docs/architecture.md` / `docs/flows.md`; statuses and tables → `docs/model.md`; env (`config.go`), bot commands → `make docs` (`docs/generated`, never by hand).
+10. When you replace something, delete the old query, constant, text or error. One value, one constant (bot name, folder name, 20 MB); a copy forced by layering says so in a comment. Update docs in the same PR: new or changed screens, buttons, texts → the affected bot's `docs/products/most-files.md` or `docs/products/most-stickers.md` (both when affected); ports, queues, flows → `docs/architecture.md` / `docs/flows/`; statuses and tables → `docs/model.md`; env (`config.go`), bot commands → `make docs` (`docs/generated`, never by hand).
 11. One fact, one place: other docs link to it instead of retelling it. Reference data lives only at its source: env and commands in `docs/generated/`, columns in `internal/<bot>/postgres/models.go` and `migrations/<bot>/`, packages in their doc comments.
 
 ## Adding a feature

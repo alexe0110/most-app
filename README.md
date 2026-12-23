@@ -51,7 +51,7 @@ make run                      # Most Files; Most Stickers: make run-stickers
 - [Most Files](docs/products/most-files.md): сценарии, экраны, кнопки.
 - [Most Stickers](docs/products/most-stickers.md): сценарии, требования и решения.
 - [docs/architecture.md](docs/architecture.md): слои, пакеты, сборка.
-- [docs/flows.md](docs/flows.md): фоновые потоки, загрузка в облако, OAuth.
+- [docs/flows/README.md](docs/flows/README.md): фоновые потоки, загрузка в облако, OAuth.
 - [docs/model.md](docs/model.md): таблицы и статусы.
 - [docs/security.md](docs/security.md): что храним, токены, логи.
 - [docs/operations.md](docs/operations.md): CI, деплой, миграции, метрики.
