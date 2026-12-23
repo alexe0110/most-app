@@ -65,7 +65,7 @@ func run(args []string) error {
 		return err
 	}
 
-	tgbot, stars, err := wire(ctx, cfg, pool, log)
+	tgbot, work, err := wire(ctx, cfg, pool, log)
 	if err != nil {
 		return err
 	}
@@ -74,13 +74,14 @@ func run(args []string) error {
 		log.Error("set bot commands", "err", err) // not fatal
 	}
 
-	// The watch writes through the pool, so run waits for it before the
-	// deferred pool.Close; it stops once Serve returns.
+	// The watches write through the pool, so run waits for them before the
+	// deferred pool.Close; they stop once Serve returns.
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	var watch sync.WaitGroup
 	defer watch.Wait()
 	defer stopWatch()
-	watch.Go(func() { stars.payments.Watch(watchCtx, stars.deps, stars.next, telegram.ReconcileSchedule()) })
+	watch.Go(func() { work.payments.Watch(watchCtx, work.ledger, work.next, telegram.ReconcileSchedule()) })
+	watch.Go(func() { work.mosaics.Watch(watchCtx, telegram.ReconcileSchedule()) })
 
 	srv := tg.ServerConfig{Addr: cfg.HTTPAddr, Env: cfg.Env, DB: pool}
 	if cfg.IntakeGuard {
@@ -89,15 +90,16 @@ func run(args []string) error {
 	return tgbot.Serve(ctx, srv)
 }
 
-// starsLedger is what the uptime reconciliation needs to go on from where the
-// startup pass stopped.
-type starsLedger struct {
+// background is what runs beside the updates: the Stars reconciliation, going on
+// from where the startup pass stopped, and the recovery of unsettled mosaics.
+type background struct {
 	payments telegram.Payments
-	deps     telegram.Reconciliation
+	ledger   telegram.Reconciliation
 	next     int
+	mosaics  telegram.MosaicRecovery
 }
 
-func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slog.Logger) (*tg.Bot, starsLedger, error) {
+func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slog.Logger) (*tg.Bot, background, error) {
 	users, repo := postgres.NewUsers(pool), postgres.NewRepo(pool)
 
 	tgbot, err := tg.New(tg.Config{
@@ -109,11 +111,11 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		FeedbackChatID: cfg.FeedbackChatID,
 	}, users, log)
 	if err != nil {
-		return nil, starsLedger{}, err
+		return nil, background{}, err
 	}
 	username, err := tgbot.VerifyUsername(ctx, cfg.TelegramBotUsername)
 	if err != nil {
-		return nil, starsLedger{}, err
+		return nil, background{}, err
 	}
 	api := tgbot.Client()
 
@@ -133,12 +135,16 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Log:        log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,
 		AdminTgID: cfg.AdminTgID, MosaicMessage: cfg.MosaicMessage,
 	}))
-	stars := starsLedger{payments: payments, deps: telegram.Reconciliation{Users: users, Repo: repo, Service: svc}}
-	pass, err := payments.Reconcile(ctx, stars.deps, 0)
+	work := background{
+		payments: payments,
+		ledger:   telegram.Reconciliation{Users: users, Repo: repo, Service: svc},
+		mosaics:  telegram.NewMosaicRecovery(api, svc, log),
+	}
+	pass, err := payments.Reconcile(ctx, work.ledger, 0)
 	if err != nil {
-		return nil, starsLedger{}, fmt.Errorf("reconcile stars: %w", err)
+		return nil, background{}, fmt.Errorf("reconcile stars: %w", err)
 	}
 	pass.Log(ctx, log)
-	stars.next = pass.Next
-	return tgbot, stars, nil
+	work.next = pass.Next
+	return tgbot, work, nil
 }

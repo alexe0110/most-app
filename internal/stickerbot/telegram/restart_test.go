@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -80,6 +81,33 @@ func TestRestart_mosaicPreview(t *testing.T) {
 
 	e.mosaic("ph1")
 	require.Equal(t, []int{20}, e.sets.Sizes())
+}
+
+// A process that died after Telegram made the mosaic's set left the attempt in the
+// database: the recovery of the next one stores the pack and gives the user the
+// link, once.
+func TestRestart_mosaicBeingMade(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	e.repo.Fail("CreatePack", errors.New("the process died"))
+	e.press(preview.named(t, makeIt))
+	require.Empty(t, e.repo.Live(userID))
+	e.repo.Fail("CreatePack", nil)
+	e.resetDialogs()
+
+	e.recoverMosaics() // right after the start: too early to tell
+	require.Empty(t, e.repo.Live(userID))
+	require.Empty(t, e.notices())
+
+	e.now = e.now.Add(20 * time.Minute)
+	e.recoverMosaics()
+	e.recoverMosaics()
+
+	pack := e.repo.Live(userID)
+	require.Len(t, pack, 1)
+	require.Equal(t, e.sets.Names(), []string{pack[0].Name})
+	require.Len(t, e.notices(), 1)
+	require.Contains(t, e.api.last(t, "sendMessage").form["reply_markup"], pack[0].Link())
 }
 
 // Albums live in memory. After a restart one whose parts were still coming is
