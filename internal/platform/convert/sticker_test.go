@@ -247,6 +247,8 @@ func TestStickerRenderCanceled(t *testing.T) {
 	require.ErrorIs(t, err, ErrTimeout)
 	_, err = TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
+	_, err = TilesPreviewPNG(ctx, data, 2, 1, 100, stickerLimit)
+	require.ErrorIs(t, err, ErrTimeout)
 	_, err = ThumbnailPNG(ctx, data, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
 }
@@ -300,6 +302,110 @@ func TestTilesPNGExifOrientation(t *testing.T) {
 		require.InDelta(t, want.G, got.G, 4, "tile %d green", i)
 		require.InDelta(t, want.B, got.B, 4, "tile %d blue", i)
 		require.Equal(t, want.A, got.A)
+	}
+}
+
+// slope gives every place of the picture its own color, so a shifted, swapped or
+// rescaled tile shows; its right half fades out if fade is set.
+func slope(w, h int, fade bool) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := color.NRGBA{R: uint8(255 * x / w), G: uint8(255 * y / h), B: uint8(x), A: 255}
+			if fade && x > w/2 {
+				c.A = uint8(255 - 255*y/h)
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// Every tile is where the preview shows it: same crop, same order, on white,
+// with a line on the edges the tiles share.
+func TestTilesPreviewPNG(t *testing.T) {
+	t.Parallel()
+	const size, limit = 40, 2 << 20
+	tests := []struct {
+		name       string
+		data       []byte
+		cols, rows int
+	}{
+		{"exact fit", encodeTest(t, slope(300, 200, false), false), 3, 2},
+		{"panorama, the sides are cut", encodeTest(t, slope(3000, 100, false), false), 10, 1},
+		{"square, the sides are cut", encodeTest(t, slope(200, 200, false), false), 2, 4},
+		{"square, the top and the bottom are cut", encodeTest(t, slope(200, 200, false), false), 4, 3},
+		{"transparent", encodeTest(t, slope(320, 240, true), false), 4, 3},
+		{"nothing but transparency", encodeTest(t, image.NewNRGBA(image.Rect(0, 0, 90, 90)), false), 3, 3},
+		{"turned by exif", jpegWithOrientation(t, slope(300, 200, false), 6), 2, 3},
+		{"smaller than its tiles", encodeTest(t, slope(5, 3, false), false), 5, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tiles, err := TilesPNG(t.Context(), tt.data, tt.cols, tt.rows, size, limit)
+			require.NoError(t, err)
+
+			out, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, size, limit)
+
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(out), limit)
+			got, err := png.Decode(bytes.NewReader(out))
+			require.NoError(t, err)
+			require.Equal(t, image.Rect(0, 0, tt.cols*size, tt.rows*size), got.Bounds())
+			for i, tile := range tiles {
+				white, _, err := PNGOnWhite(t.Context(), tile)
+				require.NoError(t, err)
+				want, err := png.Decode(bytes.NewReader(white))
+				require.NoError(t, err)
+				at := image.Pt(i%tt.cols*size, i/tt.cols*size)
+				for y := 1; y < size-1; y++ {
+					for x := 1; x < size-1; x++ {
+						c, shown := color.RGBAModel.Convert(want.At(x, y)), color.RGBAModel.Convert(got.At(at.X+x, at.Y+y))
+						if c != shown {
+							t.Fatalf("tile %d at %d,%d: want %v, the preview has %v", i, x, y, c, shown)
+						}
+					}
+				}
+			}
+			for x := size; x < tt.cols*size; x += size {
+				require.Equal(t, []color.Gray{{0}, {255}}, grays(got, image.Pt(x-1, size/2), image.Pt(x, size/2)), "line at x %d", x)
+			}
+			for y := size; y < tt.rows*size; y += size {
+				require.Equal(t, []color.Gray{{0}, {255}}, grays(got, image.Pt(size/2, y-1), image.Pt(size/2, y)), "line at y %d", y)
+			}
+		})
+	}
+}
+
+func grays(img image.Image, points ...image.Point) []color.Gray {
+	out := make([]color.Gray, len(points))
+	for i, p := range points {
+		out[i] = color.GrayModel.Convert(img.At(p.X, p.Y)).(color.Gray)
+	}
+	return out
+}
+
+func TestTilesPreviewPNG_rejects(t *testing.T) {
+	t.Parallel()
+	valid := encodeTest(t, noise(300, 200, false), false)
+	tests := []struct {
+		name                       string
+		data                       []byte
+		cols, rows, size, maxBytes int
+		want                       error
+	}{
+		{"not an image", []byte("nope"), 2, 1, 100, stickerLimit, ErrUnsupportedFormat},
+		{"no columns", valid, 0, 1, 100, stickerLimit, ErrInvalidTarget},
+		{"too many pixels", valid, maxPixels, 2, 1, stickerLimit, ErrInvalidTarget},
+		{"cannot fit", valid, 3, 2, 100, 1024, ErrImageTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, tt.size, tt.maxBytes)
+			require.ErrorIs(t, err, tt.want)
+		})
 	}
 }
 

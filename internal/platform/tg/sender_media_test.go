@@ -1,20 +1,35 @@
 package tg
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
+// A photo is sent, or put in place of another one, and Telegram's answer means
+// the same to both calls.
 func TestSender_photo(t *testing.T) {
 	t.Parallel()
+	calls := []struct {
+		method         string
+		field, caption string // the form field with the caption, and its value
+		do             func(Sender, context.Context) (int, error)
+	}{
+		{"sendPhoto", "caption", "cap", func(s Sender, ctx context.Context) (int, error) {
+			return s.TrySendPhoto(ctx, 42, []byte("png"), "cap")
+		}},
+		{"editMessageMedia", "media", `{"type":"photo","media":"attach://photo.png","caption":"cap"}`, func(s Sender, ctx context.Context) (int, error) {
+			return 0, s.TryEditPhoto(ctx, 42, 7, []byte("png"), "cap")
+		}},
+	}
 	const secret = `{"ok":true,"result":{"message_id":9,"caption":"cap","photo":[{"file_id":"secret"}]` // cut short
 	tests := []struct {
 		name    string
 		fail    *apiFailure
 		body    string
-		refused bool // Telegram certainly did not send it
+		refused bool // Telegram certainly did nothing
 	}{
 		{name: "sent"},
 		{name: "refused", fail: &apiFailure{400, "Bad Request: PHOTO_INVALID_DIMENSIONS"}, refused: true},
@@ -24,28 +39,39 @@ func TestSender_photo(t *testing.T) {
 		{name: "unreadable answer", body: secret},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			s, srv, buf := newSendEnv(t, slog.LevelDebug)
-			srv.fail = tt.fail
-			if tt.body != "" {
-				srv.bodies = map[string]string{"sendPhoto": tt.body}
-			}
+		for _, call := range calls {
+			t.Run(tt.name+"/"+call.method, func(t *testing.T) {
+				t.Parallel()
+				s, srv, buf := newSendEnv(t, slog.LevelDebug)
+				srv.fail = tt.fail
+				if tt.body != "" {
+					srv.bodies = map[string]string{call.method: tt.body}
+				}
 
-			id, err := s.TrySendPhoto(t.Context(), 42, []byte("png"), "cap")
+				id, err := call.do(s, t.Context())
 
-			require.Equal(t, "cap", srv.last(t).form["caption"])
-			require.NotContains(t, buf.String(), "ERROR", "the caller owns the error")
-			require.Equal(t, tt.refused, IsRefusal(err))
-			require.Equal(t, tt.name == "blocked", IsBlocked(err))
-			if tt.fail == nil && tt.body == "" {
-				require.NoError(t, err)
-				require.Equal(t, 9, id)
-				return
-			}
-			require.Error(t, err)
-			require.Zero(t, id)
-			require.NotContains(t, err.Error(), "secret")
-		})
+				require.Equal(t, call.method, srv.last(t).method)
+				require.Equal(t, call.caption, srv.last(t).form[call.field])
+				require.NotContains(t, buf.String(), "ERROR", "the caller owns the error")
+				require.Equal(t, tt.refused, IsRefusal(err))
+				require.Equal(t, tt.name == "blocked", IsBlocked(err))
+				if tt.fail == nil && tt.body == "" {
+					require.NoError(t, err)
+					require.Equal(t, call.method == "sendPhoto", id == 9)
+					return
+				}
+				require.Error(t, err)
+				require.Zero(t, id)
+				require.NotContains(t, err.Error(), "secret")
+			})
+		}
 	}
+}
+
+func TestSender_editPhotoNotModifiedIsSuccess(t *testing.T) {
+	t.Parallel()
+	s, srv, _ := newSendEnv(t, slog.LevelDebug)
+	srv.fail = &apiFailure{400, "Bad Request: message is not modified"}
+
+	require.NoError(t, s.TryEditPhoto(t.Context(), 42, 7, []byte("png"), "same"))
 }

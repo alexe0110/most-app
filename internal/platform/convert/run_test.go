@@ -130,6 +130,7 @@ func TestOperations_shareOneSemaphore(t *testing.T) {
 		{"ImagesToPDF", func(ctx context.Context) error { _, err := ImagesToPDF(ctx, [][]byte{jpg}); return err }},
 		{"ToJPEG", func(ctx context.Context) error { _, err := ToJPEG(ctx, jpg); return err }},
 		{"Compress", func(ctx context.Context) error { _, err := Compress(ctx, jpg, 1<<20, JPEG); return err }},
+		{"TilesPreviewPNG", func(ctx context.Context) error { _, err := TilesPreviewPNG(ctx, jpg, 2, 1, 16, 1<<20); return err }},
 		{"PageCount", func(ctx context.Context) error { _, err := PageCount(ctx, pdf); return err }},
 		{"MergePDF", func(ctx context.Context) error { _, err := MergePDF(ctx, [][]byte{pdf, pdf}); return err }},
 		{"SelectPages", func(ctx context.Context) error { _, err := SelectPages(ctx, pdf, "1", true); return err }},
