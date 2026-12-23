@@ -25,7 +25,7 @@ const (
 	KindMosaic   Kind = "mosaic"
 )
 
-// Telegram limits the product is built around (docs/stickerbot.md).
+// Telegram limits the product is built around (docs/products/most-stickers.md).
 const (
 	// MaxPackStickers is the size of a regular sticker set.
 	MaxPackStickers = 120

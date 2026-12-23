@@ -1,7 +1,7 @@
 package telegram
 
 // User-facing texts. Russian, kept in one place per project convention. Tone
-// (product.md): documents are "хранятся в Telegram" / "ещё не на Google Диске", the
+// (docs/texts.md): documents are "хранятся в Telegram" / "ещё не на Google Диске", the
 // goal is the user's own cloud; never "временно". A text about one cloud names it
 // through %s with a cloudName phrase (cloud.go), preposition included.
 

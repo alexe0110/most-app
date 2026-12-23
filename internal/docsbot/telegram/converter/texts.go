@@ -184,7 +184,7 @@ const (
 
 // What «О файле» checks and «🧹 Очистить» removes, by format, and what may
 // remain in the cleaned copy. The inspector and the writers of platform/convert
-// decide it; docs/product.md has the table.
+// decide it; docs/products/most-files/converter.md has the table.
 const (
 	// The copy of a JPEG, PNG or WEBP keeps a minimal EXIF with a non-trivial
 	// orientation; HEIC keeps it in irot, outside EXIF.
