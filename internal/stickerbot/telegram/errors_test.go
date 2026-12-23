@@ -33,6 +33,26 @@ func TestLongWait(t *testing.T) {
 			e.sets.Fail("Create", limited)
 			e.photo("ph1", "🔥")
 		}},
+		{"another grid of a mosaic", func(e *env, limited error) {
+			preview := e.mosaicOf("ph1")
+			e.files.Fail("Download", limited)
+			e.press(preview.named(e.t, "8×6 · 48"))
+		}},
+		{"a mosaic being made", func(e *env, limited error) {
+			preview := e.mosaicOf("ph1")
+			e.sets.Fail("Create", limited)
+			e.press(preview.named(e.t, makeIt))
+		}},
+		{"a sticker for an existing pack", func(e *env, limited error) {
+			e.photo("ph1", "🔥")
+			e.sets.Fail("Add", limited)
+			e.photo("ph2", "🔥")
+		}},
+		{"a rename", func(e *env, limited error) {
+			preview := e.previewed(e.ownPack(), "Псы")
+			e.sets.Fail("SetTitle", limited)
+			e.press(preview.named(e.t, "Сохранить"))
+		}},
 		{"a refund", func(e *env, limited error) {
 			e.paid("ch1")
 			e.pay.Fail("Refund", limited)
@@ -53,4 +73,18 @@ func TestLongWait(t *testing.T) {
 			})
 		}
 	}
+}
+
+// An album stopped by a long pause says how long it is, and keeps its retry.
+func TestLongWait_album(t *testing.T) {
+	e := defaultEnv(t)
+	emoji := e.ready(3)
+	e.files.Fail("Download", &stickerbot.RateLimitedError{RetryAfter: 28000 * time.Second})
+
+	e.tap(emoji)
+
+	result := e.api.lastText(t)
+	require.Contains(t, result.form["text"], "Telegram просит подождать 8\u00a0часов.")
+	require.Contains(t, result.form["text"], "Не дошла очередь: 3.")
+	require.NotEmpty(t, result.button(t, "st:"))
 }

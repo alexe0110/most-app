@@ -321,6 +321,11 @@ func TestStartNewPack(t *testing.T) {
 		{name: "the longest pro title", pro: true, typed: long(stickerbot.MaxTitleLen), want: stickerbot.NewTitle{Title: long(stickerbot.MaxTitleLen), Room: pro}},
 		{name: "the typed bot name is not doubled", typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
 		{name: "pro drops the typed bot name", pro: true, typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты", Room: pro}},
+		{name: "the typed bot name in capitals", typed: "Коты @" + strings.ToUpper(bot), want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "the bot name does not count against the limit", pro: true, typed: long(stickerbot.MaxTitleLen) + " @" + bot, want: stickerbot.NewTitle{Title: long(stickerbot.MaxTitleLen), Room: pro}},
+		{name: "the longest of any plan is cut on the free one", typed: long(stickerbot.MaxTitleLen), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		// A combining mark is a code point of its own, so a cut may leave its letter bare.
+		{name: "combining marks count one each", typed: strings.Repeat("e\u0301", chars/2+1), want: stickerbot.NewTitle{Title: strings.Repeat("e\u0301", chars/2) + "e" + attribution, Room: free}},
 		{name: "only the bot name", typed: "@" + bot, err: stickerbot.ErrBadTitle},
 		{name: "empty", typed: "   ", err: stickerbot.ErrBadTitle},
 		{name: "too long on any plan", pro: true, typed: long(stickerbot.MaxTitleLen + 1), err: stickerbot.ErrBadTitle},

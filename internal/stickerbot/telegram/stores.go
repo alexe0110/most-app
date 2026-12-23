@@ -10,7 +10,7 @@ import (
 )
 
 // Lifetimes of the in-memory state. A restart empties it: a button of a lost
-// draft answers textDraftGone and the user sends the picture again; a lost title
+// draft answers toastDraftGone and the user sends the picture again; a lost title
 // wait makes the title an ordinary message; a button of a lost rename preview
 // answers textActionGone and the user starts from the pack's card; a button of a
 // lost payment pick answers textPayStale and the user sends /paysupport again; a
@@ -49,8 +49,8 @@ type draft struct {
 	grid          stickerbot.Grid
 	grids         []stickerbot.Grid
 	width, height int
-	takes         stickerbot.UseSource // what its screen says the mosaic takes; empty: nothing left, purchases are offered
-	limitHit      bool                 // its screen has said once that nothing is left: the event is not repeated
+	takes         stickerbot.UseSource // what its screen says the mosaic takes; empty: nothing left
+	limitHit      bool                 // its screen has offered purchases once: the event is not repeated
 }
 
 // photoKind is the picture on a draft's message. With one the message's text is

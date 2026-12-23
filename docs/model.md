@@ -153,7 +153,7 @@ stateDiagram-v2
 
 ## Инварианты
 
-- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`; у Most Stickers `DeleteExpiredFeedback`, `DeleteEventsBefore` и `ListStaleUses`) и поиск автора обратной связи по сообщению в чате. Платежи для `/paysupport` ищутся по `user_id`, не по `tg_user_id`.
+- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`; у Most Stickers `DeleteExpiredFeedback`, `DeleteEventsBefore` и `ListStaleUses`) и поиск автора обратной связи по сообщению в чате. Открытое обращение (`HasOpenPaymentCase`) ищется по `tg_user_id` намеренно: у оплаты без профиля или после удаления данных `user_id` нет, а запрос отвечает только «есть или нет». Платежи для `/paysupport` ищутся по `user_id`, не по `tg_user_id`.
 - `(user_id, tg_file_unique_id)` уникален в `documents`; `(user_id, bot, provider)` — в `integrations`.
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
 - В `stickers.mosaic_uses` (CHECK): `payment_id` задан ⇔ `source = 'paid'`; `pack_id` задан ⇔ `status = 'committed'`; `settled_at` пуст ⇔ `status = 'reserved'`. Имя набора и пак уникальны: один пак — одна попытка.

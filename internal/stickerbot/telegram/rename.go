@@ -54,6 +54,11 @@ func (h *handlers) previewRename(ctx context.Context, b *bot.Bot, m *models.Mess
 	var kb *models.InlineKeyboardMarkup
 	switch {
 	case errors.Is(err, stickerbot.ErrBadTitle):
+		if room, err := h.Svc.TitleRoom(ctx, u); err != nil {
+			h.logFailure(ctx, "room for a title", err)
+		} else { // the plan may have changed since the prompt
+			w = h.renameWait(w.title, room, w.rename)
+		}
 		text, kb = fmt.Sprintf(textBadTitle, titleLimit(w.room.Chars)), titleCancelKeyboard(h.st.askTitle(u.TgID, w))
 	case err != nil:
 		h.logFailure(ctx, "preview rename", err)

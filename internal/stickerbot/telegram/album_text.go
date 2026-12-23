@@ -24,7 +24,7 @@ func plural(n int, one, few, many string) string {
 }
 
 func askText(images int) string {
-	return fmt.Sprintf(textAlbumAsk, images, plural(images, imageOne, imageFew, imageMany))
+	return fmt.Sprintf(textAlbumAsk, counted(images, imageOne, imageFew, imageMany))
 }
 
 func progressText(n, total int) string { return fmt.Sprintf(textBatchWork, n, total) }
@@ -88,7 +88,7 @@ func (r batchReport) head() string {
 	case added == 0:
 		return textBatchNone
 	case added == total:
-		text = fmt.Sprintf(textBatchAll, added, plural(added, addedOne, addedFew, addedMany))
+		text = fmt.Sprintf(textBatchAll, counted(added, addedOne, addedFew, addedMany))
 	case unsure:
 		text = fmt.Sprintf(textBatchSure, added, total)
 	default:
@@ -208,12 +208,12 @@ func (r batchReport) again() string {
 		if n == 0 {
 			return ""
 		}
-		return fmt.Sprintf(textBatchResend, n, plural(n, retriedOne, retriedFew, retriedMany))
+		return fmt.Sprintf(textBatchResend, counted(n, retriedOne, retriedFew, retriedMany))
 	}
 	if r.retry == 0 {
 		return ""
 	}
-	text := fmt.Sprintf(textBatchRetry, r.retry, plural(r.retry, retriedOne, retriedFew, retriedMany))
+	text := fmt.Sprintf(textBatchRetry, counted(r.retry, retriedOne, retriedFew, retriedMany))
 	if r.unsure() != "" {
 		text += textBatchUnsaid
 	}

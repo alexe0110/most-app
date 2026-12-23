@@ -128,7 +128,7 @@ func TestReconcilePass(t *testing.T) {
 			}},
 			pass: telegram.Pass{Restored: 1},
 			want: ledgerDB{refunded: map[string]bool{"five": false}, units: map[string]int{"five": 5}},
-			notices: map[int64]string{100: "✅ Нашёл твою оплату. Куплено: 5 мозаик.\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней.\n" +
+			notices: map[int64]string{100: "✅ Нашёл твою оплату. Куплено: 5\u00a0мозаик.\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней.\n" +
 				"Купленных мозаик осталось: 5." + sendPicture},
 			lookups: 1,
 		},

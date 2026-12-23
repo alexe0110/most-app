@@ -34,7 +34,7 @@ func TestAlbumResult(t *testing.T) {
 	}{
 		{
 			name: "all", setup: func(albumEnv) {},
-			want: []string{"✅ Добавил 4 стикера в пак «Мои стикеры».", "Пак «Мои стикеры» новый"}, not: []string{"Повторить", "Не дошла"}, sizes: []int{4},
+			want: []string{"✅ Добавил 4\u00a0стикера в пак «Мои стикеры».", "Пак «Мои стикеры» новый"}, not: []string{"Повторить", "Не дошла"}, sizes: []int{4},
 		},
 		{
 			name: "one is not an image", setup: func(e albumEnv) { e.conv.On("f2", fail(stickerbot.ErrUnsupportedImage)) },
@@ -52,7 +52,7 @@ func TestAlbumResult(t *testing.T) {
 				e.conv.On("f1", fail(stickerbot.ErrUnsupportedImage))
 				e.conv.On("f3", fail(boom))
 			},
-			want: []string{"Добавил 2 из 4", "Не добавил из-за сбоя: 1.", "Не смог прочитать: 1.", "«Повторить» попробует ещё раз: 1 картинку."}, retry: []string{"f3"}, sizes: []int{3},
+			want: []string{"Добавил 2 из 4", "Не добавил из-за сбоя: 1.", "Не смог прочитать: 1.", "«Повторить» попробует ещё раз: 1\u00a0картинку."}, retry: []string{"f3"}, sizes: []int{3},
 		},
 		{
 			name: "two failures in a row", setup: func(e albumEnv) { e.conv.On("f2", fail(boom)); e.conv.On("f3", fail(boom)) },
@@ -66,12 +66,12 @@ func TestAlbumResult(t *testing.T) {
 			name: "no clear answer", setup: func(e albumEnv) {
 				e.conv.On("f2", func() error { e.sets.Fail("Add", boom); return nil })
 			},
-			want: []string{"Точно добавил 1 из 4", "Telegram не дал ясного ответа", "Открой пак через /packs", "«Повторить» попробует ещё раз: 2 картинки. Той, про которую нет ответа, там нет."},
+			want: []string{"Точно добавил 1 из 4", "Telegram не дал ясного ответа", "Открой пак через /packs", "«Повторить» попробует ещё раз: 2\u00a0картинки. Той, про которую нет ответа, там нет."},
 			not:  []string{"✅"}, retry: []string{"f3", "f4"}, sizes: []int{3},
 		},
 		{
 			name: "no clear answer about the pack", setup: func(e albumEnv) { e.sets.Fail("Create", boom) },
-			want: []string{"не знаю, создался ли для неё пак", "Точно не добавил: 3 картинки. Сначала загляни в /packs, потом пришли ещё раз."},
+			want: []string{"не знаю, создался ли для неё пак", "Точно не добавил: 3\u00a0картинки. Сначала загляни в /packs, потом пришли ещё раз."},
 			not:  []string{"Не добавил", "Добавил", "Повторить"},
 		},
 		{
@@ -79,7 +79,7 @@ func TestAlbumResult(t *testing.T) {
 				e.photo("old", "🔥")
 				e.sets.Fill(e.repo.Live(userID)[0].Name, stickerbot.MaxPackStickers-3)
 			},
-			want: []string{"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2\n• «Мои стикеры 2» — 2\nПак «Мои стикеры 2» новый"}, sizes: []int{2, stickerbot.MaxPackStickers},
+			want: []string{"✅ Добавил 4\u00a0стикера:\n• «Мои стикеры» — 2\n• «Мои стикеры 2» — 2\nПак «Мои стикеры 2» новый"}, sizes: []int{2, stickerbot.MaxPackStickers},
 		},
 	}
 	for _, tt := range tests {
@@ -123,14 +123,14 @@ func TestAlbumEmojiRefused(t *testing.T) {
 	e.sets.Fail("Create", stickerbot.ErrBadEmoji)
 	e.tap(first)
 	ask := e.api.lastText(t)
-	require.Contains(t, ask.form["text"], "Telegram не принял этот эмодзи.\n\n3 картинки. Какой эмодзи")
+	require.Contains(t, ask.form["text"], "Telegram не принял этот эмодзи.\n\n3\u00a0картинки. Какой эмодзи")
 	require.Equal(t, []string{"f1"}, e.conv.Rendered(), "the others would be refused too")
 
 	e.sets.Fail("Create", nil)
 	e.text("😎")
 	e.timer.fire()
 	require.Equal(t, []int{3}, e.sets.Sizes())
-	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3 стикера")
+	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3\u00a0стикера")
 }
 
 func TestAlbumButtons(t *testing.T) {
@@ -224,7 +224,7 @@ func TestAlbumsOfTwoUsers(t *testing.T) {
 	for _, c := range e.api.all("sendMessage") {
 		texts = append(texts, c.form["chat_id"]+" "+c.form["text"])
 	}
-	require.ElementsMatch(t, []string{"555 " + askOne, "100 2 картинки. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем."}, texts)
+	require.ElementsMatch(t, []string{"555 " + askOne, "100 2\u00a0картинки. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем."}, texts)
 }
 
 // The status message is gone: the result comes as a message of its own.
@@ -238,7 +238,7 @@ func TestAlbumStatusDeletedByTheUser(t *testing.T) {
 
 	res := e.api.lastText(t)
 	require.Equal(t, "sendMessage", res.method)
-	require.Contains(t, res.form["text"], "✅ Добавил 3 стикера")
+	require.Contains(t, res.form["text"], "✅ Добавил 3\u00a0стикера")
 	require.Equal(t, []int{3}, e.sets.Sizes())
 }
 
@@ -254,14 +254,14 @@ func TestAlbumPacksChangeInTheMiddle(t *testing.T) {
 		{
 			// As /newpack between two images: it waits for the one being added.
 			"a new pack named", "f3", func(e albumEnv) error { return e.repo.SetNextTitle(context.Background(), userID, "Коты") },
-			"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2\n• «Коты» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.\nПак «Коты» новый", 2,
+			"✅ Добавил 4\u00a0стикера:\n• «Мои стикеры» — 2\n• «Коты» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.\nПак «Коты» новый", 2,
 		},
 		{
 			// The new set takes the title of the deleted one.
 			"the set deleted in Telegram", "f3", func(e albumEnv) error {
 				return e.sets.DeleteSet(context.Background(), e.repo.Live(userID)[0].Name)
 			},
-			"✅ Добавил 4 стикера:\n• «Мои стикеры» — 2, но этот пак уже удалён\n• «Мои стикеры» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.", 1,
+			"✅ Добавил 4\u00a0стикера:\n• «Мои стикеры» — 2, но этот пак уже удалён\n• «Мои стикеры» — 2\nПак «Мои стикеры» новый: открой его и добавь себе.", 1,
 		},
 		{
 			"the only pack deleted", "f4", func(e albumEnv) error {
@@ -307,12 +307,12 @@ func TestAlbumEmojiRefusedInTheMiddle(t *testing.T) {
 	e.tap(emoji)
 	ask := e.api.lastText(t)
 	require.Contains(t, ask.form["text"], "Добавил 1 из 3")
-	require.Contains(t, ask.form["text"], "2 картинки. Какой эмодзи")
+	require.Contains(t, ask.form["text"], "2\u00a0картинки. Какой эмодзи")
 	link := ask.button(t, "https://t.me/addstickers/")
 
 	e.album("g", 4, 4) // the question is drawn again
 	ask = e.api.lastText(t)
-	require.Contains(t, ask.form["text"], "3 картинки. Какой эмодзи")
+	require.Contains(t, ask.form["text"], "3\u00a0картинки. Какой эмодзи")
 	require.Contains(t, ask.data(t), link)
 
 	e.tap(ask.button(t, "st:ax:"))
@@ -370,7 +370,7 @@ func TestAlbumNewSetLost(t *testing.T) {
 	res := e.api.lastText(t)
 	require.Contains(t, res.form["text"], "не знаю, создался ли для неё пак")
 
-	require.Contains(t, res.form["text"], "Точно не добавил: 2 картинки.")
+	require.Contains(t, res.form["text"], "Точно не добавил: 2\u00a0картинки.")
 	require.Empty(t, res.data(t), "nothing to tap")
 	e.sets.Lose("Create", nil)
 	e.sets.Fail("Get", nil)

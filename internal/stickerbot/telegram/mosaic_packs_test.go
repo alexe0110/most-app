@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -304,6 +305,49 @@ func TestNewPack_title(t *testing.T) {
 			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак «"+tt.want+"»")
 			require.Equal(t, tt.want, e.repo.Live(userID)[0].Title)
 			require.Equal(t, tt.want, e.sets.Set(e.repo.Live(userID)[0].Name).Title)
+		})
+	}
+}
+
+// Pro may begin or end between the prompt, the title and the picture: each step
+// speaks of the plan as it is then, and the new pack is named in full.
+func TestNewPack_planChanges(t *testing.T) {
+	const suffix = " @" + botName
+	long := strings.Repeat("я", stickerbot.MaxTitleLen)
+	cut := strings.Repeat("я", stickerbot.MaxTitleLen-len(suffix))
+	tests := []struct {
+		name          string
+		before, after bool // Pro when asked, then when answered and at the picture
+		atPicture     bool
+		told, saved   string
+	}{
+		{name: "bought after the prompt", after: true, atPicture: true, told: long, saved: long},
+		{name: "ended after the prompt", before: true, told: cut + suffix, saved: cut + suffix},
+		{name: "bought before the picture", atPicture: true, told: cut + suffix, saved: long},
+		{name: "ended before the picture", before: true, after: true, told: long, saved: cut + suffix},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			pro := func(on bool) {
+				st := e.repo.SettingsByUser[userID]
+				st.ProUntil = time.Time{}
+				if on {
+					st.ProUntil = e.now.Add(time.Hour)
+				}
+				e.repo.SettingsByUser[userID] = st
+			}
+			pro(tt.before)
+			e.text("/newpack")
+			pro(tt.after)
+			e.text(long)
+			require.Contains(t, e.api.lastText(t).form["text"], "начнёт пак «"+tt.told+"»")
+			pro(tt.atPicture)
+
+			e.photo("ph1", "🔥")
+
+			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак «"+tt.saved+"»")
+			require.Equal(t, tt.saved, e.repo.Live(userID)[0].Title)
 		})
 	}
 }

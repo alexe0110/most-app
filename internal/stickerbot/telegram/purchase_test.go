@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	fiveButton = "🧩 5 мозаик за 49 звёзд"
+	fiveButton = "🧩 5\u00a0мозаик за 49\u00a0звёзд"
 	toMosaic   = "🧩 Вернуться к мозаике"
 	comeBack   = "\n\nМожно вернуться к мозаике, которую ты смотрел. Сделаю её, когда подтвердишь."
 )
@@ -68,13 +68,13 @@ func TestBuyMosaics(t *testing.T) {
 	e.press(limit.named(t, fiveButton))
 
 	inv := e.api.last(t, "sendInvoice")
-	require.Equal(t, "5 мозаик из эмодзи", inv.form["title"])
+	require.Equal(t, "5\u00a0мозаик из эмодзи", inv.form["title"])
 	require.Contains(t, inv.form["description"], "предупреждаю об этом до создания мозаики")
 	require.LessOrEqual(t, len([]rune(inv.form["description"])), 255, "Telegram's limit")
 	require.Equal(t, "pro", inv.form["start_parameter"], "a forwarded copy leads to /pro")
 	var prices []models.LabeledPrice
 	require.NoError(t, json.Unmarshal([]byte(inv.form["prices"]), &prices))
-	require.Equal(t, []models.LabeledPrice{{Label: "5 мозаик", Amount: 49}}, prices)
+	require.Equal(t, []models.LabeledPrice{{Label: "5\u00a0мозаик", Amount: 49}}, prices)
 	ref, ok := stars.ParseOrderRef(inv.form["payload"])
 	require.True(t, ok)
 	require.Equal(t, stars.OrderRef{
@@ -84,7 +84,7 @@ func TestBuyMosaics(t *testing.T) {
 
 	e.paidFive("ch1")
 	thanks := e.api.lastText(t)
-	require.Equal(t, "✅ Спасибо! Куплено: 5 мозаик.\n\n"+
+	require.Equal(t, "✅ Спасибо! Куплено: 5\u00a0мозаик.\n\n"+
 		"Бесплатных мозаик осталось: 0 из 3 за 30\u00a0дней.\nКупленных мозаик осталось: 5."+comeBack, thanks.form["text"])
 	require.Equal(t, []string{toMosaic}, thanks.labels(t))
 
@@ -249,7 +249,7 @@ func TestBuyButton(t *testing.T) {
 // sale now.
 func TestMosaicsPaid(t *testing.T) {
 	const (
-		bought = "✅ Спасибо! Куплено: 5 мозаик."
+		bought = "✅ Спасибо! Куплено: 5\u00a0мозаик."
 		again  = "Этот платёж уже учтён."
 		free   = "\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней."
 		five   = "\nКупленных мозаик осталось: 5."
@@ -327,7 +327,7 @@ func TestPaymentRecordedOnTheSecondTry(t *testing.T) {
 		},
 		{
 			"mosaics", stickerbot.MosaicPackProduct, stickerbot.MosaicPackPrice,
-			"✅ Спасибо! Куплено: 5 мозаик." + five, "✅ Нашёл твою оплату. Куплено: 5 мозаик." + five,
+			"✅ Спасибо! Куплено: 5\u00a0мозаик." + five, "✅ Нашёл твою оплату. Куплено: 5\u00a0мозаик." + five,
 			stickerbot.ProStatus{FreeLeft: stickerbot.FreeMosaics, PaidLeft: stickerbot.MosaicPackUnits},
 		},
 	}
@@ -405,11 +405,11 @@ func TestMosaicsPaidAndReconciled(t *testing.T) {
 		updateSays      string
 		reconcileNotice string // "" for none
 	}{
-		{name: "the update first", updateSays: "✅ Спасибо! Куплено: 5 мозаик." + has + sendPicture},
+		{name: "the update first", updateSays: "✅ Спасибо! Куплено: 5\u00a0мозаик." + has + sendPicture},
 		{
 			name: "reconciliation first", reconcileFirst: true, restored: 1,
 			updateSays:      "Этот платёж уже учтён." + has + sendPicture,
-			reconcileNotice: "✅ Нашёл твою оплату. Куплено: 5 мозаик." + has + sendPicture,
+			reconcileNotice: "✅ Нашёл твою оплату. Куплено: 5\u00a0мозаик." + has + sendPicture,
 		},
 	}
 	for _, tt := range tests {

@@ -99,7 +99,7 @@ func TestTypedEmojiAfterAPictureBecameAnAlbum(t *testing.T) {
 	e.album("g", 1, 1)
 	e.album("h", 3, 4)
 	e.album("g", 2, 2)
-	require.Contains(t, e.api.lastText(t).form["text"], "2 картинки.")
+	require.Contains(t, e.api.lastText(t).form["text"], "2\u00a0картинки.")
 
 	e.text("🔥")
 	e.timer.fire()
@@ -180,7 +180,7 @@ func TestAlbumsOfTwoChatsWithOneGroupID(t *testing.T) {
 
 	var chats []string
 	for _, c := range e.api.all("sendMessage") {
-		require.Contains(t, c.form["text"], "2 картинки.")
+		require.Contains(t, c.form["text"], "2\u00a0картинки.")
 		chats = append(chats, c.form["chat_id"])
 	}
 	require.ElementsMatch(t, []string{"100", "200"}, chats)
@@ -193,7 +193,7 @@ func TestAlbumRightAfterDeleteMyData(t *testing.T) {
 	e.press("st:wy")
 
 	e.album("g", 1, 2)
-	require.Contains(t, e.api.lastText(t).form["text"], "2 картинки.")
+	require.Contains(t, e.api.lastText(t).form["text"], "2\u00a0картинки.")
 	e.tap(e.api.lastText(t).button(t, "st:ae:"))
 
 	require.Equal(t, files(1, 2), e.conv.Rendered())

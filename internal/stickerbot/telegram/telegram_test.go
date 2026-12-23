@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -61,6 +62,11 @@ func TestProIsNotTelegramPremium(t *testing.T) {
 			name: "/pro with Pro", setup: func(e *env) { e.paid("ch1") }, show: func(e *env) call { e.text("/pro"); return e.api.lastText(e.t) },
 			want: []string{excluded, "Pro не продлевается сам: каждая покупка разовая, на 30\u00a0дней."},
 		},
+		{
+			name: "/pro after Pro ended", setup: func(e *env) { e.paid("ch1"); e.now = e.now.Add(stickerbot.ProPeriod + time.Second) },
+			show: func(e *env) call { e.text("/pro"); return e.api.lastText(e.t) }, want: []string{proTerms(), excluded, "Оплата разовая"},
+		},
+		{name: "a mosaic with Pro", setup: func(e *env) { e.paid("ch1") }, show: func(e *env) call { return e.mosaicOf("ph1") }, want: []string{replaced}},
 		{name: "/terms", show: func(e *env) call { e.text("/terms"); return e.api.lastText(e.t) }, want: []string{
 			"разовая покупка на 30\u00a0дней", "Telegram Premium в неё не входит", "/paysupport",
 		}},

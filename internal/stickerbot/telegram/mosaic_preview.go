@@ -128,10 +128,10 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 			if err != nil {
 				return h.mosaicPreviewFailed(ctx, b, tok, cur, err)
 			}
-			events = mosaicEvents(cur, p)
+			events = mosaicEvents(cur, screen)
 			cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
 			cur.width, cur.height, cur.takes = p.Width, p.Height, p.Takes
-			cur.limitHit = cur.limitHit || p.Takes == ""
+			cur.limitHit = cur.limitHit || len(screen.offers) > 0
 			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, screen))
 		})
 		h.dropMessage(ctx, b, d.chat, left)
@@ -141,16 +141,16 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 	}
 }
 
-// mosaicEvents are what the preview p adds to the story of the picture d: the
+// mosaicEvents are what the preview s adds to the story of the picture d: the
 // first one offers a mosaic, the first with nothing left to make it with offers a
-// purchase. Neither is repeated, not even if the user bought mosaics and got
-// their Stars back in between.
-func mosaicEvents(d draft, p stickerbot.MosaicPreview) []stickerbot.EventName {
+// purchase, if one is on sale. Neither is repeated, not even if the user bought
+// mosaics and got their Stars back in between.
+func mosaicEvents(d draft, s mosaicScreen) []stickerbot.EventName {
 	var events []stickerbot.EventName
 	if len(d.grids) == 0 {
 		events = append(events, stickerbot.EventMosaicOffered)
 	}
-	if p.Takes == "" && !d.limitHit {
+	if len(s.offers) > 0 && !d.limitHit {
 		events = append(events, stickerbot.EventFreeLimitHit)
 	}
 	return events

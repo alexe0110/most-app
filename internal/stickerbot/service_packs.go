@@ -159,7 +159,8 @@ func (s ProStatus) Losses() Losses {
 }
 
 // DeleteData forgets the user in this bot only: the pack list, the pending
-// title and Pro. The packs stay in Telegram, they are the user's. Payments stay,
+// title, Pro, the purchased mosaics, the attempts whose outcome is not known yet
+// and the events. The packs stay in Telegram, they are the user's. Payments stay,
 // unlinked, because a refund needs them. A new pack list starts the free mosaic
 // count over: losing control of every pack costs more than three mosaics. A
 // batch must not go on for a deleted user: this waits for it to end, and the

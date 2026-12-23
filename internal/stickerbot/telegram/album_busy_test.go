@@ -59,7 +59,7 @@ func TestOtherImagesDuringAnAlbum(t *testing.T) {
 				return nil
 			})
 			e.tap(e.ready(2))
-			require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 2 стикера")
+			require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 2\u00a0стикера")
 			require.Equal(t, albumBusy, refused.form["text"])
 
 			e.press(refused.named(t, tt.again))

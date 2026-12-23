@@ -42,7 +42,7 @@ func textLiterals(t *testing.T) map[string]string {
 func TestTexts(t *testing.T) {
 	// The only numbers in words of their own: they are no limits.
 	numbers := []string{"Название должно быть от 1 до %s. Пришли другое.", "Сделать за 1 купленную"}
-	looseUnit := regexp.MustCompile(`(\d|%d) (МБ|⭐|%%)`)
+	looseUnit := regexp.MustCompile(`(\d|%d) (МБ|⭐|%%|%s)`) // %s: a noun, see counted
 	for at, text := range textLiterals(t) {
 		lower := strings.ToLower(text)
 		require.NotContains(t, lower, "набор", "%s: it is «пак»", at)

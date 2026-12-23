@@ -129,6 +129,7 @@ func TestNoPurchaseWhileUnresolved_screens(t *testing.T) {
 		offer  string // said only with something on sale
 	}{
 		{name: "/pro", show: pro, always: proTerms(), offer: "Мозаики можно купить и отдельно"},
+		{name: "/start pro", show: func(e *env) { e.text("/start pro") }, always: proTerms(), offer: "Мозаики можно купить и отдельно"},
 		{name: "/pro with Pro", setup: func(e *env) { e.paid("ch0") }, show: pro, always: "⭐ Pro до 12.01.2027"},
 		{
 			name: "a mosaic with nothing left", setup: (*env).useUpFree, show: func(e *env) { e.mosaicOf("ph1") },
@@ -168,4 +169,39 @@ func TestNoPurchaseWhileUnresolved_screens(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A preview with nothing on sale does not count as an offer: the event waits for
+// the first one that is made.
+func TestNoPurchaseWhileUnresolved_offerEvent(t *testing.T) {
+	e := salesEnv(t, true)
+	e.useUpFree()
+	e.chargeCase()
+	e.repo.Events = nil
+
+	preview := e.mosaicOf("ph1")
+	require.Equal(t, []string{"mosaic_offered"}, e.events())
+
+	e.textFrom(adminTg, "/refund ch1")
+	e.press(preview.named(t, "8×6 · 48"))
+	require.Equal(t, []string{"mosaic_offered", "free_limit_hit"}, e.events())
+}
+
+// A checkout that cannot look up a missed charge takes nothing, and the mark
+// stays until the payments are read again.
+func TestNoPurchaseWhileUnresolved_checkoutLookupFails(t *testing.T) {
+	e := salesEnv(t, true)
+	e.press("st:buy:pro30:command")
+	invoice := e.api.last(t, "sendInvoice").form["payload"]
+	e.notRecorded("ch1")
+	e.repo.Events = nil
+	e.repo.Fail("Payments", errors.New("db down"))
+
+	answer := e.preCheckout(invoice, stickerbot.ProPrice).form
+
+	require.Equal(t, "false", answer["ok"])
+	require.Contains(t, answer["error_message"], "Звёзды не списаны.")
+	require.Equal(t, []string{"checkout_rejected unavailable"}, e.events())
+	e.repo.Fail("Payments", nil)
+	require.Contains(t, e.preCheckout(invoice, stickerbot.ProPrice).form["error_message"], "Прошлая оплата ещё не разобрана")
 }

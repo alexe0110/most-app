@@ -87,9 +87,9 @@ func TestMosaicPreview_caption(t *testing.T) {
 		free    = "\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней, на эту уйдёт одна."
 		over    = "\n\nБесплатные мозаики закончились"
 		premium = "\n\nОтправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, Most Stickers Pro её не заменяет."
-		one     = "🧩 1 мозаика за 15 звёзд"
-		five    = "🧩 5 мозаик за 49 звёзд"
-		pro     = "⭐ Pro за 99 звёзд"
+		one     = "🧩 1\u00a0мозаика за 15\u00a0звёзд"
+		five    = "🧩 5\u00a0мозаик за 49\u00a0звёзд"
+		pro     = "⭐ Pro за 99\u00a0звёзд"
 	)
 	steps := func(steps ...func(*env)) func(*env) {
 		return func(e *env) {

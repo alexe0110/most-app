@@ -34,15 +34,15 @@ func TestMosaicTermsChanged(t *testing.T) {
 			name: "a purchased one now", before: func(e *env) { e.paidFive("ch1") }, between: usedElsewhere,
 			want: "на эту уйдёт одна купленная. Купленных осталось: 5.", button: makePaid,
 		},
-		{name: "nothing left", between: usedElsewhere, want: "С Pro — без ограничений.", button: "⭐ Pro за 99 звёзд", event: true},
+		{name: "nothing left", between: usedElsewhere, want: "С Pro — без ограничений.", button: "⭐ Pro за 99\u00a0звёзд", event: true},
 		{
 			name: "nothing left, mosaics on sale", sales: true, between: usedElsewhere,
-			want: "Можно купить ещё", button: "🧩 1 мозаика за 15 звёзд", event: true,
+			want: "Можно купить ещё", button: "🧩 1\u00a0мозаика за 15\u00a0звёзд", event: true,
 		},
 		{
 			name:   "the purchase was refunded",
 			before: func(e *env) { e.useUpFree(); e.paidFive("ch1") }, between: func(e *env) { e.send(refunded("ch1")) },
-			want: "Бесплатные мозаики закончились", button: "⭐ Pro за 99 звёзд", event: true,
+			want: "Бесплатные мозаики закончились", button: "⭐ Pro за 99\u00a0звёзд", event: true,
 		},
 		{
 			name: "Pro was refunded, free ones remain", before: func(e *env) { e.paid("ch1") },

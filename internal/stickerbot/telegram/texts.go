@@ -180,7 +180,7 @@ const (
 	textInvoiceDesc  = "%s: мозаики без ограничений, новые и переименованные паки — без @бота в названии. Без автопродления. Telegram Premium не входит." // days
 	textInvoiceLabel = "Pro на %s"                                                                                                                        // days
 	// The invoice for mosaics by the piece; the number and the noun make its label.
-	textInvoiceMosaics     = "%d %s из эмодзи" // number, noun
+	textInvoiceMosaics     = "%s из эмодзи" // mosaics
 	textInvoiceMosaicsDesc = "Сверх бесплатных. Со временем не сгорают: трачу их, когда нет Pro и закончились бесплатные, и предупреждаю об этом до создания мозаики. Оплата разовая. Отправлять эмодзи можно только с Telegram Premium."
 	textNotOnSale          = "Этого предложения больше нет — загляни в /pro"
 	textOrderStale         = "Это предложение устарело. Открой /pro ещё раз."
@@ -271,7 +271,7 @@ const (
 
 // Albums: several images with one emoji.
 const (
-	textAlbumAsk    = "%d %s. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем." // number, noun
+	textAlbumAsk    = "%s. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем." // images
 	textAlbumGone   = "Этот альбом устарел — пришли его ещё раз"
 	textAlbumCancel = "Хорошо, стикеры не добавляю."
 	// textAlbumCancelRest is for an album that was added in part before.
@@ -287,7 +287,7 @@ const (
 	textBatchStopping = "Останавливаюсь — новые картинки не начинаю"
 
 	// The result: what was added and where, then a line for each reason why the rest was not.
-	textBatchAll  = "✅ Добавил %d %s"  // number, noun; a pack or a list of packs follows
+	textBatchAll  = "✅ Добавил %s"     // stickers; a pack or a list of packs follows
 	textBatchPart = "Добавил %d из %d" // the same follows
 	textBatchSure = "Точно добавил %d из %d"
 	textBatchNone = "Не добавил ни одной картинки."
@@ -309,8 +309,8 @@ const (
 	textBatchUnsureSet = "⚠️ Про одну картинку я не получил ясного ответа и не знаю, создался ли для неё пак. " +
 		"Загляни в /packs: если его там нет, пришли её ещё раз."
 	// textBatchResend follows textBatchUnsureSet: there is no «Повторить» then.
-	textBatchResend = "Точно не добавил: %d %s. Сначала загляни в /packs, потом пришли ещё раз." // number, noun
-	textBatchRetry  = "«Повторить» попробует ещё раз: %d %s."                                    // number, noun
+	textBatchResend = "Точно не добавил: %s. Сначала загляни в /packs, потом пришли ещё раз." // images
+	textBatchRetry  = "«Повторить» попробует ещё раз: %s."                                    // images
 	textBatchUnsaid = " Той, про которую нет ответа, там нет."
 
 	textHaltStopped = "Ты остановил добавление."
@@ -423,8 +423,8 @@ const (
 	btnToPack     = "⬅️ К паку"
 	btnMosaics    = "🧩 Мозаики"
 	btnStickers   = "📦 Стикер-паки"
-	btnBuy        = "⭐ Pro за %d %s"         // price, noun
-	btnBuyMosaics = "🧩 %d %s за %d %s"       // number, noun, price, noun
+	btnBuy        = "⭐ Pro за %s"            // price
+	btnBuyMosaics = "🧩 %s за %s"             // mosaics, price
 	btnExtend     = "⭐ Продлить за %d"       // price
 	btnReceiptPro = "Pro · %d\u00a0⭐ · %s"   // amount, paid date
 	btnReceipt    = "%d\u00a0⭐ · %s"         // amount, paid date

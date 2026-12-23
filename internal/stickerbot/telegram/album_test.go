@@ -87,19 +87,19 @@ func TestAlbumIsCollected(t *testing.T) {
 		texts []string          // all the bot says, before any choice
 		files []string          // added after a tap on the first emoji; nil: no question
 	}{
-		{"two", many(2, photo), []string{"2 картинки. Какой эмодзи"}, files(1, 2)},
-		{"ten", many(10, photo), []string{"10 картинок. Какой эмодзи"}, files(1, 10)},
-		{"out of order", []*models.Message{photo(3), photo(1), photo(2)}, []string{"3 картинки."}, files(1, 3)},
-		{"delivered twice", []*models.Message{photo(1), photo(2), photo(1), photo(2)}, []string{"2 картинки."}, files(1, 2)},
-		{"over the count", many(12, photo), []string{"Не взял: 2 — пришли их отдельно.\n\n10 картинок."}, files(1, 10)},
-		{"over the size", many(7, func(n int) *models.Message { return filePart(n, "image/png", 19*mb) }), []string{"Не взял: 2 — пришли их отдельно.\n\n5 картинок."}, files(1, 5)},
+		{"two", many(2, photo), []string{"2\u00a0картинки. Какой эмодзи"}, files(1, 2)},
+		{"ten", many(10, photo), []string{"10\u00a0картинок. Какой эмодзи"}, files(1, 10)},
+		{"out of order", []*models.Message{photo(3), photo(1), photo(2)}, []string{"3\u00a0картинки."}, files(1, 3)},
+		{"delivered twice", []*models.Message{photo(1), photo(2), photo(1), photo(2)}, []string{"2\u00a0картинки."}, files(1, 2)},
+		{"over the count", many(12, photo), []string{"Не взял: 2 — пришли их отдельно.\n\n10\u00a0картинок."}, files(1, 10)},
+		{"over the size", many(7, func(n int) *models.Message { return filePart(n, "image/png", 19*mb) }), []string{"Не взял: 2 — пришли их отдельно.\n\n5\u00a0картинок."}, files(1, 5)},
 		{
 			"mixed", []*models.Message{videoPart(1), photo(2), filePart(3, "application/pdf", mb), photo(4), {ID: 5, Audio: &models.Audio{FileID: "a"}}},
-			[]string{"Не картинки пропустил: 3.\n\n2 картинки."}, []string{"f2", "f4"},
+			[]string{"Не картинки пропустил: 3.\n\n2\u00a0картинки."}, []string{"f2", "f4"},
 		},
 		{
 			"files without a useful type", []*models.Message{filePart(1, "", mb), filePart(2, "application/octet-stream", mb), filePart(3, "?", mb), filePart(4, "image/heic", mb)},
-			[]string{"4 картинки."}, files(1, 4),
+			[]string{"4\u00a0картинки."}, files(1, 4),
 		},
 		{"a file too large to download", []*models.Message{photo(1), photo(2), filePart(3, "image/png", 21*mb)}, []string{"Файлы больше 20\u00a0МБ не взял: 1"}, files(1, 2)},
 		{"no image", []*models.Message{filePart(1, "application/pdf", mb), filePart(2, "text/plain", mb)}, []string{"Пришли картинку"}, nil},
@@ -241,7 +241,7 @@ func TestAlbumLatePart(t *testing.T) {
 			}
 			require.Len(t, e.api.all("sendMessage"), sent, "the question itself is changed")
 			ask := e.api.last(t, "editMessageText")
-			require.Contains(t, ask.form["text"], fmt.Sprintf("%d картинки.", tt.joins))
+			require.Contains(t, ask.form["text"], fmt.Sprintf("%d\u00a0картинки.", tt.joins))
 			e.tap(ask.button(t, "st:ae:"))
 			require.Equal(t, files(1, tt.joins), e.conv.Rendered()[rendered:], "in the order of the chat")
 		})
@@ -256,7 +256,7 @@ func TestAlbumLatePartDuringTheBatch(t *testing.T) {
 	e.tap(e.api.lastText(t).button(t, "st:ae:"))
 	require.Contains(t, e.api.all("sendMessage")[1].form["text"], "слишком поздно")
 	require.Equal(t, files(1, 3), e.conv.Rendered())
-	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3 стикера в пак")
+	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3\u00a0стикера в пак")
 }
 
 func TestAlbumLateCaptionStartsIt(t *testing.T) {

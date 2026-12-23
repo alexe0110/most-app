@@ -89,7 +89,7 @@ func TestAlbumRetryKeepsTheResults(t *testing.T) {
 	link := "https://t.me/addstickers/" + e.repo.Live(userID)[0].Name
 	first := e.chat()[0]
 	require.Equal(t, "Добавил 2 из 5 в пак «Мои стикеры».\nПак «Мои стикеры» новый: открой его и добавь себе.\n\n"+
-		"• Не смог прочитать: 1. Нужны JPG, PNG или WEBP.\n• Не добавил из-за сбоя: 2.\n\n«Повторить» попробует ещё раз: 2 картинки.", first.text)
+		"• Не смог прочитать: 1. Нужны JPG, PNG или WEBP.\n• Не добавил из-за сбоя: 2.\n\n«Повторить» попробует ещё раз: 2\u00a0картинки.", first.text)
 
 	e.tap(first.button(t, "st:ar:")) // fails for both
 	chat := e.chat()
@@ -97,7 +97,7 @@ func TestAlbumRetryKeepsTheResults(t *testing.T) {
 	require.Equal(t, screen{first.text, []string{link}}, chat[0])
 	second := chat[1]
 	require.Equal(t, "Оставшиеся картинки: 2.\n\nНа этот раз не добавил ни одной.\n\n"+
-		"• Не добавил из-за сбоя: 2.\n\n«Повторить» попробует ещё раз: 2 картинки.", second.text)
+		"• Не добавил из-за сбоя: 2.\n\n«Повторить» попробует ещё раз: 2\u00a0картинки.", second.text)
 
 	e.conv.On("f3", nil)
 	e.tap(second.button(t, "st:ar:"))
@@ -110,7 +110,7 @@ func TestAlbumRetryKeepsTheResults(t *testing.T) {
 	require.Len(t, chat, 4)
 	require.Equal(t, []screen{
 		{first.text, []string{link}}, {second.text, nil}, {third.text, []string{link}},
-		{"Оставшиеся картинки: 1.\n\n✅ Добавил 1 стикер в пак «Мои стикеры».", []string{link}},
+		{"Оставшиеся картинки: 1.\n\n✅ Добавил 1\u00a0стикер в пак «Мои стикеры».", []string{link}},
 	}, chat)
 }
 
@@ -128,7 +128,7 @@ func TestAlbumRetryKeepsTheUncertainOne(t *testing.T) {
 	chat := e.chat()
 	require.Len(t, chat, 2)
 	require.Equal(t, first.text, chat[0].text)
-	require.Contains(t, chat[1].text, "Оставшиеся картинки: 2.\n\n✅ Добавил 2 стикера")
+	require.Contains(t, chat[1].text, "Оставшиеся картинки: 2.\n\n✅ Добавил 2\u00a0стикера")
 }
 
 // The question about another emoji has the result above it in the same message,
@@ -147,7 +147,7 @@ func TestAlbumOtherEmojiKeepsTheResult(t *testing.T) {
 	chat := e.chat()
 	require.Len(t, chat, 2)
 	require.Equal(t, screen{ask.text, []string{ask.button(t, "https://")}}, chat[0])
-	require.Contains(t, chat[1].text, "Оставшиеся картинки: 2.\n\n✅ Добавил 2 стикера")
+	require.Contains(t, chat[1].text, "Оставшиеся картинки: 2.\n\n✅ Добавил 2\u00a0стикера")
 }
 
 // The result went to a new message, since the status is gone: the retry takes

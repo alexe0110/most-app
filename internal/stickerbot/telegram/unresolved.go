@@ -18,8 +18,9 @@ const missedChargeTTL = 24 * time.Hour
 // missedCharges are the payments the bot was told about and failed to record, by
 // charge id: the Telegram id of who paid. Losing them in a restart is harmless:
 // the bot does not start until reconciliation has recorded every charge of
-// Telegram's ledger. Deleting the user's data leaves them, as it leaves the
-// recorded payments: the Stars are taken all the same.
+// Telegram's ledger. One that the process it replaces fails to record after that
+// is not known here until the next pass, minutes later. Deleting the user's data
+// leaves them, as it leaves the recorded payments: the Stars are taken all the same.
 type missedCharges struct{ payers *tg.TTLMap[string, int64] }
 
 func newMissedCharges(now func() time.Time) missedCharges {

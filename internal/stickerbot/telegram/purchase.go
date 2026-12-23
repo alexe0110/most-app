@@ -14,17 +14,17 @@ import (
 
 // mosaicsText is a number of mosaics: «5 мозаик».
 func mosaicsText(n int) string {
-	return fmt.Sprintf("%d %s", n, plural(n, mosaicOne, mosaicFew, mosaicMany))
+	return counted(n, mosaicOne, mosaicFew, mosaicMany)
 }
 
 // offerRows are the buttons that ask for an invoice, one offer per row.
 func offerRows(offers []stickerbot.Offer, entry stickerbot.InvoiceEntry) [][]models.InlineKeyboardButton {
 	rows := make([][]models.InlineKeyboardButton, len(offers))
 	for i, o := range offers {
-		stars := plural(o.Price, starOne, starFew, starMany)
-		label := fmt.Sprintf(btnBuy, o.Price, stars)
+		price := counted(o.Price, starOne, starFew, starMany)
+		label := fmt.Sprintf(btnBuy, price)
 		if o.Units > 0 {
-			label = fmt.Sprintf(btnBuyMosaics, o.Units, plural(o.Units, mosaicOne, mosaicFew, mosaicMany), o.Price, stars)
+			label = fmt.Sprintf(btnBuyMosaics, mosaicsText(o.Units), price)
 		}
 		rows[i] = []models.InlineKeyboardButton{button(label, buyData(o.Product, entry))}
 	}
@@ -57,9 +57,8 @@ func parseBuyData(rest string) (product string, entry stickerbot.InvoiceEntry, o
 func invoiceOf(o stickerbot.Order) tg.StarsInvoice {
 	inv := tg.StarsInvoice{Payload: o.Payload, Amount: o.Offer.Price, StartParameter: startPro}
 	if o.Offer.Units > 0 {
-		noun := plural(o.Offer.Units, mosaicOne, mosaicFew, mosaicMany)
-		inv.Title, inv.Description = fmt.Sprintf(textInvoiceMosaics, o.Offer.Units, noun), textInvoiceMosaicsDesc
 		inv.Label = mosaicsText(o.Offer.Units)
+		inv.Title, inv.Description = fmt.Sprintf(textInvoiceMosaics, inv.Label), textInvoiceMosaicsDesc
 		return inv
 	}
 	inv.Title, inv.Description = textInvoiceTitle, fmt.Sprintf(textInvoiceDesc, days(o.Offer.Period))
@@ -136,7 +135,7 @@ func refundOf(p stickerbot.Payment) string {
 	if p.Units == 0 {
 		return textPro
 	}
-	return fmt.Sprintf("%d %s", p.Units, plural(p.Units, refundOne, refundFew, refundMany))
+	return counted(p.Units, refundOne, refundFew, refundMany)
 }
 
 // refundReply tells the admin what a refund took back from the payer.
