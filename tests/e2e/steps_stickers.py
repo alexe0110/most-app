@@ -6,7 +6,7 @@ from telethon import functions, types
 from telethon.tl.custom import Message
 
 from config import require
-from screens_stickers import (CONFIRM_DELETE, DELETE_PACK, EMOJI, MAKE_MOSAIC, MOSAIC_TITLE, MOSAICS, OPEN_PACK,
+from screens_stickers import (CONFIRM_DELETE, DELETE_PACK, EMOJI, MOSAIC_TITLE, MOSAICS, OPEN_PACK, TO_MOSAIC,
                               is_new_sticker, is_pack_list, names_pack, pack_label)
 from synthetic import png
 from telegram_local import BotChat, button_link, has_button, rpc, starts, text_of
@@ -38,7 +38,7 @@ async def check_sticker_is_from(chat: BotChat, sticker: Message, link: str) -> N
 async def send_image(chat: BotChat, name: str) -> Message:
     """Sends an image without a caption; the bot asks for an emoji."""
     sent = await chat.upload([png(name)])
-    return await chat.wait(sent, lambda m: starts(m, "Какой эмодзи") and has_button(m, MAKE_MOSAIC), "Выбор эмодзи")
+    return await chat.wait(sent, lambda m: starts(m, "Какой эмодзи") and has_button(m, TO_MOSAIC), "Выбор эмодзи")
 
 
 async def wait_added(chat: BotChat, since: Message, title: str) -> str:

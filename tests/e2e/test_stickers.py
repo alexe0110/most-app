@@ -5,7 +5,8 @@ Expectations come from docs/products/most-stickers.md. Run one at a time: make t
 
 from config import LocalConfig, require
 from screens_stickers import (ADD, ADD_TO_MINE, DELETE_STICKER, EMOJI, MAKE_CURRENT, MAKE_MOSAIC, MOSAIC_TITLE,
-                              OPEN_MOSAIC, is_same_mosaic, names_pack, no_free_mosaics, pack_label, smallest_grid)
+                              OPEN_MOSAIC, TO_MOSAIC, is_mosaic_preview, is_same_mosaic, names_pack, no_free_mosaics,
+                              pack_label, smallest_grid)
 from steps_stickers import (WORK_TIMEOUT, check_sticker_is_from, confirm_deletion, delete_pack, open_pack, open_packs,
                             open_top_mosaic, public_sticker, send_image, start_pack, wait_added, wait_sticker)
 from synthetic import png
@@ -81,19 +82,23 @@ async def test_s2(chat: BotChat, run_name: str) -> None:
     if not starts(pro, "⭐ Pro до"):
         confirm("На аккаунте нет Pro: запуск потратит одну из 3 бесплатных мозаик за 30 дней.")
 
-    chat.stage("Выбор сетки")
+    chat.stage("Превью")
     question = await send_image(chat, f"{run_name}-1")
-    await chat.click(question, MAKE_MOSAIC)
-    sizes = await chat.wait(question, lambda m: smallest_grid(m) or no_free_mosaics(m), "Размеры мозаики",
-                            WORK_TIMEOUT)
-    require(not no_free_mosaics(sizes), "Бесплатные мозаики закончились: подожди или запусти на аккаунте с Pro.")
+    await chat.click(question, TO_MOSAIC)
+    preview = await chat.wait(question, lambda m: is_mosaic_preview(m) or no_free_mosaics(m), "Превью мозаики",
+                              WORK_TIMEOUT)
+    require(not no_free_mosaics(preview), "Бесплатные мозаики закончились: подожди или запусти на аккаунте с Pro.")
+    grid = smallest_grid(preview)
+    require(grid, "Под превью нет других размеров.")
+    await chat.click(preview, grid)
+    preview = await chat.wait(preview, lambda m: is_mosaic_preview(m, grid), "Превью с другой сеткой", WORK_TIMEOUT)
 
     chat.stage("Мозаика")
     # Said before the set exists: if the run stops right after its creation, the bot may not have told the link.
-    chat.dump.check_by_hand("Telegram: набор «Мозаика» этого запуска не остался. Если остался, удали его через "
+    chat.dump.check_by_hand("Telegram: пак «Мозаика» этого запуска не остался. Если остался, удали его через "
                             "@Stickers.")
-    await chat.click(sizes, smallest_grid(sizes))
-    result = await chat.wait(sizes, lambda m: starts(m, "✅ Мозаика"), "Мозаика готова", WORK_TIMEOUT)
+    await chat.click(preview, MAKE_MOSAIC)
+    result = await chat.wait(preview, lambda m: starts(m, "✅ Мозаика"), "Мозаика готова", WORK_TIMEOUT)
     link = button_link(result, OPEN_MOSAIC)
     chat.dump.created(MOSAIC_TITLE, link)
 

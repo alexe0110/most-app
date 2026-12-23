@@ -139,7 +139,7 @@ async def test_click_guards(
 
 @pytest.mark.parametrize(("text", "buttons", "label", "first"), [
     # In this bot the button confirms wiping all the data, so naming the run does not allow it.
-    (f"Удалить все данные? {RUN}", ("🗑 Удалить", "Отмена"), "🗑 Удалить", False),
+    (f"Удалить все данные? {RUN}", ("🗑 Да, удалить данные", "Отмена"), "🗑 Да, удалить данные", False),
     # Which of two equal buttons deletes the own object cannot be told.
     (f"📦 «{RUN}-a»", ("🗑 Удалить пак", "🗑 Удалить пак"), "🗑 Удалить пак", True),
 ])
@@ -220,8 +220,9 @@ def test_wiping_all_data_is_never_allowed(words: Any) -> None:
     assert "🗑 Удалить мои данные" in words.labels - words.clickable
 
 
-def test_most_stickers_wipe_confirmation_is_not_allowed() -> None:
-    assert "🗑 Удалить" in screens_stickers.WORDS.labels - screens_stickers.WORDS.clickable
+@pytest.mark.parametrize("label", ["🗑 Да, удалить данные", "Сделать за N купленную", "⭐ Pro за N звёзд"])
+def test_most_stickers_never_wipes_or_spends(label: str) -> None:
+    assert label in screens_stickers.WORDS.labels - screens_stickers.WORDS.clickable
 
 
 async def test_wait_sees_new_and_edited_messages(chat: BotChat, client: FakeClient) -> None:
@@ -407,4 +408,4 @@ def test_button_link() -> None:
     message = make_message(20, buttons=("📦 Открыть пак",), link="https://t.me/addstickers/example")
     assert button_link(message, "📦 Открыть пак") == "https://t.me/addstickers/example"
     with pytest.raises(ScenarioFailure):
-        button_link(message, "🧩 Открыть набор")
+        button_link(message, "🧩 Открыть пак")
