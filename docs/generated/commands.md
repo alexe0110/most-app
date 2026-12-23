@@ -6,7 +6,7 @@
 
 ## Most Files
 
-Команды вне меню описаны в `docs/product.md`.
+Команды вне меню описаны в [`docs/products/most-files.md`](../products/most-files.md).
 
 | Команда | Описание |
 |---|---|
@@ -19,7 +19,7 @@
 
 ## Most Stickers
 
-Команды вне меню описаны в `docs/stickerbot.md`.
+Команды вне меню описаны в [`docs/products/most-stickers.md`](../products/most-stickers.md).
 
 | Команда | Описание |
 |---|---|
