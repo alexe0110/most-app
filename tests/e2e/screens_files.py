@@ -1,4 +1,4 @@
-"""Most Files: its own words and readers of its screens. Expectations come from docs/products/most-files.md."""
+"""Most Files: its own words and readers of its screens. Expectations come from docs/products/most-files/."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass

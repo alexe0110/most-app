@@ -13,127 +13,127 @@
 
 ## Сохранение документа
 
-[Перейти к разделу](products/most-files.md#сохранение-документа)
+[Перейти к разделу](products/most-files/saving.md#сохранение-документа)
 
 ### Один файл
 
-[Перейти к разделу](products/most-files.md#один-файл)
+[Перейти к разделу](products/most-files/saving.md#один-файл)
 
 ### Название
 
-[Перейти к разделу](products/most-files.md#название)
+[Перейти к разделу](products/most-files/saving.md#название)
 
 ### Лимиты
 
-[Перейти к разделу](products/most-files.md#лимиты)
+[Перейти к разделу](products/most-files/saving.md#лимиты)
 
 ### Альбом
 
-[Перейти к разделу](products/most-files.md#альбом)
+[Перейти к разделу](products/most-files/saving.md#альбом)
 
 ### Без категории
 
-[Перейти к разделу](products/most-files.md#без-категории)
+[Перейти к разделу](products/most-files/saving.md#без-категории)
 
 ## Карточка документа
 
-[Перейти к разделу](products/most-files.md#карточка-документа)
+[Перейти к разделу](products/most-files/card.md#карточка-документа)
 
 ### Прислать
 
-[Перейти к разделу](products/most-files.md#прислать)
+[Перейти к разделу](products/most-files/card.md#прислать)
 
 ### Переименовать
 
-[Перейти к разделу](products/most-files.md#переименовать)
+[Перейти к разделу](products/most-files/card.md#переименовать)
 
 ### Сменить категорию
 
-[Перейти к разделу](products/most-files.md#сменить-категорию)
+[Перейти к разделу](products/most-files/card.md#сменить-категорию)
 
 ### Удалить
 
-[Перейти к разделу](products/most-files.md#удалить)
+[Перейти к разделу](products/most-files/card.md#удалить)
 
 ## Список и поиск
 
-[Перейти к разделу](products/most-files.md#список-и-поиск)
+[Перейти к разделу](products/most-files/search.md#список-и-поиск)
 
 ### /list
 
-[Перейти к разделу](products/most-files.md#list)
+[Перейти к разделу](products/most-files/search.md#list)
 
 ### Поиск
 
-[Перейти к разделу](products/most-files.md#поиск)
+[Перейти к разделу](products/most-files/search.md#поиск)
 
 ## Inline-режим
 
-[Перейти к разделу](products/most-files.md#inline-режим)
+[Перейти к разделу](products/most-files/search.md#inline-режим)
 
 ## Конвертер
 
-[Перейти к разделу](products/most-files.md#конвертер)
+[Перейти к разделу](products/most-files/converter.md#конвертер)
 
 ### /convert
 
-[Перейти к разделу](products/most-files.md#convert)
+[Перейти к разделу](products/most-files/converter.md#convert)
 
 ### Сжатие
 
-[Перейти к разделу](products/most-files.md#сжатие)
+[Перейти к разделу](products/most-files/converter.md#сжатие)
 
 ### Действия с PDF
 
-[Перейти к разделу](products/most-files.md#действия-с-pdf)
+[Перейти к разделу](products/most-files/converter.md#действия-с-pdf)
 
 ### Сохранить или заменить
 
-[Перейти к разделу](products/most-files.md#сохранить-или-заменить)
+[Перейти к разделу](products/most-files/converter.md#сохранить-или-заменить)
 
 ## «О файле» и очистка метаданных
 
-[Перейти к разделу](products/most-files.md#о-файле-и-очистка-метаданных)
+[Перейти к разделу](products/most-files/converter.md#о-файле-и-очистка-метаданных)
 
 ## Облако
 
-[Перейти к разделу](products/most-files.md#облако)
+[Перейти к разделу](products/most-files/cloud.md#облако)
 
 ### Подключение
 
-[Перейти к разделу](products/most-files.md#подключение)
+[Перейти к разделу](products/most-files/cloud.md#подключение)
 
 ### Загрузка и статусы
 
-[Перейти к разделу](products/most-files.md#загрузка-и-статусы)
+[Перейти к разделу](products/most-files/cloud.md#загрузка-и-статусы)
 
 ### Ошибки и повтор
 
-[Перейти к разделу](products/most-files.md#ошибки-и-повтор)
+[Перейти к разделу](products/most-files/cloud.md#ошибки-и-повтор)
 
 ### Отключение
 
-[Перейти к разделу](products/most-files.md#отключение)
+[Перейти к разделу](products/most-files/cloud.md#отключение)
 
 ### Состояния /settings
 
-[Перейти к разделу](products/most-files.md#состояния-settings)
+[Перейти к разделу](products/most-files/cloud.md#состояния-settings)
 
 ### Документы в другом облаке
 
-[Перейти к разделу](products/most-files.md#документы-в-другом-облаке)
+[Перейти к разделу](products/most-files/cloud.md#документы-в-другом-облаке)
 
 ## Экспорт
 
-[Перейти к разделу](products/most-files.md#экспорт)
+[Перейти к разделу](products/most-files/data.md#экспорт)
 
 ## Удаление данных
 
-[Перейти к разделу](products/most-files.md#удаление-данных)
+[Перейти к разделу](products/most-files/data.md#удаление-данных)
 
 ## Обратная связь
 
-[Перейти к разделу](products/most-files.md#обратная-связь)
+[Перейти к разделу](products/most-files/data.md#обратная-связь)
 
 ## Общие правила
 

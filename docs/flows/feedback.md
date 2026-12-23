@@ -3,7 +3,7 @@
 Как обращение пользователя попадает в чат команды и как ответ возвращается к нему в обоих ботах.
 Читать перед изменением `platform/feedback`, `/feedback` или `/paysupport`.
 
-См. также: [экраны Most Files](../products/most-files.md#обратная-связь), [поддержка Most Stickers](../products/most-stickers.md#поддержка), [приватность](../security.md#обратная-связь).
+См. также: [экраны Most Files](../products/most-files/data.md#обратная-связь), [поддержка Most Stickers](../products/most-stickers.md#поддержка), [приватность](../security.md#обратная-связь).
 
 ```mermaid
 sequenceDiagram

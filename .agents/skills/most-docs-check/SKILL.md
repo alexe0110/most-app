@@ -7,7 +7,7 @@ description: Audit most-app documentation against implementation and report disc
 
 Read AGENTS.md and CLAUDE.md. If the user specifies a file or area, audit
 only that scope (map legacy `docs/product.md` and `docs/stickerbot.md` to
-`docs/products/most-files.md` and `docs/products/most-stickers.md` respectively);
+`docs/products/most-files.md` with `docs/products/most-files/` and `docs/products/most-stickers.md` respectively);
 otherwise audit all of the areas in
 `.claude/commands/docs-check.md`. Read that file for the canonical audit
 checklist, expected output and public-repository checks. Treat its

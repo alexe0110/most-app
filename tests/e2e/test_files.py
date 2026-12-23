@@ -1,6 +1,6 @@
 """Most Files scenarios: whole paths of a user through Telegram, the dev bot and the cloud.
 
-Expectations come from docs/products/most-files.md. Run one at a time: make test-e2e BOT=files SCENARIO=f1.
+Expectations come from docs/products/most-files/. Run one at a time: make test-e2e BOT=files SCENARIO=f1.
 """
 
 from datetime import datetime, timedelta
