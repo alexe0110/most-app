@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -11,7 +10,7 @@ import (
 	stickerbot "github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
-func renderCommandsDoc(context.Context, string) (string, error) {
+func renderCommandsDoc(string) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Команды ботов\n\n")
 	b.WriteString("Меню команд из `telegram.Commands()` каждого бота, в порядке меню.\n")

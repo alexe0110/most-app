@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -38,7 +37,7 @@ type envVar struct {
 	Description string
 }
 
-func renderEnvDoc(_ context.Context, root string) (string, error) {
+func renderEnvDoc(root string) (string, error) {
 	files, err := parseDir(filepath.Join(root, configDir))
 	if err != nil {
 		return "", err

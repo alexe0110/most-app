@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -17,7 +16,7 @@ func main() {
 	out := flag.String("out", "docs/generated", "output directory, relative to -root unless absolute")
 	flag.Parse()
 
-	if err := run(context.Background(), *root, *out); err != nil {
+	if err := run(*root, *out); err != nil {
 		fmt.Fprintln(os.Stderr, "docsgen:", err)
 		os.Exit(1)
 	}
@@ -26,10 +25,10 @@ func main() {
 // generator renders one output file from the repository at root.
 type generator struct {
 	file   string
-	render func(ctx context.Context, root string) (string, error)
+	render func(root string) (string, error)
 }
 
-func run(ctx context.Context, root, out string) error {
+func run(root, out string) error {
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(root, out)
 	}
@@ -38,13 +37,11 @@ func run(ctx context.Context, root, out string) error {
 	}
 
 	generators := []generator{
-		{file: "schema.md", render: renderSchemaDoc},
 		{file: "env.md", render: renderEnvDoc},
 		{file: "commands.md", render: renderCommandsDoc},
-		{file: "packages.md", render: renderPackagesDoc},
 	}
 	for _, g := range generators {
-		body, err := g.render(ctx, root)
+		body, err := g.render(root)
 		if err != nil {
 			return fmt.Errorf("%s: %w", g.file, err)
 		}

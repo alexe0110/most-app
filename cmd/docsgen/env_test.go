@@ -129,7 +129,7 @@ func TestParseEnvFails(t *testing.T) {
 }
 
 func TestRenderEnvDocCoversEveryBot(t *testing.T) {
-	out, err := renderEnvDoc(t.Context(), "../..")
+	out, err := renderEnvDoc("../..")
 	require.NoError(t, err)
 	require.Contains(t, out, "## Most Files")
 	require.Contains(t, out, "| `GOOGLE_CLIENT_ID` | да |")
