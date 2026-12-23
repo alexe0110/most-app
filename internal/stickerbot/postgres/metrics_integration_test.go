@@ -132,9 +132,10 @@ func stickerMetricRows() map[string][]map[string]any {
 		"checkout_rejections": {{"reason": "stale_offer", "rejections": 2.0}, {"reason": "unavailable", "rejections": 1.0}},
 		// The refund marker has no amount to count; the old grant is outside the window.
 		"payments_weekly": {
-			{"product": "(none)", "payments": 2.0, "settled_payments": 2.0, "payers": 2.0, "gross_xtr": 149.0, "refunded_xtr": 0.0, "net_xtr": 149.0},
 			{"product": "mosaic1", "payments": 1.0, "settled_payments": 0.0, "payers": 1.0, "gross_xtr": 15.0, "refunded_xtr": 15.0, "net_xtr": 0.0},
 			{"product": "mosaic5", "payments": 2.0, "settled_payments": 2.0, "payers": 1.0, "gross_xtr": 98.0, "refunded_xtr": 0.0, "net_xtr": 98.0},
+			// The locale of the postgres image, en_US.utf8, skips the parentheses when it sorts.
+			{"product": "(none)", "payments": 2.0, "settled_payments": 2.0, "payers": 2.0, "gross_xtr": 149.0, "refunded_xtr": 0.0, "net_xtr": 149.0},
 			{"product": "pro30", "payments": 5.0, "settled_payments": 3.0, "payers": 4.0, "gross_xtr": 495.0, "refunded_xtr": 198.0, "net_xtr": 297.0},
 		},
 		"payment_outcomes": {
