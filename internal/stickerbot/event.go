@@ -35,6 +35,7 @@ type RejectReason string
 const (
 	RejectStaleOffer  RejectReason = "stale_offer" // expired, ended, not this payer's or not an offer at all
 	RejectUnavailable RejectReason = "unavailable" // the bot could not record a charge at the moment
+	RejectUnresolved  RejectReason = "unresolved"  // an earlier charge of the payer is not resolved
 )
 
 // EventProps are the details of an event, enumerated values only. Titles,

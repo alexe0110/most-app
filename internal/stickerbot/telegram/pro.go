@@ -111,8 +111,9 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 }
 
 // onPreCheckout confirms a payment about to be charged if it is for an offer on
-// sale issued to this payer and the bot can record it now; Telegram waits for
-// the answer up to 10 seconds. The event of a refusal comes after the answer and
+// sale issued to this payer, no earlier charge of theirs is unresolved (the
+// invoice may be older than that) and the bot can record it now; Telegram waits
+// for the answer up to 10 seconds. The event of a refusal comes after the answer and
 // names no user: a checkout does not look the payer up.
 func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	q := upd.PreCheckoutQuery
@@ -124,6 +125,10 @@ func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Up
 	err := h.Svc.Checkout(checkCtx, stickerbot.Checkout{
 		Payload: q.InvoicePayload, Currency: q.Currency, Amount: q.TotalAmount, Payer: payer,
 	})
+	unresolved := ""
+	if err == nil {
+		unresolved, err = h.purchaseBlock(checkCtx, payer)
+	}
 	cancel()
 	reason, why := "", stickerbot.RejectReason("")
 	switch {
@@ -132,6 +137,8 @@ func (h *handlers) onPreCheckout(ctx context.Context, b *bot.Bot, upd *models.Up
 	case err != nil:
 		h.Log.WarnContext(ctx, "pre-checkout storage not ready", "err", err)
 		reason, why = textCheckoutBusy, stickerbot.RejectUnavailable
+	case unresolved != "":
+		reason, why = textOrderHeld, stickerbot.RejectUnresolved
 	}
 	h.out(b).AnswerPreCheckout(ctx, q.ID, reason)
 	if why != "" {

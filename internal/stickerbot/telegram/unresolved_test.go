@@ -79,7 +79,19 @@ func TestNoPurchaseWhileUnresolved(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := salesEnv(t, true)
+			e.press("st:buy:mosaic5:command")
+			old := e.api.last(t, "sendInvoice").form["payload"]
 			tt.setup(e)
+			e.repo.Events = nil
+
+			checkout := e.preCheckout(old, stickerbot.MosaicPackPrice).form
+			if tt.want == "" {
+				require.Equal(t, "true", checkout["ok"], "an invoice from before")
+			} else {
+				require.Equal(t, "false", checkout["ok"], "an invoice from before")
+				require.Contains(t, checkout["error_message"], "Прошлая оплата ещё не разобрана")
+				require.Equal(t, []string{"checkout_rejected unresolved"}, e.events())
+			}
 			e.repo.Events = nil
 			for i, data := range buttons {
 				told := len(e.api.all("sendMessage"))
@@ -88,7 +100,7 @@ func TestNoPurchaseWhileUnresolved(t *testing.T) {
 
 				require.Empty(t, e.lastToast(), data)
 				if tt.want == "" {
-					require.Len(t, e.api.all("sendInvoice"), i+1, data)
+					require.Len(t, e.api.all("sendInvoice"), i+2, data)
 					continue
 				}
 				require.Len(t, e.api.all("sendMessage"), told+1, data)
@@ -98,7 +110,7 @@ func TestNoPurchaseWhileUnresolved(t *testing.T) {
 				require.Empty(t, refusal.data(t))
 			}
 			if tt.want != "" {
-				require.Empty(t, e.api.all("sendInvoice"))
+				require.Len(t, e.api.all("sendInvoice"), 1, "only the one from before")
 				require.Empty(t, e.events())
 			}
 		})

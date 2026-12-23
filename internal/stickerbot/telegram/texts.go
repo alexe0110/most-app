@@ -185,7 +185,9 @@ const (
 	textNotOnSale          = "Этого предложения больше нет — загляни в /pro"
 	textOrderStale         = "Это предложение устарело. Открой /pro ещё раз."
 	textCheckoutBusy       = toastCheckoutBusy + "."
-	textInvoiceFailed      = "Счёт мог не отправиться, звёзды не списаны. Если его нет, попробуй ещё раз чуть позже"
+	// textOrderHeld refuses to charge an invoice for the reasons below, which /pro tells.
+	textOrderHeld     = "Прошлая оплата ещё не разобрана, поэтому новую не принимаю. Звёзды не списаны, подробности — в /pro."
+	textInvoiceFailed = "Счёт мог не отправиться, звёзды не списаны. Если его нет, попробуй ещё раз чуть позже"
 	// textBuyUnrecorded and textBuyOpenCase refuse an invoice, and stand on a screen
 	// instead of its purchase buttons, while an earlier charge is unresolved.
 	textBuyUnrecorded = "Прошлую оплату я ещё не записал, поэтому новый счёт не выставляю: так звёзды не спишутся дважды. " +

@@ -97,31 +97,33 @@ func TestPreCheckoutRefuses(t *testing.T) {
 		name    string
 		payload string
 		amount  int
-		dbDown  bool // the database check fails
-		dbHangs bool // the database check waits at a gate before it fails
+		fails   string // the database call that fails
+		hangs   bool   // it waits at a gate before it fails
 		want    string
 	}{
-		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, false, false, stale},
-		{"legacy bound invoice", "pro30:100", stickerbot.ProPrice, false, false, stale},
-		{"another payer's invoice", stickerbot.InvoicePayload(stickerbot.ProProduct, userTg+1, now), stickerbot.ProPrice, false, false, stale},
-		{"expired offer", starstest.StaleRef(stickerbot.BotName, stickerbot.ProProduct, userTg, now), stickerbot.ProPrice, false, false, stale},
-		{"another bot's offer", otherBot, stickerbot.ProPrice, false, false, stale},
-		{"old product", starstest.Ref(stickerbot.BotName, starstest.RetiredProduct, userTg, now.Add(time.Hour)), stickerbot.ProPrice, false, false, stale},
-		{"unknown payload", "old", stickerbot.ProPrice, false, false, stale},
-		{"price changed", bound, 1, false, false, stale},
-		{"mosaics that left the sale after the invoice", stickerbot.InvoicePayload(stickerbot.MosaicProduct, userTg, now), stickerbot.MosaicPrice, false, false, stale},
-		{"database down", bound, stickerbot.ProPrice, true, false, busy},
-		{"database hangs: the wait is bounded", bound, stickerbot.ProPrice, true, true, busy},
+		{"legacy unbound invoice", stickerbot.ProProduct, stickerbot.ProPrice, "", false, stale},
+		{"legacy bound invoice", "pro30:100", stickerbot.ProPrice, "", false, stale},
+		{"another payer's invoice", stickerbot.InvoicePayload(stickerbot.ProProduct, userTg+1, now), stickerbot.ProPrice, "", false, stale},
+		{"expired offer", starstest.StaleRef(stickerbot.BotName, stickerbot.ProProduct, userTg, now), stickerbot.ProPrice, "", false, stale},
+		{"another bot's offer", otherBot, stickerbot.ProPrice, "", false, stale},
+		{"old product", starstest.Ref(stickerbot.BotName, starstest.RetiredProduct, userTg, now.Add(time.Hour)), stickerbot.ProPrice, "", false, stale},
+		{"unknown payload", "old", stickerbot.ProPrice, "", false, stale},
+		{"price changed", bound, 1, "", false, stale},
+		{"mosaics that left the sale after the invoice", stickerbot.InvoicePayload(stickerbot.MosaicProduct, userTg, now), stickerbot.MosaicPrice, "", false, stale},
+		{"database down", bound, stickerbot.ProPrice, "Ready", false, busy},
+		{"database hangs: the wait is bounded", bound, stickerbot.ProPrice, "Ready", true, busy},
+		{"earlier charges are not read", bound, stickerbot.ProPrice, "HasOpenPaymentCase", false, busy},
+		{"earlier charges hang: the wait is bounded", bound, stickerbot.ProPrice, "HasOpenPaymentCase", true, busy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
-			if tt.dbDown {
-				e.repo.Fail("Ready", errors.New("db down"))
+			if tt.fails != "" {
+				e.repo.Fail(tt.fails, errors.New("db down"))
 			}
 			var gate *stickerbottest.Gate
-			if tt.dbHangs {
-				gate = e.repo.Block("Ready")
+			if tt.hangs {
+				gate = e.repo.Block(tt.fails)
 			}
 			done := make(chan error, 1)
 			go func() {
