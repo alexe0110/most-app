@@ -198,22 +198,45 @@ def test_pack_label(labels: tuple[str, ...], expected: str) -> None:
     ("Твои стикер-паки. Текущего нет: следующий стикер начнёт новый пак.", True),
     ("Стикер-паков пока нет. Пришли картинку — сделаю первый стикер.", True),
     ("Паков пока нет. Пришли картинку — сделаю первый стикер.", True),
-    ("Твои мозаики. Каждая — отдельный набор эмодзи.", False),
+    ("Твои мозаики. Каждая — отдельный пак эмодзи.", False),
 ])
 def test_is_pack_list(text: str, expected: bool) -> None:
     assert screens_stickers.is_pack_list(screen(text)) is expected
 
 
+PREVIEW = "Сделать мозаику 4×4 из 16 эмодзи?\nЛинии — только на превью, в самих эмодзи их нет."
+
+
 @pytest.mark.parametrize(("text", "labels", "grid", "used_up"), [
-    ("Какого размера мозаика?", (*SIZES, "⬅️ Назад"), "3×3 · 9", False),
-    ("Какого размера мозаика?\n\nБесплатных мозаик осталось: 2 из 3 за 30 дней.", SIZES[::-1], "3×3 · 9", False),
-    ("Какого размера мозаика?\n\nБесплатных мозаик осталось: 0 из 3 за 30 дней.", SIZES, "3×3 · 9", True),
-    ("Бесплатные мозаики закончились: 3 за 30 дней.", ("⭐ Pro за 99 звёзд", "⬅️ Назад"), "", True),
+    (PREVIEW, (*SIZES, "Сделать мозаику", "⬅️ Назад"), "3×3 · 9", False),
+    (PREVIEW + "\n\nБесплатных мозаик осталось: 1 из 3 за 30 дней, на эту уйдёт одна.", SIZES[::-1], "3×3 · 9", False),
+    (PREVIEW + "\n\nБесплатные мозаики закончились, на эту уйдёт одна купленная. Купленных осталось: 4.",
+     (*SIZES, "Сделать за 1 купленную"), "3×3 · 9", True),
+    ("Мозаика 4×4 из 16 эмодзи.\n\nБесплатные мозаики закончились: 3 за 30 дней. С Pro — без ограничений.",
+     ("⭐ Pro за 99 звёзд", "⬅️ Назад"), "", True),
     ("Какой эмодзи у стикера?", ("😎", "🧩 Мозаика из эмодзи"), "", False),
 ])
 def test_mosaic_sizes(text: str, labels: tuple[str, ...], grid: str, used_up: bool) -> None:
     sizes = screen(text, *labels)
     assert (screens_stickers.smallest_grid(sizes), screens_stickers.no_free_mosaics(sizes)) == (grid, used_up)
+
+
+@pytest.mark.parametrize(("text", "labels", "photo", "grid", "expected"), [
+    (PREVIEW, ("3×3 · 9", "Сделать мозаику"), True, "", True),
+    (PREVIEW, ("3×3 · 9", "Сделать мозаику"), True, "4×4 · 16", True),
+    # The preview from before the press on another grid.
+    (PREVIEW, ("3×3 · 9", "Сделать мозаику"), True, "3×3 · 9", False),
+    ("⏳ Готовлю превью мозаики…", (), True, "", False),
+    # Telegram did not take the photo: there is no preview, only an offer to go on without it.
+    ("⚠️ Telegram не принял превью. Мозаику я ещё не делал: " + PREVIEW, ("Сделать мозаику",), False, "", False),
+    # A purchased mosaic is never spent.
+    (PREVIEW, ("3×3 · 9", "Сделать за 1 купленную"), True, "", False),
+])
+def test_is_mosaic_preview(text: str, labels: tuple[str, ...], photo: bool, grid: str, expected: bool) -> None:
+    message = screen(text, *labels)
+    if photo:
+        message.media = types.MessageMediaPhoto(photo=types.Photo(1, 1, b"", None, [], 1))
+    assert screens_stickers.is_mosaic_preview(message, grid) is expected
 
 
 @pytest.mark.parametrize(("attribute", "label", "expected"), [
@@ -232,7 +255,7 @@ def test_is_same_mosaic() -> None:
     link = "https://t.me/addemoji/e1_by_most_dev_bot"
     card = screen("📦 «Мозаика»\nМозаика 3×3, эмодзи: 9.", "🗑 Удалить пак")
     card.reply_markup.rows[0].buttons.append(
-        types.KeyboardInlineButton("🧩 Открыть набор", types.InlineButtonTypeUrl(link)))
+        types.KeyboardInlineButton("🧩 Открыть пак", types.InlineButtonTypeUrl(link)))
     assert screens_stickers.is_same_mosaic(card, link)
     assert not screens_stickers.is_same_mosaic(card, link.replace("e1", "e2"))
     assert not screens_stickers.is_same_mosaic(None, link)

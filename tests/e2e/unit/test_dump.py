@@ -163,9 +163,21 @@ def test_pack_titles(stickers: Redactor, line: str, expected: str | None) -> Non
     assert stickers.text(line) == (expected or line)
 
 
-def test_sticker_preview_caption_stays(stickers: Redactor) -> None:
-    preview = Screen("Добавить этот стикер в пак?\nЭмодзи: 😎", attachment=Attachment("image/jpeg", 1))
-    assert stickers.screen(preview)["text"] == preview.text
+@pytest.mark.parametrize("caption", [
+    "Добавить этот стикер в пак?\nЭмодзи: 😎",
+    "Сделать мозаику 4×4 из 16 эмодзи?\nЛинии — только на превью, в самих эмодзи их нет.\n"
+    "Прозрачные места здесь белые, в эмодзи они останутся прозрачными.\n\n"
+    "Картинка не помещается в эту сетку целиком: по краям пропадёт около 12\u00a0%.\n\n"
+    "Бесплатных мозаик осталось: 2 из 3 за 30\u00a0дней, на эту уйдёт одна.\n\n"
+    "Отправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, "
+    "Most Stickers Pro её не заменяет.",
+    "Мозаика 4×4 из 16 эмодзи.\n\nБесплатные мозаики закончились: 3 за 30\u00a0дней. С Pro — без ограничений.",
+    "Мозаику я ещё не делал: с прошлого превью изменилось, что на неё уйдёт.\n\n"
+    "Сделать мозаику 4×4 из 16 эмодзи?\n\nУ тебя Pro: на эту мозаику ничего не уйдёт.",
+])
+def test_preview_captions_stay(stickers: Redactor, caption: str) -> None:
+    preview = Screen(caption, attachment=Attachment("image/jpeg", 1))
+    assert stickers.screen(preview)["text"] == caption
 
 
 def test_secrets_are_hidden_everywhere(dump: Dump) -> None:
