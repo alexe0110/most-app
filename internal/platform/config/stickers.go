@@ -39,8 +39,9 @@ type Stickers struct {
 	FeedbackChatID int64
 	// AdminTgID is the Telegram user who may refund payments; zero: nobody.
 	AdminTgID int64
-	// MosaicMessage sends a finished mosaic as a message of custom emoji. It
-	// works only when the bot's owner has Telegram Premium.
+	// MosaicMessage also sends a finished mosaic as a message of custom emoji,
+	// unless false. Telegram takes them only while the bot's owner has Telegram
+	// Premium; otherwise the user gets the pack and is told how to use it.
 	MosaicMessage bool
 }
 
@@ -55,7 +56,7 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
-	mosaic, err := optionalBool("STICKER_MOSAIC_MESSAGE", os.Getenv("STICKER_MOSAIC_MESSAGE"))
+	mosaic, err := optionalBool("STICKER_MOSAIC_MESSAGE", getenv("STICKER_MOSAIC_MESSAGE", "true"))
 	if err != nil {
 		return Stickers{}, err
 	}
