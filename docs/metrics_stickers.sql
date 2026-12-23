@@ -130,7 +130,9 @@ order by 1 desc, 2, 3;
 -- name: checkout_rejections
 -- Что показывает: сколько оплат бот отклонил до списания звёзд и почему:
 -- stale_offer — счёт устарел или этого больше не продаём, unavailable — бот не мог
--- записать оплату. Кто платил, не записывается.
+-- записать оплату. Кто платил, не записывается. unavailable — нижняя граница:
+-- событие пишется в ту же базу, которая только что не ответила; сбои видны в
+-- логе, строка pre-checkout storage not ready (Warn).
 select date_trunc('week', created_at at time zone 'UTC')::date as week,
        props ->> 'reason'                                      as reason,
        count(*)                                                as rejections

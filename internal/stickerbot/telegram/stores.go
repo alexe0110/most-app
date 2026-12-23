@@ -50,6 +50,7 @@ type draft struct {
 	grids         []stickerbot.Grid
 	width, height int
 	takes         stickerbot.UseSource // what its screen says the mosaic takes; empty: nothing left, purchases are offered
+	limitHit      bool                 // its screen has said once that nothing is left: the event is not repeated
 }
 
 // photoKind is the picture on a draft's message. With one the message's text is

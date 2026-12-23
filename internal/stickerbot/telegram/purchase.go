@@ -155,11 +155,23 @@ func refundReply(r stickerbot.Refund) string {
 	case p.Issue != "":
 		return textRefundedCase
 	case p.Units > 0:
-		return fmt.Sprintf(textRefundedMosaics, refundOf(p), r.Used, p.Units-r.Used)
+		return mosaicsRefunded(r)
 	case r.ProUntil.IsZero():
 		return textRefundedOff
 	}
 	return fmt.Sprintf(textRefunded, r.ProUntil.UTC().Format(dateLayout))
+}
+
+// mosaicsRefunded tells the admin what became of a refunded purchase of mosaics.
+func mosaicsRefunded(r stickerbot.Refund) string {
+	text := fmt.Sprintf(textRefundedMosaics, refundOf(r.Payment), r.Used, r.TakenBack())
+	if r.Pending > 0 {
+		text += fmt.Sprintf(textRefundPending, r.Pending)
+	}
+	if r.Used > 0 {
+		text += textRefundedMade
+	}
+	return text
 }
 
 // refundNotice tells the payer what a refund took and what they still have, or
@@ -189,15 +201,18 @@ func (h *handlers) refundNotice(ctx context.Context, from *models.User, r sticke
 	return fmt.Sprintf(textRefundNotice, st.Until.UTC().Format(dateLayout))
 }
 
-// mosaicsAfterRefund is what stays of a refunded purchase of mosaics, what is
-// gone and what other purchases have left.
+// mosaicsAfterRefund is what stays of a refunded purchase of mosaics, what is not
+// known yet, what is gone and what other purchases have left.
 func mosaicsAfterRefund(r stickerbot.Refund, others int) string {
 	var text string
 	if r.Used > 0 {
 		text += textRefundNoticeMade
 	}
-	if unused := r.Payment.Units - r.Used; unused > 0 {
-		text += fmt.Sprintf(textRefundNoticeTaken, unused)
+	if r.Pending > 0 {
+		text += fmt.Sprintf(textRefundPending, r.Pending)
+	}
+	if taken := r.TakenBack(); taken > 0 {
+		text += fmt.Sprintf(textRefundNoticeTaken, taken)
 	}
 	if others > 0 {
 		text += fmt.Sprintf(textRefundNoticeOther, others)

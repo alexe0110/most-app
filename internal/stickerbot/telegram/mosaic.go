@@ -15,10 +15,10 @@ import (
 )
 
 // onMakeMosaic makes the mosaic of the preview, with what the preview said it
-// takes. Its button names the choice it was drawn for: one left from another grid
-// or other terms makes nothing. The tap uses the draft up, so a second one makes
-// nothing either. If the terms have changed since, nothing is made or spent and
-// the preview comes back with the new ones.
+// takes or something cheaper. Its button names the choice it was drawn for: one
+// left from another grid or other terms makes nothing. The tap uses the draft up,
+// so a second one makes nothing either. If only something dearer is left by then,
+// or nothing, no mosaic is made and the preview comes back with the new terms.
 func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	tok, revision, ok := parseRevisionData(rest)
 	u, isUser := userOf(ctx, &q.From)

@@ -200,7 +200,7 @@ func (p Payments) restore(ctx context.Context, d Reconciliation, payment sticker
 // foundMosaics tells the payer about a missed purchase of mosaics and, if it can
 // be read, what they have now.
 func (p Payments) foundMosaics(ctx context.Context, d Reconciliation, payment stickerbot.Payment) string {
-	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	has := ""
 	st, err := d.Service.Status(ctx, stickerbot.User{ID: payment.User, TgID: payment.TgUserID})
@@ -231,9 +231,10 @@ func (d Reconciliation) complete(ctx context.Context, payment stickerbot.Payment
 }
 
 // notify tells the payer privately about a charge just recorded. It is sent
-// at most once: the charge is recorded either way, and a rerun finds its row.
+// at most once: the charge is recorded either way, and a rerun finds its row. The
+// message goes out even if the process is stopping.
 func (p Payments) notify(ctx context.Context, payment stickerbot.Payment, text string) {
-	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	out := tg.NewSender(p.api, p.log)
 	_, err := out.TrySend(ctx, payment.TgUserID, text)

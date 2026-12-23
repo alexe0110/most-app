@@ -168,6 +168,9 @@ func receiptContext(r stickerbot.Receipt) string {
 // Pro or the mosaics it gave, or a legacy charge without a recorded grant.
 func receiptStatus(r stickerbot.Receipt) string {
 	used := fmt.Sprintf(textReceiptMosaics, r.Used, r.Units)
+	if r.Pending > 0 {
+		used += fmt.Sprintf(textReceiptPending, r.Pending)
+	}
 	switch {
 	case !r.RefundedAt.IsZero():
 		refunded := fmt.Sprintf(textReceiptRefund, r.RefundedAt.UTC().Format(dateLayout))

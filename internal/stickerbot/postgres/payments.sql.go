@@ -26,18 +26,23 @@ func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
 }
 
 const countPaymentUses = `-- name: CountPaymentUses :one
-select count(*)
+select count(*) filter (where status = 'committed') as used,
+       count(*) filter (where status = 'reserved')  as pending
 from stickers.mosaic_uses
 where payment_id = $1
-  and status <> 'released'
 `
 
-// The mosaics a charge paid for, unsettled ones too: a refund leaves them.
-func (q *Queries) CountPaymentUses(ctx context.Context, paymentID pgtype.UUID) (int64, error) {
+type CountPaymentUsesRow struct {
+	Used    int64
+	Pending int64
+}
+
+// The mosaics a charge paid for, made and still unsettled: a refund leaves both.
+func (q *Queries) CountPaymentUses(ctx context.Context, paymentID pgtype.UUID) (CountPaymentUsesRow, error) {
 	row := q.db.QueryRow(ctx, countPaymentUses, paymentID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountPaymentUsesRow
+	err := row.Scan(&i.Used, &i.Pending)
+	return i, err
 }
 
 const getPayment = `-- name: GetPayment :one
@@ -140,7 +145,11 @@ select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.create
        (select count(*)
         from stickers.mosaic_uses m
         where m.payment_id = p.id
-          and m.status <> 'released') as used
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
 from stickers.payments p
 where p.user_id = $1
   and p.charge_id = $2
@@ -154,6 +163,7 @@ type GetUserPaymentParams struct {
 type GetUserPaymentRow struct {
 	StickersPayment StickersPayment
 	Used            int64
+	Pending         int64
 }
 
 // One of the user's own charges, by user_id for the same reason.
@@ -175,6 +185,7 @@ func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) 
 		&i.StickersPayment.Issue,
 		&i.StickersPayment.Units,
 		&i.Used,
+		&i.Pending,
 	)
 	return i, err
 }
@@ -256,7 +267,11 @@ select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.create
        (select count(*)
         from stickers.mosaic_uses m
         where m.payment_id = p.id
-          and m.status <> 'released') as used
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
 from stickers.payments p
 where p.user_id = $1
 order by p.created_at desc, p.charge_id
@@ -271,12 +286,13 @@ type ListUserPaymentsParams struct {
 type ListUserPaymentsRow struct {
 	StickersPayment StickersPayment
 	Used            int64
+	Pending         int64
 }
 
 // The user's own charges for payment support, newest first, with the mosaics
-// each paid for. By user_id, never by tg_user_id: the payments of a deleted
-// profile stay unlinked and must not show to the profile the same Telegram
-// account makes later.
+// each paid for, made and still unsettled. By user_id, never by tg_user_id: the
+// payments of a deleted profile stay unlinked and must not show to the profile
+// the same Telegram account makes later.
 func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]ListUserPaymentsRow, error) {
 	rows, err := q.db.Query(ctx, listUserPayments, arg.UserID, arg.MaxRows)
 	if err != nil {
@@ -301,6 +317,7 @@ func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsPara
 			&i.StickersPayment.Issue,
 			&i.StickersPayment.Units,
 			&i.Used,
+			&i.Pending,
 		); err != nil {
 			return nil, err
 		}

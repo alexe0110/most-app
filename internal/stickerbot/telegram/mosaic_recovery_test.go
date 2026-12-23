@@ -107,7 +107,7 @@ func TestMosaicRecovery_pass(t *testing.T) {
 		{
 			name: "one deleted their data",
 			setup: func(e *env, _ []string) {
-				require.NoError(e.t, e.svc.DeleteData(e.t.Context(), stickerbot.User{ID: "first", TgID: first}))
+				require.NoError(e.t, e.svc.DeleteData(e.t.Context(), stickerbot.User{ID: "first", TgID: first}, stickerbot.Losses{Pending: 1}))
 			},
 			want: map[string]string{"202": noticeMade}, reads: 1,
 		},

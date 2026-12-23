@@ -71,7 +71,7 @@ func explain(err error) problem {
 	// The preview is shown again for these two; the text is for when it cannot be.
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
 		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}
-	case errors.Is(err, stickerbot.ErrPaidNotShown):
+	case errors.Is(err, stickerbot.ErrTermsChanged):
 		return problem{textMosaicUnasked, false}
 	case errors.Is(err, stickerbot.ErrStickerCopies):
 		return problem{textCopies, false}
@@ -88,10 +88,9 @@ func explain(err error) problem {
 }
 
 // mosaicRefused reports that a mosaic cannot be made on the terms its preview
-// named: there is nothing left for it, or only a purchase the preview did not
-// name.
+// named: there is nothing left for it, or only something dearer.
 func mosaicRefused(err error) bool {
-	return errors.Is(err, stickerbot.ErrMosaicLimit) || errors.Is(err, stickerbot.ErrPaidNotShown)
+	return errors.Is(err, stickerbot.ErrMosaicLimit) || errors.Is(err, stickerbot.ErrTermsChanged)
 }
 
 // explainTo is explain for the user's own work on an image. The media budget

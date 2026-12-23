@@ -43,9 +43,7 @@ type Stickers struct {
 	// unless false. Telegram takes them only while the bot's owner has Telegram
 	// Premium; otherwise the user gets the pack and is told how to use it.
 	MosaicMessage bool
-	// MosaicSales sells mosaics by the piece, only if true. Off, they are not
-	// offered and an invoice sent earlier is refused before the charge; Pro is
-	// still sold, and what was bought keeps working.
+	// MosaicSales sells mosaics by the piece, only if true.
 	MosaicSales bool
 }
 

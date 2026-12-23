@@ -23,9 +23,9 @@ func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period 
 		if existing.User != "" && !existing.Grant.IsZero() {
 			out.ProUntil = r.SettingsByUser[existing.User].ProUntil
 		}
-	} else {
-		out = r.addPayment(p, period, at)
+		return out, nil // no effect whose answer Lose could lose
 	}
+	out = r.addPayment(p, period, at)
 	if err := r.after("AddPayment"); err != nil {
 		return stickerbot.Settlement{}, err
 	}
@@ -114,12 +114,13 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 	if !ok {
 		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stars.Currency}
 	}
+	used, pending := r.used(chargeID)
 	if !p.RefundedAt.IsZero() {
-		return stickerbot.Refund{Payment: p, Used: r.used(chargeID)}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{Payment: p, Used: used, Pending: pending}, stickerbot.ErrAlreadyRefunded
 	}
 	p.RefundedAt = at
 	out := r.retract(p, at)
-	out.Used = r.used(chargeID)
+	out.Used, out.Pending = used, pending
 	if err := r.after("RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err
 	}

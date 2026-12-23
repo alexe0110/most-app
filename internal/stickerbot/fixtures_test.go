@@ -133,7 +133,9 @@ func paidBy(u stickerbot.User, charge string) func(t *testing.T, e *env) {
 func registered(_ *testing.T, e *env) { e.repo.TgUsers[alice.ID] = alice.TgID }
 
 func deletedData(t *testing.T, e *env) {
-	require.NoError(t, e.svc.DeleteData(context.Background(), alice))
+	st, err := e.svc.Status(context.Background(), alice)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.DeleteData(context.Background(), alice, st.Losses()))
 }
 
 // grantDays lists the recorded grants in days since start; nil if none.

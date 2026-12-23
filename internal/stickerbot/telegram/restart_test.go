@@ -276,7 +276,8 @@ func TestMalformedData(t *testing.T) {
 	e := defaultEnv(t)
 	malformed := []string{
 		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:g:tok:11x1", "st:mm:tok", "st:mm:tok:x", "st:zz",
-		"st:list:", "st:list:x1", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
+		"st:list:", "st:list:x1", "st:g:tok:99999999999999999999x1", "st:g:tok:2x1:n:n", "st:g::n",
+		"st:mm:tok:99999999999999999999", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
 	}
 	for _, data := range malformed {
 		e.press(data)

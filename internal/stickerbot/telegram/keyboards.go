@@ -34,7 +34,7 @@ const (
 	cbBuy         = "st:buy"  // :<product>:<screen it is on>; without them is an old button: Pro
 	cbTitleCancel = "st:tc"   // :<tok>; without a token is an old button
 	cbWipeAsk     = "st:wa"
-	cbWipeYes     = "st:wy"
+	cbWipeYes     = "st:wy" // then wipeData
 	cbWipeNo      = "st:wn"
 	// cbFeedbackCancel cancels a support prompt or the payment picker.
 	cbFeedbackCancel = "st:fbx"
@@ -303,8 +303,8 @@ func confirmRemoveKeyboard(id stickerbot.PackID, from listPage) *models.InlineKe
 	})
 }
 
-func wipeKeyboard() *models.InlineKeyboardMarkup {
-	return keyboard([]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes), button(btnCancel, cbWipeNo)})
+func wipeKeyboard(named stickerbot.Losses) *models.InlineKeyboardMarkup {
+	return keyboard([]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes+wipeData(named)), button(btnCancel, cbWipeNo)})
 }
 
 // cut shortens s to n characters with an ellipsis.

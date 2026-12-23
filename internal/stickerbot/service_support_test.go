@@ -77,7 +77,7 @@ func TestService_FeedbackAuthor(t *testing.T) {
 			e := defaultEnv()
 			require.NoError(t, e.svc.RecordFeedback(ctx, alice.ID, supportChat, []int{10, 11}))
 			if tt.deleted {
-				require.NoError(t, e.svc.DeleteData(ctx, alice))
+				deletedData(t, e)
 			}
 
 			got, err := e.svc.FeedbackAuthor(ctx, tt.chat, tt.msg)
@@ -139,8 +139,9 @@ func TestService_Receipt(t *testing.T) {
 	five := stickerbot.Receipt{
 		ChargeID: "a", Product: stickerbot.MosaicPackProduct, Amount: stickerbot.MosaicPackPrice, PaidAt: clockStart, Units: 5,
 	}
-	used, refund := five, five
+	used, refund, unsettled := five, five, five
 	used.Used = 2
+	unsettled.Used, unsettled.Pending = 1, 1
 	refund.Used, refund.RefundedAt = 1, clockStart
 	tests := []struct {
 		name    string
@@ -155,6 +156,10 @@ func TestService_Receipt(t *testing.T) {
 		{name: "an unknown charge", setup: paidBy(alice, "a"), user: alice, charge: "zz", wantErr: stickerbot.ErrNotFound},
 		{name: "mosaics, none used", setup: paidFive("a"), user: alice, charge: "a", want: five},
 		{name: "mosaics, some used", setup: steps(paidFive("a"), mosaics(stickerbot.FreeMosaics+2)), user: alice, charge: "a", want: used},
+		{
+			name: "mosaics, one unsettled", setup: steps(paidFive("a"), mosaics(stickerbot.FreeMosaics+1), failed(context.DeadlineExceeded)),
+			user: alice, charge: "a", want: unsettled,
+		},
 		{
 			name: "mosaics, refunded", setup: steps(paidFive("a"), mosaics(stickerbot.FreeMosaics+1), refundedA),
 			user: alice, charge: "a", want: refund,

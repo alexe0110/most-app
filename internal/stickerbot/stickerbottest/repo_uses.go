@@ -97,22 +97,27 @@ func (r *FakeRepo) allowance(user stickerbot.UserID, at time.Time) stickerbot.Al
 	}
 	for _, id := range r.paidOrder {
 		p := r.PaymentsByCharge[id]
-		if left := p.Units - r.used(id); p.User == user && p.RefundedAt.IsZero() && left > 0 {
+		used, pending := r.used(id)
+		if left := p.Units - used - pending; p.User == user && p.RefundedAt.IsZero() && left > 0 {
 			out.Lots = append(out.Lots, stickerbot.Lot{ChargeID: id, Left: left})
 		}
 	}
 	return out
 }
 
-// used counts the units of a purchase taken and not given back. r.mu is held.
-func (r *FakeRepo) used(chargeID string) int {
-	n := 0
+// used counts the units of a purchase that made a mosaic and those held by an
+// unsettled attempt. r.mu is held.
+func (r *FakeRepo) used(chargeID string) (made, pending int) {
 	for _, u := range r.uses {
-		if u.Source == stickerbot.UsePaid && u.ChargeID == chargeID && u.Status != UseReleased {
-			n++
+		switch {
+		case u.Source != stickerbot.UsePaid || u.ChargeID != chargeID:
+		case u.Status == UseCommitted:
+			made++
+		case u.Status == UseReserved:
+			pending++
 		}
 	}
-	return n
+	return made, pending
 }
 
 func (r *FakeRepo) ReserveUse(ctx context.Context, u stickerbot.NewUse) error {

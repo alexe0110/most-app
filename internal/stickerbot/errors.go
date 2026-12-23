@@ -42,9 +42,12 @@ var (
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
-	// ErrPaidNotShown means a mosaic would take a unit of a purchase and the user
-	// was not told so: nothing is reserved.
-	ErrPaidNotShown = errors.New("stickerbot: a purchase would be spent unannounced")
+	// ErrTermsChanged means a mosaic would take something dearer than the user was
+	// told: a free one instead of nothing, or a purchase. Nothing is reserved.
+	ErrTermsChanged = errors.New("stickerbot: a mosaic would take more than was shown")
+	// ErrLossesChanged means deleting the data would take something else than the
+	// user was told: nothing is deleted.
+	ErrLossesChanged = errors.New("stickerbot: what a deletion takes has changed")
 	// ErrMosaicPending means a mosaic's set may exist without a stored pack. What
 	// it takes stays reserved and the set is kept: RecoverMosaic settles both,
 	// unless the pack was stored after all and only the answer was lost.

@@ -39,6 +39,15 @@ func TestReceiptContext(t *testing.T) {
 			edit: func(r *stickerbot.Receipt) { *r = five },
 		},
 		{
+			name: "mosaics, one unsettled", wantLabel: "🧩 ×5 · 49 ⭐ · 21.12.2026", wantStatus: "\nСтатус: мозаик использовано: 2 из 5, ещё проверяю: 1\n",
+			edit: func(r *stickerbot.Receipt) { *r = five; r.Pending = 1 },
+		},
+		{
+			name: "mosaics refunded, one unsettled", wantLabel: "🧩 ×5 · 49 ⭐ · 21.12.2026",
+			wantStatus: "Статус: звёзды возвращены 25.12.2026; мозаик использовано: 2 из 5, ещё проверяю: 1\n",
+			edit:       func(r *stickerbot.Receipt) { *r = five; r.Pending, r.RefundedAt = 1, paid.Add(4*24*time.Hour) },
+		},
+		{
 			name: "mosaics refunded", wantLabel: "🧩 ×5 · 49 ⭐ · 21.12.2026", wantStatus: "Статус: звёзды возвращены 25.12.2026; мозаик использовано: 2 из 5\n",
 			edit: func(r *stickerbot.Receipt) { *r = five; r.RefundedAt = paid.Add(4 * 24 * time.Hour) },
 		},

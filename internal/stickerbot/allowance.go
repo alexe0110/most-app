@@ -1,6 +1,9 @@
 package stickerbot
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // UseSource is what pays for a mosaic.
 type UseSource string
@@ -14,6 +17,10 @@ const (
 
 // UseID identifies one attempt to make a mosaic; the service makes it.
 type UseID string
+
+// cost orders the sources by what they cost the user; an empty one, of a screen
+// that offered no mosaic, costs less than any.
+func (s UseSource) cost() int { return slices.Index([]UseSource{UsePro, UseFree, UsePaid}, s) }
 
 // Lot is an unrefunded purchase of mosaics with some of them left.
 type Lot struct {
@@ -32,21 +39,24 @@ type Allowance struct {
 
 // Choose picks what the next mosaic takes at now: Pro, then a free one, then
 // the oldest purchase, whose charge id it returns. shown is what the user was
-// told it would take: a purchase is spent only if they saw that it would be,
-// ErrPaidNotShown otherwise. ErrMosaicLimit if there is nothing to take. Every
-// Repo calls it under the user's lock.
+// told it would take: nothing dearer is taken instead (ErrTermsChanged), in the
+// order Pro, a free one, a purchase; something cheaper is. ErrMosaicLimit if there
+// is nothing to take. Every Repo calls it under the user's lock.
 func (a Allowance) Choose(now time.Time, shown UseSource) (source UseSource, chargeID string, err error) {
 	switch {
 	case a.pro(now):
-		return UsePro, "", nil
+		source = UsePro
 	case a.freeLeft(now) > 0:
-		return UseFree, "", nil
-	case len(a.Lots) == 0:
+		source = UseFree
+	case len(a.Lots) > 0:
+		source, chargeID = UsePaid, a.Lots[0].ChargeID
+	default:
 		return "", "", ErrMosaicLimit
-	case shown != UsePaid:
-		return "", "", ErrPaidNotShown
 	}
-	return UsePaid, a.Lots[0].ChargeID, nil
+	if source.cost() > shown.cost() {
+		return "", "", ErrTermsChanged
+	}
+	return source, chargeID, nil
 }
 
 // next is what the next mosaic takes once the user is told so; empty if there is
@@ -54,7 +64,7 @@ func (a Allowance) Choose(now time.Time, shown UseSource) (source UseSource, cha
 func (a Allowance) next(now time.Time) UseSource {
 	source, _, err := a.Choose(now, UsePaid)
 	if err != nil {
-		return "" // ErrMosaicLimit: a purchase is shown
+		return "" // ErrMosaicLimit: nothing is dearer than a purchase
 	}
 	return source
 }

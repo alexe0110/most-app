@@ -59,7 +59,7 @@ from stickers.mosaic_uses m left join stickers.payments p on p.id = m.payment_id
 }
 
 // The database picks what pays for a mosaic by the same rule as the fake the
-// domain is tested with: Pro, free, the oldest purchase, the last only if shown.
+// domain is tested with: Pro, free, the oldest purchase, never dearer than shown.
 func TestReserveUse_source(t *testing.T) {
 	pool := newPool(t)
 	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
@@ -158,7 +158,17 @@ func TestReserveUse_source(t *testing.T) {
 				f.buy(t, u, 5)
 				return ""
 			},
-			err: stickerbot.ErrPaidNotShown,
+			err: stickerbot.ErrTermsChanged,
+		},
+		{name: "a free one, Pro shown", shown: stickerbot.UsePro, err: stickerbot.ErrTermsChanged},
+		{
+			name: "a purchase, Pro shown",
+			setup: func(t *testing.T, u stickerbot.UserID) string {
+				free(t, u, all, now)
+				f.buy(t, u, 5)
+				return ""
+			},
+			shown: stickerbot.UsePro, err: stickerbot.ErrTermsChanged,
 		},
 		{
 			name: "the oldest purchase with units left: one used up, one refunded, one of mosaics nobody took",

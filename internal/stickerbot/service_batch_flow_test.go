@@ -285,7 +285,7 @@ func TestDeleteDataWaitsForTheBatch(t *testing.T) {
 		synctest.Wait()
 		stop()
 		deleted := make(chan error, 1)
-		go func() { deleted <- e.svc.DeleteData(t.Context(), alice) }()
+		go func() { deleted <- e.svc.DeleteData(t.Context(), alice, stickerbot.Losses{}) }()
 		synctest.Wait()
 		require.Empty(t, deleted, "an image is being added")
 

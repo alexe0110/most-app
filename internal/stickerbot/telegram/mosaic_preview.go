@@ -126,6 +126,7 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 			events = mosaicEvents(cur, p)
 			cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
 			cur.width, cur.height, cur.takes = p.Width, p.Height, p.Takes
+			cur.limitHit = cur.limitHit || p.Takes == ""
 			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, mosaicScreen{p, h.Svc.MosaicOffers(), changed}))
 		})
 		h.dropMessage(ctx, b, d.chat, left)
@@ -137,14 +138,14 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 
 // mosaicEvents are what the preview p adds to the story of the picture d: the
 // first one offers a mosaic, the first with nothing left to make it with offers a
-// purchase. Looking at more grids repeats neither.
+// purchase. Neither is repeated, not even if the user bought mosaics and got
+// their Stars back in between.
 func mosaicEvents(d draft, p stickerbot.MosaicPreview) []stickerbot.EventName {
 	var events []stickerbot.EventName
-	first := len(d.grids) == 0
-	if first {
+	if len(d.grids) == 0 {
 		events = append(events, stickerbot.EventMosaicOffered)
 	}
-	if p.Takes == "" && (first || d.takes != "") {
+	if p.Takes == "" && !d.limitHit {
 		events = append(events, stickerbot.EventFreeLimitHit)
 	}
 	return events

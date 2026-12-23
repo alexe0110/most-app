@@ -22,6 +22,7 @@ func previewed() draft {
 	return draft{
 		owner: lockUser, fileID: "f", image: true, stage: stageMosaic, chat: lockUser, msg: 5, photo: mosaicPhoto,
 		grid: stickerbot.Grid{Cols: 3, Rows: 2}, grids: stickerbot.Grids(800, 600), width: 800, height: 600,
+		takes: stickerbot.UseFree,
 	}
 }
 

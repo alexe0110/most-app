@@ -138,7 +138,7 @@ func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) 
 	}
 	out := make([]stickerbot.Receipt, len(rows))
 	for i, row := range rows {
-		out[i] = receiptFromRow(row.StickersPayment, row.Used)
+		out[i] = receiptFromRow(row.StickersPayment, row.Used, row.Pending)
 	}
 	return out, nil
 }
@@ -153,14 +153,14 @@ func (r *Repo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID str
 	if err != nil {
 		return stickerbot.Receipt{}, notFound("get user payment", err)
 	}
-	return receiptFromRow(row.StickersPayment, row.Used), nil
+	return receiptFromRow(row.StickersPayment, row.Used, row.Pending), nil
 }
 
-func receiptFromRow(row StickersPayment, used int64) stickerbot.Receipt {
+func receiptFromRow(row StickersPayment, used, pending int64) stickerbot.Receipt {
 	p := paymentFromRow(row)
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: row.CreatedAt.Time,
-		Grant: p.Grant, Units: p.Units, Used: int(used), Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: int(used), Pending: int(pending), Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }
 
@@ -230,12 +230,14 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	}
 	// Counted under the user's lock, so what is being reserved now is either
 	// counted or finds the purchase refunded.
-	used, err := q.CountPaymentUses(ctx, row.ID)
+	uses, err := q.CountPaymentUses(ctx, row.ID)
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("count mosaics of the payment: %w", err)
 	}
 	if row.RefundedAt.Valid {
-		return stickerbot.Refund{Payment: paymentFromRow(row), Used: int(used)}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{
+			Payment: paymentFromRow(row), Used: int(uses.Used), Pending: int(uses.Pending),
+		}, stickerbot.ErrAlreadyRefunded
 	}
 	grant := paymentFromRow(row).Grant
 	end, shift := stickerbot.Retract(grant, at)
@@ -245,7 +247,7 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("mark payment refunded: %w", err)
 	}
-	out := stickerbot.Refund{Payment: paymentFromRow(refunded), Used: int(used)}
+	out := stickerbot.Refund{Payment: paymentFromRow(refunded), Used: int(uses.Used), Pending: int(uses.Pending)}
 	if !row.UserID.Valid {
 		return out, nil
 	}

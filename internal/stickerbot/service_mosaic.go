@@ -43,11 +43,6 @@ type MosaicPreview struct {
 // quota is only reported: a user without free mosaics may look at any grid too.
 // It takes no user lock, since it touches no pack.
 func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (MosaicPreview, error) {
-	now := s.now()
-	allowance, err := s.allowance(ctx, u, now)
-	if err != nil {
-		return MosaicPreview{}, err
-	}
 	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
 		return MosaicPreview{}, err
@@ -72,6 +67,13 @@ func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (Mo
 	png, err := s.conv.TilesPreview(ctx, data, c.Grid)
 	if err != nil {
 		return MosaicPreview{}, fmt.Errorf("draw mosaic: %w", err)
+	}
+	release()
+	// Last: a purchase or a refund may come while the picture is drawn.
+	now := s.now()
+	allowance, err := s.allowance(ctx, u, now)
+	if err != nil {
+		return MosaicPreview{}, err
 	}
 	return MosaicPreview{
 		PNG: png, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,

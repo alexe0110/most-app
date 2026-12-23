@@ -186,7 +186,7 @@ func (s *Service) reserve(ctx context.Context, use NewUse) error {
 		return nil
 	case errors.Is(err, ErrNotFound): // the user deleted their data meanwhile
 		return fmt.Errorf("reserve mosaic: %w: %w", ErrUseGone, err)
-	case !errors.Is(err, ErrMosaicLimit) && !errors.Is(err, ErrPaidNotShown):
+	case !errors.Is(err, ErrMosaicLimit) && !errors.Is(err, ErrTermsChanged):
 		s.release(ctx, use.ID)
 	}
 	return fmt.Errorf("reserve mosaic: %w", err)

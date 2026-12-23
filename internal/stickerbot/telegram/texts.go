@@ -90,7 +90,7 @@ const (
 	// textMosaicLimit and textMosaicUnasked are for a mosaic whose preview cannot be
 	// shown again: the user has already sent another picture.
 	textMosaicLimit   = "Мозаику не сделал: бесплатные закончились, %d за %s. Как делать ещё — смотри в /pro." // total, days
-	textMosaicUnasked = "Мозаику не сделал: бесплатные закончились, а купленную без твоего согласия не трачу. Пришли картинку ещё раз."
+	textMosaicUnasked = "Мозаику не сделал: с прошлого превью изменилось, что на неё уйдёт. Пришли картинку ещё раз."
 	textMosaicWork    = "⏳ Режу картинку на %d эмодзи…"                      // tiles
 	textMosaicDone    = "✅ Мозаика %s готова. Открой пак и добавь его себе." // grid
 	// textMosaicByHand follows textMosaicDone unless the assembled mosaic came as a message.
@@ -201,7 +201,8 @@ const (
 		"• Возврат звёзд за мозаики снимает только неиспользованные мозаики этой покупки; готовые остаются у тебя.\n"
 	textRefunded        = "Вернул звёзды за Pro. У плательщика Pro до %s." // date
 	textRefundedOff     = "Вернул звёзды за Pro. Сейчас Pro у плательщика нет."
-	textRefundedMosaics = "Вернул звёзды за %s. Использовано из покупки: %d, снято: %d. Готовые мозаики остаются у плательщика." // what, used, taken back
+	textRefundedMosaics = "Вернул звёзды за %s. Использовано из покупки: %d, снято: %d." // what, used, taken back; textRefundPending and textRefundedMade may follow
+	textRefundedMade    = " Готовые мозаики остаются у плательщика."
 	textRefundedCase    = "Вернул звёзды. По этому платежу ничего не выдавалось, так что больше ничего не поменялось."
 	textRefundTwice     = "Этот платёж уже возвращён."
 	textRefundedStars   = "Вернул звёзды. Платёж не привязан к аккаунту, так что больше ничего не поменялось."
@@ -215,6 +216,7 @@ const (
 	textRefundNoticeMade  = " Готовые мозаики остаются у тебя."
 	textRefundNoticeTaken = " Неиспользованные больше недоступны: %d."
 	textRefundNoticeOther = " Из других покупок осталось: %d."
+	textRefundPending     = " Ещё проверяю, создались ли мозаики: %d." // to the payer and to the admin
 	textRefundUnknown     = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
 	textRefundUsage       = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
 
@@ -226,6 +228,11 @@ const (
 	textWipePaid = "\n\n🧩 Купленные мозаики пропадут: %d." // left
 	textWiped    = "🗑 Удалил твои данные. Паки остались в Telegram. Пришли картинку — начну новый пак."
 	textWipeKept = "Хорошо, ничего не удаляю."
+	// textWipePending: the attempt goes with the data, and nobody is told how it ended.
+	textWipePending = "\n\n⏳ Ещё не проверил, создались ли мозаики: %d. Если удалить данные сейчас, об итоге не напишу."
+	// textWipeAgain stands before the question asked again: what would go is not what
+	// the button's question named.
+	textWipeAgain = "Пока ничего не удалил: проверь, что пропадёт, и подтверди ещё раз.\n\n"
 
 	textFileTooLarge = "Файл больше 20 МБ — Telegram не даёт ботам скачивать такие. Пришли картинку поменьше."
 	textBadImage     = "Не смог прочитать картинку. Пришли JPG, PNG или WEBP — фото тоже подойдёт."
@@ -335,7 +342,8 @@ const (
 	// textPayFromReceipt: product, amount, paid date, status, charge id (for /refund).
 	textPayFromReceipt = "команда /paysupport\nПлатёж: %s, %d ⭐, оплачен %s\nСтатус: %s\nCharge id: %s"
 	textReceiptPro     = "Pro до %s"                     // grant end
-	textReceiptMosaics = "мозаик использовано: %d из %d" // used, bought
+	textReceiptMosaics = "мозаик использовано: %d из %d" // used, bought; textReceiptPending may follow
+	textReceiptPending = ", ещё проверяю: %d"            // unsettled
 	textReceiptCase    = "ждёт поддержки (%s)"           // issue
 	textReceiptRefund  = "звёзды возвращены %s"          // refund date; textReceiptMosaics may follow
 	textReceiptNoGrant = "период Pro не записан"         // a charge recorded before grants were

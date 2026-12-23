@@ -103,8 +103,9 @@ func (r *FakeRepo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID
 
 // receipt is the support view of a stored payment. r.mu is held.
 func (r *FakeRepo) receipt(p stickerbot.Payment) stickerbot.Receipt {
+	used, pending := r.used(p.ChargeID)
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: r.paidAt[p.ChargeID],
-		Grant: p.Grant, Units: p.Units, Used: r.used(p.ChargeID), Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: used, Pending: pending, Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }

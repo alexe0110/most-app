@@ -6,6 +6,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,20 +160,19 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.Equal(t, 2, open, "only the unrefunded support cases are open")
 }
 
-// A refund says what the purchase paid for, attempts still unsettled included, and
-// says it again when repeated. The receipt counts the same.
+// A refund says how many mosaics the purchase made and how many are unsettled, and
+// repeated, how many by then. The receipt counts the same.
 func TestRefundOfMosaics(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	tests := []struct {
 		name                        string
 		committed, reserved, failed int
-		used                        int
 	}{
 		{name: "unused"},
 		{name: "given back", failed: 2},
-		{name: "partly used", committed: 1, reserved: 1, failed: 1, used: 2},
-		{name: "fully used", committed: 5, used: 5},
+		{name: "partly used", committed: 2, reserved: 1, failed: 1},
+		{name: "fully used", committed: 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,8 +190,9 @@ func TestRefundOfMosaics(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, f.repo.DeletePack(ctx, u, p.ID), "a deleted one is used too")
 			}
+			var unsettled []stickerbot.UseID
 			for range tt.reserved {
-				f.reserve(t, u, time.Now())
+				unsettled = append(unsettled, f.reserve(t, u, time.Now()).ID)
 			}
 			other := f.buy(t, u, 1)
 
@@ -199,25 +200,78 @@ func TestRefundOfMosaics(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Equal(t, 5, r.Payment.Units)
-			require.Equal(t, tt.used, r.Used)
-			again, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
-			require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
-			require.Equal(t, r.Payment, again.Payment)
-			require.Equal(t, tt.used, again.Used)
+			require.Equal(t, tt.committed, r.Used)
+			require.Equal(t, tt.reserved, r.Pending)
 			one, err := f.repo.Receipt(ctx, u, charge)
 			require.NoError(t, err)
 			require.Equal(t, 5, one.Units)
-			require.Equal(t, tt.used, one.Used)
+			require.Equal(t, tt.committed, one.Used)
+			require.Equal(t, tt.reserved, one.Pending)
 			require.False(t, one.RefundedAt.IsZero())
+			for _, id := range unsettled {
+				_, err := f.repo.ReleaseUse(ctx, id)
+				require.NoError(t, err)
+			}
+			again, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
+			require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+			require.Equal(t, r.Payment, again.Payment)
+			require.Equal(t, tt.committed, again.Used)
+			require.Zero(t, again.Pending)
 			all, err := f.repo.Receipts(ctx, u, stickerbot.MaxReceipts)
 			require.NoError(t, err)
 			require.Len(t, all, 2)
+			one.Pending = 0 // settled since
 			require.Contains(t, all, one)
 			a, err := f.repo.Allowance(ctx, u, time.Now())
 			require.NoError(t, err)
 			require.Equal(t, []stickerbot.Lot{{ChargeID: other, Left: 1}}, a.Lots, "another purchase stays")
 		})
 	}
+}
+
+// A mosaic charge delivered to two processes at once gives one purchase. It stays
+// without a user once their data is deleted, and can still be refunded.
+func TestMosaicPurchase_onceAndOutlivesItsUser(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u := f.user(t)
+	p := stickerbot.Payment{User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: "p", Amount: 49, Units: 5}
+	const n = 8
+	added, errs := make([]bool, n), make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			st, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+			added[i], errs[i] = st.Added, err
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	wins := 0
+	for i := range n {
+		require.NoError(t, errs[i])
+		if added[i] {
+			wins++
+		}
+	}
+	require.Equal(t, 1, wins)
+	a, err := f.repo.Allowance(ctx, u, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, []stickerbot.Lot{{ChargeID: p.ChargeID, Left: 5}}, a.Lots)
+
+	require.NoError(t, f.repo.DeleteUserData(ctx, u))
+	again, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+	require.NoError(t, err)
+	require.False(t, again.Added)
+	require.Empty(t, again.Payment.User)
+	r, err := f.repo.RefundPayment(ctx, p.ChargeID, 7, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 5, r.Payment.Units)
+	require.Empty(t, r.Payment.User)
+	require.Zero(t, r.Used)
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {

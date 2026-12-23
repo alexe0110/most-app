@@ -24,7 +24,7 @@ func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, e
 	}
 	p.Units = offer.Units
 	now := s.now()
-	st, err := s.repo.AddPayment(ctx, p, offer.Period, now)
+	st, err := s.addPayment(ctx, p, offer.Period, now)
 	if err != nil {
 		return Settlement{}, fmt.Errorf("record payment: %w", err)
 	}
@@ -40,6 +40,26 @@ func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, e
 		s.log.WarnContext(ctx, "payment needs support",
 			"charge_id", p.ChargeID, "tg_user_id", p.TgUserID, "issue", string(issue))
 	}
+	return st, nil
+}
+
+// addPayment records a charge. The write may go through and lose its answer, so it
+// is tried once more. A charge recorded by then counts as added here, though it may
+// have been recorded before: a second thank-you does no harm, while "already
+// recorded", or no word at all, leaves the payer unsure what they bought.
+func (s *Service) addPayment(ctx context.Context, p Payment, period time.Duration, at time.Time) (Settlement, error) {
+	st, err := s.repo.AddPayment(ctx, p, period, at)
+	if err == nil || errors.Is(err, ErrAlreadyRefunded) {
+		return st, err
+	}
+	ctx, cancel := settleCtx(ctx) // a fresh budget: the first try may have used up its own
+	defer cancel()
+	st, againErr := s.repo.AddPayment(ctx, p, period, at)
+	if againErr != nil {
+		return Settlement{}, fmt.Errorf("%w; again: %w", err, againErr)
+	}
+	s.log.WarnContext(ctx, "payment recorded on the second try", "charge_id", p.ChargeID, "err", err)
+	st.Added = true
 	return st, nil
 }
 

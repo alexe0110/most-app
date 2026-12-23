@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -97,6 +98,51 @@ func TestPreviewMosaic(t *testing.T) {
 				require.Equal(t, downloads+i+1, e.files.Count("Download"), "one download a preview")
 			}
 			require.Equal(t, calls, e.sets.Calls(), "nothing is published")
+		})
+	}
+}
+
+// The preview names what is left once the picture is drawn: the user may have paid
+// or got their Stars back meanwhile.
+func TestPreviewMosaicTermsAreTheLatest(t *testing.T) {
+	t.Parallel()
+	usedUp := legacyMosaics(stickerbot.FreeMosaics)
+	tests := []struct {
+		name   string
+		setup  func(*testing.T, *env)
+		during func(*testing.T, *env) // while the picture is downloaded
+		takes  stickerbot.UseSource
+		paid   int
+	}{
+		{name: "mosaics bought", setup: usedUp, during: paidFive("a"), takes: stickerbot.UsePaid, paid: 5},
+		{name: "Pro bought", setup: usedUp, during: paidBy(alice, "pro"), takes: stickerbot.UsePro},
+		{name: "a purchase refunded", setup: steps(usedUp, paidFive("a")), during: refundedA},
+		{
+			name:  "Pro over",
+			setup: steps(paidBy(alice, "pro"), later(stickerbot.ProPeriod-time.Second)), during: later(time.Second), takes: stickerbot.UseFree,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			tt.setup(t, e)
+			gate := e.files.Block("Download")
+			t.Cleanup(gate.Release)
+			var got stickerbot.MosaicPreview
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				got, err = e.svc.PreviewMosaic(t.Context(), alice, stickerbot.MosaicChoice{FileID: "p"})
+				done <- err
+			}()
+			gate.RequireEntered(t)
+			tt.during(t, e)
+			gate.Release()
+
+			require.NoError(t, stickerbottest.RequireReturn(t, done))
+			require.Equal(t, tt.takes, got.Takes)
+			require.Equal(t, tt.paid, got.PaidLeft)
 		})
 	}
 }

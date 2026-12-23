@@ -137,6 +137,8 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 		p.User = u.ID
 		st, err = h.Svc.CompletePayment(ctx, p)
 	}
+	ctx, cancel := replyCtx(ctx) // the charge may be recorded after the update expired
+	defer cancel()
 	switch {
 	case errors.Is(err, stickerbot.ErrAlreadyRefunded):
 		out.Send(ctx, payer, textRefundTwice)

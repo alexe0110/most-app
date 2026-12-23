@@ -213,10 +213,13 @@ type Refund struct {
 	// ProUntil is the end of Pro of the user the charge is linked to, after
 	// the refund; zero when the charge is unlinked or Pro has ended.
 	ProUntil time.Time
-	// Used is how many mosaics the charge paid for, unsettled ones included:
-	// they stay the user's, and the rest of Payment.Units is gone.
-	Used int
+	// Used is how many mosaics the charge made: they stay the user's. Pending is
+	// how many attempts are unsettled at the moment: those that are made stay too.
+	Used, Pending int
 }
+
+// TakenBack is how many mosaics of the charge the user can no longer make.
+func (r Refund) TakenBack() int { return r.Payment.Units - r.Used - r.Pending }
 
 // Checkout is a pre-checkout query: an invoice about to be charged and who
 // pays it.

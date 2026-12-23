@@ -55,7 +55,8 @@ func TestKeyboardsFit(t *testing.T) {
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), buyData(stickerbot.ProProduct, stickerbot.EntryCommand)),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
 		titleCancelKeyboard(tok),
-		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
+		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(stickerbot.Losses{}),
+		wipeKeyboard(stickerbot.Losses{ProUntil: 1<<40 - 1, PaidLeft: math.MaxInt32, Pending: math.MaxInt32}),
 		toPackKeyboard(btn), renameKeyboard(tok), draftKeyboard(tok, draft{setName: "s_by_bot", cover: true}),
 		coverResetKeyboard(btn), coverFailKeyboard(btn, cbCoverReset+string(id)+from.data(), stickerbot.ErrCoverUnconfirmed),
 		keyboard(coverNumbers(cbCoverRow, btn, stickerbot.MaxMosaicSide, 0)...),
@@ -243,7 +244,7 @@ func TestExplain(t *testing.T) {
 		explain(fmt.Errorf("x: %w", &stickerbot.RateLimitedError{RetryAfter: 2500e6})).text)
 	require.True(t, explain(stickerbot.ErrBadEmoji).retry)
 	require.Equal(t, "Мозаику не сделал: бесплатные закончились, 3 за 30\u00a0дней. Как делать ещё — смотри в /pro.", explain(stickerbot.ErrMosaicLimit).text)
-	require.Equal(t, problem{textMosaicUnasked, false}, explain(stickerbot.ErrPaidNotShown))
+	require.Equal(t, problem{textMosaicUnasked, false}, explain(stickerbot.ErrTermsChanged))
 	require.False(t, explain(stickerbot.ErrUnsupportedImage).retry)
 	require.True(t, explain(fmt.Errorf("boom")).retry)
 	require.False(t, known(fmt.Errorf("boom")))

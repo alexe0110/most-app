@@ -2,6 +2,7 @@ package stickerbot_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -77,8 +78,8 @@ func failed(err error) func(*testing.T, *env) {
 	}
 }
 
-// What the next mosaic takes: Pro, then a free one, then the oldest purchase,
-// and the last only if the user was told so.
+// What the next mosaic takes: Pro, then a free one, then the oldest purchase, and
+// never something dearer than the user was told.
 func TestMosaicTakes(t *testing.T) {
 	t.Parallel()
 	const all = stickerbot.FreeMosaics
@@ -184,7 +185,23 @@ func TestMosaicTakes(t *testing.T) {
 		{
 			name:  "a purchase not shown is not spent",
 			setup: steps(mosaics(all), bought("a", 5)),
-			plan:  stickerbot.ProStatus{PaidLeft: 5}, err: stickerbot.ErrPaidNotShown,
+			plan:  stickerbot.ProStatus{PaidLeft: 5}, err: stickerbot.ErrTermsChanged,
+		},
+		{
+			name: "a free one is not taken if Pro was shown", shown: stickerbot.UsePro,
+			plan: stickerbot.ProStatus{FreeLeft: all}, err: stickerbot.ErrTermsChanged,
+		},
+		{
+			name:  "nor is a purchase",
+			setup: steps(mosaics(all), bought("a", 5)), shown: stickerbot.UsePro,
+			plan: stickerbot.ProStatus{PaidLeft: 5}, err: stickerbot.ErrTermsChanged,
+		},
+		{
+			name: "Pro shown, nothing left", setup: mosaics(all), shown: stickerbot.UsePro, err: stickerbot.ErrMosaicLimit,
+		},
+		{
+			name: "Pro shown and still on", setup: paidBy(alice, "pro"), shown: stickerbot.UsePro,
+			plan: stickerbot.ProStatus{FreeLeft: -1}, want: stickerbot.UsePro,
 		},
 		{
 			name:  "a refused one gives back what it took",
@@ -235,6 +252,46 @@ func TestMosaicTakes(t *testing.T) {
 	}
 }
 
+// The rule in full: what is left against what was shown.
+func TestChoose(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	const none, pro, free, paid = stickerbot.UseSource(""), stickerbot.UsePro, stickerbot.UseFree, stickerbot.UsePaid
+	usedUp := stickerbot.Allowance{FreeUsed: stickerbot.FreeMosaics}
+	withLot := usedUp
+	withLot.Lots = []stickerbot.Lot{{ChargeID: "a", Left: 1}}
+	tests := []struct {
+		name    string
+		left    stickerbot.Allowance
+		takes   stickerbot.UseSource
+		allowed []stickerbot.UseSource // what must have been shown for it
+		err     error                  // otherwise
+	}{
+		{"Pro", stickerbot.Allowance{ProUntil: now.Add(time.Second)}, pro, []stickerbot.UseSource{pro, free, paid}, stickerbot.ErrTermsChanged},
+		{"a free one", stickerbot.Allowance{ProUntil: now}, free, []stickerbot.UseSource{free, paid}, stickerbot.ErrTermsChanged},
+		{"a purchase", withLot, paid, []stickerbot.UseSource{paid}, stickerbot.ErrTermsChanged},
+		{"nothing", usedUp, none, nil, stickerbot.ErrMosaicLimit},
+	}
+	for _, tt := range tests {
+		for _, shown := range []stickerbot.UseSource{none, pro, free, paid} {
+			t.Run(tt.name+" left, shown: "+string(shown), func(t *testing.T) {
+				t.Parallel()
+
+				source, charge, err := tt.left.Choose(now, shown)
+
+				if !slices.Contains(tt.allowed, shown) {
+					require.ErrorIs(t, err, tt.err)
+					require.Empty(t, source)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tt.takes, source)
+				require.Equal(t, tt.takes == paid, charge == "a")
+			})
+		}
+	}
+}
+
 // What pays is decided when the mosaic is reserved: the plan may have changed in
 // another process while the picture was cut.
 func TestMosaicTakesTheLatest(t *testing.T) {
@@ -253,21 +310,28 @@ func TestMosaicTakesTheLatest(t *testing.T) {
 		{name: "no free ones left by then", during: usedUp, err: stickerbot.ErrMosaicLimit},
 		{
 			name: "only a purchase left by then", setup: bought("a", 1), during: usedUp,
-			err: stickerbot.ErrPaidNotShown,
+			err: stickerbot.ErrTermsChanged,
 		},
 		{
 			name: "the purchase shown is refunded by then", setup: steps(usedUp, bought("a", 1)),
 			during: refundedA, shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
 		},
 		{name: "Pro bought by then", during: paidBy(alice, "pro"), want: stickerbot.UsePro},
-		{name: "Pro over by then", setup: endingPro, during: later(2 * time.Second), want: stickerbot.UseFree},
 		{
-			name: "Pro over by then and no free one", setup: steps(endingPro, usedUp), during: later(2 * time.Second),
-			err: stickerbot.ErrMosaicLimit,
+			name: "Pro shown is over by then", setup: endingPro, during: later(2 * time.Second),
+			shown: stickerbot.UsePro, err: stickerbot.ErrTermsChanged,
 		},
 		{
-			name: "Pro over by then and a purchase nobody was shown", setup: steps(endingPro, usedUp, bought("a", 1)),
-			during: later(2 * time.Second), err: stickerbot.ErrPaidNotShown,
+			name: "Pro over by then, a free one shown", setup: endingPro, during: later(2 * time.Second),
+			shown: stickerbot.UseFree, want: stickerbot.UseFree,
+		},
+		{
+			name: "Pro shown is over by then and no free one", setup: steps(endingPro, usedUp), during: later(2 * time.Second),
+			shown: stickerbot.UsePro, err: stickerbot.ErrMosaicLimit,
+		},
+		{
+			name: "Pro shown is over by then and only a purchase left", setup: steps(endingPro, usedUp, bought("a", 1)),
+			during: later(2 * time.Second), shown: stickerbot.UsePro, err: stickerbot.ErrTermsChanged,
 		},
 	}
 	for _, tt := range tests {

@@ -65,14 +65,18 @@ where issue is not null
 
 -- name: ListUserPayments :many
 -- The user's own charges for payment support, newest first, with the mosaics
--- each paid for. By user_id, never by tg_user_id: the payments of a deleted
--- profile stay unlinked and must not show to the profile the same Telegram
--- account makes later.
+-- each paid for, made and still unsettled. By user_id, never by tg_user_id: the
+-- payments of a deleted profile stay unlinked and must not show to the profile
+-- the same Telegram account makes later.
 select sqlc.embed(p),
        (select count(*)
         from stickers.mosaic_uses m
         where m.payment_id = p.id
-          and m.status <> 'released') as used
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
 from stickers.payments p
 where p.user_id = @user_id
 order by p.created_at desc, p.charge_id
@@ -84,14 +88,18 @@ select sqlc.embed(p),
        (select count(*)
         from stickers.mosaic_uses m
         where m.payment_id = p.id
-          and m.status <> 'released') as used
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
 from stickers.payments p
 where p.user_id = @user_id
   and p.charge_id = @charge_id;
 
 -- name: CountPaymentUses :one
--- The mosaics a charge paid for, unsettled ones too: a refund leaves them.
-select count(*)
+-- The mosaics a charge paid for, made and still unsettled: a refund leaves both.
+select count(*) filter (where status = 'committed') as used,
+       count(*) filter (where status = 'reserved')  as pending
 from stickers.mosaic_uses
-where payment_id = @payment_id
-  and status <> 'released';
+where payment_id = @payment_id;

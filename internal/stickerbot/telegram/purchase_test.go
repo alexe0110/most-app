@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/stars"
+	"github.com/alexe0110/most-app/internal/platform/stars/starstest"
 	"github.com/alexe0110/most-app/internal/stickerbot"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
 const (
@@ -23,6 +26,16 @@ const (
 // paidFive delivers a paid invoice for five mosaics.
 func (e *env) paidFive(charge string) {
 	e.send(paymentFor(charge, stickerbot.MosaicPackProduct, stickerbot.MosaicPackPrice))
+}
+
+// unsettledPaid leaves the user a mosaic whose outcome is unknown, taken from a
+// purchase if they have nothing cheaper.
+func (e *env) unsettledPaid() {
+	e.t.Helper()
+	e.repo.Fail("CreatePack", errors.New("db down"))
+	defer e.repo.Fail("CreatePack", nil)
+	_, err := e.svc.MakeMosaic(e.t.Context(), stickerbot.User{ID: userID, TgID: userTg}, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UsePaid)
+	require.ErrorIs(e.t, err, stickerbot.ErrMosaicPending)
 }
 
 // spent lists what the user's mosaics took, oldest first, those given back too.
@@ -193,6 +206,11 @@ func TestBuyButton(t *testing.T) {
 		{name: "an unknown product", data: "st:buy:mosaic9:limit", sales: true, toast: ended},
 		{name: "an unknown screen", data: "st:buy:mosaic1:else", sales: true, toast: ended},
 		{name: "cut short", data: "st:buy:mosaic1", sales: true, toast: ended},
+		{name: "an empty product", data: "st:buy::limit", sales: true, toast: ended},
+		{name: "nothing after the colon", data: "st:buy:", sales: true, toast: ended},
+		{name: "a part too many", data: "st:buy:mosaic1:limit:x", sales: true, toast: ended},
+		{name: "glued to the prefix", data: "st:buymosaic1", sales: true, toast: ended},
+		{name: "oversized", data: "st:buy:" + strings.Repeat("m", 4096) + ":limit", sales: true, toast: ended},
 		{name: "not sent", data: "st:buy:mosaic1:limit", sales: true, refuse: true, toast: "Что-то пошло не так. Попробуй ещё раз чуть позже."},
 	}
 	for _, tt := range tests {
@@ -282,6 +300,206 @@ func TestMosaicsPaid(t *testing.T) {
 	}
 }
 
+// A charge is recorded once and the payer hears of it, though the first write lost
+// its answer or the time to handle the charge ran out while it was being written.
+func TestPaymentRecordedOnTheSecondTry(t *testing.T) {
+	const five = "\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней.\nКупленных мозаик осталось: 5." + sendPicture
+	products := []struct {
+		name        string
+		product     string
+		price       int
+		live, found string // what the payer hears of the charge from its update and from reconciliation
+		want        stickerbot.ProStatus
+	}{
+		{
+			"Pro", stickerbot.ProProduct, stickerbot.ProPrice,
+			"⭐ Спасибо! Pro активен до 12.01.2027." + sendPicture, "⭐ Нашёл твою оплату — Pro активен до 12.01.2027.",
+			stickerbot.ProStatus{Until: starstest.Now().Add(stickerbot.ProPeriod), FreeLeft: -1},
+		},
+		{
+			"mosaics", stickerbot.MosaicPackProduct, stickerbot.MosaicPackPrice,
+			"✅ Спасибо! Куплено: 5 мозаик." + five, "✅ Нашёл твою оплату. Куплено: 5 мозаик." + five,
+			stickerbot.ProStatus{FreeLeft: stickerbot.FreeMosaics, PaidLeft: stickerbot.MosaicPackUnits},
+		},
+	}
+	lost := func(e *env, _ context.CancelFunc, handle func()) {
+		e.repo.Lose("AddPayment", errors.New("connection reset"))
+		handle()
+	}
+	expired := func(e *env, expire context.CancelFunc, handle func()) {
+		gate := e.repo.Block("AddPayment")
+		defer gate.Release()
+		returned := make(chan error, 1)
+		go func() {
+			handle()
+			returned <- nil
+		}()
+		gate.RequireEntered(e.t)
+		expire()
+		gate.RequireEntered(e.t) // the second try, under its own budget
+		gate.Release()
+		require.NoError(e.t, awaitReturn(e.t, returned))
+	}
+	for _, p := range products {
+		for name, fault := range map[string]func(*env, context.CancelFunc, func()){"answer lost": lost, "time ran out": expired} {
+			t.Run(p.name+", "+name+": the update", func(t *testing.T) {
+				e := defaultEnv(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				fault(e, cancel, func() { e.sendCtx(ctx, paymentFor("ch1", p.product, p.price)) })
+
+				require.Equal(t, p.live, e.api.lastText(t).form["text"])
+				require.Len(t, e.api.all("sendMessage"), 1)
+				e.requirePlan(p.want)
+			})
+			t.Run(p.name+", "+name+": reconciliation", func(t *testing.T) {
+				e := defaultEnv(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ledger := ledgerAPI(t, map[int][]ledgerRow{0: {row(starstest.LedgerPayment(
+					"ch1", stickerbot.InvoicePayload(p.product, userTg, starstest.Now()), userTg, p.price))}})
+				deps := ledgerDeps(ledger, e.repo, ledgerUsers{userTg: string(userID)})
+				var pass telegram.Pass
+
+				fault(e, cancel, func() {
+					pass, _ = ledger.Reconcile(ctx, deps, 0) // an expired pass still fails, after the charge
+				})
+
+				require.Equal(t, 1, pass.Restored)
+				require.Zero(t, pass.Failed)
+				require.Equal(t, map[int64]string{userTg: p.found}, ledger.delivered(t))
+				e.requirePlan(p.want)
+			})
+		}
+	}
+}
+
+// requirePlan checks what the user has: Pro, free mosaics and purchased ones.
+func (e *env) requirePlan(want stickerbot.ProStatus) {
+	e.t.Helper()
+	plan, err := e.svc.Status(e.t.Context(), stickerbot.User{ID: userID, TgID: userTg})
+	require.NoError(e.t, err)
+	require.Equal(e.t, want, plan)
+}
+
+// The live update and reconciliation may find a charge in either order: it gives
+// its mosaics once, and the payer is never told they got more.
+func TestMosaicsPaidAndReconciled(t *testing.T) {
+	const has = "\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней.\nКупленных мозаик осталось: 5."
+	charge := row(starstest.LedgerPayment(
+		"ch1", stickerbot.InvoicePayload(stickerbot.MosaicPackProduct, userTg, starstest.Now()), userTg, stickerbot.MosaicPackPrice))
+	tests := []struct {
+		name            string
+		reconcileFirst  bool
+		restored        int
+		updateSays      string
+		reconcileNotice string // "" for none
+	}{
+		{name: "the update first", updateSays: "✅ Спасибо! Куплено: 5 мозаик." + has + sendPicture},
+		{
+			name: "reconciliation first", reconcileFirst: true, restored: 1,
+			updateSays:      "Этот платёж уже учтён." + has + sendPicture,
+			reconcileNotice: "✅ Нашёл твою оплату. Куплено: 5 мозаик." + has + sendPicture,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			ledger := ledgerAPI(t, map[int][]ledgerRow{0: {charge}})
+			deps := ledgerDeps(ledger, e.repo, ledgerUsers{userTg: string(userID)})
+			var pass telegram.Pass
+			reconcile := func() {
+				var err error
+				pass, err = ledger.Reconcile(t.Context(), deps, 0)
+				require.NoError(t, err)
+			}
+
+			if tt.reconcileFirst {
+				reconcile()
+				e.paidFive("ch1")
+			} else {
+				e.paidFive("ch1")
+				reconcile()
+			}
+
+			require.Equal(t, tt.restored, pass.Restored)
+			require.Equal(t, tt.updateSays, e.api.lastText(t).form["text"])
+			require.Equal(t, tt.reconcileNotice, ledger.delivered(t)[userTg])
+			plan, err := e.svc.Status(t.Context(), stickerbot.User{ID: userID, TgID: userTg})
+			require.NoError(t, err)
+			require.Equal(t, stickerbot.MosaicPackUnits, plan.PaidLeft)
+		})
+	}
+}
+
+// The way back from a purchase is offered only to the picture the user sent last,
+// and only while its draft is alive.
+func TestPurchaseWayBack(t *testing.T) {
+	tests := []struct {
+		name   string
+		since  func(*env) // after the limit screen, before the payment
+		labels []string
+	}{
+		{name: "the same picture", since: func(*env) {}, labels: []string{toMosaic}},
+		{name: "another picture since", since: func(e *env) { e.photo("ph2", "") }},
+		// An album has its own buttons and leaves the picture's draft alive.
+		{name: "an album since", since: func(e *env) { e.album("g", 1, 2) }, labels: []string{toMosaic}},
+		{name: "the choice was closed by /newpack", since: func(e *env) { e.text("/newpack") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := salesEnv(t, true)
+			e.useUpFree()
+			e.mosaicOf("ph1")
+			tt.since(e)
+
+			e.paidFive("ch1")
+
+			thanks := e.api.lastText(t)
+			if tt.labels == nil {
+				require.True(t, strings.HasSuffix(thanks.form["text"], sendPicture), thanks.form["text"])
+				require.NotContains(t, thanks.form, "reply_markup")
+				return
+			}
+			require.Equal(t, tt.labels, thanks.labels(t))
+		})
+	}
+}
+
+// The button back to the mosaic moves the preview below each time and never
+// makes anything; once another picture came it does nothing.
+func TestPurchaseWayBack_pressedAgain(t *testing.T) {
+	e := salesEnv(t, true)
+	e.useUpFree()
+	e.mosaicOf("ph1")
+	e.paidFive("ch1")
+	back := e.api.lastText(t).named(t, toMosaic)
+	e.repo.Events = nil
+	spent := e.spent()
+
+	e.press(back)
+	first := e.api.lastText(t)
+	e.press(back)
+	second := e.api.lastText(t)
+
+	require.Equal(t, "sendPhoto", second.method)
+	require.Greater(t, second.msg, first.msg)
+	var gone []int
+	for _, c := range e.api.all("deleteMessage") {
+		gone = append(gone, c.msg)
+	}
+	require.Contains(t, gone, first.msg, "one preview stays")
+	require.Equal(t, spent, e.spent())
+	require.Empty(t, e.events(), "the picture's story is told already")
+
+	e.photo("ph2", "")
+	photos := len(e.api.all("sendPhoto"))
+	e.press(back)
+	require.NotEmpty(t, e.lastToast())
+	require.Len(t, e.api.all("sendPhoto"), photos)
+}
+
 // Events describe the way to a purchase and never change it.
 func TestEvents(t *testing.T) {
 	walk := func(e *env) {
@@ -298,6 +516,11 @@ func TestEvents(t *testing.T) {
 		e.repo.Fail("Ready", nil)
 		e.text("/pro")
 		e.press(e.api.lastText(e.t).button(e.t, "st:buy:pro30"))
+		e.paidFive("ch1")
+		e.press(e.api.lastText(e.t).named(e.t, toMosaic))
+		e.send(refunded("ch1"))
+		e.press(first.button(e.t, "st:g:"))
+		require.NotEmpty(e.t, e.api.lastText(e.t).named(e.t, fiveButton), "nothing left again")
 	}
 	shown := func(e *env) []string { // with the ids that differ from run to run cut out
 		e.api.mu.Lock()
@@ -315,7 +538,7 @@ func TestEvents(t *testing.T) {
 	walk(failing)
 
 	require.Equal(t, []string{
-		"mosaic_offered", "free_limit_hit", // once a picture, whatever grids are looked at
+		"mosaic_offered", "free_limit_hit", // once a picture, whatever grids are looked at and whatever is bought meanwhile
 		"invoice_sent limit mosaic5", "checkout_rejected stale_offer", "checkout_rejected unavailable", "invoice_sent command pro30",
 	}, e.events())
 	require.Empty(t, failing.events())

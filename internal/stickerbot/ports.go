@@ -39,7 +39,7 @@ type Repo interface {
 	Allowance(ctx context.Context, user UserID, at time.Time) (Allowance, error)
 	// ReserveUse decides what a mosaic takes (Allowance.Choose) and records the
 	// attempt with it, in one transaction under the user's lock: two attempts
-	// never take the same unit. ErrMosaicLimit, ErrPaidNotShown and ErrNotFound,
+	// never take the same unit. ErrMosaicLimit, ErrTermsChanged and ErrNotFound,
 	// if the user is gone, record nothing.
 	ReserveUse(ctx context.Context, u NewUse) error
 	// ReleaseUse gives back what an unsettled attempt took. false: it was
@@ -74,7 +74,7 @@ type Repo interface {
 	// unused rest of its grant (Retract), and the payer's later grants and Pro
 	// end move back by as much, in one transaction; mosaics it bought and not
 	// reserved yet are gone with it. ErrAlreadyRefunded if it was refunded
-	// before, with the refund as recorded.
+	// before, with the refund as recorded and its mosaics as they stand now.
 	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
 	// OpenPaymentCases counts the charges that wait for support: recorded
 	// with an issue and not refunded.

@@ -338,6 +338,76 @@ func ids(ps []stickerbot.Pack) []stickerbot.PackID {
 	return out
 }
 
+// The deletion takes only what the user agreed to lose, as things stand once it is
+// their turn.
+func TestDeleteDataTakesOnlyWhatWasNamed(t *testing.T) {
+	t.Parallel()
+	pro := stickerbot.Losses{ProUntil: clockStart.Add(stickerbot.ProPeriod).Unix()}
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *env)
+		told  stickerbot.Losses
+		err   error
+	}{
+		{name: "nothing to name"},
+		{name: "free ones made", setup: mosaics(stickerbot.FreeMosaics)},
+		{name: "Pro named", setup: paidBy(alice, "a"), told: pro},
+		{name: "Pro not named", setup: paidBy(alice, "a"), err: stickerbot.ErrLossesChanged},
+		{name: "Pro longer than named", setup: steps(paidBy(alice, "a"), paidBy(alice, "b")), told: pro, err: stickerbot.ErrLossesChanged},
+		{name: "Pro over by then", setup: steps(paidBy(alice, "a"), later(stickerbot.ProPeriod)), told: pro, err: stickerbot.ErrLossesChanged},
+		{name: "mosaics named", setup: paidFive("a"), told: stickerbot.Losses{PaidLeft: 5}},
+		{name: "mosaics not named", setup: paidFive("a"), err: stickerbot.ErrLossesChanged},
+		{name: "more mosaics than named", setup: steps(paidFive("a"), paidFive("b")), told: stickerbot.Losses{PaidLeft: 5}, err: stickerbot.ErrLossesChanged},
+		{name: "mosaics refunded by then", setup: steps(paidFive("a"), refundedA), told: stickerbot.Losses{PaidLeft: 5}, err: stickerbot.ErrLossesChanged},
+		{name: "an unsettled one named", setup: failed(context.DeadlineExceeded), told: stickerbot.Losses{Pending: 1}},
+		{name: "an unsettled one not named", setup: failed(context.DeadlineExceeded), err: stickerbot.ErrLossesChanged},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			if tt.setup != nil {
+				tt.setup(t, e)
+			}
+
+			err := e.svc.DeleteData(t.Context(), alice, tt.told)
+
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+				require.Zero(t, e.repo.Count("DeleteUserData"))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, e.repo.Count("DeleteUserData"))
+		})
+	}
+}
+
+// A mosaic being made ends first; what the user agreed to is then compared with
+// what it left.
+func TestDeleteDataWaitsForTheMosaic(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	gate := e.sets.Block("Create")
+	t.Cleanup(gate.Release)
+	made, deleted := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+		made <- err
+	}()
+	gate.RequireEntered(t)
+	st, err := e.svc.Status(t.Context(), alice)
+	require.NoError(t, err)
+	require.Equal(t, stickerbot.Losses{Pending: 1}, st.Losses())
+	go func() { deleted <- e.svc.DeleteData(t.Context(), alice, st.Losses()) }()
+	gate.Release()
+
+	require.NoError(t, stickerbottest.RequireReturn(t, made))
+	require.ErrorIs(t, stickerbottest.RequireReturn(t, deleted), stickerbot.ErrLossesChanged)
+	deletedData(t, e)
+	require.Empty(t, e.repo.Live(alice.ID))
+}
+
 func TestDeleteData(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
@@ -352,7 +422,7 @@ func TestDeleteData(t *testing.T) {
 	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "ch1"))
 	require.NoError(t, err)
 
-	require.NoError(t, e.svc.DeleteData(ctx, alice))
+	deletedData(t, e)
 
 	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
 	require.NoError(t, err)

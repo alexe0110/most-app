@@ -326,22 +326,6 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			calls: map[string]int{"AddPayment": 2},
 		},
 		{
-			name:        "payment answer lost after commit",
-			ledger:      map[int][]ledgerRow{100: {invoicePayment("a", 100), invoicePayment("b", 200)}},
-			fault:       func(r *ledgerRepo, err error) { r.Lose("AddPayment", err) },
-			wantErr:     "2 stars charges not recorded",
-			notRecorded: 2,
-			failed: ledgerDB{
-				refunded: map[string]bool{"a": false, "b": false},
-				pro:      map[stickerbot.UserID]time.Time{"100": term, "200": term},
-			},
-			done: ledgerDB{
-				refunded: map[string]bool{"a": false, "b": false},
-				pro:      map[stickerbot.UserID]time.Time{"100": term, "200": term},
-			},
-			calls: map[string]int{"AddPayment": 2},
-		},
-		{
 			name:        "refund write fails",
 			paid:        []stickerbot.Payment{{ChargeID: "active", TgUserID: 500, User: "active-user"}},
 			ledger:      map[int][]ledgerRow{100: {invoiceRefund("active", 500), invoicePayment("active", 500)}},

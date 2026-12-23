@@ -3,21 +3,24 @@ package telegram_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// The mosaic would take something else than its preview said: nothing is made or
+// usedElsewhere uses up the free mosaics in another process.
+func usedElsewhere(e *env) {
+	for range stickerbot.FreeMosaics {
+		e.repo.SeedMosaic(userID, e.now)
+	}
+}
+
+// The mosaic would take something dearer than its preview said: nothing is made or
 // spent, and the preview comes back with the new terms.
 func TestMosaicTermsChanged(t *testing.T) {
 	const changed = "Мозаику я ещё не делал: с прошлого превью изменилось, что на неё уйдёт.\n\n"
-	elsewhere := func(e *env) { // the free ones are used up by another process
-		for range stickerbot.FreeMosaics {
-			e.repo.SeedMosaic(userID, e.now)
-		}
-	}
 	tests := []struct {
 		name    string
 		sales   bool
@@ -28,18 +31,39 @@ func TestMosaicTermsChanged(t *testing.T) {
 		event   bool // a purchase is offered now
 	}{
 		{
-			name: "a purchased one now", before: func(e *env) { e.paidFive("ch1") }, between: elsewhere,
+			name: "a purchased one now", before: func(e *env) { e.paidFive("ch1") }, between: usedElsewhere,
 			want: "на эту уйдёт одна купленная. Купленных осталось: 5.", button: makePaid,
 		},
-		{name: "nothing left", between: elsewhere, want: "С Pro — без ограничений.", button: "⭐ Pro за 99 звёзд", event: true},
+		{name: "nothing left", between: usedElsewhere, want: "С Pro — без ограничений.", button: "⭐ Pro за 99 звёзд", event: true},
 		{
-			name: "nothing left, mosaics on sale", sales: true, between: elsewhere,
+			name: "nothing left, mosaics on sale", sales: true, between: usedElsewhere,
 			want: "Можно купить ещё", button: "🧩 1 мозаика за 15 звёзд", event: true,
 		},
 		{
 			name:   "the purchase was refunded",
 			before: func(e *env) { e.useUpFree(); e.paidFive("ch1") }, between: func(e *env) { e.send(refunded("ch1")) },
 			want: "Бесплатные мозаики закончились", button: "⭐ Pro за 99 звёзд", event: true,
+		},
+		{
+			name: "Pro was refunded, free ones remain", before: func(e *env) { e.paid("ch1") },
+			between: func(e *env) { e.send(refunded("ch1")) }, want: "на эту уйдёт одна.", button: makeIt,
+		},
+		{
+			name: "Pro ended, free ones remain",
+			before: func(e *env) {
+				e.repo.SettingsByUser[userID] = stickerbot.Settings{ProUntil: e.now.Add(time.Minute)}
+			},
+			between: func(e *env) { e.now = e.now.Add(2 * time.Minute) }, want: "на эту уйдёт одна.", button: makeIt,
+		},
+		{
+			name: "Pro ended, only a purchased one remains",
+			before: func(e *env) {
+				e.useUpFree()
+				e.paidFive("ch1")
+				e.repo.SettingsByUser[userID] = stickerbot.Settings{ProUntil: e.now.Add(time.Minute)}
+			},
+			between: func(e *env) { e.now = e.now.Add(2 * time.Minute) },
+			want:    "на эту уйдёт одна купленная. Купленных осталось: 5.", button: makePaid,
 		},
 	}
 	for _, tt := range tests {
@@ -83,20 +107,21 @@ func TestMosaicTermsChanged(t *testing.T) {
 // A new picture came while the mosaic was being refused: its preview is not
 // brought back over the new question.
 func TestMosaicTermsChanged_newPicture(t *testing.T) {
+	const changed = "Мозаику не сделал: с прошлого превью изменилось, что на неё уйдёт. Пришли картинку ещё раз."
 	tests := []struct {
-		name string
-		paid bool
-		want string
+		name    string
+		before  func(*env)
+		between func(*env)
+		want    string
 	}{
-		{"nothing left", false, "Мозаику не сделал: бесплатные закончились, 3 за 30\u00a0дней. Как делать ещё — смотри в /pro."},
-		{"only a purchase left", true, "Мозаику не сделал: бесплатные закончились, а купленную без твоего согласия не трачу. Пришли картинку ещё раз."},
+		{"nothing left", func(*env) {}, usedElsewhere, "Мозаику не сделал: бесплатные закончились, 3 за 30\u00a0дней. Как делать ещё — смотри в /pro."},
+		{"a purchase instead of a free one", func(e *env) { e.paidFive("ch1") }, usedElsewhere, changed},
+		{"a free one instead of Pro", func(e *env) { e.paid("ch1") }, func(e *env) { e.send(refunded("ch1")) }, changed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
-			if tt.paid {
-				e.paidFive("ch1")
-			}
+			tt.before(e)
 			preview := e.mosaicOf("ph1")
 			gate := e.files.Block("Download")
 			defer gate.Release()
@@ -107,9 +132,7 @@ func TestMosaicTermsChanged_newPicture(t *testing.T) {
 			}()
 			gate.RequireEntered(t)
 			e.photo("ph2", "")
-			for range stickerbot.FreeMosaics {
-				e.repo.SeedMosaic(userID, e.now)
-			}
+			tt.between(e)
 			gate.Release()
 			require.NoError(t, awaitReturn(t, returned))
 
