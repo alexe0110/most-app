@@ -138,7 +138,7 @@ func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) 
 	}
 	out := make([]stickerbot.Receipt, len(rows))
 	for i, row := range rows {
-		out[i] = receiptFromRow(row)
+		out[i] = receiptFromRow(row.StickersPayment, row.Used)
 	}
 	return out, nil
 }
@@ -153,14 +153,14 @@ func (r *Repo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID str
 	if err != nil {
 		return stickerbot.Receipt{}, notFound("get user payment", err)
 	}
-	return receiptFromRow(row), nil
+	return receiptFromRow(row.StickersPayment, row.Used), nil
 }
 
-func receiptFromRow(row StickersPayment) stickerbot.Receipt {
+func receiptFromRow(row StickersPayment, used int64) stickerbot.Receipt {
 	p := paymentFromRow(row)
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: row.CreatedAt.Time,
-		Grant: p.Grant, Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: int(used), Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }
 
@@ -198,10 +198,10 @@ func (r *Repo) RefundPayment(ctx context.Context, chargeID string, payer int64, 
 		out, err = refundRecorded(ctx, q, chargeID, at)
 		return err
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
 		return stickerbot.Refund{}, err
 	}
-	return out, nil
+	return out, err
 }
 
 // refundRecorded refunds a charge recorded before. It locks the payer's row,
@@ -228,8 +228,14 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("lock payment: %w", err)
 	}
+	// Counted under the user's lock, so what is being reserved now is either
+	// counted or finds the purchase refunded.
+	used, err := q.CountPaymentUses(ctx, row.ID)
+	if err != nil {
+		return stickerbot.Refund{}, fmt.Errorf("count mosaics of the payment: %w", err)
+	}
 	if row.RefundedAt.Valid {
-		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{Payment: paymentFromRow(row), Used: int(used)}, stickerbot.ErrAlreadyRefunded
 	}
 	grant := paymentFromRow(row).Grant
 	end, shift := stickerbot.Retract(grant, at)
@@ -239,7 +245,7 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("mark payment refunded: %w", err)
 	}
-	out := stickerbot.Refund{Payment: paymentFromRow(refunded)}
+	out := stickerbot.Refund{Payment: paymentFromRow(refunded), Used: int(used)}
 	if !row.UserID.Valid {
 		return out, nil
 	}

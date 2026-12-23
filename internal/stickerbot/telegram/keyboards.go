@@ -21,7 +21,7 @@ const (
 	cbImageCancel = "st:x:"   // <tok>
 	cbEmoji       = "st:e:"   // <tok>:<index in stickerEmoji>
 	cbMosaic      = "st:m:"   // <tok>
-	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>
+	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>, then gridBelow or nothing
 	cbMakeMosaic  = "st:mm:"  // <tok>:<revision>, like cbAdd
 	cbBackEmoji   = "st:b:"   // <tok>
 	cbCopy        = "st:cp:"  // <tok>
@@ -31,8 +31,8 @@ const (
 	cbRemove      = "st:rm:"  // <pack id><list page>
 	cbRemoveYes   = "st:rmy:" // <pack id><list page>
 	cbList        = "st:list" // <list page>
-	cbBuy         = "st:buy"
-	cbTitleCancel = "st:tc" // :<tok>; without a token is an old button
+	cbBuy         = "st:buy"  // :<product>:<screen it is on>; without them is an old button: Pro
+	cbTitleCancel = "st:tc"   // :<tok>; without a token is an old button
 	cbWipeAsk     = "st:wa"
 	cbWipeYes     = "st:wy"
 	cbWipeNo      = "st:wn"

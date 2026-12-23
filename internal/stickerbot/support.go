@@ -36,6 +36,8 @@ type Receipt struct {
 	// later when reconciliation found it.
 	PaidAt     time.Time
 	Grant      Grant        // zero if the charge granted no Pro
+	Units      int          // mosaics it bought; 0 if none
+	Used       int          // of them made or being made
 	Issue      PaymentIssue // "" unless the charge waits for support
 	RefundedAt time.Time
 }

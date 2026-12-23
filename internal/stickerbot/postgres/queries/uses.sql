@@ -85,6 +85,11 @@ where m.status = 'reserved'
 order by m.created_at, m.id
 limit @max_rows;
 
+-- name: InsertEvent :exec
+-- An empty user_id stores the event anonymously.
+insert into stickers.events (user_id, name, props)
+values (sqlc.narg(user_id), @name, @props);
+
 -- name: DeleteEventsBefore :exec
 -- Skips the rows a data deletion is removing right now, so the two never wait
 -- for each other.

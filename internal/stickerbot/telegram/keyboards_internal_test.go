@@ -30,15 +30,16 @@ func TestKeyboardsFit(t *testing.T) {
 	require.Len(t, cbRemoveYes+string(id)+from.data(), 64, "the longest data")
 	short := func(s string) string { return s }
 	btn := packButton{id, from}
+	onSale := stickerbot.NewService(stickerbot.Ports{}, "", stickerbot.Titles{}, stickerbot.WithMosaicSales(true)).MosaicOffers()
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok), albumKeyboard(tok, packRows([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short)), oneButton(btnStop, cbAlbumStop+tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}}, short, tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short, tok),
 		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data
 		draftKeyboard(tok, draft{image: true}), draftKeyboard(tok, draft{image: true, stage: stageCaption}), draftKeyboard(tok, draft{undo: true}),
-		mosaicKeyboard(tok, draft{revision: math.MaxUint64, grid: stickerbot.Grid{Cols: 5, Rows: 4}, grids: stickerbot.Grids(800, 600)}), // the longest data
-		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 1, Rows: 8}, grids: stickerbot.Grids(100, 2000)}),
-		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 2, Rows: 4}, grids: []stickerbot.Grid{{Cols: 10, Rows: 5}, {Cols: 5, Rows: 10}, {Cols: 10, Rows: 4}}}), // the widest grids
+		mosaicKeyboard(tok, draft{revision: math.MaxUint64, grid: stickerbot.Grid{Cols: 5, Rows: 4}, grids: stickerbot.Grids(800, 600), takes: stickerbot.UsePaid}, nil), // the longest data
+		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 1, Rows: 8}, grids: stickerbot.Grids(100, 2000), takes: stickerbot.UseFree}, nil),
+		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 2, Rows: 4}, grids: []stickerbot.Grid{{Cols: 10, Rows: 5}, {Cols: 5, Rows: 10}, {Cols: 10, Rows: 4}}}, onSale), // the widest grids; nothing left
 		packsKeyboard(stickerbot.PackPage{
 			Kind: stickerbot.KindStickers, Number: math.MaxInt - 1, Prev: true, Next: true, Current: &packs[0], Packs: packs[1:], OtherKind: true,
 		}, short),
@@ -49,9 +50,9 @@ func TestKeyboardsFit(t *testing.T) {
 		packKeyboard(stickerbot.Pack{ID: id, Kind: stickerbot.KindStickers}, from),
 		confirmRemoveKeyboard(id, from), toListKeyboard(from),
 		mosaicFailKeyboard(tok, draft{}, true), mosaicFailKeyboard(tok, draft{grid: stickerbot.Grid{Cols: 10, Rows: 5}}, true),
-		mosaicFailKeyboard(tok, draft{}, false), mosaicLimitKeyboard(tok, draft{grid: stickerbot.Grid{Cols: 10, Rows: 5}}),
-		oneButton(fmt.Sprintf(btnBuy, stickerbot.ProPrice), cbBuy),
-		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), cbBuy),
+		mosaicFailKeyboard(tok, draft{}, false), oneButton(btnToMosaic, cbGrid+gridData(tok, stickerbot.Grid{Cols: 10, Rows: 5})+gridBelow),
+		keyboard(offerRows(append(onSale, stickerbot.ProOffer()), stickerbot.EntryCommand)...),
+		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), buyData(stickerbot.ProProduct, stickerbot.EntryCommand)),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
 		titleCancelKeyboard(tok),
 		oneButton(btnWipe, cbWipeAsk), wipeKeyboard(),
@@ -62,6 +63,7 @@ func TestKeyboardsFit(t *testing.T) {
 		receiptKeyboard(tok, make([]stickerbot.Receipt, stickerbot.MaxReceipts)), // the longest pick, the last index
 		receiptKeyboard(tok, []stickerbot.Receipt{ // four-digit prices: a fifth digit needs a shorter label
 			{Product: stickerbot.ProProduct, Amount: 9999}, {Product: "old_offer", Amount: 9999},
+			{Product: stickerbot.MosaicPackProduct, Amount: 999, Units: 5}, // three-digit ones
 		}),
 	}
 	limits := map[int]int{1: 25, 2: 15, 3: 10, 4: 2, coverRowLen: 2}
@@ -240,8 +242,8 @@ func TestExplain(t *testing.T) {
 	require.Equal(t, "Telegram просит подождать 3 с. Попробуй чуть позже.",
 		explain(fmt.Errorf("x: %w", &stickerbot.RateLimitedError{RetryAfter: 2500e6})).text)
 	require.True(t, explain(stickerbot.ErrBadEmoji).retry)
-	require.True(t, explain(stickerbot.ErrMosaicLimit).retry, "after a purchase")
-	require.Equal(t, explain(stickerbot.ErrMosaicLimit), explain(stickerbot.ErrPaidNotShown), "no screen offers a purchased mosaic")
+	require.Equal(t, "Мозаику не сделал: бесплатные закончились, 3 за 30\u00a0дней. Как делать ещё — смотри в /pro.", explain(stickerbot.ErrMosaicLimit).text)
+	require.Equal(t, problem{textMosaicUnasked, false}, explain(stickerbot.ErrPaidNotShown))
 	require.False(t, explain(stickerbot.ErrUnsupportedImage).retry)
 	require.True(t, explain(fmt.Errorf("boom")).retry)
 	require.False(t, known(fmt.Errorf("boom")))

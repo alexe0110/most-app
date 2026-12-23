@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -136,6 +137,35 @@ func (r *Repo) StaleUses(ctx context.Context, t time.Time, after stickerbot.Stal
 		}
 	}
 	return out, nil
+}
+
+// eventProps is the JSON stored in events.props. Empty fields are left out, and
+// the struct is the only way to get a prop in: free text cannot slip through.
+type eventProps struct {
+	Entry   string `json:"entry,omitempty"`
+	Product string `json:"product,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// RecordEvent stores one product event; an empty user stores it anonymously.
+func (r *Repo) RecordEvent(ctx context.Context, e stickerbot.Event) error {
+	var uid pgtype.UUID // invalid: stored as NULL
+	if e.User != "" {
+		var err error
+		if uid, err = parseUUID(string(e.User)); err != nil {
+			return err
+		}
+	}
+	props, err := json.Marshal(eventProps{
+		Entry: string(e.Props.Entry), Product: e.Props.Product, Reason: string(e.Props.Reason),
+	})
+	if err != nil {
+		return fmt.Errorf("marshal event props: %w", err)
+	}
+	if err := r.q.InsertEvent(ctx, InsertEventParams{UserID: uid, Name: string(e.Name), Props: props}); err != nil {
+		return fmt.Errorf("insert event %s: %w", e.Name, err)
+	}
+	return nil
 }
 
 // DeleteEventsBefore deletes everyone's events made before t.

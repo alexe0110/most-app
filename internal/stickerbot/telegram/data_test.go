@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,6 +39,34 @@ func TestDeleteMyData(t *testing.T) {
 
 	e.press(draftBtn)
 	require.Contains(t, e.lastToast(), "устарела", "drafts are forgotten too")
+}
+
+// What was paid for and would be lost is named before it is.
+func TestDeleteMyData_namesPurchases(t *testing.T) {
+	const pro, paid = "⭐ Pro до 12.01.2027 тоже пропадёт.", "🧩 Купленные мозаики пропадут: 5."
+	tests := []struct {
+		name      string
+		setup     func(*env)
+		pro, paid bool
+	}{
+		{"nothing", func(*env) {}, false, false},
+		{"mosaics", func(e *env) { e.paidFive("ch1") }, false, true},
+		{"mosaics and Pro", func(e *env) { e.paidFive("ch1"); e.paid("ch2") }, true, true},
+		{"refunded mosaics", func(e *env) { e.paidFive("five"); e.send(refunded("five")) }, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			tt.setup(e)
+
+			e.press("st:wa")
+
+			ask := e.api.lastText(t).form["text"]
+			require.Equal(t, tt.pro, strings.Contains(ask, pro), ask)
+			require.Equal(t, tt.paid, strings.Contains(ask, paid), ask)
+			require.Contains(t, ask, "Удалить твои данные")
+		})
+	}
 }
 
 func TestDeleteMyDataWithoutPro(t *testing.T) {

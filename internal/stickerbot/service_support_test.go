@@ -132,32 +132,43 @@ func TestService_Receipts(t *testing.T) {
 }
 
 func TestService_Receipt(t *testing.T) {
+	pro := stickerbot.Receipt{
+		ChargeID: "a", Product: stickerbot.ProProduct, Amount: stickerbot.ProPrice, PaidAt: clockStart,
+		Grant: stickerbot.Grant{Start: clockStart, End: clockStart.Add(stickerbot.ProPeriod)},
+	}
+	five := stickerbot.Receipt{
+		ChargeID: "a", Product: stickerbot.MosaicPackProduct, Amount: stickerbot.MosaicPackPrice, PaidAt: clockStart, Units: 5,
+	}
+	used, refund := five, five
+	used.Used = 2
+	refund.Used, refund.RefundedAt = 1, clockStart
 	tests := []struct {
 		name    string
+		setup   func(*testing.T, *env)
 		user    stickerbot.User
 		charge  string
+		want    stickerbot.Receipt
 		wantErr error
 	}{
-		{name: "the payer's own charge", user: alice, charge: "a"},
-		{name: "another user's charge", user: bystander, charge: "a", wantErr: stickerbot.ErrNotFound},
-		{name: "an unknown charge", user: alice, charge: "zz", wantErr: stickerbot.ErrNotFound},
+		{name: "the payer's own charge", setup: paidBy(alice, "a"), user: alice, charge: "a", want: pro},
+		{name: "another user's charge", setup: paidBy(alice, "a"), user: bystander, charge: "a", wantErr: stickerbot.ErrNotFound},
+		{name: "an unknown charge", setup: paidBy(alice, "a"), user: alice, charge: "zz", wantErr: stickerbot.ErrNotFound},
+		{name: "mosaics, none used", setup: paidFive("a"), user: alice, charge: "a", want: five},
+		{name: "mosaics, some used", setup: steps(paidFive("a"), mosaics(stickerbot.FreeMosaics+2)), user: alice, charge: "a", want: used},
+		{
+			name: "mosaics, refunded", setup: steps(paidFive("a"), mosaics(stickerbot.FreeMosaics+1), refundedA),
+			user: alice, charge: "a", want: refund,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv()
-			paidEach(alice, "a")(t, e)
+			tt.setup(t, e)
 
 			r, err := e.svc.Receipt(context.Background(), tt.user, tt.charge)
 
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, stickerbot.Receipt{
-				ChargeID: "a", Product: stickerbot.ProProduct, Amount: stickerbot.ProPrice, PaidAt: clockStart,
-				Grant: stickerbot.Grant{Start: clockStart, End: clockStart.Add(stickerbot.ProPeriod)},
-			}, r)
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Equal(t, tt.want, r)
 		})
 	}
 }

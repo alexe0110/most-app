@@ -8,23 +8,23 @@ import (
 )
 
 // CompletePayment settles a charge Telegram has taken and records it once. A
-// charge for an offer ever sold, paid by the user its invoice was issued to,
-// extends their Pro by that offer's period. Any other charge is recorded as
-// charged with its issue and no Pro: the Stars are taken, so support refunds
-// it. Telegram may deliver the same charge twice; the second time changes
-// nothing.
+// charge for an offer ever sold, on sale now or not, paid by the user its
+// invoice was issued to, gives them what that offer buys: a longer Pro or
+// mosaics. Any other charge is recorded as charged with its issue and gives
+// nothing: the Stars are taken, so support refunds it. Telegram may deliver the
+// same charge twice; the second time changes nothing.
 func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, error) {
 	offer, issue := settle(p)
 	if issue == "" && p.User == "" {
 		issue = IssueNoProfile
 	}
 	p.Product, p.Issue = offer.Product, issue
-	period := offer.Period
 	if issue != "" {
-		period = 0
+		offer.Period, offer.Units = 0, 0
 	}
+	p.Units = offer.Units
 	now := s.now()
-	st, err := s.repo.AddPayment(ctx, p, period, now)
+	st, err := s.repo.AddPayment(ctx, p, offer.Period, now)
 	if err != nil {
 		return Settlement{}, fmt.Errorf("record payment: %w", err)
 	}
@@ -43,11 +43,11 @@ func (s *Service) CompletePayment(ctx context.Context, p Payment) (Settlement, e
 	return st, nil
 }
 
-// Refund returns a payment's Stars and takes the unused rest of its grant off
-// the payer's Pro (Retract). Only the bot's admin may call it; the adapter
-// checks that. A charge the bot never recorded (the database failed) is
-// refunded to payer, the payer's Telegram id from the log; payer 0 means
-// "look it up".
+// Refund returns a payment's Stars and takes back what the payer has not used of
+// it: the rest of its grant (Retract) or the mosaics left. Only the bot's admin
+// may call it; the adapter checks that. A charge the bot never recorded (the
+// database failed) is refunded to payer, the payer's Telegram id from the log;
+// payer 0 means "look it up".
 func (s *Service) Refund(ctx context.Context, chargeID string, payer int64) (Refund, error) {
 	p, err := s.repo.Payment(ctx, chargeID)
 	unrecorded := errors.Is(err, ErrNotFound) && payer != 0
@@ -76,12 +76,13 @@ func (s *Service) Refund(ctx context.Context, chargeID string, payer int64) (Ref
 
 // RecordRefund applies a refund Telegram confirmed, without reissuing it. It
 // is the one idempotent path for every refund: the admin's, Telegram's
-// notice and reconciliation; ErrAlreadyRefunded the second time.
+// notice and reconciliation; ErrAlreadyRefunded the second time, with the
+// refund as recorded.
 func (s *Service) RecordRefund(ctx context.Context, chargeID string, payer int64) (Refund, error) {
 	now := s.now()
 	r, err := s.repo.RefundPayment(ctx, chargeID, payer, now)
 	if err != nil {
-		return Refund{}, fmt.Errorf("record refunded payment: %w", err)
+		return r, fmt.Errorf("record refunded payment: %w", err)
 	}
 	if !r.ProUntil.After(now) {
 		// Pro has ended: adapters never show a past date.

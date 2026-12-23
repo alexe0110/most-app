@@ -83,6 +83,27 @@ func TestRestart_mosaicPreview(t *testing.T) {
 	require.Equal(t, []int{20}, e.sets.Sizes())
 }
 
+// A purchase begun before the restart goes on: its button and its invoice name all
+// they need. The picture it was for is gone, so the thanks ask for one.
+func TestRestart_purchase(t *testing.T) {
+	e := salesEnv(t, true)
+	e.useUpFree()
+	limit := e.mosaicOf("ph1")
+	e.resetDialogs()
+
+	e.press(limit.named(t, fiveButton))
+	require.Equal(t, "true", e.preCheckout(e.api.last(t, "sendInvoice").form["payload"], 49).form["ok"])
+	e.mosaicOf("ph2")
+	e.paidFive("ch1")
+	back := e.api.lastText(t)
+	e.resetDialogs()
+	e.press(back.named(t, toMosaic))
+	require.Equal(t, "Эта картинка устарела — пришли её ещё раз.", e.lastToast())
+
+	e.press(e.mosaicOf("ph2").named(t, makePaid))
+	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
+}
+
 // A process that died after Telegram made the mosaic's set left the attempt in the
 // database: the recovery of the next one stores the pack and gives the user the
 // link, once.

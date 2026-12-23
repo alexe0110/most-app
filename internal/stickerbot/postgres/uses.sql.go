@@ -86,6 +86,23 @@ func (q *Queries) DeleteEventsBefore(ctx context.Context, before pgtype.Timestam
 	return err
 }
 
+const insertEvent = `-- name: InsertEvent :exec
+insert into stickers.events (user_id, name, props)
+values ($1, $2, $3)
+`
+
+type InsertEventParams struct {
+	UserID pgtype.UUID
+	Name   string
+	Props  []byte
+}
+
+// An empty user_id stores the event anonymously.
+func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
+	_, err := q.db.Exec(ctx, insertEvent, arg.UserID, arg.Name, arg.Props)
+	return err
+}
+
 const insertMosaicUse = `-- name: InsertMosaicUse :exec
 insert into stickers.mosaic_uses (id, user_id, source, payment_id, set_name, title, cols, rows, created_at)
 values ($1, $2, $3,

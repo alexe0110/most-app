@@ -22,7 +22,7 @@ func TestPaymentsAndPro(t *testing.T) {
 	u := f.user(t)
 	charge := uniqueName("ch")
 	p := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(1, time.Now()),
+		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	at := time.Now().Truncate(time.Microsecond) // what Postgres keeps
@@ -97,21 +97,21 @@ func TestPaymentWithoutGrant(t *testing.T) {
 		{
 			name: "support case, recorded as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: 149,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "amount beyond 32 bits: a case, stored as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: math.MaxInt32 + 1,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: math.MaxInt32 + 1,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "unlinked charge",
 			p: stickerbot.Payment{
-				TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: stickerbot.ProPrice,
+				TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: stickerbot.ProPrice,
 				Product: stickerbot.ProProduct,
 			},
 			period: stickerbot.ProPeriod,
@@ -147,7 +147,7 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.True(t, set.ProUntil.IsZero(), "no Pro")
 
 	refunded := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
+		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: 149,
 		Issue: stickerbot.IssueUnknownOffer,
 	}
 	_, err = f.repo.AddPayment(ctx, refunded, 0, time.Now())
@@ -157,6 +157,67 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	open, err := f.repo.OpenPaymentCases(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 2, open, "only the unrefunded support cases are open")
+}
+
+// A refund says what the purchase paid for, attempts still unsettled included, and
+// says it again when repeated. The receipt counts the same.
+func TestRefundOfMosaics(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	tests := []struct {
+		name                        string
+		committed, reserved, failed int
+		used                        int
+	}{
+		{name: "unused"},
+		{name: "given back", failed: 2},
+		{name: "partly used", committed: 1, reserved: 1, failed: 1, used: 2},
+		{name: "fully used", committed: 5, used: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := f.user(t)
+			for range stickerbot.FreeMosaics {
+				f.reserve(t, u, time.Now())
+			}
+			charge := f.buy(t, u, 5)
+			for range tt.failed {
+				_, err := f.repo.ReleaseUse(ctx, f.reserve(t, u, time.Now()).ID)
+				require.NoError(t, err)
+			}
+			for range tt.committed {
+				p, err := f.repo.CreatePack(ctx, packOf(f.reserve(t, u, time.Now())))
+				require.NoError(t, err)
+				require.NoError(t, f.repo.DeletePack(ctx, u, p.ID), "a deleted one is used too")
+			}
+			for range tt.reserved {
+				f.reserve(t, u, time.Now())
+			}
+			other := f.buy(t, u, 1)
+
+			r, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
+
+			require.NoError(t, err)
+			require.Equal(t, 5, r.Payment.Units)
+			require.Equal(t, tt.used, r.Used)
+			again, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
+			require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+			require.Equal(t, r.Payment, again.Payment)
+			require.Equal(t, tt.used, again.Used)
+			one, err := f.repo.Receipt(ctx, u, charge)
+			require.NoError(t, err)
+			require.Equal(t, 5, one.Units)
+			require.Equal(t, tt.used, one.Used)
+			require.False(t, one.RefundedAt.IsZero())
+			all, err := f.repo.Receipts(ctx, u, stickerbot.MaxReceipts)
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+			require.Contains(t, all, one)
+			a, err := f.repo.Allowance(ctx, u, time.Now())
+			require.NoError(t, err)
+			require.Equal(t, []stickerbot.Lot{{ChargeID: other, Left: 1}}, a.Lots, "another purchase stays")
+		})
+	}
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {
@@ -177,7 +238,7 @@ func TestConcurrentRefundAndPayment(t *testing.T) {
 		first, second := base+"1", base+"2"
 		pay := func(charge string) error {
 			_, err := f.repo.AddPayment(ctx, stickerbot.Payment{
-				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(7, time.Now()),
+				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 7, time.Now()),
 				Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 			}, stickerbot.ProPeriod, time.Now())
 			return err
@@ -243,7 +304,7 @@ func TestPaymentWritesRollBack(t *testing.T) {
 	ctx := t.Context()
 	u := f.user(t)
 	p := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7, time.Now()),
+		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 7, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	paid, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, time.Now())

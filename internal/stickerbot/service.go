@@ -47,6 +47,9 @@ type Service struct {
 	// never while holding them: a batch takes locks for each of its images.
 	batches *userLocks
 	media   *admission.Budget
+	// mosaicSales offers mosaics by the piece and lets their invoices be charged.
+	// What is bought already does not depend on it.
+	mosaicSales bool
 }
 
 // Option tunes a Service.
@@ -57,6 +60,9 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 
 // WithLogger sets the logger; the default discards.
 func WithLogger(log *slog.Logger) Option { return func(s *Service) { s.log = log } }
+
+// WithMosaicSales sells mosaics by the piece; the default sells only Pro.
+func WithMosaicSales(on bool) Option { return func(s *Service) { s.mosaicSales = on } }
 
 // Titles are the default pack titles; they are user-facing text, so the
 // inbound adapter owns them and main passes them in.

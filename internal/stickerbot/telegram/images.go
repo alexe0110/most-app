@@ -269,9 +269,6 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 		return
 	}
 	left, _ = h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
-		if mosaicRefused(err) {
-			return p.text, mosaicLimitKeyboard(tok, d)
-		}
 		return p.text, draftKeyboard(tok, d)
 	})
 	h.st.putBack(tok, d)
@@ -284,7 +281,7 @@ func draftKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	case d.image && d.stage == stagePreview:
 		return previewKeyboard(tok, d)
 	case d.image && d.stage == stageMosaic:
-		return mosaicKeyboard(tok, d)
+		return mosaicKeyboard(tok, d, nil) // it was about to be made, so there is nothing to offer
 	case d.image:
 		again := cbRetryView
 		if d.stage == stageCaption {

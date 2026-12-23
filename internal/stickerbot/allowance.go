@@ -49,6 +49,16 @@ func (a Allowance) Choose(now time.Time, shown UseSource) (source UseSource, cha
 	return UsePaid, a.Lots[0].ChargeID, nil
 }
 
+// next is what the next mosaic takes once the user is told so; empty if there is
+// nothing left.
+func (a Allowance) next(now time.Time) UseSource {
+	source, _, err := a.Choose(now, UsePaid)
+	if err != nil {
+		return "" // ErrMosaicLimit: a purchase is shown
+	}
+	return source
+}
+
 func (a Allowance) pro(now time.Time) bool { return Settings{ProUntil: a.ProUntil}.Pro(now) }
 
 // freeLeft is how many free mosaics remain, -1 with Pro.

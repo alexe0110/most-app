@@ -66,18 +66,33 @@ const (
 	textDeleteUnconfirmed = "⚠️ Telegram не дал ясного ответа, и я не знаю, удалился ли стикер. Таких в паке было несколько: открой пак и посмотри, сколько осталось, прежде чем удалять ещё раз."
 
 	textMosaicPreviewWork = "⏳ Готовлю превью мозаики…"
-	// The preview: the question, then what applies of the rest, then textMosaicPremium.
+	// The preview: the question, or textMosaicShown when there is nothing left to
+	// make it with; then what applies of the rest, with one of the five lines about
+	// what the mosaic takes; then textMosaicPremium.
 	textMosaicPreview = "Сделать мозаику %s из %d эмодзи?" // grid, tiles
+	textMosaicShown   = "Мозаика %s из %d эмодзи."         // the same
 	textMosaicLines   = "\nЛинии — только на превью, в самих эмодзи их нет."
 	textMosaicCrop    = "\n\nКартинка не помещается в эту сетку целиком: по краям пропадёт около %d\u00a0%%." // percent
 	textMosaicPremium = "\n\nОтправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, Most Stickers Pro её не заменяет."
-	// textMosaicRefused and textMosaicUnsure come before the text of the preview.
-	textMosaicRefused = "⚠️ Telegram не принял превью. Мозаику я ещё не делал: можно повторить или сделать её без превью.\n\n"
-	textMosaicUnsure  = "⚠️ Telegram не дал ясного ответа, и я не знаю, дошло ли превью. Мозаику я ещё не делал: можно повторить или сделать её без превью.\n\n"
-	textMosaicLeft    = "\n\nБесплатных мозаик осталось: %d из %d за 30 дней."                    // left, total
-	textMosaicLimit   = "Бесплатные мозаики закончились: %d за 30 дней. С Pro — без ограничений." // total
-	textMosaicWork    = "⏳ Режу картинку на %d эмодзи…"                                           // tiles
-	textMosaicDone    = "✅ Мозаика %s готова. Открой пак и добавь его себе."                      // grid
+	// textMosaicRefused and textMosaicUnsure come before the text of the preview,
+	// with textMosaicBlind if the mosaic can be made and textMosaicAgain if not.
+	textMosaicRefused = "⚠️ Telegram не принял превью. Мозаику я ещё не делал: "
+	textMosaicUnsure  = "⚠️ Telegram не дал ясного ответа, и я не знаю, дошло ли превью. Мозаику я ещё не делал: "
+	textMosaicBlind   = "можно повторить или сделать её без превью.\n\n"
+	textMosaicAgain   = "превью можно повторить.\n\n"
+	// textMosaicChanged comes before the text of the preview shown again instead of making the mosaic.
+	textMosaicChanged = "Мозаику я ещё не делал: с прошлого превью изменилось, что на неё уйдёт.\n\n"
+	textMosaicPro     = "\n\nУ тебя Pro: на эту мозаику ничего не уйдёт."
+	textMosaicFree    = "\n\nБесплатных мозаик осталось: %d из %d за %s, на эту уйдёт одна."                       // left, total, days
+	textMosaicPaid    = "\n\nБесплатные мозаики закончились, на эту уйдёт одна купленная. Купленных осталось: %d." // left
+	textMosaicNone    = "\n\nБесплатные мозаики закончились: %d за %s. С Pro — без ограничений."                   // total, days
+	textMosaicNoneBuy = "\n\nБесплатные мозаики закончились: %d за %s. Можно купить ещё или взять Pro — с ним без ограничений."
+	// textMosaicLimit and textMosaicUnasked are for a mosaic whose preview cannot be
+	// shown again: the user has already sent another picture.
+	textMosaicLimit   = "Мозаику не сделал: бесплатные закончились, %d за %s. Как делать ещё — смотри в /pro." // total, days
+	textMosaicUnasked = "Мозаику не сделал: бесплатные закончились, а купленную без твоего согласия не трачу. Пришли картинку ещё раз."
+	textMosaicWork    = "⏳ Режу картинку на %d эмодзи…"                      // tiles
+	textMosaicDone    = "✅ Мозаика %s готова. Открой пак и добавь его себе." // grid
 	// textMosaicByHand follows textMosaicDone unless the assembled mosaic came as a message.
 	textMosaicByHand = "\n\nЧтобы собрать картинку, отправь эмодзи из пака одним сообщением, по порядку. " +
 		"Рядов: %d, эмодзи в каждом: %d, новый ряд — с новой строки. Нужен Telegram Premium." // rows, columns
@@ -139,35 +154,67 @@ const (
 
 	textProOn = "⭐ Pro до %s: мозаики без ограничений, новые и переименованные паки — без @%s в названии. " +
 		"Остальные названия сами не меняются." // date, bot
-	textProOff = "Most Stickers Pro — %d ⭐ на 30 дней:\n" +
-		"• мозаики из эмодзи без ограничений (бесплатно — %d за 30 дней);\n" +
+	textProOff = "Most Stickers Pro — %d ⭐ на %s:\n" +
+		"• мозаики из эмодзи без ограничений (бесплатно — %d за %s);\n" +
 		"• новые и переименованные паки — без @%s в названии, остальные названия сами не меняются.\n\n" +
-		"Оплата разовая, без автопродления. Обычные стикеры бесплатны всегда." // price, free, bot
-	textInvoiceTitle  = "Most Stickers Pro"
-	textInvoiceDesc   = "30 дней: мозаики без ограничений, новые и переименованные паки — без @бота в названии. Без автопродления."
-	textInvoiceLabel  = "Pro на 30 дней"
-	textOrderStale    = "Это предложение устарело. Открой /pro ещё раз."
-	textCheckoutBusy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
-	textPaid          = "⭐ Спасибо! Pro активен до %s." // date
-	textPaidFailed    = "Оплата прошла, но я не смог её записать. Включу Pro сам в течение нескольких минут, а если нет — напиши в /paysupport."
-	textPaidCase      = "Оплату получил, но включить Pro сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
-	textPaidAgain     = "Этот платёж уже учтён."
-	textPaidRecovered = "⭐ Нашёл твою оплату — Pro активен до %s." // date
-	textTerms         = "Условия Most Stickers:\n" +
+		"Оплата разовая, без автопродления. Обычные стикеры бесплатны всегда." // price, days, free, days, bot
+	// textProPieces ends /pro while mosaics are sold by the piece.
+	textProPieces = "\n\nМозаики можно купить и отдельно. Со временем они не сгорают: трачу их, когда нет Pro и закончились бесплатные."
+
+	// The balance: a line for each part the user has, in /pro and after a purchase.
+	textBalanceFree    = "Бесплатных мозаик осталось: %d из %d за %s." // left, total, days
+	textBalancePaid    = "Купленных мозаик осталось: %d."
+	textBalancePaidPro = "Купленных мозаик осталось: %d. Пока действует Pro, они не тратятся."
+	textBalancePending = "Ещё проверяю, создались ли мозаики: %d. За несозданную ничего не спишется."
+
+	textInvoiceTitle = "Most Stickers Pro"
+	textInvoiceDesc  = "%s: мозаики без ограничений, новые и переименованные паки — без @бота в названии. Без автопродления." // days
+	textInvoiceLabel = "Pro на %s"                                                                                            // days
+	// The invoice for mosaics by the piece; the number and the noun make its label.
+	textInvoiceMosaics     = "%d %s из эмодзи" // number, noun
+	textInvoiceMosaicsDesc = "Сверх бесплатных. Со временем не сгорают: трачу их, когда нет Pro и закончились бесплатные, и предупреждаю об этом до создания мозаики. Оплата разовая."
+	textNotOnSale          = "Этого предложения больше нет — загляни в /pro"
+	textOrderStale         = "Это предложение устарело. Открой /pro ещё раз."
+	textCheckoutBusy       = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
+	textPaid               = "⭐ Спасибо! Pro активен до %s." // date
+	textPaidMosaics        = "✅ Спасибо! Куплено: %s."       // what
+	textPaidFailed         = "Оплата прошла, но я не смог её записать. Выдам покупку сам в течение нескольких минут, а если нет — напиши в /paysupport."
+	textPaidCase           = "Оплату получил, но выдать покупку сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
+	textPaidAgain          = "Этот платёж уже учтён."
+	textPaidRecovered      = "⭐ Нашёл твою оплату — Pro активен до %s." // date
+	textPaidFound          = "✅ Нашёл твою оплату. Куплено: %s."        // what
+	// What comes after a purchase, last in its message.
+	textPaidBack = "Можно вернуться к мозаике, которую ты смотрел. Сделаю её, когда подтвердишь."
+	textPaidNext = "Пришли картинку — сделаю мозаику."
+	// textTerms takes the days of Pro and textTermsMosaics, or "" for a user who has
+	// no purchased mosaics and cannot buy them.
+	textTerms = "Условия Most Stickers:\n" +
 		"• Стикеры и паки создаются в Telegram от твоего имени и принадлежат тебе.\n" +
 		"• Не присылай картинки, на которые у тебя нет прав, и запрещённое правилами Telegram.\n" +
-		"• Pro — разовая покупка на 30 дней за звёзды Telegram, без автопродления.\n" +
-		"• Если Pro не заработал, напиши в /paysupport — верну звёзды.\n" +
-		"• Возврат звёзд снимает только неиспользованные дни этой покупки; дни других покупок остаются.\n" +
+		"• Pro — разовая покупка на %s за звёзды Telegram, без автопродления.\n" +
+		"• Если покупка не заработала, напиши в /paysupport — верну звёзды.\n" +
+		"• Возврат звёзд за Pro снимает только неиспользованные дни этой покупки; дни других покупок остаются.\n%s" +
 		"• Картинки я не храню: после обработки они остаются только в Telegram.\n" +
 		"• Удалить свои данные — кнопка в /help."
-	textRefunded          = "Вернул звёзды. Pro плательщика — до %s." // date
-	textRefundedOff       = "Вернул звёзды. Pro у плательщика нет."
-	textRefundTwice       = "Этот платёж уже возвращён."
-	textRefundedStars     = "Вернул звёзды. Платёж не привязан к аккаунту, так что Pro не трогал."
-	textRefundNotice      = "Звёзды за Pro вернулись. Pro активен до %s." // date
-	textRefundNoticeOff   = "Звёзды за Pro вернулись, Pro выключен."
-	textRefundNoticePlain = "Звёзды за Pro вернулись."
+	textTermsMosaics = "• Купленные мозаики со временем не сгорают, но пропадут, если удалить свои данные. " +
+		"Трачу их, когда нет Pro и закончились бесплатные, и предупреждаю об этом до создания мозаики.\n" +
+		"• Возврат звёзд за мозаики снимает только неиспользованные мозаики этой покупки; готовые остаются у тебя.\n"
+	textRefunded        = "Вернул звёзды за Pro. У плательщика Pro до %s." // date
+	textRefundedOff     = "Вернул звёзды за Pro. Сейчас Pro у плательщика нет."
+	textRefundedMosaics = "Вернул звёзды за %s. Использовано из покупки: %d, снято: %d. Готовые мозаики остаются у плательщика." // what, used, taken back
+	textRefundedCase    = "Вернул звёзды. По этому платежу ничего не выдавалось, так что больше ничего не поменялось."
+	textRefundTwice     = "Этот платёж уже возвращён."
+	textRefundedStars   = "Вернул звёзды. Платёж не привязан к аккаунту, так что больше ничего не поменялось."
+	textRefundNotice    = "Звёзды за Pro вернулись. Pro активен до %s." // date
+	textRefundNoticeOff = "Звёзды за Pro вернулись, Pro выключен."
+	// textRefundNoticePlain is for a charge that gave nothing or is not known; a
+	// purchase is named, and for mosaics what applies of the rest follows.
+	textRefundNoticePlain = "Звёзды вернулись."
+	textRefundNoticeFor   = "Звёзды за %s вернулись." // what: textPro or a number of mosaics
+	textPro               = "Pro"
+	textRefundNoticeMade  = " Готовые мозаики остаются у тебя."
+	textRefundNoticeTaken = " Неиспользованные больше недоступны: %d."
+	textRefundNoticeOther = " Из других покупок осталось: %d."
 	textRefundUnknown     = "Платёж не найден в базе. Если он есть в логе, добавь id плательщика: /refund <charge_id> <tg_user_id>"
 	textRefundUsage       = "Формат: /refund <telegram_payment_charge_id> [tg_user_id плательщика, если платежа нет в базе]"
 
@@ -175,7 +222,8 @@ const (
 		"добавлять стикеры в старые паки больше не смогу.\n\n" +
 		"Сами паки останутся в Telegram — удалить их можно в @Stickers. " +
 		"Платежи храню, чтобы можно было вернуть звёзды. Данные в других ботах Most не трогаю."
-	textWipePro  = "\n\n⭐ Pro до %s тоже пропадёт." // date
+	textWipePro  = "\n\n⭐ Pro до %s тоже пропадёт."        // date
+	textWipePaid = "\n\n🧩 Купленные мозаики пропадут: %d." // left
 	textWiped    = "🗑 Удалил твои данные. Паки остались в Telegram. Пришли картинку — начну новый пак."
 	textWipeKept = "Хорошо, ничего не удаляю."
 
@@ -251,6 +299,10 @@ const (
 	imageOne, imageFew, imageMany       = "картинка", "картинки", "картинок"
 	addedOne, addedFew, addedMany       = "стикер", "стикера", "стикеров"
 	retriedOne, retriedFew, retriedMany = "картинку", "картинки", "картинок"
+	mosaicOne, mosaicFew, mosaicMany    = "мозаика", "мозаики", "мозаик"
+	refundOne, refundFew, refundMany    = "мозаику", "мозаики", "мозаик" // what the Stars are returned for
+	starOne, starFew, starMany          = "звезду", "звезды", "звёзд"    // a price
+	dayOne, dayFew, dayMany             = "день", "дня", "дней"
 )
 
 // Support: /feedback and /paysupport (platform/feedback). The fallback contact
@@ -267,7 +319,7 @@ const (
 	// textFeedbackAnswer comes before the team's reply, which is copied right after it.
 	textFeedbackAnswer = "Ответ от команды Most:"
 
-	textPayPrompt = "Опиши, что случилось с оплатой и когда: например, звёзды списались, а Pro не включился. Можно приложить скриншот."
+	textPayPrompt = "Опиши, что случилось с оплатой и когда: например, звёзды списались, а покупка не появилась. Можно приложить скриншот."
 	textPayPick   = "О каком платеже пишешь? Команда увидит его сумму, дату и статус."
 	textPayPicked = "Платёж: %s" // receipt label
 	textPayStale  = "Список платежей устарел. Отправь /paysupport ещё раз."
@@ -282,10 +334,11 @@ const (
 	textPayFromUnlinked     = "команда /paysupport; без привязки к платежу"
 	// textPayFromReceipt: product, amount, paid date, status, charge id (for /refund).
 	textPayFromReceipt = "команда /paysupport\nПлатёж: %s, %d ⭐, оплачен %s\nСтатус: %s\nCharge id: %s"
-	textReceiptPro     = "Pro до %s"             // grant end
-	textReceiptCase    = "ждёт поддержки (%s)"   // issue
-	textReceiptRefund  = "звёзды возвращены %s"  // refund date
-	textReceiptNoGrant = "период Pro не записан" // a charge recorded before grants were
+	textReceiptPro     = "Pro до %s"                     // grant end
+	textReceiptMosaics = "мозаик использовано: %d из %d" // used, bought
+	textReceiptCase    = "ждёт поддержки (%s)"           // issue
+	textReceiptRefund  = "звёзды возвращены %s"          // refund date; textReceiptMosaics may follow
+	textReceiptNoGrant = "период Pro не записан"         // a charge recorded before grants were
 	// What the team hears after answering a user.
 	textFeedbackDelivered    = "Доставлено"
 	textFeedbackBlocked      = "Не доставлено: пользователь заблокировал бота"
@@ -297,6 +350,8 @@ const (
 const (
 	btnMosaic     = "🧩 Мозаика из эмодзи"
 	btnMakeMosaic = "Сделать мозаику"
+	btnMakePaid   = "Сделать за 1 купленную" // instead of btnMakeMosaic when a purchase pays
+	btnToMosaic   = "🧩 Вернуться к мозаике"
 	btnAdd        = "➕ Добавить"
 	btnEmoji      = "✏️ Изменить эмодзи"
 	btnUndo       = "↩️ Отменить добавление"
@@ -323,10 +378,12 @@ const (
 	btnToPack     = "⬅️ К паку"
 	btnMosaics    = "🧩 Мозаики"
 	btnStickers   = "📦 Стикер-паки"
-	btnBuy        = "⭐ Pro за %d звёзд" // price
+	btnBuy        = "⭐ Pro за %d %s"    // price, noun
+	btnBuyMosaics = "🧩 %d %s за %d %s"  // number, noun, price, noun
 	btnExtend     = "⭐ Продлить за %d"  // price
 	btnReceiptPro = "Pro · %d ⭐ · %s"   // amount, paid date
 	btnReceipt    = "%d ⭐ · %s"         // amount, paid date
+	btnReceiptOf  = "🧩 ×%d · %d ⭐ · %s" // mosaics, amount, paid date
 	btnUnlinked   = "Без привязки к платежу"
 )
 

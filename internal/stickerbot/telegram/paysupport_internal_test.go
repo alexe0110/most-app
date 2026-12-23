@@ -14,6 +14,7 @@ func TestReceiptContext(t *testing.T) {
 	paid := time.Date(2026, 12, 21, 23, 30, 0, 0, time.UTC)
 	grant := stickerbot.Grant{Start: paid, End: paid.Add(stickerbot.ProPeriod)}
 	pro := stickerbot.Receipt{ChargeID: "ch1", Product: stickerbot.ProProduct, Amount: 99, PaidAt: paid, Grant: grant}
+	five := stickerbot.Receipt{ChargeID: "ch1", Product: stickerbot.MosaicPackProduct, Amount: 49, PaidAt: paid, Units: 5, Used: 2}
 	tests := []struct {
 		name       string
 		edit       func(*stickerbot.Receipt)
@@ -32,6 +33,14 @@ func TestReceiptContext(t *testing.T) {
 		{
 			name: "a legacy charge", wantLabel: "99 ⭐ · 21.12.2026", wantStatus: "Статус: период Pro не записан",
 			edit: func(r *stickerbot.Receipt) { r.Product, r.Grant = "", stickerbot.Grant{} },
+		},
+		{
+			name: "mosaics", wantLabel: "🧩 ×5 · 49 ⭐ · 21.12.2026", wantStatus: "Платёж: mosaic5, 49 ⭐, оплачен 21.12.2026\nСтатус: мозаик использовано: 2 из 5\n",
+			edit: func(r *stickerbot.Receipt) { *r = five },
+		},
+		{
+			name: "mosaics refunded", wantLabel: "🧩 ×5 · 49 ⭐ · 21.12.2026", wantStatus: "Статус: звёзды возвращены 25.12.2026; мозаик использовано: 2 из 5\n",
+			edit: func(r *stickerbot.Receipt) { *r = five; r.RefundedAt = paid.Add(4 * 24 * time.Hour) },
 		},
 	}
 	for _, tt := range tests {

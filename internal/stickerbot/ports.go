@@ -49,6 +49,8 @@ type Repo interface {
 	// first (equal times by id): at most limit of those that come after the
 	// given one; the zero StaleUse begins.
 	StaleUses(ctx context.Context, t time.Time, after StaleUse, limit int) ([]StaleUse, error)
+	// RecordEvent stores a product event.
+	RecordEvent(ctx context.Context, e Event) error
 	// DeleteEventsBefore deletes the product events of all users made before t.
 	DeleteEventsBefore(ctx context.Context, t time.Time) error
 	Settings(ctx context.Context, user UserID) (Settings, error)
@@ -72,7 +74,7 @@ type Repo interface {
 	// unused rest of its grant (Retract), and the payer's later grants and Pro
 	// end move back by as much, in one transaction; mosaics it bought and not
 	// reserved yet are gone with it. ErrAlreadyRefunded if it was refunded
-	// before.
+	// before, with the refund as recorded.
 	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
 	// OpenPaymentCases counts the charges that wait for support: recorded
 	// with an issue and not refunded.

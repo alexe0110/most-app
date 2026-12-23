@@ -129,7 +129,7 @@ func wire(ctx context.Context, cfg config.Stickers, pool *pgxpool.Pool, log *slo
 		Payments:  payments,
 		Feedback:  postgres.NewFeedback(pool),
 	}, username, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
-		stickerbot.WithLogger(log))
+		stickerbot.WithLogger(log), stickerbot.WithMosaicSales(cfg.MosaicSales))
 	tgbot.OnIntakeStart(telegram.Register(api, telegram.Deps{
 		AlbumTimer: tgbot.AfterFunc,
 		Log:        log, Svc: svc, Support: cfg.Support, FeedbackChatID: cfg.FeedbackChatID,

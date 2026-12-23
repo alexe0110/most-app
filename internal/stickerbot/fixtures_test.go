@@ -32,7 +32,7 @@ type env struct {
 	now   time.Time
 }
 
-func newEnv(conv stickerbot.Converter) *env {
+func newEnv(conv stickerbot.Converter, opts ...stickerbot.Option) *env {
 	e := &env{now: clockStart, files: &stickerbottest.Script{}}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
 	registered(nil, e)
@@ -40,7 +40,7 @@ func newEnv(conv stickerbot.Converter) *env {
 	e.pay = &stickerbottest.FakePayments{}
 	e.svc = stickerbot.NewService(stickerbot.Ports{
 		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
-	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"}, stickerbot.WithClock(e.clock))
+	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"}, append(opts, stickerbot.WithClock(e.clock))...)
 	return e
 }
 
@@ -75,9 +75,27 @@ func parallel(n int, fn func(i int)) {
 }
 
 func proPayment(u stickerbot.User, charge string) stickerbot.Payment {
+	return paymentFor(u, charge, stickerbot.ProOffer())
+}
+
+func paymentFor(u stickerbot.User, charge string, o stickerbot.Offer) stickerbot.Payment {
 	return stickerbot.Payment{
-		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID, clockStart),
-		Currency: stars.Currency, Amount: stickerbot.ProPrice,
+		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(o.Product, u.TgID, clockStart),
+		Currency: stars.Currency, Amount: o.Price,
+	}
+}
+
+// fiveMosaics is the pack of mosaics. It is not on sale in the default env: a
+// charge for it settles all the same.
+func fiveMosaics() stickerbot.Offer {
+	return stickerbot.Offer{Product: stickerbot.MosaicPackProduct, Price: stickerbot.MosaicPackPrice, Units: stickerbot.MosaicPackUnits}
+}
+
+// paidFive delivers alice's charge for five mosaics.
+func paidFive(charge string) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		_, err := e.svc.CompletePayment(t.Context(), paymentFor(alice, charge, fiveMosaics()))
+		require.NoError(t, err)
 	}
 }
 

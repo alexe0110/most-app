@@ -68,9 +68,11 @@ func explain(err error) problem {
 		return problem{textBadEmojiTg, true}
 	case errors.Is(err, stickerbot.ErrBadGrid):
 		return problem{textMosaicTooThin, false}
-	case mosaicRefused(err):
-		// It works again after a purchase: the draft waits for that.
-		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), true}
+	// The preview is shown again for these two; the text is for when it cannot be.
+	case errors.Is(err, stickerbot.ErrMosaicLimit):
+		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}
+	case errors.Is(err, stickerbot.ErrPaidNotShown):
+		return problem{textMosaicUnasked, false}
 	case errors.Is(err, stickerbot.ErrStickerCopies):
 		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
@@ -85,9 +87,9 @@ func explain(err error) problem {
 	return problem{textFailed, true}
 }
 
-// mosaicRefused reports that the user has no free mosaic for the one they asked
-// for. No screen offers to spend a purchased one, so ErrPaidNotShown reads the
-// same to them.
+// mosaicRefused reports that a mosaic cannot be made on the terms its preview
+// named: there is nothing left for it, or only a purchase the preview did not
+// name.
 func mosaicRefused(err error) bool {
 	return errors.Is(err, stickerbot.ErrMosaicLimit) || errors.Is(err, stickerbot.ErrPaidNotShown)
 }

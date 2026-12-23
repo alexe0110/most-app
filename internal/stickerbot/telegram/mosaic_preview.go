@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,10 +20,14 @@ func (h *handlers) onMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 	h.previewMosaic(ctx, b, q, tok, stickerbot.Grid{})
 }
 
+// gridBelow ends the data of a grid button on a message below the mosaic's, the
+// one that thanks for a purchase: the preview then comes in a new message there.
+const gridBelow = ":n"
+
 // onGrid shows the mosaic with the grid of the button. It never makes one, so a
 // button on an old message is safe.
 func (h *handlers) onGrid(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
-	tok, g, ok := parseGridData(rest)
+	tok, g, ok := parseGridData(strings.TrimSuffix(rest, gridBelow))
 	if !ok {
 		h.out(b).Answer(ctx, q.ID)
 		return
@@ -54,6 +59,9 @@ func (h *handlers) previewMosaic(ctx context.Context, b *bot.Bot, q *models.Call
 		return
 	}
 	d.change()
+	if strings.HasSuffix(q.Data, gridBelow) && d.msg != 0 {
+		d.leavePhoto()
+	}
 	d.stage, d.grid = stageMosaicRender, g
 	h.st.prompted(tok, d) // before the screen: a preview being made no longer counts
 	left := h.showDraft(ctx, b, &d, textMosaicPreviewWork, nil)
@@ -61,17 +69,44 @@ func (h *handlers) previewMosaic(ctx context.Context, b *bot.Bot, q *models.Call
 	unlock()
 	h.answerSoon(ctx, b, q)
 	h.dropMessage(ctx, b, d.chat, left)
-	h.makeMosaicPreview(ctx, b, tok, d)
+	h.makeMosaicPreview(ctx, b, tok, d, false)
+}
+
+// previewMosaicAgain shows the preview once more, with its new terms, in place of
+// a mosaic refused by them: a taken draft goes back to where it was asked about.
+// It reports false if the picture is no longer the user's newest.
+func (h *handlers) previewMosaicAgain(ctx context.Context, b *bot.Bot, tok string, d draft) bool {
+	waitCtx, cancel := replyCtx(ctx)
+	defer cancel()
+	unlock, locked := h.st.lock(waitCtx, d.owner)
+	if !locked {
+		return false
+	}
+	owner, used := h.st.used.Get(tok)
+	if !used || owner != d.owner || !h.st.latest(tok, d.owner) {
+		unlock()
+		return false
+	}
+	d.stage = stageMosaicRender
+	h.st.putBack(tok, d)
+	left := h.showDraft(ctx, b, &d, textMosaicPreviewWork, nil)
+	h.st.prompted(tok, d)
+	unlock()
+	h.dropMessage(ctx, b, d.chat, left)
+	h.makeMosaicPreview(ctx, b, tok, d, true)
+	return true
 }
 
 // makeMosaicPreview renders the mosaic of d's grid and shows it like makePreview
 // does the sticker. The user may render one picture at a time, so a grid chosen
-// meanwhile is drawn here next, in place of the one no longer wanted.
-func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string, d draft) {
+// meanwhile is drawn here next, in place of the one no longer wanted. changed
+// says that the user agreed to other terms.
+func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string, d draft, changed bool) {
 	u, ok := userOf(ctx, &models.User{ID: d.owner})
 	if !ok {
 		return
 	}
+	var events []stickerbot.EventName
 	for again := true; again; {
 		again = false
 		p, err := h.Svc.PreviewMosaic(ctx, u, stickerbot.MosaicChoice{
@@ -88,12 +123,31 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 			if err != nil {
 				return h.mosaicPreviewFailed(ctx, b, tok, cur, err)
 			}
+			events = mosaicEvents(cur, p)
 			cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
-			cur.width, cur.height = p.Width, p.Height
-			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, p))
+			cur.width, cur.height, cur.takes = p.Width, p.Height, p.Takes
+			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, mosaicScreen{p, h.Svc.MosaicOffers(), changed}))
 		})
 		h.dropMessage(ctx, b, d.chat, left)
 	}
+	for _, name := range events {
+		h.Svc.Track(ctx, stickerbot.Event{User: u.ID, Name: name})
+	}
+}
+
+// mosaicEvents are what the preview p adds to the story of the picture d: the
+// first one offers a mosaic, the first with nothing left to make it with offers a
+// purchase. Looking at more grids repeats neither.
+func mosaicEvents(d draft, p stickerbot.MosaicPreview) []stickerbot.EventName {
+	var events []stickerbot.EventName
+	first := len(d.grids) == 0
+	if first {
+		events = append(events, stickerbot.EventMosaicOffered)
+	}
+	if p.Takes == "" && (first || d.takes != "") {
+		events = append(events, stickerbot.EventFreeLimitHit)
+	}
+	return events
 }
 
 // mosaicPreviewFailed explains why there is no preview. A photo already on the
@@ -107,40 +161,69 @@ func (h *handlers) mosaicPreviewFailed(ctx context.Context, b *bot.Bot, tok stri
 	return left
 }
 
+// mosaicScreen is a mosaic to show and what goes with it.
+type mosaicScreen struct {
+	stickerbot.MosaicPreview
+	offers  []stickerbot.Offer // of mosaics by the piece, if on sale
+	changed bool               // the user agreed to other terms, and the mosaic is not made
+}
+
 // mosaicPreview shows a mosaic before it is made.
-func mosaicPreview(tok string, p stickerbot.MosaicPreview) preview {
-	return preview{png: p.PNG, photo: mosaicPhoto, screen: func(d draft, err error) (string, *models.InlineKeyboardMarkup) {
-		text := mosaicCaption(p, d.photo == mosaicPhoto)
+func mosaicPreview(tok string, s mosaicScreen) preview {
+	return preview{png: s.PNG, photo: mosaicPhoto, screen: func(d draft, err error) (string, *models.InlineKeyboardMarkup) {
+		text := mosaicCaption(s, d.photo == mosaicPhoto)
+		instead := textMosaicBlind
+		if s.Takes == "" {
+			instead = textMosaicAgain
+		}
 		switch {
 		case tg.IsRefusal(err):
-			text = textMosaicRefused + text
+			text = textMosaicRefused + instead + text
 		case err != nil:
-			text = textMosaicUnsure + text
+			text = textMosaicUnsure + instead + text
+		case s.changed:
+			text = textMosaicChanged + text
 		}
-		return text, mosaicKeyboard(tok, d)
+		return text, mosaicKeyboard(tok, d, s.offers)
 	}}
 }
 
 // mosaicCaption asks about the mosaic and tells what the user should know
-// before it is made. The lines are named only under the photo that shows them.
-func mosaicCaption(p stickerbot.MosaicPreview, photo bool) string {
-	text := fmt.Sprintf(textMosaicPreview, p.Grid, p.Grid.Tiles())
+// before it is made, what it takes above all. The lines are named only under the
+// photo that shows them.
+func mosaicCaption(p mosaicScreen, photo bool) string {
+	ask := textMosaicPreview
+	if p.Takes == "" {
+		ask = textMosaicShown
+	}
+	text := fmt.Sprintf(ask, p.Grid, p.Grid.Tiles())
 	if photo {
 		text += textMosaicLines
 	}
 	if p.CropLoss > 0 {
 		text += fmt.Sprintf(textMosaicCrop, p.CropLoss)
 	}
-	if p.FreeLeft >= 0 {
-		text += fmt.Sprintf(textMosaicLeft, p.FreeLeft, stickerbot.FreeMosaics)
+	window := days(stickerbot.FreeWindow)
+	switch {
+	case p.Takes == stickerbot.UsePro:
+		text += textMosaicPro
+	case p.Takes == stickerbot.UseFree:
+		text += fmt.Sprintf(textMosaicFree, p.FreeLeft, stickerbot.FreeMosaics, window)
+	case p.Takes == stickerbot.UsePaid:
+		text += fmt.Sprintf(textMosaicPaid, p.PaidLeft)
+	case len(p.offers) > 0:
+		text += fmt.Sprintf(textMosaicNoneBuy, stickerbot.FreeMosaics, window)
+	default:
+		text += fmt.Sprintf(textMosaicNone, stickerbot.FreeMosaics, window)
 	}
 	return text + textMosaicPremium
 }
 
 // mosaicKeyboard is under the mosaic shown before it is made, or under the text
 // that stands for a preview Telegram did not take. The other grids are at most
-// three, so they share a row.
-func mosaicKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
+// three, so they share a row. The button that makes the mosaic says if it takes a
+// purchased one; with nothing left, offers and Pro stand in its place.
+func mosaicKeyboard(tok string, d draft, offers []stickerbot.Offer) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	if d.photo != mosaicPhoto {
 		rows = append(rows, []models.InlineKeyboardButton{button(btnRetry, cbGrid+gridData(tok, d.grid))})
@@ -154,10 +237,15 @@ func mosaicKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	if len(others) > 0 {
 		rows = append(rows, others)
 	}
-	return keyboard(append(rows,
-		[]models.InlineKeyboardButton{button(btnMakeMosaic, cbMakeMosaic+revisionData(tok, d))},
-		[]models.InlineKeyboardButton{button(btnBack, cbBackEmoji+tok)},
-	)...)
+	switch d.takes {
+	case "":
+		rows = append(rows, offerRows(append(slices.Clone(offers), stickerbot.ProOffer()), stickerbot.EntryLimit)...)
+	case stickerbot.UsePaid:
+		rows = append(rows, []models.InlineKeyboardButton{button(btnMakePaid, cbMakeMosaic+revisionData(tok, d))})
+	default:
+		rows = append(rows, []models.InlineKeyboardButton{button(btnMakeMosaic, cbMakeMosaic+revisionData(tok, d))})
+	}
+	return keyboard(append(rows, []models.InlineKeyboardButton{button(btnBack, cbBackEmoji+tok)})...)
 }
 
 // mosaicFailKeyboard leads on from a preview that failed: once more, if that may
@@ -172,15 +260,6 @@ func mosaicFailKeyboard(tok string, d draft, retry bool) *models.InlineKeyboardM
 		again = cbMosaic + tok
 	}
 	return keyboard([]models.InlineKeyboardButton{button(btnRetry, again)}, back)
-}
-
-// mosaicLimitKeyboard is what a mosaic refused for the quota offers: Pro, or
-// back to its preview, from where it can be made after the purchase too.
-func mosaicLimitKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
-	return keyboard(
-		[]models.InlineKeyboardButton{button(fmt.Sprintf(btnBuy, stickerbot.ProPrice), cbBuy)},
-		[]models.InlineKeyboardButton{button(btnBack, cbGrid+gridData(tok, d.grid))},
-	)
 }
 
 func gridData(tok string, g stickerbot.Grid) string {

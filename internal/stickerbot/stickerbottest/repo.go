@@ -28,7 +28,7 @@ type FakeRepo struct {
 	paidAt    map[string]time.Time
 	paidOrder []string
 	uses      []UseEntry // oldest first
-	// Events are the product events; a test puts them in.
+	// Events are the recorded product events; a test may put in more.
 	Events []EventEntry
 	// Feedbacks are the recorded support requests.
 	Feedbacks []FeedbackEntry

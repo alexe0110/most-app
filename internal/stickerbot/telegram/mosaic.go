@@ -14,9 +14,11 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// onMakeMosaic makes the mosaic of the preview. Its button names the choice it
-// was drawn for: one left from another grid makes nothing. The tap uses the
-// draft up, so a second one makes nothing either.
+// onMakeMosaic makes the mosaic of the preview, with what the preview said it
+// takes. Its button names the choice it was drawn for: one left from another grid
+// or other terms makes nothing. The tap uses the draft up, so a second one makes
+// nothing either. If the terms have changed since, nothing is made or spent and
+// the preview comes back with the new ones.
 func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	tok, revision, ok := parseRevisionData(rest)
 	u, isUser := userOf(ctx, &q.From)
@@ -40,11 +42,12 @@ func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.Callb
 	unlock()
 	h.answerSoon(ctx, b, q)
 	h.dropMessage(ctx, b, d.chat, left)
-	// The preview names free mosaics or nothing (Pro), never a purchased one.
-	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, d.grid, stickerbot.UseFree)
+	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, d.grid, d.takes)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
-		h.failDraft(ctx, b, tok, d, err)
+		if !mosaicRefused(err) || !h.previewMosaicAgain(ctx, b, tok, d) {
+			h.failDraft(ctx, b, tok, d, err)
+		}
 		return
 	}
 	h.showMosaic(ctx, b, d, res)

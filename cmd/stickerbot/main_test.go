@@ -12,6 +12,7 @@ func TestRun_dispatch(t *testing.T) {
 	t.Setenv("FEEDBACK_CHAT_ID", "")
 	t.Setenv("STICKER_ADMIN_TG_ID", "")
 	t.Setenv("STICKER_MOSAIC_MESSAGE", "")
+	t.Setenv("STICKER_MOSAIC_SALES", "")
 	t.Setenv("APP_ENV", "prod")
 	t.Setenv("MEDIA_SLOTS", "invalid")
 	t.Setenv("LOG_LEVEL", "invalid")

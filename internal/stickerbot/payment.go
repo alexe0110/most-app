@@ -2,6 +2,7 @@ package stickerbot
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,17 +11,24 @@ import (
 )
 
 // The Pro offer: one purchase for a fixed period, not a subscription, so there
-// is nothing to cancel or renew behind the user's back. An offer once sold never
-// changes: a new price or period is a new product, and offerOf keeps the old one
-// with its own terms, so its charges still settle as they were paid.
+// is nothing to cancel or renew behind the user's back.
 const (
 	ProProduct = "pro30"
 	ProPrice   = 99 // Telegram Stars
 	ProPeriod  = 30 * 24 * time.Hour
 )
 
+// The offers of mosaics by the piece: one, and a pack that costs less apiece.
+const (
+	MosaicProduct     = "mosaic1"
+	MosaicPrice       = 15
+	MosaicPackProduct = "mosaic5"
+	MosaicPackPrice   = 49
+	MosaicPackUnits   = 5
+)
+
 // OfferTTL is how long an invoice can be paid. After it checkout calls the
-// invoice stale and /pro issues a new one.
+// invoice stale and the user asks for a new one.
 const OfferTTL = 24 * time.Hour
 
 // Free plan: mosaics made within FreeWindow, deleted ones included, the ones
@@ -30,36 +38,61 @@ const (
 	FreeWindow  = 30 * 24 * time.Hour
 )
 
-// Offer is a product on its terms: the price and the Pro period it buys.
+// Offer is a product on its terms: the price and what it buys, a Pro period or
+// Units mosaics, never both. An offer once sold never changes: other terms are a
+// new product.
 type Offer struct {
 	Product string
 	Price   int
 	Period  time.Duration
+	Units   int
 }
 
-// ProOffer is the offer /pro sells now.
+// ProOffer is the Pro period on sale.
 func ProOffer() Offer { return Offer{Product: ProProduct, Price: ProPrice, Period: ProPeriod} }
 
-// offerOf finds a product among every one ever sold, on its historical terms.
-func offerOf(product string) (Offer, bool) {
-	switch product {
-	case ProProduct:
-		return ProOffer(), true
-	default:
-		return Offer{}, false
+// mosaicOffers are the mosaics by the piece, the smallest purchase first.
+func mosaicOffers() []Offer {
+	return []Offer{
+		{Product: MosaicProduct, Price: MosaicPrice, Units: 1},
+		{Product: MosaicPackProduct, Price: MosaicPackPrice, Units: MosaicPackUnits},
 	}
 }
 
-// InvoicePayload is the order reference of an invoice for the current offer
-// issued to payer at now: the charge says what it bought and for whom, and
-// checkout refuses it once OfferTTL is over.
-func InvoicePayload(payer int64, now time.Time) string {
-	return stars.OrderRef{Bot: BotName, Product: ProProduct, Payer: payer, Expires: now.Add(OfferTTL)}.String()
+// offersOnSale are the offers an invoice is issued and charged for now. Mosaics
+// are sold only behind their switch.
+func offersOnSale(mosaics bool) []Offer {
+	if !mosaics {
+		return []Offer{ProOffer()}
+	}
+	return append(mosaicOffers(), ProOffer())
 }
 
-// catalog is what checkout accepts: the current offer only.
-func catalog() stars.Catalog {
-	return stars.Catalog{Bot: BotName, Prices: map[string]int{ProProduct: ProPrice}}
+// offersEverSold are the offers a charge settles for, whatever is on sale now. An
+// offer that leaves offersOnSale stays here on its own terms, so its charges
+// still settle as they were paid.
+func offersEverSold() []Offer { return append(mosaicOffers(), ProOffer()) }
+
+func findOffer(offers []Offer, product string) (Offer, bool) {
+	i := slices.IndexFunc(offers, func(o Offer) bool { return o.Product == product })
+	if i < 0 {
+		return Offer{}, false
+	}
+	return offers[i], true
+}
+
+// Order is a purchase to invoice: the offer and the payload its charge will
+// carry.
+type Order struct {
+	Offer   Offer
+	Payload string
+}
+
+// InvoicePayload is the order reference of an invoice for product issued to
+// payer at now: the charge says what it bought and for whom, and checkout
+// refuses it once OfferTTL is over.
+func InvoicePayload(product string, payer int64, now time.Time) string {
+	return stars.OrderRef{Bot: BotName, Product: product, Payer: payer, Expires: now.Add(OfferTTL)}.String()
 }
 
 // parsePayload reads an invoice payload: the offer and the payer it is bound
@@ -70,7 +103,7 @@ func catalog() stars.Catalog {
 // bot's reference, an unknown product, a bad payer, extra parts.
 func parsePayload(payload string) (offer Offer, payer int64, ok bool) {
 	if ref, isRef := stars.ParseOrderRef(payload); isRef {
-		offer, ok = offerOf(ref.Product)
+		offer, ok = findOffer(offersEverSold(), ref.Product)
 		if ref.Bot != BotName || !ok {
 			return Offer{}, 0, false
 		}
@@ -80,18 +113,20 @@ func parsePayload(payload string) (offer Offer, payer int64, ok bool) {
 }
 
 // parseLegacyPayload reads the payloads of invoices issued before order
-// references: "pro30" and "pro30:<payer>".
+// references, when only Pro was sold: "pro30" and "pro30:<payer>".
 func parseLegacyPayload(payload string) (offer Offer, payer int64, ok bool) {
 	product, id, bound := strings.Cut(payload, ":")
-	offer, ok = offerOf(product)
-	if !ok || !bound {
-		return offer, 0, ok
+	if product != ProProduct {
+		return Offer{}, 0, false
+	}
+	if !bound {
+		return ProOffer(), 0, true
 	}
 	payer, err := strconv.ParseInt(id, 10, 64)
 	if err != nil || payer <= 0 {
 		return Offer{}, 0, false
 	}
-	return offer, payer, true
+	return ProOffer(), payer, true
 }
 
 // PaymentIssue is why a settled charge granted nothing and waits for support.
@@ -103,7 +138,7 @@ const (
 	IssueUnknownOffer PaymentIssue = "unknown_offer"
 	// IssuePayerMismatch: the invoice was bound to another user than the payer.
 	IssuePayerMismatch PaymentIssue = "payer_mismatch"
-	// IssueNoProfile: the payer had no profile to grant Pro to.
+	// IssueNoProfile: the payer had no profile to give the purchase to.
 	IssueNoProfile PaymentIssue = "no_profile"
 )
 
@@ -159,6 +194,10 @@ type Payment struct {
 	RefundedAt time.Time
 }
 
+// HasMosaics reports that the charge gave mosaics to a user who still has their
+// profile: a deletion of data unlinks the charge and takes them away.
+func (p Payment) HasMosaics() bool { return p.Units > 0 && p.User != "" }
+
 // Settlement is what recording a charge did.
 type Settlement struct {
 	Payment Payment // as recorded
@@ -174,6 +213,9 @@ type Refund struct {
 	// ProUntil is the end of Pro of the user the charge is linked to, after
 	// the refund; zero when the charge is unlinked or Pro has ended.
 	ProUntil time.Time
+	// Used is how many mosaics the charge paid for, unsettled ones included:
+	// they stay the user's, and the rest of Payment.Units is gone.
+	Used int
 }
 
 // Checkout is a pre-checkout query: an invoice about to be charged and who
@@ -185,11 +227,15 @@ type Checkout struct {
 }
 
 // checkCheckout validates an invoice before Telegram charges the user: only
-// an order reference of this bot for the current offer, issued to this payer,
-// not expired at now, at its exact price. A legacy invoice is stale: /pro
+// an order reference of this bot for one of the offers on sale, issued to this
+// payer, not expired at now, at its exact price. A legacy invoice is stale: /pro
 // issues a new one.
-func checkCheckout(c Checkout, now time.Time) error {
-	_, err := catalog().Check(stars.PreCheckout{
+func checkCheckout(c Checkout, onSale []Offer, now time.Time) error {
+	catalog := stars.Catalog{Bot: BotName, Prices: make(map[string]int, len(onSale))}
+	for _, o := range onSale {
+		catalog.Prices[o.Product] = o.Price
+	}
+	_, err := catalog.Check(stars.PreCheckout{
 		Payload: c.Payload, Currency: c.Currency, Amount: c.Amount, Payer: c.Payer,
 	}, now)
 	if err != nil {

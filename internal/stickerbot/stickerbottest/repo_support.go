@@ -105,6 +105,6 @@ func (r *FakeRepo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID
 func (r *FakeRepo) receipt(p stickerbot.Payment) stickerbot.Receipt {
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: r.paidAt[p.ChargeID],
-		Grant: p.Grant, Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: r.used(p.ChargeID), Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }

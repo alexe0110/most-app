@@ -43,6 +43,10 @@ type Stickers struct {
 	// unless false. Telegram takes them only while the bot's owner has Telegram
 	// Premium; otherwise the user gets the pack and is told how to use it.
 	MosaicMessage bool
+	// MosaicSales sells mosaics by the piece, only if true. Off, they are not
+	// offered and an invoice sent earlier is refused before the charge; Pro is
+	// still sold, and what was bought keeps working.
+	MosaicSales bool
 }
 
 // LoadStickers reads the Most Stickers settings from env and validates them.
@@ -57,6 +61,10 @@ func LoadStickers() (Stickers, error) {
 		return Stickers{}, err
 	}
 	mosaic, err := optionalBool("STICKER_MOSAIC_MESSAGE", getenv("STICKER_MOSAIC_MESSAGE", "true"))
+	if err != nil {
+		return Stickers{}, err
+	}
+	sales, err := optionalBool("STICKER_MOSAIC_SALES", os.Getenv("STICKER_MOSAIC_SALES"))
 	if err != nil {
 		return Stickers{}, err
 	}
@@ -96,6 +104,7 @@ func LoadStickers() (Stickers, error) {
 		FeedbackChatID: feedbackChatID,
 		AdminTgID:      admin,
 		MosaicMessage:  mosaic,
+		MosaicSales:    sales,
 	}
 	if err := cfg.validate(); err != nil {
 		return Stickers{}, err

@@ -5,6 +5,7 @@ package telegram
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -164,7 +165,7 @@ func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 		unlock()
 	}
 	if _, arg, _ := strings.Cut(u.Message.Text, " "); strings.TrimSpace(arg) == startPro {
-		h.pro(ctx, b, u)
+		h.showPro(ctx, b, u.Message, stickerbot.EntryStart)
 		return
 	}
 	h.out(b).Send(ctx, u.Message.Chat.ID, textStart)
@@ -174,8 +175,22 @@ func (h *handlers) help(ctx context.Context, b *bot.Bot, u *models.Update) {
 	h.out(b).Send(ctx, u.Message.Chat.ID, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
 }
 
+// terms are /terms. Those of mosaics by the piece are for who can buy them or has
+// some left, since what is bought keeps working once the sales stop.
 func (h *handlers) terms(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.out(b).Send(ctx, u.Message.Chat.ID, textTerms)
+	pieces := len(h.Svc.MosaicOffers()) > 0
+	if user, ok := userOf(ctx, u.Message.From); ok && !pieces {
+		st, err := h.Svc.Status(ctx, user)
+		if err != nil {
+			h.logFailure(ctx, "status for the terms", err)
+		}
+		pieces = st.PaidLeft > 0
+	}
+	mosaics := ""
+	if pieces {
+		mosaics = textTermsMosaics
+	}
+	h.out(b).Send(ctx, u.Message.Chat.ID, fmt.Sprintf(textTerms, days(stickerbot.ProPeriod), mosaics))
 }
 
 // onOtherMedia tells which media the bot takes.

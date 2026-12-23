@@ -329,3 +329,38 @@ func TestDeleteEventsBefore(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `select array_agg(name) from stickers.events`).Scan(&left))
 	require.Equal(t, []string{"kept"}, left)
 }
+
+// An event keeps only the props that are set, and may have no user.
+func TestRecordEvent(t *testing.T) {
+	pool := newPool(t)
+	f := fixture{repo: postgres.NewRepo(pool), users: postgres.NewUsers(pool)}
+	ctx := t.Context()
+	u := f.user(t)
+	tests := []struct {
+		name  string
+		event stickerbot.Event
+		props string
+	}{
+		{"no props", stickerbot.Event{User: u, Name: stickerbot.EventMosaicOffered}, `{}`},
+		{"an invoice", stickerbot.Event{User: u, Name: stickerbot.EventInvoiceSent, Props: stickerbot.EventProps{
+			Entry: stickerbot.EntryLimit, Product: stickerbot.MosaicPackProduct,
+		}}, `{"entry": "limit", "product": "mosaic5"}`},
+		{"nobody's", stickerbot.Event{Name: stickerbot.EventCheckoutRejected, Props: stickerbot.EventProps{
+			Reason: stickerbot.RejectStaleOffer,
+		}}, `{"reason": "stale_offer"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, f.repo.RecordEvent(ctx, tt.event))
+
+			var user, props string
+			var at time.Time
+			require.NoError(t, pool.QueryRow(ctx, `select coalesce(user_id::text, ''), props::text, created_at from stickers.events where name = $1`,
+				string(tt.event.Name)).Scan(&user, &props, &at))
+			require.Equal(t, string(tt.event.User), user)
+			require.JSONEq(t, tt.props, props)
+			require.WithinDuration(t, time.Now(), at, time.Minute)
+		})
+	}
+	require.Error(t, f.repo.RecordEvent(ctx, stickerbot.Event{User: stickerbot.UserID(uuid.NewString()), Name: "e"}), "no such user")
+}

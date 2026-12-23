@@ -25,6 +25,21 @@ func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countPaymentUses = `-- name: CountPaymentUses :one
+select count(*)
+from stickers.mosaic_uses
+where payment_id = $1
+  and status <> 'released'
+`
+
+// The mosaics a charge paid for, unsettled ones too: a refund leaves them.
+func (q *Queries) CountPaymentUses(ctx context.Context, paymentID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPaymentUses, paymentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getPayment = `-- name: GetPayment :one
 select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
@@ -121,10 +136,14 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 }
 
 const getUserPayment = `-- name: GetUserPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
-from stickers.payments
-where user_id = $1
-  and charge_id = $2
+select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.created_at, p.refunded_at, p.product, p.period_start, p.period_end, p.issue, p.units,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status <> 'released') as used
+from stickers.payments p
+where p.user_id = $1
+  and p.charge_id = $2
 `
 
 type GetUserPaymentParams struct {
@@ -132,24 +151,30 @@ type GetUserPaymentParams struct {
 	ChargeID string
 }
 
+type GetUserPaymentRow struct {
+	StickersPayment StickersPayment
+	Used            int64
+}
+
 // One of the user's own charges, by user_id for the same reason.
-func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) (StickersPayment, error) {
+func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) (GetUserPaymentRow, error) {
 	row := q.db.QueryRow(ctx, getUserPayment, arg.UserID, arg.ChargeID)
-	var i StickersPayment
+	var i GetUserPaymentRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.TgUserID,
-		&i.ChargeID,
-		&i.Payload,
-		&i.Amount,
-		&i.CreatedAt,
-		&i.RefundedAt,
-		&i.Product,
-		&i.PeriodStart,
-		&i.PeriodEnd,
-		&i.Issue,
-		&i.Units,
+		&i.StickersPayment.ID,
+		&i.StickersPayment.UserID,
+		&i.StickersPayment.TgUserID,
+		&i.StickersPayment.ChargeID,
+		&i.StickersPayment.Payload,
+		&i.StickersPayment.Amount,
+		&i.StickersPayment.CreatedAt,
+		&i.StickersPayment.RefundedAt,
+		&i.StickersPayment.Product,
+		&i.StickersPayment.PeriodStart,
+		&i.StickersPayment.PeriodEnd,
+		&i.StickersPayment.Issue,
+		&i.StickersPayment.Units,
+		&i.Used,
 	)
 	return i, err
 }
@@ -227,10 +252,14 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 }
 
 const listUserPayments = `-- name: ListUserPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
-from stickers.payments
-where user_id = $1
-order by created_at desc, charge_id
+select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.created_at, p.refunded_at, p.product, p.period_start, p.period_end, p.issue, p.units,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status <> 'released') as used
+from stickers.payments p
+where p.user_id = $1
+order by p.created_at desc, p.charge_id
 limit $2
 `
 
@@ -239,32 +268,39 @@ type ListUserPaymentsParams struct {
 	MaxRows int32
 }
 
-// The user's own charges for payment support, newest first. By user_id, never
-// by tg_user_id: the payments of a deleted profile stay unlinked and must not
-// show to the profile the same Telegram account makes later.
-func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]StickersPayment, error) {
+type ListUserPaymentsRow struct {
+	StickersPayment StickersPayment
+	Used            int64
+}
+
+// The user's own charges for payment support, newest first, with the mosaics
+// each paid for. By user_id, never by tg_user_id: the payments of a deleted
+// profile stay unlinked and must not show to the profile the same Telegram
+// account makes later.
+func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]ListUserPaymentsRow, error) {
 	rows, err := q.db.Query(ctx, listUserPayments, arg.UserID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []StickersPayment{}
+	items := []ListUserPaymentsRow{}
 	for rows.Next() {
-		var i StickersPayment
+		var i ListUserPaymentsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.TgUserID,
-			&i.ChargeID,
-			&i.Payload,
-			&i.Amount,
-			&i.CreatedAt,
-			&i.RefundedAt,
-			&i.Product,
-			&i.PeriodStart,
-			&i.PeriodEnd,
-			&i.Issue,
-			&i.Units,
+			&i.StickersPayment.ID,
+			&i.StickersPayment.UserID,
+			&i.StickersPayment.TgUserID,
+			&i.StickersPayment.ChargeID,
+			&i.StickersPayment.Payload,
+			&i.StickersPayment.Amount,
+			&i.StickersPayment.CreatedAt,
+			&i.StickersPayment.RefundedAt,
+			&i.StickersPayment.Product,
+			&i.StickersPayment.PeriodStart,
+			&i.StickersPayment.PeriodEnd,
+			&i.StickersPayment.Issue,
+			&i.StickersPayment.Units,
+			&i.Used,
 		); err != nil {
 			return nil, err
 		}

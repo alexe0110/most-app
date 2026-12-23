@@ -49,6 +49,7 @@ type draft struct {
 	grid          stickerbot.Grid
 	grids         []stickerbot.Grid
 	width, height int
+	takes         stickerbot.UseSource // what its screen says the mosaic takes; empty: nothing left, purchases are offered
 }
 
 // photoKind is the picture on a draft's message. With one the message's text is

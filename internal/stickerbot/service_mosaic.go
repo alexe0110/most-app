@@ -32,8 +32,11 @@ type MosaicPreview struct {
 	Grids         []Grid // the grids to choose from, smallest first
 	Width, Height int    // of the picture
 	CropLoss      int    // percent of the picture that Grid leaves out
-	// FreeLeft is how many free mosaics remain; -1 with Pro.
-	FreeLeft int
+	// Takes is what the mosaic would take if made now; empty if there is nothing
+	// left to make it with.
+	Takes    UseSource
+	FreeLeft int // free mosaics left; -1 with Pro
+	PaidLeft int // mosaics left of the purchases, Pro or not
 }
 
 // PreviewMosaic draws the mosaic MakeMosaic would make and changes nothing. The
@@ -72,7 +75,8 @@ func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (Mo
 	}
 	return MosaicPreview{
 		PNG: png, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
-		CropLoss: CropLoss(c.Width, c.Height, c.Grid), FreeLeft: allowance.freeLeft(now),
+		CropLoss: CropLoss(c.Width, c.Height, c.Grid),
+		Takes:    allowance.next(now), FreeLeft: allowance.freeLeft(now), PaidLeft: allowance.paidLeft(),
 	}, nil
 }
 

@@ -13,11 +13,13 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
 const (
-	makeIt = "Сделать мозаику"
-	backIt = "⬅️ Назад"
+	makeIt   = "Сделать мозаику"
+	makePaid = "Сделать за 1 купленную" // instead, when a purchase pays
+	backIt   = "⬅️ Назад"
 )
 
 // mosaicOf sends a photo and opens its mosaic; it returns the preview.
@@ -32,6 +34,14 @@ func (e *env) mosaicOf(fileID string) call {
 func (e *env) mosaic(fileID string) {
 	e.t.Helper()
 	e.press(e.mosaicOf(fileID).named(e.t, makeIt))
+}
+
+// useUpFree makes the free mosaics of the month.
+func (e *env) useUpFree() {
+	e.t.Helper()
+	for range stickerbot.FreeMosaics {
+		e.mosaic("before")
+	}
 }
 
 // requireNothingMade checks that no set exists, here or in Telegram.
@@ -66,34 +76,64 @@ func TestMosaicPreview(t *testing.T) {
 	require.Equal(t, 1, e.sets.Count("Create"))
 }
 
+// The caption says what the mosaic takes, and the button does when that is a
+// purchased one. With nothing left the offers take its place, whatever is on sale.
 func TestMosaicPreview_caption(t *testing.T) {
 	const (
-		ask     = "Сделать мозаику 5×4 из 20 эмодзи?\nЛинии — только на превью, в самих эмодзи их нет."
+		lines   = "\nЛинии — только на превью, в самих эмодзи их нет."
+		ask     = "Сделать мозаику 5×4 из 20 эмодзи?" + lines
+		shown   = "Мозаика 5×4 из 20 эмодзи." + lines
 		crop    = "\n\nКартинка не помещается в эту сетку целиком: по краям пропадёт около 6\u00a0%."
+		free    = "\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней, на эту уйдёт одна."
+		over    = "\n\nБесплатные мозаики закончились"
 		premium = "\n\nОтправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, Most Stickers Pro её не заменяет."
+		one     = "🧩 1 мозаика за 15 звёзд"
+		five    = "🧩 5 мозаик за 49 звёзд"
+		pro     = "⭐ Pro за 99 звёзд"
 	)
-	tests := []struct {
-		name  string
-		w, h  int
-		setup func(*env)
-		want  string
-	}{
-		{"free, cropped", 800, 600, nil, ask + crop + "\n\nБесплатных мозаик осталось: 3 из 3 за 30 дней." + premium},
-		{"free, fits", 500, 400, nil, ask + "\n\nБесплатных мозаик осталось: 3 из 3 за 30 дней." + premium},
-		{"none left", 500, 400, func(e *env) {
-			for range stickerbot.FreeMosaics {
-				e.mosaic("before")
+	steps := func(steps ...func(*env)) func(*env) {
+		return func(e *env) {
+			for _, step := range steps {
+				step(e)
 			}
-		}, ask + "\n\nБесплатных мозаик осталось: 0 из 3 за 30 дней." + premium},
-		{"pro", 500, 400, func(e *env) { e.paid("ch1") }, ask + premium},
+		}
+	}
+	bought := func(e *env) { e.paidFive("ch5") }
+	tests := []struct {
+		name    string
+		w, h    int
+		sales   bool
+		setup   func(*env)
+		want    string
+		buttons []string // but the grids and «Назад»
+	}{
+		{"free, cropped", 800, 600, false, nil, ask + crop + free + premium, []string{makeIt}},
+		{"free, fits", 500, 400, false, nil, ask + free + premium, []string{makeIt}},
+		{"free before a purchase", 500, 400, true, bought, ask + free + premium, []string{makeIt}},
+		{"none left", 500, 400, false, (*env).useUpFree,
+			shown + over + ": 3 за 30\u00a0дней. С Pro — без ограничений." + premium, []string{pro}},
+		{"none left, mosaics on sale", 500, 400, true, (*env).useUpFree,
+			shown + over + ": 3 за 30\u00a0дней. Можно купить ещё или взять Pro — с ним без ограничений." + premium, []string{one, five, pro}},
+		{"a purchased one", 500, 400, true, steps((*env).useUpFree, bought),
+			ask + over + ", на эту уйдёт одна купленная. Купленных осталось: 5." + premium, []string{makePaid}},
+		{"a purchased one, sales have stopped", 500, 400, false, steps((*env).useUpFree, bought),
+			ask + over + ", на эту уйдёт одна купленная. Купленных осталось: 5." + premium, []string{makePaid}},
+		{"pro", 500, 400, true, func(e *env) { e.paid("ch1") },
+			ask + "\n\nУ тебя Pro: на эту мозаику ничего не уйдёт." + premium, []string{makeIt}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv(t, fakeConverter(tt.w, tt.h))
+			e := newEnvWith(t, fakeConverter(tt.w, tt.h), func(*telegram.Deps) {}, stickerbot.WithMosaicSales(tt.sales))
 			if tt.setup != nil {
 				tt.setup(e)
 			}
-			require.Equal(t, tt.want, e.mosaicOf("ph1").form["text"])
+
+			preview := e.mosaicOf("ph1")
+
+			require.Equal(t, tt.want, preview.form["text"])
+			labels := preview.labels(t)
+			require.Equal(t, append(tt.buttons, backIt), labels[len(labels)-len(tt.buttons)-1:])
+			require.NotContains(t, labels[:len(labels)-len(tt.buttons)-1], makeIt)
 		})
 	}
 }

@@ -115,10 +115,11 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stars.Currency}
 	}
 	if !p.RefundedAt.IsZero() {
-		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{Payment: p, Used: r.used(chargeID)}, stickerbot.ErrAlreadyRefunded
 	}
 	p.RefundedAt = at
 	out := r.retract(p, at)
+	out.Used = r.used(chargeID)
 	if err := r.after("RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err
 	}

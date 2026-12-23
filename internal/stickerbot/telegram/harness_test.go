@@ -62,8 +62,8 @@ func newEnvChat(t *testing.T, conv stickerbot.Converter, chat int64) *env {
 	return newEnvWith(t, conv, func(d *telegram.Deps) { d.FeedbackChatID = chat })
 }
 
-// newEnvWith is newEnv with changed Deps.
-func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.Deps)) *env {
+// newEnvWith is newEnv with changed Deps and options of the service.
+func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.Deps), opts ...stickerbot.Option) *env {
 	t.Helper()
 	e := &env{t: t, api: &api{}, timer: &albumTimer{}, files: &stickerbottest.Script{}, now: starstest.Now()}
 	ts := httptest.NewServer(e.api)
@@ -79,7 +79,8 @@ func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.D
 	e.pay = &stickerbottest.FakePayments{}
 	e.svc = stickerbot.NewService(stickerbot.Ports{
 		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
-	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic}, stickerbot.WithClock(clock))
+	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
+		append(opts, stickerbot.WithClock(clock))...)
 	deps := telegram.Deps{
 		Log: slog.New(slog.DiscardHandler), Svc: e.svc, Support: fallback, FeedbackChatID: supportChat, AlbumTimer: e.timer.after,
 		AdminTgID: adminTg, MosaicMessage: true,
@@ -87,6 +88,11 @@ func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.D
 	change(&deps)
 	e.resetDialogs = telegram.Register(b, deps)
 	return e
+}
+
+// salesEnv is defaultEnv with mosaics by the piece on sale or not.
+func salesEnv(t *testing.T, on bool) *env {
+	return newEnvWith(t, fakeConverter(800, 600), func(*telegram.Deps) {}, stickerbot.WithMosaicSales(on))
 }
 
 func defaultEnv(t *testing.T) *env { return newEnv(t, stickerbottest.FakeConverter{W: 800, H: 600}) }
@@ -267,7 +273,9 @@ func pageOf(txs []models.StarTransaction) []ledgerRow {
 }
 
 // proRef is the reference of the invoice /pro issued to payer at ledgerNow.
-func proRef(payer int64) string { return stickerbot.InvoicePayload(payer, ledgerNow()) }
+func proRef(payer int64) string {
+	return stickerbot.InvoicePayload(stickerbot.ProProduct, payer, ledgerNow())
+}
 
 func invoicePayment(charge string, payer int) ledgerRow {
 	return row(starstest.LedgerPayment(charge, proRef(int64(payer)), int64(payer), stickerbot.ProPrice))
@@ -316,9 +324,10 @@ func (u ledgerUsers) Lookup(_ context.Context, id int64) (string, bool, error) {
 }
 
 // ledgerDB is what reconciliation leaves: each recorded charge, whether it is
-// refunded and its issue, and each user's Pro.
+// refunded, its mosaics and its issue, and each user's Pro.
 type ledgerDB struct {
 	refunded map[string]bool
+	units    map[string]int // mosaics by charge, of those that bought some
 	issues   map[string]stickerbot.PaymentIssue
 	pro      map[stickerbot.UserID]time.Time
 }
@@ -331,6 +340,12 @@ func dbOf(r *stickerbottest.FakeRepo) ledgerDB {
 			db.refunded = map[string]bool{}
 		}
 		db.refunded[charge] = !p.RefundedAt.IsZero()
+		if p.Units > 0 {
+			if db.units == nil {
+				db.units = map[string]int{}
+			}
+			db.units[charge] = p.Units
+		}
 		if p.Issue != "" {
 			if db.issues == nil {
 				db.issues = map[string]stickerbot.PaymentIssue{}

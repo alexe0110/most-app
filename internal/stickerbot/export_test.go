@@ -13,4 +13,6 @@ const MaxImageJobs = admission.DefaultSlots
 func Settle(p Payment) (Offer, PaymentIssue) { return settle(p) }
 
 // CheckCheckout exposes the invoice check of a pre-checkout query.
-func CheckCheckout(c Checkout, now time.Time) error { return checkCheckout(c, now) }
+func CheckCheckout(c Checkout, mosaics bool, now time.Time) error {
+	return checkCheckout(c, offersOnSale(mosaics), now)
+}

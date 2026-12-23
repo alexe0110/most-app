@@ -17,7 +17,7 @@ func TestPreviewMosaic(t *testing.T) {
 	boom := errors.New("boom")
 	sized := stickerbottest.FakeConverter{W: 800, H: 600}
 	landscape := stickerbot.MosaicPreview{
-		Grids: stickerbot.Grids(800, 600), Width: 800, Height: 600, FreeLeft: stickerbot.FreeMosaics,
+		Grids: stickerbot.Grids(800, 600), Width: 800, Height: 600, Takes: stickerbot.UseFree, FreeLeft: stickerbot.FreeMosaics,
 	}
 	with := func(p stickerbot.MosaicPreview, change func(*stickerbot.MosaicPreview)) stickerbot.MosaicPreview {
 		change(&p)
@@ -48,20 +48,31 @@ func TestPreviewMosaic(t *testing.T) {
 			in: stickerbot.MosaicChoice{Width: 3000, Height: 100},
 			want: stickerbot.MosaicPreview{
 				PNG: []byte("mosaic:10x1:photo"), Grid: stickerbot.Grid{Cols: 10, Rows: 1}, Grids: []stickerbot.Grid{{Cols: 10, Rows: 1}},
-				Width: 3000, Height: 100, CropLoss: 67, FreeLeft: stickerbot.FreeMosaics,
+				Width: 3000, Height: 100, CropLoss: 67, Takes: stickerbot.UseFree, FreeLeft: stickerbot.FreeMosaics,
 			},
 		},
 		{
 			name: "no free mosaics left", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 3, Rows: 2}},
 			setup: func(t *testing.T, e *env) { e.makeMosaics(t, stickerbot.FreeMosaics) },
 			want: with(landscape, func(p *stickerbot.MosaicPreview) {
-				p.PNG, p.Grid, p.CropLoss, p.FreeLeft = []byte("mosaic:3x2:photo"), stickerbot.Grid{Cols: 3, Rows: 2}, 11, 0
+				p.PNG, p.Grid, p.CropLoss = []byte("mosaic:3x2:photo"), stickerbot.Grid{Cols: 3, Rows: 2}, 11
+				p.Takes, p.FreeLeft = "", 0
 			}),
 		},
 		{
-			name: "pro", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 8, Rows: 6}}, setup: paidBy(alice, "ch"),
+			name: "a purchased one", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 8, Rows: 6}},
+			setup: steps(mosaics(stickerbot.FreeMosaics), paidFive("ch")),
 			want: with(landscape, func(p *stickerbot.MosaicPreview) {
-				p.PNG, p.Grid, p.FreeLeft = []byte("mosaic:8x6:photo"), stickerbot.Grid{Cols: 8, Rows: 6}, -1
+				p.PNG, p.Grid = []byte("mosaic:8x6:photo"), stickerbot.Grid{Cols: 8, Rows: 6}
+				p.Takes, p.FreeLeft, p.PaidLeft = stickerbot.UsePaid, 0, 5
+			}),
+		},
+		{
+			name: "pro", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 8, Rows: 6}},
+			setup: steps(paidBy(alice, "ch"), paidFive("five")),
+			want: with(landscape, func(p *stickerbot.MosaicPreview) {
+				p.PNG, p.Grid = []byte("mosaic:8x6:photo"), stickerbot.Grid{Cols: 8, Rows: 6}
+				p.Takes, p.FreeLeft, p.PaidLeft = stickerbot.UsePro, -1, 5
 			}),
 		},
 		{name: "a grid out of bounds", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 11, Rows: 1}}, err: stickerbot.ErrBadGrid},

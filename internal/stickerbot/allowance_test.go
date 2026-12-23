@@ -40,11 +40,10 @@ func bought(charge string, n int) func(*testing.T, *env) {
 	}
 }
 
-func refunded(charge string) func(*testing.T, *env) {
-	return func(t *testing.T, e *env) {
-		_, err := e.svc.RecordRefund(t.Context(), charge, alice.TgID)
-		require.NoError(t, err)
-	}
+// refundedA returns the Stars of alice's charge "a".
+func refundedA(t *testing.T, e *env) {
+	_, err := e.svc.RecordRefund(t.Context(), "a", alice.TgID)
+	require.NoError(t, err)
 }
 
 // later moves the clock.
@@ -152,8 +151,31 @@ func TestMosaicTakes(t *testing.T) {
 		},
 		{
 			name:  "a refunded one is over, what it paid for is not taken from the next",
-			setup: steps(mosaics(all), bought("a", 5), bought("b", 2), mosaics(1), refunded("a")), shown: stickerbot.UsePaid,
+			setup: steps(mosaics(all), bought("a", 5), bought("b", 2), mosaics(1), refundedA), shown: stickerbot.UsePaid,
 			plan: stickerbot.ProStatus{PaidLeft: 2}, want: stickerbot.UsePaid, charge: "b",
+		},
+		{
+			name:  "a charge delivered twice is one purchase",
+			setup: steps(mosaics(all), paidFive("a"), paidFive("a"), mosaics(4)), shown: stickerbot.UsePaid,
+			plan: stickerbot.ProStatus{PaidLeft: 1}, want: stickerbot.UsePaid, charge: "a",
+		},
+		{
+			name:  "a purchase refunded unused is over",
+			setup: steps(mosaics(all), paidFive("a"), refundedA), shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
+		},
+		{
+			name:  "a purchase waits out Pro",
+			setup: steps(mosaics(all), paidFive("a"), paidBy(alice, "pro"), mosaics(2), later(stickerbot.ProPeriod)), shown: stickerbot.UsePaid,
+			plan: stickerbot.ProStatus{PaidLeft: 5}, want: stickerbot.UsePaid, charge: "a",
+		},
+		{
+			name:  "a purchase does not run out with time",
+			setup: steps(paidFive("a"), later(100*stickerbot.FreeWindow), mosaics(all)), shown: stickerbot.UsePaid,
+			plan: stickerbot.ProStatus{PaidLeft: 5}, want: stickerbot.UsePaid, charge: "a",
+		},
+		{
+			name:  "deleted ones do not give a purchase back",
+			setup: steps(mosaics(all), paidFive("a"), mosaics(5), deletedMosaics, later(day)), shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
 		},
 		{
 			name:  "purchases used up",
@@ -235,7 +257,7 @@ func TestMosaicTakesTheLatest(t *testing.T) {
 		},
 		{
 			name: "the purchase shown is refunded by then", setup: steps(usedUp, bought("a", 1)),
-			during: refunded("a"), shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
+			during: refundedA, shown: stickerbot.UsePaid, err: stickerbot.ErrMosaicLimit,
 		},
 		{name: "Pro bought by then", during: paidBy(alice, "pro"), want: stickerbot.UsePro},
 		{name: "Pro over by then", setup: endingPro, during: later(2 * time.Second), want: stickerbot.UseFree},

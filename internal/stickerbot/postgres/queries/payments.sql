@@ -64,18 +64,34 @@ where issue is not null
   and refunded_at is null;
 
 -- name: ListUserPayments :many
--- The user's own charges for payment support, newest first. By user_id, never
--- by tg_user_id: the payments of a deleted profile stay unlinked and must not
--- show to the profile the same Telegram account makes later.
-select *
-from stickers.payments
-where user_id = @user_id
-order by created_at desc, charge_id
+-- The user's own charges for payment support, newest first, with the mosaics
+-- each paid for. By user_id, never by tg_user_id: the payments of a deleted
+-- profile stay unlinked and must not show to the profile the same Telegram
+-- account makes later.
+select sqlc.embed(p),
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status <> 'released') as used
+from stickers.payments p
+where p.user_id = @user_id
+order by p.created_at desc, p.charge_id
 limit @max_rows;
 
 -- name: GetUserPayment :one
 -- One of the user's own charges, by user_id for the same reason.
-select *
-from stickers.payments
-where user_id = @user_id
-  and charge_id = @charge_id;
+select sqlc.embed(p),
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status <> 'released') as used
+from stickers.payments p
+where p.user_id = @user_id
+  and p.charge_id = @charge_id;
+
+-- name: CountPaymentUses :one
+-- The mosaics a charge paid for, unsettled ones too: a refund leaves them.
+select count(*)
+from stickers.mosaic_uses
+where payment_id = @payment_id
+  and status <> 'released';

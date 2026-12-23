@@ -243,7 +243,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := `{"ok":true,"result":true}`
 	switch method {
-	case "sendMessage", "sendSticker", "sendPhoto":
+	case "sendMessage", "sendSticker", "sendPhoto", "sendInvoice":
 		entities := form["entities"]
 		if entities == "" || ans.plain {
 			entities = "[]"

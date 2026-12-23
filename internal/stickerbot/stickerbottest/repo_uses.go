@@ -29,11 +29,12 @@ type UseEntry struct {
 	Pack     stickerbot.PackID // once committed
 }
 
-// EventEntry is a product event.
+// EventEntry is a recorded product event.
 type EventEntry struct {
-	User stickerbot.UserID
-	Name string
-	At   time.Time
+	User  stickerbot.UserID
+	Name  stickerbot.EventName
+	Props stickerbot.EventProps
+	At    time.Time
 }
 
 // Uses lists the user's attempts, oldest first, for assertions.
@@ -77,13 +78,11 @@ func (r *FakeRepo) allowance(user stickerbot.UserID, at time.Time) stickerbot.Al
 	out := stickerbot.Allowance{ProUntil: r.SettingsByUser[user].ProUntil}
 	since := at.Add(-stickerbot.FreeWindow)
 	made := map[stickerbot.PackID]bool{} // packs with an attempt
-	spent := map[string]int{}            // units by charge
 	for _, u := range r.uses {
 		if u.User != user || u.Status == UseReleased {
 			continue
 		}
 		made[u.Pack] = true
-		spent[u.ChargeID]++
 		if u.Status == UseReserved {
 			out.Pending++
 		}
@@ -98,11 +97,22 @@ func (r *FakeRepo) allowance(user stickerbot.UserID, at time.Time) stickerbot.Al
 	}
 	for _, id := range r.paidOrder {
 		p := r.PaymentsByCharge[id]
-		if left := p.Units - spent[id]; p.User == user && p.RefundedAt.IsZero() && left > 0 {
+		if left := p.Units - r.used(id); p.User == user && p.RefundedAt.IsZero() && left > 0 {
 			out.Lots = append(out.Lots, stickerbot.Lot{ChargeID: id, Left: left})
 		}
 	}
 	return out
+}
+
+// used counts the units of a purchase taken and not given back. r.mu is held.
+func (r *FakeRepo) used(chargeID string) int {
+	n := 0
+	for _, u := range r.uses {
+		if u.Source == stickerbot.UsePaid && u.ChargeID == chargeID && u.Status != UseReleased {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *FakeRepo) ReserveUse(ctx context.Context, u stickerbot.NewUse) error {
@@ -157,6 +167,16 @@ func (r *FakeRepo) StaleUses(ctx context.Context, t time.Time, after stickerbot.
 	}
 	slices.SortFunc(out, byPlace)
 	return out[:min(limit, len(out))], r.after("StaleUses")
+}
+
+func (r *FakeRepo) RecordEvent(ctx context.Context, e stickerbot.Event) error {
+	if err := r.before(ctx, "RecordEvent"); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Events = append(r.Events, EventEntry{User: e.User, Name: e.Name, Props: e.Props, At: r.Now()})
+	return r.after("RecordEvent")
 }
 
 func (r *FakeRepo) DeleteEventsBefore(ctx context.Context, t time.Time) error {

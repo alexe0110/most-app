@@ -23,6 +23,7 @@ var (
 	ErrBadGrid          = errors.New("stickerbot: mosaic grid out of bounds")
 	ErrMosaicLimit      = errors.New("stickerbot: no mosaics left")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
+	ErrNotOnSale        = errors.New("stickerbot: product is not on sale")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
 	// ErrRejected means Telegram answered a sticker call with a refusal the
 	// bot has no closer error for: nothing changed in Telegram.

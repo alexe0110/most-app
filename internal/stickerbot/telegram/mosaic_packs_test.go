@@ -72,41 +72,32 @@ func TestMosaic(t *testing.T) {
 
 func TestMosaicFreeLimitOffersPro(t *testing.T) {
 	e := defaultEnv(t)
-	for i := range stickerbot.FreeMosaics {
-		e.mosaic("ph" + string(rune('a'+i)))
-	}
-	preview := e.mosaicOf("ph9")
-	require.Contains(t, preview.form["text"], "Бесплатных мозаик осталось: 0 из 3", "looking is free")
-	e.press(preview.named(t, "3×2 · 6"))
-	e.press(e.api.lastText(t).named(t, makeIt))
-	limit := e.api.lastText(t)
+	e.useUpFree()
+	limit := e.mosaicOf("ph9")
 	require.Contains(t, limit.form["text"], "Бесплатные мозаики закончились")
-	require.Contains(t, limit.data(t), "st:buy")
+	require.NotContains(t, limit.labels(t), makeIt)
+	e.press(limit.named(t, "3×2 · 6"))
+	again := e.api.lastText(t)
+	require.Contains(t, again.form["text"], "Мозаика 3×2 из 6 эмодзи.", "looking is free")
+	require.Equal(t, "st:buy:pro30:limit", again.button(t, "st:buy"))
 	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics)
 
-	// The draft waits: for the purchase or for a sticker.
-	e.press(limit.named(t, backIt))
-	again := e.api.lastText(t)
-	require.Contains(t, again.form["text"], "Сделать мозаику 3×2")
+	// The picture waits: for the purchase or for a sticker.
 	e.press(again.named(t, backIt))
 	e.press(e.api.lastText(t).button(t, "st:e:"))
 	e.confirm()
 	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак", "stickers stay free")
 }
 
-// Pro bought on the way: the mosaic refused before is made from its preview.
+// Pro bought on the way: the mosaic there was nothing left for is made.
 func TestMosaicAfterThePurchase(t *testing.T) {
 	e := defaultEnv(t)
-	for range stickerbot.FreeMosaics {
-		e.mosaic("ph1")
-	}
-	e.mosaic("ph2")
-	limit := e.api.lastText(t)
-	require.Contains(t, limit.form["text"], "Бесплатные мозаики закончились")
+	e.useUpFree()
+	e.press(e.mosaicOf("ph1").button(t, "st:buy"))
 
 	e.paid("ch1")
-	e.press(limit.named(t, backIt))
-	require.NotContains(t, e.api.lastText(t).form["text"], "Бесплатных мозаик")
+	e.press(e.api.lastText(t).button(t, "st:g:"))
+	require.Contains(t, e.api.lastText(t).form["text"], "У тебя Pro")
 	e.press(e.api.lastText(t).named(t, makeIt))
 
 	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
