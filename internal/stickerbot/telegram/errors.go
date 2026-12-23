@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -53,17 +52,17 @@ func explain(err error) problem {
 	case errors.Is(err, stickerbot.ErrSameTitle):
 		return problem{textSameTitle, false}
 	case errors.As(err, &rl):
-		return problem{fmt.Sprintf(textRateLimited, max(1, int(math.Ceil(rl.RetryAfter.Seconds())))), true}
+		return problem{fmt.Sprintf(textRateLimited, waitText(rl.RetryAfter)), true}
 	case errors.Is(err, admission.ErrUserBusy):
 		return problem{textUserBusy, true}
 	case admission.Rejected(err):
 		return problem{textMediaBusy, true}
 	case errors.Is(err, stickerbot.ErrFileTooLarge):
-		return problem{textFileTooLarge, false}
+		return problem{fmt.Sprintf(textFileTooLarge, fileLimit()), false}
 	case errors.Is(err, stickerbot.ErrUnsupportedImage):
 		return problem{textBadImage, false}
 	case errors.Is(err, stickerbot.ErrImageTooLarge):
-		return problem{textHugeImage, false}
+		return problem{fmt.Sprintf(textHugeImage, pixelLimit()), false}
 	case errors.Is(err, stickerbot.ErrBadEmoji):
 		return problem{textBadEmojiTg, true}
 	case errors.Is(err, stickerbot.ErrBadGrid):

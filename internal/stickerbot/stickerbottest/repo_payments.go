@@ -104,6 +104,21 @@ func (r *FakeRepo) OpenPaymentCases(ctx context.Context) (int, error) {
 	return n, r.after("OpenPaymentCases")
 }
 
+// HasOpenPaymentCase finds one of them by its payer.
+func (r *FakeRepo) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	if err := r.before(ctx, "HasOpenPaymentCase"); err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.PaymentsByCharge {
+		if p.TgUserID == tgUserID && p.Issue != "" && p.RefundedAt.IsZero() {
+			return true, r.after("HasOpenPaymentCase")
+		}
+	}
+	return false, r.after("HasOpenPaymentCase")
+}
+
 func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
 	if err := r.before(ctx, "RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err

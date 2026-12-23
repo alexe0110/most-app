@@ -216,13 +216,15 @@ func TestMosaicPreview_photoNotSent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := defaultEnv(t)
+			conv := fakeConverter(800, 600)
+			conv.Transparent = true
+			e := newEnv(t, conv)
 			e.api.script("sendPhoto", tt.ans)
 
 			failed := e.mosaicOf("ph1")
 
 			require.Contains(t, failed.form["text"], tt.want)
-			require.Contains(t, failed.form["text"], "Сделать мозаику 5×4 из 20 эмодзи?\n\nКартинка", "no lines to explain")
+			require.Contains(t, failed.form["text"], "Сделать мозаику 5×4 из 20 эмодзи?\n\nКартинка", "no lines and no white to explain")
 			require.Equal(t, []string{retryIt, "3×2 · 6", "7×5 · 35", "8×6 · 48", makeIt, backIt}, failed.labels(t))
 			e.requireNothingMade()
 
@@ -233,6 +235,21 @@ func TestMosaicPreview_photoNotSent(t *testing.T) {
 			e.press(e.api.lastText(t).named(t, makeIt))
 			require.Contains(t, e.packShown().form["text"], "Мозаика 5×4 готова")
 		})
+	}
+}
+
+// The photo shows transparent places white: a caption with the lines says so too.
+func TestMosaicPreview_transparencyIsNamed(t *testing.T) {
+	for _, transparent := range []bool{false, true} {
+		conv := fakeConverter(800, 600)
+		conv.Transparent = transparent
+		e := newEnv(t, conv)
+		const lines, white = "в самих эмодзи их нет.", "\nПрозрачные места здесь белые, в эмодзи они останутся прозрачными."
+		preview := e.mosaicOf("ph1")
+		require.True(t, contains(preview, lines))
+		require.Equal(t, transparent, contains(preview, lines+white))
+		e.press(preview.named(t, "8×6 · 48"))
+		require.Equal(t, transparent, contains(e.api.last(t, "editMessageMedia"), lines+white), "kept with another grid")
 	}
 }
 

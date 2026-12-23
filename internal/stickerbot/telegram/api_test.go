@@ -7,12 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -438,3 +440,35 @@ func TestAPIScriptIsolatedBetweenEnvs(t *testing.T) {
 	require.False(t, plain.api.last(t, "sendMessage").failed)
 	require.True(t, scripted.api.last(t, "sendMessage").failed)
 }
+
+// leakedVerb is a format verb Sprintf did not fill or was not asked to;
+// looseUnit is a unit that may wrap to the next line without its number.
+var (
+	leakedVerb = regexp.MustCompile(`%[!sd]`)
+	looseUnit  = regexp.MustCompile(`\d (МБ|⭐|%|мегапиксел|символ|секунд|минут|час|дн)`)
+)
+
+// requireTidyTexts checks what the user was shown in a test, whatever it is
+// about: the rules of docs/texts.md and the limits of the Bot API.
+func (a *api) requireTidyTexts(t *testing.T) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, c := range a.calls {
+		for _, field := range []string{"text", "error_message", "title", "description", "prices"} {
+			require.NotRegexp(t, leakedVerb, c.form[field], c.method)
+			require.NotRegexp(t, looseUnit, c.form[field], c.method)
+		}
+		switch text := c.form["text"]; c.method {
+		case "answerCallbackQuery":
+			require.False(t, strings.HasSuffix(text, "."), "a toast has no full stop: %q", text)
+			require.LessOrEqual(t, utf16Len(text), 200, text)
+		case "sendPhoto", "editMessageCaption", "editMessageMedia":
+			require.LessOrEqual(t, utf16Len(text), 1024, text)
+		case "sendInvoice":
+			require.LessOrEqual(t, utf16Len(c.form["title"]), 32, c.form["title"])
+			require.LessOrEqual(t, utf16Len(c.form["description"]), 255, c.form["description"])
+		}
+	}
+}
+
+func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }

@@ -200,9 +200,9 @@ func TestStickerScaler(t *testing.T) {
 	}{
 		{"25 Mpx sticker", 5000, 5000, 512, 512, xdraw.CatmullRom},
 		{"50 tiles", 5000, 2500, 1000, 500, xdraw.CatmullRom},
-		{"wide", maxPixels, 1, 512, 1, xdraw.ApproxBiLinear},
-		{"tall", 1, maxPixels, 1, 512, xdraw.ApproxBiLinear},
-		{"large intermediate", 5, maxPixels / 5, 1000, 500, xdraw.ApproxBiLinear},
+		{"wide", MaxPixels, 1, 512, 1, xdraw.ApproxBiLinear},
+		{"tall", 1, MaxPixels, 1, 512, xdraw.ApproxBiLinear},
+		{"large intermediate", 5, MaxPixels / 5, 1000, 500, xdraw.ApproxBiLinear},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			require.True(t, stickerScaler(tt.sw, tt.sh, tt.dw, tt.dh) == tt.want)
@@ -219,7 +219,7 @@ func (i longImage) RGBA64At(x, y int) color.RGBA64 {
 	return color.RGBA64Model.Convert(i.At(x, y)).(color.RGBA64)
 }
 func (i longImage) At(x, y int) color.Color {
-	if max(x, y) < maxPixels/2 {
+	if max(x, y) < MaxPixels/2 {
 		return color.NRGBA{R: 255, A: 128}
 	}
 	return color.NRGBA{}
@@ -229,8 +229,8 @@ func TestResizeExtremeAspectKeepsAlpha(t *testing.T) {
 	for _, tt := range []struct {
 		src, dst image.Rectangle
 	}{
-		{image.Rect(0, 0, maxPixels, 1), image.Rect(0, 0, 512, 1)},
-		{image.Rect(0, 0, 1, maxPixels), image.Rect(0, 0, 1, 512)},
+		{image.Rect(0, 0, MaxPixels, 1), image.Rect(0, 0, 512, 1)},
+		{image.Rect(0, 0, 1, MaxPixels), image.Rect(0, 0, 1, 512)},
 	} {
 		img := resize(longImage{tt.src}, tt.src, tt.dst.Dx(), tt.dst.Dy())
 		require.Equal(t, tt.dst, img.Bounds())
@@ -247,7 +247,7 @@ func TestStickerRenderCanceled(t *testing.T) {
 	require.ErrorIs(t, err, ErrTimeout)
 	_, err = TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
-	_, err = TilesPreviewPNG(ctx, data, 2, 1, 100, stickerLimit)
+	_, _, err = TilesPreviewPNG(ctx, data, 2, 1, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
 	_, err = ThumbnailPNG(ctx, data, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
@@ -327,18 +327,20 @@ func TestTilesPreviewPNG(t *testing.T) {
 	t.Parallel()
 	const size, limit = 40, 2 << 20
 	tests := []struct {
-		name       string
-		data       []byte
-		cols, rows int
+		name        string
+		data        []byte
+		cols, rows  int
+		transparent bool
 	}{
-		{"exact fit", encodeTest(t, slope(300, 200, false), false), 3, 2},
-		{"panorama, the sides are cut", encodeTest(t, slope(3000, 100, false), false), 10, 1},
-		{"square, the sides are cut", encodeTest(t, slope(200, 200, false), false), 2, 4},
-		{"square, the top and the bottom are cut", encodeTest(t, slope(200, 200, false), false), 4, 3},
-		{"transparent", encodeTest(t, slope(320, 240, true), false), 4, 3},
-		{"nothing but transparency", encodeTest(t, image.NewNRGBA(image.Rect(0, 0, 90, 90)), false), 3, 3},
-		{"turned by exif", jpegWithOrientation(t, slope(300, 200, false), 6), 2, 3},
-		{"smaller than its tiles", encodeTest(t, slope(5, 3, false), false), 5, 3},
+		{"exact fit", encodeTest(t, slope(300, 200, false), false), 3, 2, false},
+		{"panorama, the sides are cut", encodeTest(t, slope(3000, 100, false), false), 10, 1, false},
+		{"square, the sides are cut", encodeTest(t, slope(200, 200, false), false), 2, 4, false},
+		{"square, the top and the bottom are cut", encodeTest(t, slope(200, 200, false), false), 4, 3, false},
+		{"transparent", encodeTest(t, slope(320, 240, true), false), 4, 3, true},
+		{"transparent only where it is cut off", encodeTest(t, clearSides(300, 100), false), 1, 1, false},
+		{"nothing but transparency", encodeTest(t, image.NewNRGBA(image.Rect(0, 0, 90, 90)), false), 3, 3, true},
+		{"turned by exif", jpegWithOrientation(t, slope(300, 200, false), 6), 2, 3, false},
+		{"smaller than its tiles", encodeTest(t, slope(5, 3, false), false), 5, 3, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -346,9 +348,10 @@ func TestTilesPreviewPNG(t *testing.T) {
 			tiles, err := TilesPNG(t.Context(), tt.data, tt.cols, tt.rows, size, limit)
 			require.NoError(t, err)
 
-			out, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, size, limit)
+			out, transparent, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, size, limit)
 
 			require.NoError(t, err)
+			require.Equal(t, tt.transparent, transparent)
 			require.LessOrEqual(t, len(out), limit)
 			got, err := png.Decode(bytes.NewReader(out))
 			require.NoError(t, err)
@@ -378,6 +381,13 @@ func TestTilesPreviewPNG(t *testing.T) {
 	}
 }
 
+// clearSides is opaque in its middle half and transparent on both sides of it.
+func clearSides(w, h int) image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(img, image.Rect(w/4, 0, w-w/4, h), image.Black, image.Point{}, draw.Src)
+	return img
+}
+
 func grays(img image.Image, points ...image.Point) []color.Gray {
 	out := make([]color.Gray, len(points))
 	for i, p := range points {
@@ -397,13 +407,13 @@ func TestTilesPreviewPNG_rejects(t *testing.T) {
 	}{
 		{"not an image", []byte("nope"), 2, 1, 100, stickerLimit, ErrUnsupportedFormat},
 		{"no columns", valid, 0, 1, 100, stickerLimit, ErrInvalidTarget},
-		{"too many pixels", valid, maxPixels, 2, 1, stickerLimit, ErrInvalidTarget},
+		{"too many pixels", valid, MaxPixels, 2, 1, stickerLimit, ErrInvalidTarget},
 		{"cannot fit", valid, 3, 2, 100, 1024, ErrImageTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, tt.size, tt.maxBytes)
+			_, _, err := TilesPreviewPNG(t.Context(), tt.data, tt.cols, tt.rows, tt.size, tt.maxBytes)
 			require.ErrorIs(t, err, tt.want)
 		})
 	}

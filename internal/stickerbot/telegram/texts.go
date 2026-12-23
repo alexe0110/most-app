@@ -2,7 +2,8 @@ package telegram
 
 // User-facing texts of Most Stickers. Russian, in the voice of docs/texts.md:
 // «ты», the bot speaks in the first person, male; every error says what to do.
-// Plain text only (no HTML): pack titles are typed by users.
+// Plain text only (no HTML): pack titles are typed by users. A limit, a price or a
+// period is never spelled out: it comes from its constant (units.go).
 
 // Commands menu.
 const (
@@ -26,14 +27,16 @@ const (
 	textStart = "Привет! Я Most Stickers — делаю стикеры из картинок.\n\n" +
 		"Пришли фото или картинку — сделаю стикер, покажу его и спрошу, добавить ли в пак. " +
 		"Подпиши фото эмодзи, например 😎, — и добавлю сразу.\n\n" +
-		"А ещё режу картинку на эмодзи-мозаику: добавь набор — и картинка соберётся из эмодзи прямо в сообщении."
+		"А ещё режу картинку на мозаику из эмодзи: получится отдельный пак, из него картинку можно собрать в сообщении. " +
+		"Отправлять такие эмодзи можно только с Telegram Premium."
 	textHelp = "Что я умею:\n" +
 		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP. Можно альбомом: эмодзи будет один на всех.\n" +
 		"• Чужой стикер — в твой пак: перешли его мне.\n" +
-		"• 🧩 Мозаика — картинка из кастомных эмодзи (их видят все, отправлять можно с Telegram Premium).\n" +
+		"• 🧩 Мозаика — картинка из кастомных эмодзи (их видят все, отправлять можно только с Telegram Premium).\n" +
 		"• /packs — твои паки: открыть, выбрать текущий, переименовать, сменить обложку, удалить.\n" +
 		"• /newpack — начать новый пак со своим названием.\n" +
-		"• /pro — мозаики без ограничений.\n\n" +
+		"• /pro — Most Stickers Pro: мозаики без ограничений, новые паки без @бота в названии. Telegram Premium в него не входит.\n" +
+		"• /paysupport — помощь с оплатой, /feedback — написать разработчикам.\n\n" +
 		"Паки живут в Telegram и принадлежат тебе: их можно править в @Stickers.\n\n" +
 		"Удалить свои данные у меня — кнопка ниже."
 
@@ -42,8 +45,8 @@ const (
 	textAskEmoji   = "Какой эмодзи у стикера? Выбери или пришли свой."
 	textNotEmoji   = "Это не эмодзи. Пришли эмодзи, например 😎, или выбери кнопкой."
 	textNoDraft    = "Пришли картинку — сделаю из неё стикер."
-	textActionGone = "Это действие уже недоступно."
-	textDraftGone  = "Эта картинка устарела — пришли её ещё раз."
+	textActionGone = "Это действие уже недоступно"
+	textDraftGone  = toastDraftGone + "."
 	textWorking    = "⏳ Делаю стикер…"
 
 	textPreviewWorking = "⏳ Готовлю превью…"
@@ -67,11 +70,12 @@ const (
 
 	textMosaicPreviewWork = "⏳ Готовлю превью мозаики…"
 	// The preview: the question, or textMosaicShown when there is nothing left to
-	// make it with; then what applies of the rest, with one of the five lines about
+	// make it with; then what applies of the rest, with one of the four lines about
 	// what the mosaic takes; then textMosaicPremium.
 	textMosaicPreview = "Сделать мозаику %s из %d эмодзи?" // grid, tiles
 	textMosaicShown   = "Мозаика %s из %d эмодзи."         // the same
 	textMosaicLines   = "\nЛинии — только на превью, в самих эмодзи их нет."
+	textMosaicWhite   = "\nПрозрачные места здесь белые, в эмодзи они останутся прозрачными."                 // only if it has any
 	textMosaicCrop    = "\n\nКартинка не помещается в эту сетку целиком: по краям пропадёт около %d\u00a0%%." // percent
 	textMosaicPremium = "\n\nОтправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, Most Stickers Pro её не заменяет."
 	// textMosaicRefused and textMosaicUnsure come before the text of the preview,
@@ -85,8 +89,11 @@ const (
 	textMosaicPro     = "\n\nУ тебя Pro: на эту мозаику ничего не уйдёт."
 	textMosaicFree    = "\n\nБесплатных мозаик осталось: %d из %d за %s, на эту уйдёт одна."                       // left, total, days
 	textMosaicPaid    = "\n\nБесплатные мозаики закончились, на эту уйдёт одна купленная. Купленных осталось: %d." // left
-	textMosaicNone    = "\n\nБесплатные мозаики закончились: %d за %s. С Pro — без ограничений."                   // total, days
-	textMosaicNoneBuy = "\n\nБесплатные мозаики закончились: %d за %s. Можно купить ещё или взять Pro — с ним без ограничений."
+	// textMosaicNone goes on with what is on sale or, while an earlier charge is
+	// unresolved, with why nothing is.
+	textMosaicNone    = "\n\nБесплатные мозаики закончились: %d за %s." // total, days
+	textMosaicNonePro = " С Pro — без ограничений."
+	textMosaicNoneBuy = " Можно купить ещё или взять Pro — с ним без ограничений."
 	// textMosaicLimit and textMosaicUnasked are for a mosaic whose preview cannot be
 	// shown again: the user has already sent another picture.
 	textMosaicLimit   = "Мозаику не сделал: бесплатные закончились, %d за %s. Как делать ещё — смотри в /pro." // total, days
@@ -115,23 +122,23 @@ const (
 	textNoMosaics   = "Мозаик пока нет. Пришли картинку и нажми «🧩 Мозаика из эмодзи»."
 	textPacks       = "Твои стикер-паки. Новые стикеры попадают в текущий — он первый в списке и отмечен ✅."
 	textPacksNoCur  = "Твои стикер-паки. Текущего нет: следующий стикер начнёт новый пак. Чтобы добавлять в пак из списка, открой его и сделай текущим."
-	textMosaics     = "Твои мозаики. Каждая — отдельный набор эмодзи, новые стикеры сюда не попадают."
+	textMosaics     = "Твои мозаики. Каждая — отдельный пак эмодзи, новые стикеры сюда не попадают."
 	textPack        = "📦 «%s»\n%s"              // title, details
 	textPackCount   = "Стикеров: %d из %d."     // count, max
 	textPackEmoji   = "Мозаика %s, эмодзи: %d." // grid, count
 	textPackCur     = "\nТекущий: новые стикеры попадают сюда."
 	textPackGone    = "Не нашёл этот пак — возможно, он уже удалён."
-	textMadeCur     = "✅ Теперь новые стикеры попадают в «%s»."                                             // title
-	textConfirmRm   = "Удалить пак «%s»? Он пропадёт из Telegram у всех, кто его добавил. Это не отменить." // title
-	textPackRm      = "🗑 Удалил пак «%s»."                                                                  // title
-	textAskTitle    = "Как назвать новый пак? Пришли название — до 64 символов."
-	textBadTitle    = "Название должно быть от 1 до 64 символов. Пришли другое."
-	textTitleSet    = "Следующий стикер начнёт пак «%s». Пришли картинку." // title
+	textMadeCur     = "✅ Теперь новые стикеры попадают в «%s»."                                                   // title
+	textConfirmRm   = "Удалить пак «%s»? Он пропадёт из Telegram у всех, кто его добавил. Это не отменить."       // title
+	textPackRm      = "🗑 Удалил пак «%s»."                                                                        // title
+	textAskTitle    = "Как назвать новый пак? Пришли название — до %s. Готовый пак можно переименовать в /packs." // characters
+	textBadTitle    = "Название должно быть от 1 до %s. Пришли другое."                                           // characters
+	textTitleSet    = "Следующий стикер начнёт пак «%s». Пришли картинку."                                        // title
+	textTitleFree   = "\n\nБез Pro название заканчивается на @%s."                                                // bot; ends a text about a title
 	textTitleCancel = "Хорошо, новый пак не начинаю."
 
-	textAskRename     = "Сейчас пак называется «%s». Пришли новое название — до 64 символов." // title
-	textRenamePreview = "Пак будет называться «%s».\n\nСейчас: «%s»."                         // new, old title
-	textRenameFree    = "\n\nБез Pro название заканчивается на @%s."                          // bot
+	textAskRename     = "Сейчас пак называется «%s». Пришли новое название — до %s." // title, characters
+	textRenamePreview = "Пак будет называться «%s».\n\nСейчас: «%s»."                // new, old title
 	textRenameAgain   = "С тех пор Pro включился или закончился, и название будет другим. Проверь его ещё раз.\n\n"
 	textRenameStale   = "Название не сохранил: с тех пор Pro включился или закончился. Начни переименование заново."
 	textRenamed       = "✅ Теперь пак называется «%s»." // title
@@ -150,14 +157,16 @@ const (
 	textCoverRejected    = "Telegram не принял обложку, она осталась прежней. Попробуй ещё раз или выбери другую."
 	textCoverUnconfirmed = "⚠️ Telegram не дал ясного ответа, и я не знаю, поменялась ли обложка. Повторить можно без опаски."
 	textCoverKind        = "У этого пака обложка выбирается иначе. Открой его в /packs и нажми «🖼 Обложка»."
-	textSetChanged       = "Набор не совпадает с сеткой мозаики — похоже, его правили. Выбрать эмодзи по месту не выйдет, но обложку можно сбросить."
+	textSetChanged       = "Пак не совпадает с сеткой мозаики — похоже, его правили. Выбрать эмодзи по месту не выйдет, но обложку можно сбросить."
 
 	textProOn = "⭐ Pro до %s: мозаики без ограничений, новые и переименованные паки — без @%s в названии. " +
-		"Остальные названия сами не меняются." // date, bot
-	textProOff = "Most Stickers Pro — %d ⭐ на %s:\n" +
+		"Остальные названия сами не меняются.\n\n" +
+		"Pro не продлевается сам: каждая покупка разовая, на %s. " + textProNotPremium // date, bot, days
+	textProOff = "Most Stickers Pro — %d\u00a0⭐ на %s:\n" +
 		"• мозаики из эмодзи без ограничений (бесплатно — %d за %s);\n" +
 		"• новые и переименованные паки — без @%s в названии, остальные названия сами не меняются.\n\n" +
-		"Оплата разовая, без автопродления. Обычные стикеры бесплатны всегда." // price, days, free, days, bot
+		"Оплата разовая, без автопродления. Обычные стикеры бесплатны. " + textProNotPremium // price, days, free, days, bot
+	textProNotPremium = "Telegram Premium в Pro не входит, а без него эмодзи из мозаик не отправить."
 	// textProPieces ends /pro while mosaics are sold by the piece.
 	textProPieces = "\n\nМозаики можно купить и отдельно. Со временем они не сгорают: трачу их, когда нет Pro и закончились бесплатные."
 
@@ -168,21 +177,30 @@ const (
 	textBalancePending = "Ещё проверяю, создались ли мозаики: %d. За несозданную ничего не спишется."
 
 	textInvoiceTitle = "Most Stickers Pro"
-	textInvoiceDesc  = "%s: мозаики без ограничений, новые и переименованные паки — без @бота в названии. Без автопродления." // days
-	textInvoiceLabel = "Pro на %s"                                                                                            // days
+	textInvoiceDesc  = "%s: мозаики без ограничений, новые и переименованные паки — без @бота в названии. Без автопродления. Telegram Premium не входит." // days
+	textInvoiceLabel = "Pro на %s"                                                                                                                        // days
 	// The invoice for mosaics by the piece; the number and the noun make its label.
 	textInvoiceMosaics     = "%d %s из эмодзи" // number, noun
-	textInvoiceMosaicsDesc = "Сверх бесплатных. Со временем не сгорают: трачу их, когда нет Pro и закончились бесплатные, и предупреждаю об этом до создания мозаики. Оплата разовая."
+	textInvoiceMosaicsDesc = "Сверх бесплатных. Со временем не сгорают: трачу их, когда нет Pro и закончились бесплатные, и предупреждаю об этом до создания мозаики. Оплата разовая. Отправлять эмодзи можно только с Telegram Premium."
 	textNotOnSale          = "Этого предложения больше нет — загляни в /pro"
 	textOrderStale         = "Это предложение устарело. Открой /pro ещё раз."
-	textCheckoutBusy       = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны."
-	textPaid               = "⭐ Спасибо! Pro активен до %s." // date
-	textPaidMosaics        = "✅ Спасибо! Куплено: %s."       // what
-	textPaidFailed         = "Оплата прошла, но я не смог её записать. Выдам покупку сам в течение нескольких минут, а если нет — напиши в /paysupport."
-	textPaidCase           = "Оплату получил, но выдать покупку сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
-	textPaidAgain          = "Этот платёж уже учтён."
-	textPaidRecovered      = "⭐ Нашёл твою оплату — Pro активен до %s." // date
-	textPaidFound          = "✅ Нашёл твою оплату. Куплено: %s."        // what
+	textCheckoutBusy       = toastCheckoutBusy + "."
+	textInvoiceFailed      = "Счёт мог не отправиться, звёзды не списаны. Если его нет, попробуй ещё раз чуть позже"
+	// textBuyUnrecorded and textBuyOpenCase refuse an invoice, and stand on a screen
+	// instead of its purchase buttons, while an earlier charge is unresolved.
+	textBuyUnrecorded = "Прошлую оплату я ещё не записал, поэтому новый счёт не выставляю: так звёзды не спишутся дважды. " +
+		"Обычно это проходит само за несколько минут — загляни в /pro чуть позже. Если покупка не появится, напиши в /paysupport."
+	textBuyOpenCase = "По прошлой оплате я не смог выдать покупку, и, пока это не решено, новый счёт не выставляю. " +
+		"Напиши в /paysupport — разберусь или верну звёзды."
+	textPaid        = "⭐ Спасибо! Pro активен до %s." // date
+	textPaidMosaics = "✅ Спасибо! Куплено: %s."       // what
+	// textPaidFailed is also for a charge that was recorded and only the answer lost.
+	textPaidFailed = "Оплата прошла, но я не уверен, что записал её. Второй раз не плати: обычно покупка появляется сама за несколько минут — " +
+		"загляни в /pro чуть позже. Если её там не будет, напиши в /paysupport."
+	textPaidCase      = "Оплату получил, но выдать покупку сам не могу. Напиши в /paysupport — разберусь или верну звёзды."
+	textPaidAgain     = "Этот платёж уже учтён."
+	textPaidRecovered = "⭐ Нашёл твою оплату — Pro активен до %s." // date
+	textPaidFound     = "✅ Нашёл твою оплату. Куплено: %s."        // what
 	// What comes after a purchase, last in its message.
 	textPaidBack = "Можно вернуться к мозаике, которую ты смотрел. Сделаю её, когда подтвердишь."
 	textPaidNext = "Пришли картинку — сделаю мозаику."
@@ -191,7 +209,7 @@ const (
 	textTerms = "Условия Most Stickers:\n" +
 		"• Стикеры и паки создаются в Telegram от твоего имени и принадлежат тебе.\n" +
 		"• Не присылай картинки, на которые у тебя нет прав, и запрещённое правилами Telegram.\n" +
-		"• Pro — разовая покупка на %s за звёзды Telegram, без автопродления.\n" +
+		"• Pro — разовая покупка на %s за звёзды Telegram, без автопродления. Telegram Premium в неё не входит.\n" +
 		"• Если покупка не заработала, напиши в /paysupport — верну звёзды.\n" +
 		"• Возврат звёзд за Pro снимает только неиспользованные дни этой покупки; дни других покупок остаются.\n%s" +
 		"• Картинки я не храню: после обработки они остаются только в Telegram.\n" +
@@ -234,12 +252,12 @@ const (
 	// the button's question named.
 	textWipeAgain = "Пока ничего не удалил: проверь, что пропадёт, и подтверди ещё раз.\n\n"
 
-	textFileTooLarge = "Файл больше 20 МБ — Telegram не даёт ботам скачивать такие. Пришли картинку поменьше."
+	textFileTooLarge = "Файл больше %s — Telegram не даёт ботам скачивать такие. Пришли картинку поменьше." // size
 	textBadImage     = "Не смог прочитать картинку. Пришли JPG, PNG или WEBP — фото тоже подойдёт."
-	textHugeImage    = "Картинка слишком большая. Пришли поменьше — до 25 мегапикселей."
+	textHugeImage    = "Картинка слишком большая. Пришли поменьше — до %s." // megapixels
 	textBadEmojiTg   = "Telegram не принял этот эмодзи. Выбери другой."
-	textRateLimited  = "Telegram просит подождать %d с. Попробуй чуть позже." // seconds
-	textFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже."
+	textRateLimited  = "Telegram просит подождать %s. Потом попробуй ещё раз." // time
+	textFailed       = toastFailed + "."
 	textUnconfirmed  = "⚠️ Telegram не дал ясного ответа, и я не знаю, добавился ли стикер. Открой пак через /packs и посмотри последний стикер, прежде чем отправлять снова."
 	// textSetUnconfirmed covers a set Telegram did not confirm and a pack the
 	// database did not confirm, so it names neither.
@@ -252,14 +270,14 @@ const (
 // Albums: several images with one emoji.
 const (
 	textAlbumAsk    = "%d %s. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем." // number, noun
-	textAlbumGone   = "Этот альбом устарел — пришли его ещё раз."
+	textAlbumGone   = "Этот альбом устарел — пришли его ещё раз"
 	textAlbumCancel = "Хорошо, стикеры не добавляю."
 	// textAlbumCancelRest is for an album that was added in part before.
 	textAlbumCancelRest = "Хорошо, остальные не добавляю."
 	textAlbumLate       = "Часть альбома дошла до меня слишком поздно, и я её не взял. Пришли эти картинки отдельно."
 	textSkipForeign     = "Не картинки пропустил: %d."
-	textSkipHeavy       = "Файлы больше 20 МБ не взял: %d — Telegram не даёт ботам скачивать такие."
-	textSkipExtra       = "За раз беру не больше %d картинок и %d МБ. Не взял: %d — пришли их отдельно." // images, MB, number
+	textSkipHeavy       = "Файлы больше %s не взял: %d — Telegram не даёт ботам скачивать такие." // size, number
+	textSkipExtra       = "За раз беру не больше %s и %s. Не взял: %d — пришли их отдельно."      // images, size, number
 
 	textBatchWait     = "⏳ Сначала закончу другой альбом, потом возьмусь за этот."
 	textBatchWork     = "⏳ Добавляю стикеры: %d из %d…"
@@ -281,8 +299,7 @@ const (
 	textBatchPackGone   = "• «%s» — %d, но этот пак уже удалён"       // the same
 	textBatchNew        = "Пак «%s» новый: открой его и добавь себе." // title
 	textFailRead        = "• Не смог прочитать: %d. Нужны JPG, PNG или WEBP."
-	textFailHuge        = "• Больше 25 мегапикселей: %d."
-	textFailHeavy       = "• Больше 20 МБ: %d."
+	textFailBig         = "• Больше %s: %d." // megapixels or size, number
 	textFailOther       = "• Не добавил из-за сбоя: %d."
 	textBatchLeft       = "• Не дошла очередь: %d." // number; the reason follows
 	textBatchUnsure     = "⚠️ Про одну картинку Telegram не дал ясного ответа: она могла добавиться. " +
@@ -310,6 +327,24 @@ const (
 	refundOne, refundFew, refundMany    = "мозаику", "мозаики", "мозаик" // what the Stars are returned for
 	starOne, starFew, starMany          = "звезду", "звезды", "звёзд"    // a price
 	dayOne, dayFew, dayMany             = "день", "дня", "дней"
+	hourOne, hourFew, hourMany          = "час", "часа", "часов" // these three after «подождать»
+	minuteOne, minuteFew, minuteMany    = "минуту", "минуты", "минут"
+	secondOne, secondFew, secondMany    = "секунду", "секунды", "секунд"
+)
+
+// Nouns of a limit, after «до» or «больше»: 1 and the rest.
+const (
+	limitImage, limitImages         = "картинки", "картинок"
+	limitChar, limitChars           = "символа", "символов"
+	limitMegapixel, limitMegapixels = "мегапикселя", "мегапикселей"
+	unitMegabyte                    = "МБ"
+)
+
+// Toasts that are messages elsewhere: a toast has no full stop (docs/texts.md).
+const (
+	toastDraftGone    = "Эта картинка устарела — пришли её ещё раз"
+	toastCheckoutBusy = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны"
+	toastFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже"
 )
 
 // Support: /feedback and /paysupport (platform/feedback). The fallback contact
@@ -329,7 +364,7 @@ const (
 	textPayPrompt = "Опиши, что случилось с оплатой и когда: например, звёзды списались, а покупка не появилась. Можно приложить скриншот."
 	textPayPick   = "О каком платеже пишешь? Команда увидит его сумму, дату и статус."
 	textPayPicked = "Платёж: %s" // receipt label
-	textPayStale  = "Список платежей устарел. Отправь /paysupport ещё раз."
+	textPayStale  = "Список платежей устарел. Отправь /paysupport ещё раз"
 
 	// What the team sees in the support chat. textFeedbackHeader is a format
 	// string: Telegram id, @username, language, source, send time (UTC).
@@ -340,7 +375,7 @@ const (
 	textPayFromUnread       = "команда /paysupport; платежи не прочитались"
 	textPayFromUnlinked     = "команда /paysupport; без привязки к платежу"
 	// textPayFromReceipt: product, amount, paid date, status, charge id (for /refund).
-	textPayFromReceipt = "команда /paysupport\nПлатёж: %s, %d ⭐, оплачен %s\nСтатус: %s\nCharge id: %s"
+	textPayFromReceipt = "команда /paysupport\nПлатёж: %s, %d\u00a0⭐, оплачен %s\nСтатус: %s\nCharge id: %s"
 	textReceiptPro     = "Pro до %s"                     // grant end
 	textReceiptMosaics = "мозаик использовано: %d из %d" // used, bought; textReceiptPending may follow
 	textReceiptPending = ", ещё проверяю: %d"            // unsettled
@@ -366,7 +401,7 @@ const (
 	btnAddToMine  = "➕ В мой пак"
 	btnDelete     = "🗑 Удалить из пака"
 	btnOpenPack   = "📦 Открыть пак"
-	btnOpenSet    = "🧩 Открыть набор"
+	btnOpenSet    = "🧩 Открыть пак"
 	btnMakeCur    = "✅ Сделать текущим"
 	btnRename     = "✏️ Переименовать"
 	btnSave       = "Сохранить"
@@ -375,23 +410,23 @@ const (
 	btnCoverReset = "Сбросить обложку"
 	btnRemovePack = "🗑 Удалить пак"
 	btnRemoveYes  = "🗑 Да, удалить"
+	btnWipeYes    = "🗑 Да, удалить данные" // not the words that delete one pack
 	btnRetry      = "Повторить"
 	btnCancel     = "Отмена"
 	btnStop       = "⏹ Остановить"
 	btnWipe       = "🗑 Удалить мои данные"
-	btnWipeYes    = "🗑 Удалить"
 	btnBack       = "⬅️ Назад"
 	btnNext       = "Дальше ➡️"
 	btnToList     = "⬅️ К списку"
 	btnToPack     = "⬅️ К паку"
 	btnMosaics    = "🧩 Мозаики"
 	btnStickers   = "📦 Стикер-паки"
-	btnBuy        = "⭐ Pro за %d %s"    // price, noun
-	btnBuyMosaics = "🧩 %d %s за %d %s"  // number, noun, price, noun
-	btnExtend     = "⭐ Продлить за %d"  // price
-	btnReceiptPro = "Pro · %d ⭐ · %s"   // amount, paid date
-	btnReceipt    = "%d ⭐ · %s"         // amount, paid date
-	btnReceiptOf  = "🧩 ×%d · %d ⭐ · %s" // mosaics, amount, paid date
+	btnBuy        = "⭐ Pro за %d %s"         // price, noun
+	btnBuyMosaics = "🧩 %d %s за %d %s"       // number, noun, price, noun
+	btnExtend     = "⭐ Продлить за %d"       // price
+	btnReceiptPro = "Pro · %d\u00a0⭐ · %s"   // amount, paid date
+	btnReceipt    = "%d\u00a0⭐ · %s"         // amount, paid date
+	btnReceiptOf  = "🧩 ×%d · %d\u00a0⭐ · %s" // mosaics, amount, paid date
 	btnUnlinked   = "Без привязки к платежу"
 )
 

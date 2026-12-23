@@ -120,7 +120,7 @@ func (f *faultyImages) Tiles(ctx context.Context, data []byte, g stickerbot.Grid
 	return stickerbottest.FakeConverter{}.Tiles(ctx, data, g)
 }
 
-func (f *faultyImages) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, error) {
+func (f *faultyImages) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
 	return stickerbottest.FakeConverter{}.TilesPreview(ctx, data, g)
 }
 

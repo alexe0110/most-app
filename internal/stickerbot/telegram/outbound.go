@@ -33,6 +33,9 @@ func (f Files) Download(ctx context.Context, fileID string) ([]byte, error) {
 	if errors.Is(err, tg.ErrFileTooLarge) {
 		return nil, fmt.Errorf("download: %w", stickerbot.ErrFileTooLarge)
 	}
+	if limited := rateLimited(err); limited != nil {
+		return nil, fmt.Errorf("download: %w", limited)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("download: %w", err)
 	}
@@ -199,7 +202,19 @@ func (p Payments) Refund(ctx context.Context, user int64, chargeID string) error
 	if err != nil && mentions(err, "CHARGE_ALREADY_REFUNDED") {
 		return fmt.Errorf("refundStarPayment: %w", stickerbot.ErrAlreadyRefunded)
 	}
+	if limited := rateLimited(err); limited != nil {
+		return fmt.Errorf("refundStarPayment: %w", limited)
+	}
 	return err
+}
+
+// rateLimited is the domain's error for Telegram's 429, nil for any other.
+func rateLimited(err error) error {
+	var rl *bot.TooManyRequestsError
+	if !errors.As(err, &rl) {
+		return nil
+	}
+	return &stickerbot.RateLimitedError{RetryAfter: time.Duration(rl.RetryAfter) * time.Second}
 }
 
 // stickerErr translates the Bot API's answers on sticker methods into domain
@@ -208,9 +223,8 @@ func stickerErr(op string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var rl *bot.TooManyRequestsError
-	if errors.As(err, &rl) {
-		return &stickerbot.RateLimitedError{RetryAfter: time.Duration(rl.RetryAfter) * time.Second}
+	if limited := rateLimited(err); limited != nil {
+		return limited
 	}
 	var domain error
 	switch {

@@ -73,12 +73,12 @@ func (Converter) Tiles(ctx context.Context, data []byte, g stickerbot.Grid) ([][
 }
 
 // TilesPreview draws the mosaic that Tiles cuts.
-func (Converter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, error) {
-	out, err := convert.TilesPreviewPNG(ctx, data, g.Cols, g.Rows, stickerbot.TileSize, maxPreviewSize)
+func (Converter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
+	out, transparent, err := convert.TilesPreviewPNG(ctx, data, g.Cols, g.Rows, stickerbot.TileSize, maxPreviewSize)
 	if err != nil {
-		return nil, mapErr("draw mosaic preview", err)
+		return nil, false, mapErr("draw mosaic preview", err)
 	}
-	return out, nil
+	return out, transparent, nil
 }
 
 // Cover makes a sticker pack's cover. The result is checked against

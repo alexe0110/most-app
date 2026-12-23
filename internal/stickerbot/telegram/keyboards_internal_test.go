@@ -31,6 +31,7 @@ func TestKeyboardsFit(t *testing.T) {
 	short := func(s string) string { return s }
 	btn := packButton{id, from}
 	onSale := stickerbot.NewService(stickerbot.Ports{}, "", stickerbot.Titles{}, stickerbot.WithMosaicSales(true)).MosaicOffers()
+	onSale = append(onSale, stickerbot.ProOffer())
 	kbs := []*models.InlineKeyboardMarkup{
 		emojiKeyboard(tok), albumKeyboard(tok, packRows([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short)), oneButton(btnStop, cbAlbumStop+tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}}, short, tok),
@@ -51,7 +52,7 @@ func TestKeyboardsFit(t *testing.T) {
 		confirmRemoveKeyboard(id, from), toListKeyboard(from),
 		mosaicFailKeyboard(tok, draft{}, true), mosaicFailKeyboard(tok, draft{grid: stickerbot.Grid{Cols: 10, Rows: 5}}, true),
 		mosaicFailKeyboard(tok, draft{}, false), oneButton(btnToMosaic, cbGrid+gridData(tok, stickerbot.Grid{Cols: 10, Rows: 5})+gridBelow),
-		keyboard(offerRows(append(onSale, stickerbot.ProOffer()), stickerbot.EntryCommand)...),
+		keyboard(offerRows(onSale, stickerbot.EntryCommand)...),
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), buyData(stickerbot.ProProduct, stickerbot.EntryCommand)),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
 		titleCancelKeyboard(tok),
@@ -240,7 +241,7 @@ func TestHasEmoji(t *testing.T) {
 }
 
 func TestExplain(t *testing.T) {
-	require.Equal(t, "Telegram просит подождать 3 с. Попробуй чуть позже.",
+	require.Equal(t, "Telegram просит подождать 3\u00a0секунды. Потом попробуй ещё раз.",
 		explain(fmt.Errorf("x: %w", &stickerbot.RateLimitedError{RetryAfter: 2500e6})).text)
 	require.True(t, explain(stickerbot.ErrBadEmoji).retry)
 	require.Equal(t, "Мозаику не сделал: бесплатные закончились, 3 за 30\u00a0дней. Как делать ещё — смотри в /pro.", explain(stickerbot.ErrMosaicLimit).text)

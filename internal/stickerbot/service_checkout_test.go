@@ -92,3 +92,61 @@ func TestOrder(t *testing.T) {
 		}
 	}
 }
+
+// Nothing is sold while an earlier charge of the payer is unresolved, and a
+// failed look says neither yes nor no.
+func TestCanBuy(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("db down")
+	add := func(p stickerbot.Payment) func(*testing.T, *env) {
+		return func(t *testing.T, e *env) {
+			_, err := e.repo.AddPayment(t.Context(), p, 0, clockStart)
+			require.NoError(t, err)
+		}
+	}
+	refund := func(charge string) func(*testing.T, *env) {
+		return func(t *testing.T, e *env) {
+			_, err := e.repo.RefundPayment(t.Context(), charge, alice.TgID, clockStart)
+			require.NoError(t, err)
+		}
+	}
+	fail := func(method string) func(*testing.T, *env) {
+		return func(_ *testing.T, e *env) { e.repo.Fail(method, boom) }
+	}
+	paid := stickerbot.Payment{User: alice.ID, TgUserID: alice.TgID, ChargeID: "ok"}
+	openCase := stickerbot.Payment{TgUserID: alice.TgID, ChargeID: "case", Issue: stickerbot.IssueNoProfile}
+	anothers := stickerbot.Payment{TgUserID: alice.TgID + 1, ChargeID: "other", Issue: stickerbot.IssueNoProfile}
+	tests := []struct {
+		name   string
+		setup  []func(*testing.T, *env)
+		missed []string
+		want   error
+	}{
+		{name: "no charges"},
+		{name: "a settled charge", setup: []func(*testing.T, *env){add(paid)}},
+		{name: "a missed charge", missed: []string{"ok"}, want: stickerbot.ErrChargeUnrecorded},
+		{name: "a missed charge, recorded since", setup: []func(*testing.T, *env){add(paid)}, missed: []string{"ok"}},
+		{name: "a missed charge, refunded since", setup: []func(*testing.T, *env){refund("ok")}, missed: []string{"ok"}},
+		{
+			name: "one of two still missed", setup: []func(*testing.T, *env){add(paid)}, missed: []string{"ok", "lost"},
+			want: stickerbot.ErrChargeUnrecorded,
+		},
+		{name: "a case, without a profile too", setup: []func(*testing.T, *env){add(openCase)}, want: stickerbot.ErrOpenCase},
+		{name: "a missed charge that became a case", setup: []func(*testing.T, *env){add(openCase)}, missed: []string{"case"}, want: stickerbot.ErrOpenCase},
+		{name: "a refunded case", setup: []func(*testing.T, *env){add(openCase), refund("case")}},
+		{name: "another payer's case", setup: []func(*testing.T, *env){add(anothers)}},
+		{name: "missed charges are not read", setup: []func(*testing.T, *env){fail("Payments")}, missed: []string{"ok"}, want: boom},
+		{name: "cases are not read", setup: []func(*testing.T, *env){fail("HasOpenPaymentCase")}, want: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			for _, step := range tt.setup {
+				step(t, e)
+			}
+
+			require.ErrorIs(t, e.svc.CanBuy(t.Context(), alice.TgID, tt.missed), tt.want)
+		})
+	}
+}

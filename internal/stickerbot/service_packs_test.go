@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -298,11 +299,60 @@ func TestDeletePackAlreadyGoneInTelegram(t *testing.T) {
 	require.Empty(t, e.repo.Live(alice.ID))
 }
 
-func TestStartNewPackBadTitle(t *testing.T) {
+// The title told right after /newpack is the one the pack gets.
+func TestStartNewPack(t *testing.T) {
 	t.Parallel()
-	e := defaultEnv()
-	_, err := e.svc.StartNewPack(context.Background(), alice, "   ")
-	require.ErrorIs(t, err, stickerbot.ErrBadTitle)
+	boom := errors.New("db down")
+	chars := stickerbot.MaxTitleLen - len(attribution)
+	free, pro := stickerbot.TitleRoom{Chars: chars, Attributed: true}, stickerbot.TitleRoom{Chars: stickerbot.MaxTitleLen}
+	long := func(n int) string { return strings.Repeat("😀", n) } // two UTF-16 units each: Telegram counts them as one
+	tests := []struct {
+		name  string
+		pro   bool
+		fail  string // the method of the database that fails
+		typed string
+		want  stickerbot.NewTitle
+		err   error
+	}{
+		{name: "free ends with the bot's name", typed: "Коты", want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "pro does not", pro: true, typed: "Коты", want: stickerbot.NewTitle{Title: "Коты", Room: pro}},
+		{name: "the longest free title", typed: long(chars), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		{name: "a longer one is cut", typed: long(chars + 1), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		{name: "the longest pro title", pro: true, typed: long(stickerbot.MaxTitleLen), want: stickerbot.NewTitle{Title: long(stickerbot.MaxTitleLen), Room: pro}},
+		{name: "the typed bot name is not doubled", typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "pro drops the typed bot name", pro: true, typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты", Room: pro}},
+		{name: "only the bot name", typed: "@" + bot, err: stickerbot.ErrBadTitle},
+		{name: "empty", typed: "   ", err: stickerbot.ErrBadTitle},
+		{name: "too long on any plan", pro: true, typed: long(stickerbot.MaxTitleLen + 1), err: stickerbot.ErrBadTitle},
+		{name: "the plan is not read", fail: "Settings", typed: "Коты", err: boom},
+		{name: "not stored", fail: "SetNextTitle", typed: "Коты", err: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			e.setPro(tt.pro)
+			if tt.fail != "" {
+				e.repo.Fail(tt.fail, boom)
+			}
+
+			got, err := e.svc.StartNewPack(t.Context(), alice, tt.typed)
+
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.want, got)
+			if tt.err != nil {
+				require.Empty(t, e.repo.SettingsByUser[alice.ID].NextTitle)
+				return
+			}
+			room, err := e.svc.TitleRoom(t.Context(), alice)
+			require.NoError(t, err)
+			require.Equal(t, tt.want.Room, room)
+			added, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+			require.NoError(t, err)
+			require.Equal(t, got.Title, added.Pack.Title)
+			require.Equal(t, got.Title, e.sets.Set(added.Pack.Name).Title)
+		})
+	}
 }
 
 func TestPendingTitleWaitsForPackCreation(t *testing.T) {

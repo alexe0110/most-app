@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -209,7 +210,7 @@ func TestPacks(t *testing.T) {
 
 	e.photo("ph1", "😎")
 	e.text("/newpack   Коты  и  собаки ")
-	require.Contains(t, e.api.lastText(t).form["text"], "Следующий стикер начнёт пак «Коты и собаки»")
+	require.Contains(t, e.api.lastText(t).form["text"], "Следующий стикер начнёт пак «Коты и собаки @"+botName+"»")
 	e.photo("ph2", "🐱")
 	packs := e.repo.Live(userID)
 	require.Len(t, packs, 2)
@@ -244,9 +245,9 @@ func TestNewPackAsksTitle(t *testing.T) {
 	e.text("/newpack")
 	require.Contains(t, e.api.lastText(t).form["text"], "Как назвать")
 	e.text(strings.Repeat("я", 65))
-	require.Contains(t, e.api.lastText(t).form["text"], "от 1 до 64")
+	require.Contains(t, e.api.lastText(t).form["text"], "от 1 до 45\u00a0символов")
 	e.text("Мемы")
-	require.Contains(t, e.api.lastText(t).form["text"], "«Мемы»")
+	require.Contains(t, e.api.lastText(t).form["text"], "«Мемы @"+botName+"»")
 
 	e.text("/newpack")
 	e.press(e.api.last(t, "sendMessage").button(t, "st:tc"))
@@ -256,6 +257,69 @@ func TestNewPackAsksTitle(t *testing.T) {
 
 	e.photo("ph1", "😎")
 	require.Equal(t, "Мои стикеры @most_stickers_bot", e.repo.Live(userID)[0].Title)
+}
+
+// The title told before the picture is the one the pack gets, and the room for it
+// is what the plan leaves of Telegram's limit.
+func TestNewPack_title(t *testing.T) {
+	const suffix = " @" + botName
+	const ends = "\n\nБез Pro название заканчивается на @" + botName + "."
+	chars := stickerbot.MaxTitleLen - len(suffix)
+	free, pro := fmt.Sprintf("%d\u00a0символов", chars), fmt.Sprintf("%d\u00a0символов", stickerbot.MaxTitleLen)
+	tests := []struct {
+		name  string
+		pro   bool
+		typed string
+		want  string
+		room  string
+	}{
+		{name: "free", typed: "Коты", want: "Коты" + suffix, room: free},
+		{name: "pro", pro: true, typed: "Коты", want: "Коты", room: pro},
+		{name: "free, cut to its room", typed: "К" + strings.Repeat("😀", chars), want: "К" + strings.Repeat("😀", chars-1) + suffix, room: free},
+		{name: "free, with the bot's name", typed: "Коты @" + botName, want: "Коты" + suffix, room: free},
+		{name: "pro, the longest", pro: true, typed: strings.Repeat("я", stickerbot.MaxTitleLen), want: strings.Repeat("я", stickerbot.MaxTitleLen), room: pro},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			end := ends
+			if tt.pro {
+				e.paid("ch1")
+				end = ""
+			}
+
+			e.text("/newpack")
+			prompt := "Как назвать новый пак? Пришли название — до " + tt.room + ". Готовый пак можно переименовать в /packs." + end
+			require.Equal(t, prompt, e.api.lastText(t).form["text"])
+			e.text("🔥")
+			require.Equal(t, prompt, e.api.lastText(t).form["text"], "emoji repeat the prompt")
+			e.text(strings.Repeat("я", stickerbot.MaxTitleLen+1))
+			require.Equal(t, "Название должно быть от 1 до "+tt.room+". Пришли другое.", e.api.lastText(t).form["text"])
+			e.text("🔥")
+			require.Equal(t, prompt, e.api.lastText(t).form["text"], "after a bad title too")
+			e.text(tt.typed)
+			require.Equal(t, "Следующий стикер начнёт пак «"+tt.want+"». Пришли картинку."+end, e.api.lastText(t).form["text"])
+
+			e.photo("ph1", "🔥")
+			require.Contains(t, e.api.lastText(t).form["text"], "Создал пак «"+tt.want+"»")
+			require.Equal(t, tt.want, e.repo.Live(userID)[0].Title)
+			require.Equal(t, tt.want, e.sets.Set(e.repo.Live(userID)[0].Name).Title)
+		})
+	}
+}
+
+// Without the plan the room is not known, and the bot names none.
+func TestNewPack_planNotRead(t *testing.T) {
+	e := defaultEnv(t)
+	e.repo.Fail("Settings", errors.New("db down"))
+	for _, cmd := range []string{"/newpack", "/newpack Коты"} {
+		e.text(cmd)
+		require.Equal(t, "Что-то пошло не так. Попробуй ещё раз чуть позже.", e.api.lastText(t).form["text"])
+	}
+	e.repo.Fail("Settings", nil)
+	require.Empty(t, e.repo.SettingsByUser[userID].NextTitle)
+	e.text("Коты")
+	require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку", "no title is waited for")
 }
 
 func TestImageEndsTitleWait(t *testing.T) {

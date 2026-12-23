@@ -128,7 +128,7 @@ func (h *handlers) onReceipt(ctx context.Context, b *bot.Bot, q *models.Callback
 // payment, so the next press tries again instead of finding the list stale.
 func (h *handlers) receiptFailed(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string, pick receiptPick) {
 	h.st.receipts.Set(tok, pick)
-	h.out(b).Answer(ctx, q.ID, tg.WithToast(textFailed))
+	h.out(b).Answer(ctx, q.ID, tg.WithToast(toastFailed))
 }
 
 // staleReceipts answers a button of a pick that is gone (used, expired,

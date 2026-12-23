@@ -146,7 +146,7 @@ func TestPreviewRename(t *testing.T) {
 			require.LessOrEqual(t, len([]rune(got.Title)), stickerbot.MaxTitleLen)
 			if tt.err == nil {
 				require.Equal(t, old, got.Old)
-				require.Equal(t, !tt.pro, got.Attributed)
+				require.Equal(t, !tt.pro, got.Room.Attributed)
 			}
 			require.Zero(t, e.sets.Count("SetTitle"))
 			require.Zero(t, e.repo.Count("SetPackTitle"))

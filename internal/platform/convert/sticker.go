@@ -15,7 +15,7 @@ import (
 // reduced to 256 colors with dithering, which always fits a side of 512 in
 // 512 KB, since one byte per pixel is 256 KB before compression.
 func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
+	if side <= 0 || side > MaxPixels/side || maxBytes <= 0 {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -55,7 +55,7 @@ func PNGOnWhite(ctx context.Context, img []byte) ([]byte, bool, error) {
 // square of side pixels, in the middle and with its proportions kept, and
 // encodes a PNG of at most maxBytes.
 func ThumbnailPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
+	if side <= 0 || side > MaxPixels/side || maxBytes <= 0 {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -117,12 +117,14 @@ func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) (
 
 // TilesPreviewPNG draws the tiles that TilesPNG would cut, put back together on
 // white (a photo shows no transparency) with lines where they meet, as a PNG of
-// cols*size×rows*size pixels and at most maxBytes.
-func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([]byte, error) {
+// cols*size×rows*size pixels and at most maxBytes. It reports whether the tiles
+// have transparent pixels, like PNGOnWhite.
+func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([]byte, bool, error) {
 	if !validTiles(cols, rows, size, maxBytes) {
-		return nil, ErrInvalidTarget
+		return nil, false, ErrInvalidTarget
 	}
-	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
+	var transparent bool // of the render's goroutine until it returned nil
+	out, err := runBytes(ctx, func(ctx context.Context) ([]byte, error) {
 		full, err := tiledImage(ctx, img, cols, rows, size)
 		if err != nil {
 			return nil, err
@@ -132,15 +134,21 @@ func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes
 		}
 		b := full.Bounds()
 		sheet := image.NewRGBA(b)
-		draw.Draw(sheet, b, flattenOnWhite(full), b.Min, draw.Src)
+		flat := flattenOnWhite(full)
+		transparent = flat != image.Image(full)
+		draw.Draw(sheet, b, flat, b.Min, draw.Src)
 		drawGrid(sheet, size)
 		return fitPNG(ctx, sheet, maxBytes)
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, transparent, nil
 }
 
 func validTiles(cols, rows, size, maxBytes int) bool {
 	return cols > 0 && rows > 0 && size > 0 && maxBytes > 0 &&
-		cols <= maxPixels/size && rows <= maxPixels/size && cols*size <= maxPixels/(rows*size)
+		cols <= MaxPixels/size && rows <= MaxPixels/size && cols*size <= MaxPixels/(rows*size)
 }
 
 // tiledImage is the picture as a mosaic of cols×rows tiles shows it, in one

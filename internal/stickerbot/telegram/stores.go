@@ -100,14 +100,16 @@ type titleWait struct {
 	tok    string // of the prompt's cancel button
 	prompt string // asked again when the user sends emoji instead
 	rename packButton
-	title  string // of the pack to rename, as the prompt shows it
+	title  string               // of the pack to rename, as the prompt shows it
+	room   stickerbot.TitleRoom // for the title, as the prompt tells it
 }
 
 // renameDraft is the new title shown to the user, until they save or cancel it.
 type renameDraft struct {
 	tok  string
 	want stickerbot.Rename
-	from listPage // where the pack's card leads back to
+	room stickerbot.TitleRoom // of the new title
+	from listPage             // where the pack's card leads back to
 }
 
 // receiptPick is the payments /paysupport offered one user, by the index of
@@ -232,9 +234,9 @@ func (s *stores) askTitle(user int64, w titleWait) string {
 
 // putRename keeps a previewed rename under a new token; it replaces the
 // user's earlier one.
-func (s *stores) putRename(user int64, want stickerbot.Rename, from listPage) string {
+func (s *stores) putRename(user int64, pr stickerbot.RenamePreview, from listPage) string {
 	tok := tg.NewToken()
-	s.renames.Set(user, renameDraft{tok: tok, want: want, from: from})
+	s.renames.Set(user, renameDraft{tok: tok, want: pr.Rename, room: pr.Room, from: from})
 	return tok
 }
 

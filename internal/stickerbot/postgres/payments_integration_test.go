@@ -160,6 +160,37 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.Equal(t, 2, open, "only the unrefunded support cases are open")
 }
 
+// A case is found by the payer's Telegram account, with a profile or without, and
+// is over once refunded.
+func TestHasOpenPaymentCase(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u := f.user(t)
+	charge := func(payer int64, user stickerbot.UserID, issue stickerbot.PaymentIssue) stickerbot.Payment {
+		p := stickerbot.Payment{User: user, TgUserID: payer, ChargeID: uniqueName("ch"), Amount: 1, Issue: issue}
+		_, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+		require.NoError(t, err)
+		return p
+	}
+	refund := func(p stickerbot.Payment) {
+		_, err := f.repo.RefundPayment(ctx, p.ChargeID, p.TgUserID, time.Now())
+		require.NoError(t, err)
+	}
+	charge(1, u, "")
+	charge(2, u, stickerbot.IssueUnknownOffer)
+	charge(3, "", stickerbot.IssueNoProfile)
+	refund(charge(4, u, stickerbot.IssuePayerMismatch))
+	refund(charge(5, "", stickerbot.IssueNoProfile))
+	charge(5, "", stickerbot.IssueNoProfile)
+	refund(stickerbot.Payment{ChargeID: uniqueName("ch"), TgUserID: 6}) // a marker without a purchase
+
+	for payer, want := range map[int64]bool{1: false, 2: true, 3: true, 4: false, 5: true, 6: false, 7: false} {
+		got, err := f.repo.HasOpenPaymentCase(ctx, payer)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "payer %d", payer)
+	}
+}
+
 // A refund says how many mosaics the purchase made and how many are unsettled, and
 // repeated, how many by then. The receipt counts the same.
 func TestRefundOfMosaics(t *testing.T) {

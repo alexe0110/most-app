@@ -60,8 +60,9 @@ func TestConverter(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tiles, 12)
 
-	mosaic, err := c.TilesPreview(ctx, data, stickerbot.Grid{Cols: 4, Rows: 3})
+	mosaic, transparent, err := c.TilesPreview(ctx, data, stickerbot.Grid{Cols: 4, Rows: 3})
 	require.NoError(t, err)
+	require.True(t, transparent)
 	cfg, err = png.DecodeConfig(bytes.NewReader(mosaic))
 	require.NoError(t, err)
 	require.Equal(t, []int{400, 300}, []int{cfg.Width, cfg.Height})
@@ -109,7 +110,7 @@ func TestConverterErrors(t *testing.T) {
 			require.ErrorIs(t, err, tt.want)
 			_, err = c.Tiles(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
 			require.ErrorIs(t, err, tt.want)
-			_, err = c.TilesPreview(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
+			_, _, err = c.TilesPreview(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
 			require.ErrorIs(t, err, tt.want)
 			_, err = c.Cover(t.Context(), tt.data)
 			require.ErrorIs(t, err, tt.want)
@@ -130,7 +131,7 @@ func TestConverterSizeOversizedImage(t *testing.T) {
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
 	_, err = (imaging.Converter{}).Tiles(t.Context(), data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
-	_, err = (imaging.Converter{}).TilesPreview(t.Context(), data, stickerbot.Grid{Cols: 2, Rows: 1})
+	_, _, err = (imaging.Converter{}).TilesPreview(t.Context(), data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
 }
 
@@ -145,6 +146,6 @@ func TestConverterCanceled(t *testing.T) {
 	require.ErrorIs(t, err, convert.ErrTimeout)
 	_, err = c.Tiles(ctx, data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, convert.ErrTimeout)
-	_, err = c.TilesPreview(ctx, data, stickerbot.Grid{Cols: 2, Rows: 1})
+	_, _, err = c.TilesPreview(ctx, data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, convert.ErrTimeout)
 }

@@ -50,7 +50,7 @@ func TestPreviewExpires(t *testing.T) {
 	for _, row := range slices.Concat(previewKeyboard(tok, d).InlineKeyboard, mosaicKeyboard(mosaicTok, mosaic, nil).InlineKeyboard) {
 		q := &models.CallbackQuery{ID: "cb", From: models.User{ID: user}, Data: row[0].CallbackData}
 		h.callback(tg.ContextWithUserID(t.Context(), "user-1"), b, &models.Update{CallbackQuery: q})
-		require.Equal(t, "answerCallbackQuery "+textDraftGone, <-calls, row[0].Text)
+		require.Equal(t, "answerCallbackQuery "+toastDraftGone, <-calls, row[0].Text)
 		require.Empty(t, calls, row[0].Text)
 	}
 

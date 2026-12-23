@@ -67,7 +67,7 @@ func boundedRasterConfig(data []byte) (image.Config, FileType, error) {
 	if err != nil {
 		return image.Config{}, "", err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPixels/cfg.Height {
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxPixels/cfg.Height {
 		return image.Config{}, "", ErrImageTooLarge
 	}
 	return cfg, typ, nil

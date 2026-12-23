@@ -45,7 +45,7 @@ func TestPreview_lateRender(t *testing.T) {
 		{"back to the emoji", func(e *env, s call) { e.press("st:b:" + tokenOf(e.t, s)) }, 0, "Какой эмодзи", ""},
 		{"/newpack", func(e *env, _ call) { e.text("/newpack") }, 0, "Как назвать новый пак", ""},
 		{"deleted data", func(e *env, _ call) { e.press("st:wy") }, 0, "Удалил твои данные", ""},
-		{"a file over 20 MB", func(e *env, _ call) { e.sendTooLarge() }, 0, "20 МБ", ""},
+		{"a file over 20 MB", func(e *env, _ call) { e.sendTooLarge() }, 0, "20\u00a0МБ", ""},
 		{"a pack rename", func(e *env, _ call) { e.startRenameOfAnotherPack() }, 0, "Сейчас пак называется", ""},
 	}
 	for _, tt := range tests {

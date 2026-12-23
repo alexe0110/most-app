@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -12,12 +11,6 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
-
-// days is a period in whole days: «30 дней».
-func days(d time.Duration) string {
-	n := int(d / (24 * time.Hour))
-	return fmt.Sprintf("%d\u00a0%s", n, plural(n, dayOne, dayFew, dayMany))
-}
 
 // mosaicsText is a number of mosaics: «5 мозаик».
 func mosaicsText(n int) string {

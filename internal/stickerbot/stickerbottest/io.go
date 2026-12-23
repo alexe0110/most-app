@@ -38,7 +38,7 @@ func (f FakeFiles) Download(ctx context.Context, fileID string) ([]byte, error) 
 type FakeConverter struct {
 	W, H int
 	Err  error
-	// Transparent makes every sticker one with transparent pixels.
+	// Transparent makes every picture one with transparent pixels.
 	Transparent bool
 	// Script, if set, scripts the methods "Sticker", "Tiles" and
 	// "TilesPreview"; a pointer, since the fake is passed by value.
@@ -87,11 +87,11 @@ func (c FakeConverter) Tiles(ctx context.Context, _ []byte, g stickerbot.Grid) (
 }
 
 // TilesPreview names the grid and the file it was asked for.
-func (c FakeConverter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, error) {
+func (c FakeConverter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
 	if err := c.before(ctx, "TilesPreview"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return fmt.Appendf(nil, "mosaic:%dx%d:%s", g.Cols, g.Rows, data), nil
+	return fmt.Appendf(nil, "mosaic:%dx%d:%s", g.Cols, g.Rows, data), c.Transparent, nil
 }
 
 // Cover returns an empty PNG of Telegram's size, which FakeSets accepts.

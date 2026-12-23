@@ -136,7 +136,7 @@ func TestAlbumPauses(t *testing.T) {
 		want  string
 	}{
 		{"fits", 30 * time.Second, "✅ Добавил 3 стикера"},
-		{"does not fit", 80 * time.Second, "Не дошла очередь: 2. Telegram просит подождать 80 с."},
+		{"does not fit", 80 * time.Second, "Не дошла очередь: 2. Telegram просит подождать 2\u00a0минуты."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 // A rename whose save failed is offered again only if the user has not moved on.
 func TestCanRestoreRename(t *testing.T) {
 	const user = 7
-	want := stickerbot.Rename{Pack: "p", Title: "Псы"}
+	want := stickerbot.RenamePreview{Rename: stickerbot.Rename{Pack: "p", Title: "Псы"}}
 	tests := []struct {
 		name      string
 		meanwhile func(*stores)
@@ -31,7 +31,7 @@ func TestCanRestoreRename(t *testing.T) {
 			require.False(t, ok, "another user's tap")
 			d, ok := s.takeRename(tok, user)
 			require.True(t, ok)
-			require.Equal(t, want, d.want)
+			require.Equal(t, want.Rename, d.want)
 			_, ok = s.takeRename(tok, user)
 			require.False(t, ok, "taken once")
 			tt.meanwhile(s)

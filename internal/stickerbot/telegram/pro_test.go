@@ -50,7 +50,7 @@ func TestBuyPro(t *testing.T) {
 	e := defaultEnv(t)
 	e.text("/pro")
 	offer := e.api.last(t, "sendMessage")
-	require.Contains(t, offer.form["text"], "99 ⭐ на 30\u00a0дней")
+	require.Contains(t, offer.form["text"], "99\u00a0⭐ на 30\u00a0дней")
 	e.press(offer.button(t, "st:buy"))
 
 	inv := e.api.last(t, "sendInvoice")
@@ -153,7 +153,7 @@ func TestStartDeepLink(t *testing.T) {
 		name, text, want string
 	}{
 		{"plain start", "/start", "Привет! Я Most Stickers"},
-		{"from a forwarded invoice", "/start pro", "Most Stickers Pro — 99 ⭐ на 30\u00a0дней"},
+		{"from a forwarded invoice", "/start pro", "Most Stickers Pro — 99\u00a0⭐ на 30\u00a0дней"},
 		{"another parameter", "/start ads", "Привет! Я Most Stickers"},
 	}
 	for _, tt := range tests {
@@ -378,7 +378,7 @@ func TestPaymentNotRecordedUntilRedelivered(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := defaultEnv(t)
 			tt.deliver(e)
-			require.Contains(t, e.api.lastText(t).form["text"], "Оплата прошла, но я не смог её записать")
+			require.Contains(t, e.api.lastText(t).form["text"], "Второй раз не плати")
 			require.True(t, e.repo.SettingsByUser[userID].ProUntil.IsZero())
 
 			e.paid("ch1") // Telegram delivers the update again

@@ -36,10 +36,10 @@ func skipText(s albumSkips) string {
 		lines = append(lines, fmt.Sprintf(textSkipForeign, n))
 	}
 	if s.heavy > 0 {
-		lines = append(lines, fmt.Sprintf(textSkipHeavy, s.heavy))
+		lines = append(lines, fmt.Sprintf(textSkipHeavy, fileLimit(), s.heavy))
 	}
 	if s.extra > 0 {
-		lines = append(lines, fmt.Sprintf(textSkipExtra, maxAlbumImages, maxAlbumBytes>>20, s.extra))
+		lines = append(lines, fmt.Sprintf(textSkipExtra, limit(maxAlbumImages, limitImage, limitImages), megabytes(maxAlbumBytes), s.extra))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -148,13 +148,17 @@ func (r batchReport) failures() string {
 		}
 	}
 	var lines []string
-	for _, l := range []struct {
-		n    int
-		text string
-	}{{read, textFailRead}, {huge, textFailHuge}, {heavy, textFailHeavy}, {other, textFailOther}} {
-		if l.n > 0 {
-			lines = append(lines, fmt.Sprintf(l.text, l.n))
-		}
+	if read > 0 {
+		lines = append(lines, fmt.Sprintf(textFailRead, read))
+	}
+	if huge > 0 {
+		lines = append(lines, fmt.Sprintf(textFailBig, pixelLimit(), huge))
+	}
+	if heavy > 0 {
+		lines = append(lines, fmt.Sprintf(textFailBig, fileLimit(), heavy))
+	}
+	if other > 0 {
+		lines = append(lines, fmt.Sprintf(textFailOther, other))
 	}
 	return strings.Join(lines, "\n")
 }

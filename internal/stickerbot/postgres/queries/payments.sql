@@ -63,6 +63,15 @@ from stickers.payments
 where issue is not null
   and refunded_at is null;
 
+-- name: HasOpenPaymentCase :one
+-- By tg_user_id: a payer without a profile has a case with no user_id. It tells
+-- only that there is one, nothing about the payment.
+select exists(select
+              from stickers.payments
+              where tg_user_id = @tg_user_id
+                and issue is not null
+                and refunded_at is null);
+
 -- name: ListUserPayments :many
 -- The user's own charges for payment support, newest first, with the mosaics
 -- each paid for, made and still unsettled. By user_id, never by tg_user_id: the

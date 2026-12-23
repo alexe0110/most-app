@@ -106,14 +106,15 @@ func TestPreviewMatchesTheMosaic(t *testing.T) {
 	panorama := image.NewNRGBA(image.Rect(0, 0, 3000, 100))
 	draw.Draw(panorama, image.Rect(1000, 0, 1500, 100), image.NewUniform(color.NRGBA{R: 255, A: 255}), image.Point{}, draw.Src)
 	tests := []struct {
-		name string
-		img  image.Image
-		grid stickerbot.Grid // zero: the one offered first
-		loss int             // percent
+		name        string
+		img         image.Image
+		grid        stickerbot.Grid // zero: the one offered first
+		loss        int             // percent
+		transparent bool
 	}{
-		{"photo, the largest grid", noisy, stickerbot.Grid{Cols: 8, Rows: 6}, 4},
-		{"panorama, only its middle", panorama, stickerbot.Grid{}, 67},
-		{"square", image.NewGray(image.Rect(0, 0, 500, 500)), stickerbot.Grid{}, 0},
+		{"photo, the largest grid", noisy, stickerbot.Grid{Cols: 8, Rows: 6}, 4, true},
+		{"panorama, only its middle", panorama, stickerbot.Grid{}, 67, true},
+		{"square", image.NewGray(image.Rect(0, 0, 500, 500)), stickerbot.Grid{}, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,6 +135,7 @@ func TestPreviewMatchesTheMosaic(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, tt.loss, p.CropLoss)
+			require.Equal(t, tt.transparent, p.Transparent)
 			shown, err := png.Decode(bytes.NewReader(p.PNG))
 			require.NoError(t, err)
 			require.NotEqual(t, "*image.Paletted", fmt.Sprintf("%T", shown))

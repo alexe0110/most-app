@@ -106,16 +106,22 @@ func (s *Service) DeletePack(ctx context.Context, u User, id PackID) (Pack, erro
 	return p, nil
 }
 
-// StartNewPack makes the next sticker start a pack with this title.
-func (s *Service) StartNewPack(ctx context.Context, u User, title string) (string, error) {
-	title, err := CleanTitle(title)
+// StartNewPack makes the next sticker start a pack with the title the user typed
+// and tells the exact title it will get on their plan now: ErrBadTitle if it
+// cannot be one.
+func (s *Service) StartNewPack(ctx context.Context, u User, typed string) (NewTitle, error) {
+	base, err := CleanTitle(s.stripBot(typed))
 	if err != nil {
-		return "", err
+		return NewTitle{}, err
 	}
-	if err := s.setNextTitle(ctx, u, title); err != nil {
-		return "", err
+	pro, err := s.hasPro(ctx, u) // before the write: a failure must not leave a title unannounced
+	if err != nil {
+		return NewTitle{}, err
 	}
-	return title, nil
+	if err := s.setNextTitle(ctx, u, base); err != nil {
+		return NewTitle{}, err
+	}
+	return NewTitle{Title: s.packTitle(base, pro), Room: s.titleRoom(pro)}, nil
 }
 
 // CancelNewPack clears the pending title without changing the current pack.

@@ -41,13 +41,14 @@ type Deps struct {
 
 // handlers holds the adapter's state: drafts waiting for the user's choice,
 // users who are typing a pack title, rename previews, payment picks and albums,
-// and the support desk.
-// All of it is memory only (see stores.go).
+// the support desk and the charges it failed to record.
+// All of it is memory only (see stores.go and unresolved.go).
 type handlers struct {
 	Deps
 	st       *stores
 	groups   *tg.Groups[albumKey, collected] // albums whose parts are arriving
 	feedback *feedback.Desk
+	missed   missedCharges
 }
 
 func newHandlers(deps Deps) *handlers {
@@ -56,6 +57,7 @@ func newHandlers(deps Deps) *handlers {
 	}
 	return &handlers{
 		Deps: deps, st: newStores(time.Now), groups: newAlbumGroups(tg.AfterFunc(deps.AlbumTimer)), feedback: newFeedbackDesk(deps),
+		missed: newMissedCharges(time.Now),
 	}
 }
 
@@ -91,6 +93,8 @@ func Register(b *bot.Bot, deps Deps) func() {
 		h.feedback.Reset()
 		h.groups.Drop(func(albumKey) bool { return true })
 		h.st = newStores(time.Now)
+		// h.missed stays: it is no dialogue, and it is checked against the database
+		// each time, so what another process has done meanwhile cannot make it stale.
 	}
 }
 
@@ -172,7 +176,12 @@ func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 }
 
 func (h *handlers) help(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.out(b).Send(ctx, u.Message.Chat.ID, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
+	h.sendHelp(ctx, b, u.Message.Chat.ID)
+}
+
+// sendHelp is the one way to show the help: its text names the button.
+func (h *handlers) sendHelp(ctx context.Context, b *bot.Bot, chat int64) {
+	h.out(b).Send(ctx, chat, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
 }
 
 // terms are /terms. Those of mosaics by the piece are for who can buy them or has

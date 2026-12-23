@@ -126,6 +126,15 @@ func (r *Repo) OpenPaymentCases(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
+// HasOpenPaymentCase reports whether the payer has one of them.
+func (r *Repo) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	open, err := r.q.HasOpenPaymentCase(ctx, tgUserID)
+	if err != nil {
+		return false, fmt.Errorf("find open payment case: %w", err)
+	}
+	return open, nil
+}
+
 // Receipts lists the user's own payments, newest first.
 func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Receipt, error) {
 	uid, err := parseUUID(string(user))

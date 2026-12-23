@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -115,6 +114,12 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 		if err != nil {
 			h.logFailure(ctx, "preview mosaic", err)
 		}
+		screen := mosaicScreen{MosaicPreview: p, changed: changed}
+		if err == nil && p.Takes == "" {
+			if screen.note = h.purchaseNote(ctx, d.owner); screen.note == "" {
+				screen.offers = append(h.Svc.MosaicOffers(), stickerbot.ProOffer())
+			}
+		}
 		left := h.showRender(ctx, b, tok, d, func(cur draft) int {
 			if cur.grid != d.grid && (err != nil || cur.grid != p.Grid) {
 				d, again = cur, true
@@ -127,7 +132,7 @@ func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string
 			cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
 			cur.width, cur.height, cur.takes = p.Width, p.Height, p.Takes
 			cur.limitHit = cur.limitHit || p.Takes == ""
-			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, mosaicScreen{p, h.Svc.MosaicOffers(), changed}))
+			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, screen))
 		})
 		h.dropMessage(ctx, b, d.chat, left)
 	}
@@ -165,7 +170,8 @@ func (h *handlers) mosaicPreviewFailed(ctx context.Context, b *bot.Bot, tok stri
 // mosaicScreen is a mosaic to show and what goes with it.
 type mosaicScreen struct {
 	stickerbot.MosaicPreview
-	offers  []stickerbot.Offer // of mosaics by the piece, if on sale
+	offers  []stickerbot.Offer // what is on sale, Pro last, when nothing is left to make it with
+	note    string             // why nothing is on sale then
 	changed bool               // the user agreed to other terms, and the mosaic is not made
 }
 
@@ -190,8 +196,8 @@ func mosaicPreview(tok string, s mosaicScreen) preview {
 }
 
 // mosaicCaption asks about the mosaic and tells what the user should know
-// before it is made, what it takes above all. The lines are named only under the
-// photo that shows them.
+// before it is made, what it takes above all. The lines and the white in place of
+// transparency are named only under the photo that shows them.
 func mosaicCaption(p mosaicScreen, photo bool) string {
 	ask := textMosaicPreview
 	if p.Takes == "" {
@@ -200,30 +206,42 @@ func mosaicCaption(p mosaicScreen, photo bool) string {
 	text := fmt.Sprintf(ask, p.Grid, p.Grid.Tiles())
 	if photo {
 		text += textMosaicLines
+		if p.Transparent {
+			text += textMosaicWhite
+		}
 	}
 	if p.CropLoss > 0 {
 		text += fmt.Sprintf(textMosaicCrop, p.CropLoss)
 	}
 	window := days(stickerbot.FreeWindow)
-	switch {
-	case p.Takes == stickerbot.UsePro:
+	switch p.Takes {
+	case stickerbot.UsePro:
 		text += textMosaicPro
-	case p.Takes == stickerbot.UseFree:
+	case stickerbot.UseFree:
 		text += fmt.Sprintf(textMosaicFree, p.FreeLeft, stickerbot.FreeMosaics, window)
-	case p.Takes == stickerbot.UsePaid:
+	case stickerbot.UsePaid:
 		text += fmt.Sprintf(textMosaicPaid, p.PaidLeft)
-	case len(p.offers) > 0:
-		text += fmt.Sprintf(textMosaicNoneBuy, stickerbot.FreeMosaics, window)
 	default:
-		text += fmt.Sprintf(textMosaicNone, stickerbot.FreeMosaics, window)
+		text += fmt.Sprintf(textMosaicNone, stickerbot.FreeMosaics, window) + p.wayOn()
 	}
 	return text + textMosaicPremium
+}
+
+// wayOn is what a user with nothing left to make the mosaic with can do.
+func (p mosaicScreen) wayOn() string {
+	switch len(p.offers) {
+	case 0:
+		return "\n\n" + p.note
+	case 1:
+		return textMosaicNonePro
+	}
+	return textMosaicNoneBuy
 }
 
 // mosaicKeyboard is under the mosaic shown before it is made, or under the text
 // that stands for a preview Telegram did not take. The other grids are at most
 // three, so they share a row. The button that makes the mosaic says if it takes a
-// purchased one; with nothing left, offers and Pro stand in its place.
+// purchased one; with nothing left, the offers stand in its place.
 func mosaicKeyboard(tok string, d draft, offers []stickerbot.Offer) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	if d.photo != mosaicPhoto {
@@ -240,7 +258,7 @@ func mosaicKeyboard(tok string, d draft, offers []stickerbot.Offer) *models.Inli
 	}
 	switch d.takes {
 	case "":
-		rows = append(rows, offerRows(append(slices.Clone(offers), stickerbot.ProOffer()), stickerbot.EntryLimit)...)
+		rows = append(rows, offerRows(offers, stickerbot.EntryLimit)...)
 	case stickerbot.UsePaid:
 		rows = append(rows, []models.InlineKeyboardButton{button(btnMakePaid, cbMakeMosaic+revisionData(tok, d))})
 	default:

@@ -39,7 +39,7 @@ func TestPhotoAsksEmojiThenAdds(t *testing.T) {
 	set := e.sets.Set(packs[0].Name)
 	require.Equal(t, [][]string{{"😀"}}, set.Emoji)
 	done := e.api.last(t, "editMessageCaption")
-	require.Contains(t, done.form["text"], "Создал пак «Мои стикеры»", "user sees the short title")
+	require.Contains(t, done.form["text"], "Создал пак «"+packs[0].Title+"»", "the user sees the title in full")
 	require.Contains(t, done.data(t), packs[0].Link())
 
 	st := e.api.last(t, "sendSticker")
@@ -100,7 +100,7 @@ func TestDocuments(t *testing.T) {
 		wantSticker              bool
 	}{
 		{"declared pdf", "application/pdf", "%PDF-1.7", "Пришли картинку", 10, false},
-		{"too big", "image/png", valid, "больше 20 МБ", 21 << 20, false},
+		{"too big", "image/png", valid, "больше 20\u00a0МБ", 21 << 20, false},
 		{"mime alias", "IMAGE/JPG; charset=binary", valid, "Какой эмодзи", 1000, true},
 		{"mislabeled raster", "image/webp", valid, "Какой эмодзи", 1000, true},
 		{"mislabeled document", "application/pdf", valid, "Какой эмодзи", 1000, true},
@@ -150,7 +150,7 @@ func TestFailureKeepsTheDraftForRetry(t *testing.T) {
 		want   string                     // the failure the user sees
 	}{
 		{name: "telegram refused", script: createFails(errRejected), want: "Что-то пошло не так"},
-		{name: "rate limited", script: createFails(limited), want: "Telegram просит подождать 5 с."},
+		{name: "rate limited", script: createFails(limited), want: "Telegram просит подождать 5\u00a0секунд."},
 		{
 			// The cleanup's rate limit is not the user's: they may retry now.
 			name: "pack not stored and the cleanup rate limited",
@@ -456,7 +456,7 @@ func TestOwnStickerAmongCopiesOffersNoRepeat(t *testing.T) {
 	for _, tt := range []struct {
 		kind stickerbot.Kind
 		open string
-	}{{stickerbot.KindStickers, "📦 Открыть пак"}, {stickerbot.KindMosaic, "🧩 Открыть набор"}} {
+	}{{stickerbot.KindStickers, "📦 Открыть пак"}, {stickerbot.KindMosaic, "🧩 Открыть пак"}} {
 		t.Run(string(tt.kind), func(t *testing.T) {
 			e := defaultEnv(t)
 			p, err := e.repo.Pack(t.Context(), userID, e.seedPacks(tt.kind, 1)[0])

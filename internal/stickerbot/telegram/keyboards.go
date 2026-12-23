@@ -304,7 +304,10 @@ func confirmRemoveKeyboard(id stickerbot.PackID, from listPage) *models.InlineKe
 }
 
 func wipeKeyboard(named stickerbot.Losses) *models.InlineKeyboardMarkup {
-	return keyboard([]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes+wipeData(named)), button(btnCancel, cbWipeNo)})
+	return keyboard(
+		[]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes+wipeData(named))},
+		[]models.InlineKeyboardButton{button(btnCancel, cbWipeNo)},
+	)
 }
 
 // cut shortens s to n characters with an ellipsis.

@@ -22,7 +22,7 @@ func TestRestart_oldButtons(t *testing.T) {
 		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:mm:" + tok + ":1", "st:x:" + tok,
 	} {
 		e.press(data)
-		require.Contains(t, e.lastToast(), "устарела", data)
+		require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast(), data)
 	}
 	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok, "st:cvs:" + tok, "st:rns:" + tok, "st:rnx:" + tok} {
 		e.press(data)
@@ -74,7 +74,7 @@ func TestRestart_mosaicPreview(t *testing.T) {
 
 	for _, data := range preview.data(t) {
 		e.press(data)
-		require.Equal(t, "Эта картинка устарела — пришли её ещё раз.", e.lastToast(), data)
+		require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast(), data)
 	}
 	require.Equal(t, preview, e.api.lastText(t), "the message is left as it is")
 	e.requireNothingMade()
@@ -98,10 +98,33 @@ func TestRestart_purchase(t *testing.T) {
 	back := e.api.lastText(t)
 	e.resetDialogs()
 	e.press(back.named(t, toMosaic))
-	require.Equal(t, "Эта картинка устарела — пришли её ещё раз.", e.lastToast())
+	require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast())
 
 	e.press(e.mosaicOf("ph2").named(t, makePaid))
 	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
+}
+
+// The mark of a charge the bot failed to record is lost in a restart, and nothing
+// is lost with it: the new process serves nobody until reconciliation has
+// recorded every charge of the ledger.
+func TestRestart_unrecordedCharge(t *testing.T) {
+	e := salesEnv(t, true)
+	e.repo.Fail("AddPayment", errors.New("db down"))
+	e.paid("ch1")
+	e.press("st:buy")
+	require.Contains(t, e.api.lastText(t).form["text"], unrecorded)
+
+	e.restart()
+	require.Error(t, e.reconcile(invoicePayment("ch1", userTg)), "the database is still down: the process exits")
+	e.repo.Fail("AddPayment", nil)
+	e.restart()
+	require.NoError(t, e.reconcile(invoicePayment("ch1", userTg)))
+
+	until := e.now.Add(stickerbot.ProPeriod)
+	require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil, "what was paid for is there")
+	require.Empty(t, e.api.all("sendInvoice"))
+	e.press("st:buy")
+	require.Len(t, e.api.all("sendInvoice"), 1)
 }
 
 // A process that died after Telegram made the mosaic's set left the attempt in the

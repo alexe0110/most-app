@@ -38,6 +38,8 @@ const (
 
 type env struct {
 	resetDialogs func()
+	deps         telegram.Deps
+	url          string // of the fake API
 	t            *testing.T
 	b            *bot.Bot
 	api          *api
@@ -67,11 +69,10 @@ func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.D
 	t.Helper()
 	e := &env{t: t, api: &api{}, timer: &albumTimer{}, files: &stickerbottest.Script{}, now: starstest.Now()}
 	ts := httptest.NewServer(e.api)
+	e.url = ts.URL
 	t.Cleanup(ts.Close)
-	t.Cleanup(e.api.releaseAll) // runs first: a held call would keep Close waiting
-	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
-	require.NoError(t, err)
-	e.b = b
+	t.Cleanup(e.api.releaseAll) // before it: a held call would keep Close waiting
+	t.Cleanup(func() { e.api.requireTidyTexts(t) })
 	clock := func() time.Time { return e.now }
 	e.repo = stickerbottest.NewFakeRepo(clock)
 	e.repo.TgUsers[userID] = userTg
@@ -81,13 +82,21 @@ func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.D
 		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
 	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic},
 		append(opts, stickerbot.WithClock(clock))...)
-	deps := telegram.Deps{
+	e.deps = telegram.Deps{
 		Log: slog.New(slog.DiscardHandler), Svc: e.svc, Support: fallback, FeedbackChatID: supportChat, AlbumTimer: e.timer.after,
 		AdminTgID: adminTg, MosaicMessage: true,
 	}
-	change(&deps)
-	e.resetDialogs = telegram.Register(b, deps)
+	change(&e.deps)
+	e.restart()
 	return e
+}
+
+// restart is the bot in a new process: its memory is gone, the database, Telegram
+// and the settings are the same.
+func (e *env) restart() {
+	b, err := bot.New("123:ABC", bot.WithServerURL(e.url), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
+	require.NoError(e.t, err)
+	e.b, e.resetDialogs = b, telegram.Register(b, e.deps)
 }
 
 // salesEnv is defaultEnv with mosaics by the piece on sale or not.

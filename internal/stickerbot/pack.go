@@ -29,7 +29,8 @@ const (
 const (
 	// MaxPackStickers is the size of a regular sticker set.
 	MaxPackStickers = 120
-	// MaxTitleLen is the longest sticker set title, in characters.
+	// MaxTitleLen is the longest sticker set title, in characters: Telegram counts
+	// Unicode code points and cuts a longer title without an error.
 	MaxTitleLen = 64
 	// CoverSide is the side of a sticker pack's cover, in pixels.
 	CoverSide = 100
@@ -52,6 +53,18 @@ type Pack struct {
 	Grid      Grid // mosaic only
 	Current   bool
 	CreatedAt time.Time
+}
+
+// TitleRoom is the part of a pack title that is the user's to choose.
+type TitleRoom struct {
+	Chars      int  // the most characters it can have
+	Attributed bool // the free plan's @bot suffix follows it
+}
+
+// NewTitle is the exact title the user's next pack will get.
+type NewTitle struct {
+	Title string
+	Room  TitleRoom // of Title
 }
 
 // PackPage is one page of the user's packs of one kind. The current sticker

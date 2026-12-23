@@ -45,7 +45,7 @@ func TestAlbumResult(t *testing.T) {
 				e.conv.On("f1", fail(stickerbot.ErrImageTooLarge))
 				e.conv.On("f2", fail(stickerbot.ErrFileTooLarge))
 			},
-			want: []string{"Добавил 2 из 4", "Больше 25 мегапикселей: 1.", "Больше 20 МБ: 1."}, not: []string{"Повторить"}, sizes: []int{2},
+			want: []string{"Добавил 2 из 4", "Больше 25\u00a0мегапикселей: 1.", "Больше 20\u00a0МБ: 1."}, not: []string{"Повторить"}, sizes: []int{2},
 		},
 		{
 			name: "a failure in between", setup: func(e albumEnv) {

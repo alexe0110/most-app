@@ -190,6 +190,23 @@ func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) 
 	return i, err
 }
 
+const hasOpenPaymentCase = `-- name: HasOpenPaymentCase :one
+select exists(select
+              from stickers.payments
+              where tg_user_id = $1
+                and issue is not null
+                and refunded_at is null)
+`
+
+// By tg_user_id: a payer without a profile has a case with no user_id. It tells
+// only that there is one, nothing about the payment.
+func (q *Queries) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenPaymentCase, tgUserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertPayment = `-- name: InsertPayment :one
 insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, units, issue)
 values ($1, $2, $3, $4, $5, $6, $7, $8)

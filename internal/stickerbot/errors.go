@@ -25,6 +25,10 @@ var (
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
 	ErrNotOnSale        = errors.New("stickerbot: product is not on sale")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
+	// ErrChargeUnrecorded and ErrOpenCase refuse another purchase: an earlier
+	// charge of the payer has no record yet, or it waits for support.
+	ErrChargeUnrecorded = errors.New("stickerbot: an earlier charge is not recorded yet")
+	ErrOpenCase         = errors.New("stickerbot: an earlier charge waits for support")
 	// ErrRejected means Telegram answered a sticker call with a refusal the
 	// bot has no closer error for: nothing changed in Telegram.
 	ErrRejected = errors.New("stickerbot: Telegram refused the request")

@@ -101,10 +101,10 @@ func TestAlbumIsCollected(t *testing.T) {
 			"files without a useful type", []*models.Message{filePart(1, "", mb), filePart(2, "application/octet-stream", mb), filePart(3, "?", mb), filePart(4, "image/heic", mb)},
 			[]string{"4 картинки."}, files(1, 4),
 		},
-		{"a file too large to download", []*models.Message{photo(1), photo(2), filePart(3, "image/png", 21*mb)}, []string{"Файлы больше 20 МБ не взял: 1"}, files(1, 2)},
+		{"a file too large to download", []*models.Message{photo(1), photo(2), filePart(3, "image/png", 21*mb)}, []string{"Файлы больше 20\u00a0МБ не взял: 1"}, files(1, 2)},
 		{"no image", []*models.Message{filePart(1, "application/pdf", mb), filePart(2, "text/plain", mb)}, []string{"Пришли картинку"}, nil},
 		{"only videos", []*models.Message{videoPart(1), videoPart(2)}, []string{"без анимации и видео"}, nil},
-		{"only too large", many(2, func(n int) *models.Message { return filePart(n, "image/png", 21*mb) }), []string{"Файлы больше 20 МБ не взял: 2"}, nil},
+		{"only too large", many(2, func(n int) *models.Message { return filePart(n, "image/png", 21*mb) }), []string{"Файлы больше 20\u00a0МБ не взял: 2"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

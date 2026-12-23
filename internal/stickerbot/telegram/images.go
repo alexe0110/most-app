@@ -37,7 +37,7 @@ func imageOf(m *models.Message) (string, string) {
 	}
 	d := m.Document
 	if d.FileSize > tg.MaxFileBytes {
-		return "", textFileTooLarge
+		return "", explain(stickerbot.ErrFileTooLarge).text
 	}
 	return d.FileID, ""
 }
@@ -154,7 +154,7 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	if strings.HasPrefix(m.Text, "/") {
 		h.feedback.Drop(m.From.ID) // any command leaves the support mode, an unknown one too
-		out.Send(ctx, m.Chat.ID, textHelp)
+		h.sendHelp(ctx, b, m.Chat.ID)
 		return
 	}
 	unlock, locked := h.st.lock(ctx, m.From.ID)
@@ -231,8 +231,8 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 		return
 	}
 	text := fmt.Sprintf(textAdded, h.Svc.ShortTitle(res.Pack.Title), res.Pack.Count, stickerbot.MaxPackStickers)
-	if res.NewPack {
-		text = fmt.Sprintf(textAddedNew, h.Svc.ShortTitle(res.Pack.Title))
+	if res.NewPack { // the title in full: the plan may have changed since /newpack named it
+		text = fmt.Sprintf(textAddedNew, res.Pack.Title)
 	}
 	h.showResult(ctx, b, &d, text, openKeyboard(res.Pack))
 	if res.Sticker.UniqueID == "" {
@@ -309,7 +309,7 @@ func (h *handlers) staleButton(ctx context.Context, b *bot.Bot, q *models.Callba
 	_, used := h.st.used.Get(tok)
 	_, active := h.st.drafts.Get(tok)
 	if image && !used && !active {
-		text = textDraftGone
+		text = toastDraftGone
 	}
 	h.out(b).Answer(ctx, q.ID, tg.WithToast(text))
 }

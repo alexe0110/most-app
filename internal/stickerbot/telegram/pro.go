@@ -50,15 +50,21 @@ func (h *handlers) showPro(ctx context.Context, b *bot.Bot, m *models.Message, e
 		return
 	}
 	name, offer := h.Svc.BotUsername(), stickerbot.ProOffer()
+	text := fmt.Sprintf(textProOff, offer.Price, days(offer.Period), stickerbot.FreeMosaics, days(stickerbot.FreeWindow), name)
 	if !st.Until.IsZero() {
-		on := fmt.Sprintf(textProOn, st.Until.UTC().Format(dateLayout), name)
-		out.Send(ctx, m.Chat.ID, paragraphs(on, balance(st)),
+		text = fmt.Sprintf(textProOn, st.Until.UTC().Format(dateLayout), name, days(offer.Period))
+	}
+	text = paragraphs(text, balance(st))
+	if note := h.purchaseNote(ctx, u.TgID); note != "" {
+		out.Send(ctx, m.Chat.ID, paragraphs(text, note))
+		return
+	}
+	if !st.Until.IsZero() {
+		out.Send(ctx, m.Chat.ID, text,
 			tg.WithKeyboard(oneButton(fmt.Sprintf(btnExtend, offer.Price), buyData(offer.Product, entry))))
 		return
 	}
-	off := fmt.Sprintf(textProOff, offer.Price, days(offer.Period), stickerbot.FreeMosaics, days(stickerbot.FreeWindow), name)
 	pieces := h.Svc.MosaicOffers()
-	text := paragraphs(off, balance(st))
 	if len(pieces) > 0 {
 		text += textProPieces
 	}
@@ -67,7 +73,9 @@ func (h *handlers) showPro(ctx context.Context, b *bot.Bot, m *models.Message, e
 }
 
 // onBuy sends the Stars invoice for the product of the button. A product no
-// longer on sale is refused here already, not at the checkout.
+// longer on sale is refused here already, not at the checkout, and nothing is sold
+// while an earlier charge of the user is unresolved, whatever the button and
+// however old it is.
 func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, rest string) {
 	out := h.out(b)
 	product, entry, ok := parseBuyData(rest)
@@ -76,9 +84,23 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 		out.Answer(ctx, q.ID, tg.WithToast(textNotOnSale))
 		return
 	}
+	note, err := h.purchaseBlock(ctx, q.From.ID)
+	if err != nil {
+		// Refused, and openly: it is not known whether an earlier charge is
+		// unresolved, and a bot that cannot read its payments could not record
+		// this one either.
+		h.logFailure(ctx, "check for an unresolved charge", err)
+		out.Answer(ctx, q.ID, tg.WithToast(toastCheckoutBusy))
+		return
+	}
+	if note != "" { // a message, not a toast: it leads to /paysupport
+		out.Answer(ctx, q.ID)
+		out.Send(ctx, q.From.ID, note)
+		return
+	}
 	if err := out.TrySendStarsInvoice(ctx, q.From.ID, invoiceOf(order)); err != nil {
 		out.LogFailure(ctx, logLevel(err), "send invoice", err)
-		out.Answer(ctx, q.ID, tg.WithToast(textFailed))
+		out.Answer(ctx, q.ID, tg.WithToast(textInvoiceFailed))
 		return
 	}
 	out.Answer(ctx, q.ID)
@@ -146,6 +168,7 @@ func (h *handlers) onPayment(ctx context.Context, b *bot.Bot, upd *models.Update
 		// The admin refunds it with /refund <charge_id> <tg_user_id>.
 		h.Log.ErrorContext(ctx, "record payment", "err", err,
 			"charge_id", sp.TelegramPaymentChargeID, "tg_user_id", payer)
+		h.missed.add(sp.TelegramPaymentChargeID, payer) // no invoice until it is recorded
 		out.Send(ctx, payer, textPaidFailed)
 	case st.Payment.Issue != "":
 		out.Send(ctx, payer, textPaidCase)
@@ -183,7 +206,7 @@ func (h *handlers) refund(ctx context.Context, b *bot.Bot, upd *models.Update) {
 	m := upd.Message
 	out := h.out(b)
 	if h.AdminTgID == 0 || m.From == nil || m.From.ID != h.AdminTgID {
-		out.Send(ctx, m.Chat.ID, textHelp)
+		h.sendHelp(ctx, b, m.Chat.ID)
 		return
 	}
 	args := strings.Fields(m.Text)

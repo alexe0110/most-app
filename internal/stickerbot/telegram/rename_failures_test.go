@@ -21,7 +21,7 @@ func TestRename_saveFails(t *testing.T) {
 		back  string // the button when a retry makes no sense
 	}{
 		{name: "no answer", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", context.DeadlineExceeded) }, want: "Что-то пошло не так", retry: true},
-		{name: "rate limited", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", limited) }, want: "подождать 5 с", retry: true},
+		{name: "rate limited", setup: func(e *env, _ stickerbot.Pack) { e.sets.Fail("SetTitle", limited) }, want: "подождать 5\u00a0секунд", retry: true},
 		{name: "database down", setup: func(e *env, _ stickerbot.Pack) { e.repo.Fail("Settings", errors.New("db down")) }, want: "Что-то пошло не так", retry: true},
 		{name: "set gone", setup: func(e *env, p stickerbot.Pack) { delete(e.sets.Sets, p.Name) }, want: "Не нашёл этот пак", back: "⬅️ К списку"},
 		{name: "pack deleted", setup: func(e *env, p stickerbot.Pack) {
@@ -104,7 +104,7 @@ func TestRename_titleRefused(t *testing.T) {
 			require.Equal(t, refused+" Пришли другое.", failed.form["text"])
 			require.NotEmpty(t, failed.named(t, "Отмена"))
 			e.text("🔥")
-			require.Contains(t, e.api.lastText(t).form["text"], "Сейчас пак называется «Коты"+suffix+"»")
+			require.Contains(t, e.api.lastText(t).form["text"], "Сейчас пак называется «Коты"+suffix+"». Пришли новое название — до 45\u00a0символов.")
 			e.text("Ежи")
 			e.press(e.api.lastText(t).named(t, "Сохранить"))
 			require.Equal(t, "Ежи"+suffix, e.repo.Live(userID)[0].Title)

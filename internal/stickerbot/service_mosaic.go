@@ -27,7 +27,8 @@ type MosaicChoice struct {
 
 // MosaicPreview is a mosaic to look at before making it.
 type MosaicPreview struct {
-	PNG           []byte // the tiles together, with the lines between them
+	PNG           []byte // the tiles together on white, with the lines between them
+	Transparent   bool   // the tiles have transparent pixels, which PNG cannot show
 	Grid          Grid
 	Grids         []Grid // the grids to choose from, smallest first
 	Width, Height int    // of the picture
@@ -64,7 +65,7 @@ func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (Mo
 	if !c.Grid.Valid() {
 		return MosaicPreview{}, ErrBadGrid
 	}
-	png, err := s.conv.TilesPreview(ctx, data, c.Grid)
+	png, transparent, err := s.conv.TilesPreview(ctx, data, c.Grid)
 	if err != nil {
 		return MosaicPreview{}, fmt.Errorf("draw mosaic: %w", err)
 	}
@@ -76,7 +77,7 @@ func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (Mo
 		return MosaicPreview{}, err
 	}
 	return MosaicPreview{
-		PNG: png, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
+		PNG: png, Transparent: transparent, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
 		CropLoss: CropLoss(c.Width, c.Height, c.Grid),
 		Takes:    allowance.next(now), FreeLeft: allowance.freeLeft(now), PaidLeft: allowance.paidLeft(),
 	}, nil

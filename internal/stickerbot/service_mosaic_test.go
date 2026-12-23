@@ -39,6 +39,13 @@ func TestPreviewMosaic(t *testing.T) {
 			}),
 		},
 		{
+			name: "with transparent places", conv: stickerbottest.FakeConverter{W: 800, H: 600, Transparent: true},
+			want: with(landscape, func(p *stickerbot.MosaicPreview) {
+				p.PNG, p.Grid, p.CropLoss = []byte("mosaic:5x4:photo"), stickerbot.Grid{Cols: 5, Rows: 4}, 6
+				p.Transparent = true
+			}),
+		},
+		{
 			name: "another grid", conv: sized, in: stickerbot.MosaicChoice{Grid: stickerbot.Grid{Cols: 8, Rows: 6}},
 			want: with(landscape, func(p *stickerbot.MosaicPreview) {
 				p.PNG, p.Grid = []byte("mosaic:8x6:photo"), stickerbot.Grid{Cols: 8, Rows: 6}

@@ -134,7 +134,7 @@ func TestMosaicSales_screens(t *testing.T) {
 		{
 			name: "/start pro", setup: none, show: func(e *env) { e.text("/start pro") },
 			off: []string{proData + "start"}, on: []string{proData + "start", oneData + "start", fiveData + "start"},
-			say: pieces, always: "Most Stickers Pro — 99 ⭐",
+			say: pieces, always: "Most Stickers Pro — 99\u00a0⭐",
 		},
 		{
 			name: "/pro with Pro", setup: func(e *env) { e.paid("ch1") }, show: func(e *env) { e.text("/pro") },
@@ -188,15 +188,20 @@ func TestMosaicSales_screens(t *testing.T) {
 }
 
 func TestBuyButton(t *testing.T) {
-	const ended = "Этого предложения больше нет — загляни в /pro"
+	const (
+		ended = "Этого предложения больше нет — загляни в /pro"
+		busy  = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны"
+	)
+	down := errors.New("db down")
 	tests := []struct {
 		name    string
 		data    string
 		sales   bool
-		refuse  bool // Telegram does not take the invoice
+		before  func(*env)
 		product string
 		event   string
 		toast   string
+		sent    bool // an invoice Telegram did not take
 	}{
 		{name: "an old button is Pro", data: "st:buy", product: "pro30", event: "invoice_sent pro30"},
 		{name: "an old button while mosaics are sold", data: "st:buy", sales: true, product: "pro30", event: "invoice_sent pro30"},
@@ -211,13 +216,17 @@ func TestBuyButton(t *testing.T) {
 		{name: "a part too many", data: "st:buy:mosaic1:limit:x", sales: true, toast: ended},
 		{name: "glued to the prefix", data: "st:buymosaic1", sales: true, toast: ended},
 		{name: "oversized", data: "st:buy:" + strings.Repeat("m", 4096) + ":limit", sales: true, toast: ended},
-		{name: "not sent", data: "st:buy:mosaic1:limit", sales: true, refuse: true, toast: "Что-то пошло не так. Попробуй ещё раз чуть позже."},
+		{name: "not sent", data: "st:buy:mosaic1:limit", sales: true, sent: true, before: func(e *env) { e.api.script("sendInvoice", serverError()) },
+			toast: "Счёт мог не отправиться, звёзды не списаны. Если его нет, попробуй ещё раз чуть позже"},
+		// Not knowing if an earlier charge is unresolved, the bot sells nothing and says so.
+		{name: "the payments are not read", data: "st:buy:pro30:command", before: func(e *env) { e.repo.Fail("HasOpenPaymentCase", down) }, toast: busy},
+		{name: "a missed charge is not looked up", data: "st:buy", before: func(e *env) { e.notRecorded("ch1"); e.repo.Fail("Payments", down) }, toast: busy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := salesEnv(t, tt.sales)
-			if tt.refuse {
-				e.api.script("sendInvoice", serverError())
+			if tt.before != nil {
+				tt.before(e)
 			}
 
 			e.press(tt.data)
@@ -225,7 +234,7 @@ func TestBuyButton(t *testing.T) {
 			require.Equal(t, tt.toast, e.lastToast())
 			if tt.product == "" {
 				require.Empty(t, e.events())
-				require.Equal(t, tt.refuse, len(e.api.all("sendInvoice")) == 1)
+				require.Equal(t, tt.sent, len(e.api.all("sendInvoice")) == 1)
 				return
 			}
 			ref, ok := stars.ParseOrderRef(e.api.last(t, "sendInvoice").form["payload"])
