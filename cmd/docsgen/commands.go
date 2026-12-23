@@ -104,6 +104,7 @@ func parseCommand(e ast.Expr, consts map[string]string) (botCommand, error) {
 		return botCommand{}, errors.New("not a {Command: ..., Description: ...} literal")
 	}
 	var cmd botCommand
+	set := map[*string]bool{}
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -118,16 +119,31 @@ func parseCommand(e ast.Expr, consts map[string]string) (botCommand, error) {
 		default:
 			return botCommand{}, errors.New("only the fields Command and Description are supported")
 		}
+		if set[field] {
+			return botCommand{}, fmt.Errorf("field %s is set twice", kv.Key.(*ast.Ident).Name)
+		}
+		set[field] = true
 		value, err := stringValue(kv.Value, consts)
 		if err != nil {
 			return botCommand{}, err
 		}
 		*field = value
 	}
-	if cmd.Command == "" || cmd.Description == "" {
-		return botCommand{}, errors.New("both Command and Description must be set")
+	return cmd, checkCommand(cmd)
+}
+
+// checkCommand rejects values that Telegram refuses or that would break the
+// table row.
+func checkCommand(cmd botCommand) error {
+	switch {
+	case cmd.Command == "" || cmd.Description == "":
+		return errors.New("both Command and Description must be set")
+	case strings.Trim(cmd.Command, "abcdefghijklmnopqrstuvwxyz0123456789_") != "":
+		return errors.New("field Command may hold only a-z, 0-9 and _")
+	case strings.ContainsAny(cmd.Description, "\r\n"):
+		return errors.New("field Description must be a single line")
 	}
-	return cmd, nil
+	return nil
 }
 
 // stringValue resolves a string literal or the name of a constant in consts.

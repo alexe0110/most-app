@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -10,8 +11,11 @@ import (
 	"strings"
 )
 
-// parseDir parses the non-test Go files of dir.
+// parseDir parses the non-test Go files of dir that are part of the production
+// build. The platform is fixed so that every machine generates the same docs.
 func parseDir(dir string) ([]*ast.File, error) {
+	prod := build.Default
+	prod.GOOS, prod.GOARCH = "linux", "amd64"
 	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -20,6 +24,13 @@ func parseDir(dir string) ([]*ast.File, error) {
 	var files []*ast.File
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		match, err := prod.MatchFile(dir, filepath.Base(name))
+		if err != nil {
+			return nil, fmt.Errorf("match %s: %w", name, err)
+		}
+		if !match {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
