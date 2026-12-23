@@ -33,7 +33,7 @@
      "api_id": 123456,
      "api_hash": "0123456789abcdef0123456789abcdef",
      "bots": {
-       "files": {"dev_bot_id": 1234567890, "dev_bot_username": "most_files_dev_bot"},
+       "files": {"dev_bot_id": 1234567890, "dev_bot_username": "example_files_dev_bot"},
        "stickers": {
          "dev_bot_id": 1234567891,
          "dev_bot_username": "example_dev_bot",
