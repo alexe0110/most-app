@@ -207,7 +207,7 @@ func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d dr
 		}
 	}
 	if shown.msg != d.msg {
-		h.st.askedNow(d.owner, prompt{image: tok}) // the question is a new message now
+		shown.lowest = true
 		left, shown.left = cmp.Or(d.msg, d.left), 0
 	}
 	h.st.prompted(tok, shown)

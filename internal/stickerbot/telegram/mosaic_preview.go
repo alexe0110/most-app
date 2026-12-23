@@ -213,15 +213,11 @@ func (h *handlers) onBackToEmoji(ctx context.Context, b *bot.Bot, q *models.Call
 		unlock()
 		return
 	}
-	msg := d.msg
 	d.change()
 	d.stage = stageEmoji
 	h.st.prompted(tok, d) // before the screen: a preview being made no longer counts
 	left := h.showSticker(ctx, b, &d, textAskEmoji, emojiKeyboard(tok))
 	h.st.prompted(tok, d)
-	if d.msg != msg {
-		h.st.askedNow(d.owner, prompt{image: tok}) // the question is a new message now
-	}
 	unlock()
 	h.out(b).Answer(ctx, q.ID)
 	h.dropMessage(ctx, b, d.chat, left)

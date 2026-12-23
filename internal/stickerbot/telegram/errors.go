@@ -229,6 +229,7 @@ func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen
 		return 0, false
 	}
 	left, moved.left = moved.left, 0
+	moved.lowest = true
 	*d = moved
 	return left, true
 }

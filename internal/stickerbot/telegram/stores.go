@@ -40,6 +40,7 @@ type draft struct {
 	revision    uint64 // invalidates a preview in flight, and old buttons that add or make something, when the choice changes
 	msg         int    // the message the result replaces; 0 sends a new one
 	left        int    // the photo the draft moved off, until a new message stands in for it; msg is 0 meanwhile
+	lowest      bool   // msg is a new message, below every question asked before it: prompted takes note
 	photo       photoKind
 	transparent bool // the sticker has transparent pixels, which the photo shows white
 	// The mosaic of an image: the grid shown or being drawn (zero: the service
@@ -275,8 +276,14 @@ func (s *stores) latest(tok string, user int64) bool {
 	return ok && last == tok
 }
 
-// prompted records the current destination before new buttons can be used.
+// prompted records the current destination before new buttons can be used. Only
+// here does a draft that moved to a new message become the newest prompt: one
+// that was refused or taken is not recorded and must not get the typed emoji.
 func (s *stores) prompted(tok string, d draft) {
+	if d.image && d.lowest {
+		s.askedNow(d.owner, prompt{image: tok})
+	}
+	d.lowest = false
 	s.drafts.Set(tok, d)
 	if d.image {
 		s.last.Set(d.owner, tok)

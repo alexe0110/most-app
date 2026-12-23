@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
@@ -330,17 +332,63 @@ func TestAlbumNextToAPicture(t *testing.T) {
 }
 
 // A preview that came as a new message is the lowest question: a typed emoji is
-// for its picture, though the album was asked about after that picture.
+// for its picture, though the album was asked about after that picture. So is any
+// other screen of the picture that had to become a new message, while the picture
+// still waits for its choice.
 func TestTypedEmojiAfterAPreviewBelowAnAlbum(t *testing.T) {
+	makeLimited := func(e albumEnv, preview call) {
+		e.sets.Fail("Create", &stickerbot.RateLimitedError{RetryAfter: time.Minute})
+		e.press(preview.named(e.t, makeIt))
+		e.sets.Fail("Create", nil)
+	}
 	tests := []struct {
 		name  string
 		open  string // the button of the picture's question
 		photo answer
 		album bool // the emoji is for the album
+		// then acts on the preview once another album has asked below it; captions
+		// are the answers to the edits of the preview's caption.
+		then     func(e albumEnv, ask, preview call)
+		captions []answer
 	}{
-		{"a mosaic", "st:m:", answer{}, false},
-		{"a sticker", "st:e:", answer{}, false},
-		{"a text on the old message", "st:m:", badPhoto(), true},
+		{name: "a mosaic", open: "st:m:"},
+		{name: "a sticker", open: "st:e:"},
+		{name: "a text on the old message", open: "st:m:", photo: badPhoto(), album: true},
+		{
+			name: "another emoji, in the caption", open: "st:e:", album: true,
+			then: func(e albumEnv, ask, _ call) { e.press(ask.button(e.t, "st:e:")) },
+		},
+		{
+			name: "another emoji, in a new message", open: "st:e:", captions: []answer{serverError()},
+			then: func(e albumEnv, ask, _ call) { e.press(ask.button(e.t, "st:e:")) },
+		},
+		{
+			name: "back from the mosaic", open: "st:m:",
+			then: func(e albumEnv, _, preview call) { e.press(preview.named(e.t, backIt)) },
+		},
+		{
+			name: "the mosaic is not made, in the caption", open: "st:m:", album: true,
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "the mosaic is not made, in a new message", open: "st:m:", captions: []answer{{}, serverError()},
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "the mosaic is not made, its status in a new message", open: "st:m:", captions: []answer{serverError()},
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "refused in a new message", open: "st:m:", album: true,
+			then: func(e albumEnv, ask, _ call) {
+				e.conv.On("alone", func() error { return stickerbot.ErrUnsupportedImage })
+				e.press(ask.button(e.t, "st:e:"))
+			},
+		},
+		{
+			name: "made, the link in a new message", open: "st:m:", captions: []answer{serverError()}, album: true,
+			then: func(e albumEnv, _, preview call) { e.press(preview.named(e.t, makeIt)) },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -349,18 +397,27 @@ func TestTypedEmojiAfterAPreviewBelowAnAlbum(t *testing.T) {
 			ask := e.api.lastText(t)
 			e.album("g", 1, 2)
 			album := e.api.lastText(t).button(t, "st:ae:")
+			lowest := files(1, 2)
 			e.api.script("sendPhoto", tt.photo)
 			e.press(ask.button(t, tt.open))
+			if tt.then != nil {
+				preview := e.api.lastText(t)
+				e.album("h", 3, 4)
+				album, lowest = e.api.lastText(t).button(t, "st:ae:"), files(3, 4)
+				e.api.script("editMessageCaption", tt.captions...)
+				tt.then(e, ask, preview)
+			}
+			before := len(e.conv.Rendered())
 
 			e.text("🔥")
 			e.timer.fire()
 
 			if tt.album {
-				require.Equal(t, []int{2}, e.sets.Sizes())
+				require.Equal(t, lowest, e.conv.Rendered()[before:])
 				return
 			}
 			require.Contains(t, e.api.lastText(t).form["text"], "Эмодзи: 🔥")
-			require.Empty(t, e.sets.Calls(), "the album still waits")
+			require.Empty(t, e.sets.Sizes(), "the album still waits")
 			e.tap(album)
 			require.Equal(t, []int{2}, e.sets.Sizes())
 		})
