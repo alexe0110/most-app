@@ -22,8 +22,8 @@ Check:
 - in-memory state: TTL, size cap, cleanup, no file bytes (Code rule 6)
 - security: authz, secrets; nothing from Hard rule 7 in logs
 - Code rules: file/function size, no ticket numbers in code, no cleverness, old code deleted, one value — one constant, docs/ updated (rule 10)
-- docs (Code rule 10): `major` when handlers/texts, ports, queues or migrations changed but the matching doc did not, or `docs/generated` is stale (migrations, `config.go`, `telegram.Commands()` or package docs changed without it)
-- docs (Code rule 11): `major` when the diff retells in a doc a fact already described in another doc or in `docs/generated/` instead of linking to it
+- docs (Code rule 10): `major` when handlers/texts, ports, queues or migrations changed but the matching doc did not, or `docs/generated` is stale (`config.go` or `telegram.Commands()` changed without it)
+- docs (Code rule 11): `major` when the diff retells in a doc a fact already described in another doc or at its source (`docs/generated/`, `models.go`, migrations, package doc comments) instead of linking to it
 - public repo: docs and comments contain no secrets, environment identifiers (env values, service/project ids, Telegram ids, emails, internal addresses), personal data or descriptions of unfixed vulnerabilities — `blocker`
 - user texts: only in texts.go, per docs/texts.md (terms, emoji, button length, plural)
 - tests: new branches and error paths covered; test file naming (rule 4)

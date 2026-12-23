@@ -18,7 +18,7 @@ Compare (which doc owns what — CLAUDE.md Code rule 10):
 - `docs/security.md`, `docs/operations.md` ↔ code: what is stored, encryption, logging, OAuth, deletion, deploy and migrations at start.
 - `README.md` ↔ quick start commands, docs map.
 
-Duplicates (CLAUDE.md Code rule 11): the same fact retold in several docs instead of a link, or a hand-written schema, env, command or package list duplicating `docs/generated/`.
+Duplicates (CLAUDE.md Code rule 11): the same fact retold in several docs instead of a link, or a hand-written env, command, column or package list duplicating its source (`docs/generated/`, `models.go`, migrations, package doc comments).
 
 Public-repo scan over `README.md`, `docs/**` and code comments (`git grep`): secrets, environment identifiers (env values, service or project ids, Telegram ids and bot usernames of non-production bots, emails other than the public contact, internal addresses), personal data, descriptions of unfixed vulnerabilities.
 
