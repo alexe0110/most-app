@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"path/filepath"
 	"sort"
@@ -62,35 +60,27 @@ func renderEnv(vars []envVar) string {
 	return b.String()
 }
 
-// parseEnv reads the Config of one source file, see parseEnvSpec.
-func parseEnv(src string) ([]envVar, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), "config.go", src, parser.ParseComments)
-	if err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	return parseEnvSpec([]*ast.File{f}, bots()[0].Env)
-}
-
 // parseEnvSpec finds the env keys behind the struct fields set in the spec's
 // Load, the field comments and the requirements stated by the validate methods.
 // A field comment that speaks of a default is an error: it would print the
 // value into the public docs.
 func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
 	load := funcDecl(files, "", spec.Load)
-	var validators []*ast.FuncDecl
-	for _, recv := range spec.Validators {
-		if fn := funcDecl(files, recv, "validate"); fn != nil {
-			validators = append(validators, fn)
-		}
+	if load == nil {
+		return nil, fmt.Errorf("config: func %s not found", spec.Load)
 	}
-	if load == nil || len(validators) == 0 {
-		return nil, fmt.Errorf("config: %s or %s.validate not found", spec.Load, spec.Type)
+	if len(spec.Validators) == 0 {
+		return nil, fmt.Errorf("config: no validators listed for %s", spec.Type)
 	}
-	comments := fieldComments(files, spec.Type)
 	required := map[string]string{}
-	for _, fn := range validators {
+	for _, recv := range spec.Validators {
+		fn := funcDecl(files, recv, "validate")
+		if fn == nil {
+			return nil, fmt.Errorf("config: method %s.validate not found", recv)
+		}
 		maps.Copy(required, requirements(fn))
 	}
+	comments := fieldComments(files, spec.Type)
 	locals := localAssignments(load)
 
 	var vars []envVar
@@ -121,6 +111,9 @@ func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
 		}
 		return false
 	})
+	if len(vars) == 0 {
+		return nil, fmt.Errorf("config: no variables found in the %s literal of func %s", spec.Type, spec.Load)
+	}
 	sort.Slice(vars, func(i, j int) bool { return vars[i].Key < vars[j].Key })
 	for _, v := range vars {
 		if strings.Contains(strings.ToLower(v.Description), "default") {
