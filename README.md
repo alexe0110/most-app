@@ -58,4 +58,4 @@ make run                      # Most Files; Most Stickers: make run-stickers
 - [docs/code_conventions.md](docs/code_conventions.md): как пишется код, тесты.
 - [docs/texts.md](docs/texts.md): пользовательские тексты.
 - [docs/learning.md](docs/learning.md): шпаргалка Python → Go.
-- [docs/generated/](docs/generated/): схема БД, env, команды ботов, пакеты. Генерируется `make docs`.
+- [docs/generated/](docs/generated/): env и команды ботов. Генерируется `make docs`.

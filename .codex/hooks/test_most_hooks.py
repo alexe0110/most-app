@@ -49,7 +49,7 @@ class HooksTest(unittest.TestCase):
 
     def test_generated_patch(self):
         for header in [
-            "Update File: docs/generated/schema.md",
+            "Update File: docs/generated/env.md",
             "Add File: internal/example.sql.go",
             "Delete File: internal/example.sql.go",
             "Move to: docs/generated/renamed.md",
@@ -58,7 +58,7 @@ class HooksTest(unittest.TestCase):
                 self.assertDenied(self.pre("apply_patch", "*** " + header + "\n"))
         (self.root / "docs").mkdir()
         self.assertDenied(self.pre(
-            "apply_patch", "*** Update File: generated/schema.md\n",
+            "apply_patch", "*** Update File: generated/env.md\n",
             cwd=str(self.root / "docs"),
         ))
 
@@ -67,7 +67,7 @@ class HooksTest(unittest.TestCase):
             ("apply_patch", "*** Update File: docs/model.md\n"),
             ("apply_patch", "*** Update File: docs/generated-notes.md\n"),
             ("apply_patch", "*** Update File: internal/service.go\n"),
-            ("apply_patch", "*** Update File: README.md\n+*** Update File: docs/generated/schema.md\n"),
+            ("apply_patch", "*** Update File: README.md\n+*** Update File: docs/generated/env.md\n"),
             ("Bash", "make docs"),
             ("Bash", "make sqlc"),
         ]:
