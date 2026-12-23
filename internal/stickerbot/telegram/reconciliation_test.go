@@ -120,6 +120,33 @@ func TestReconcilePass(t *testing.T) {
 			lookups: 1,
 		},
 		{
+			name:  "missed mosaics, no longer on sale: given once, however often they are listed",
+			users: payers(100),
+			ledger: map[int][]ledgerRow{0: {
+				row(starstest.LedgerPayment("five", stickerbot.InvoicePayload("mosaic5", 100, now), 100, 49)),
+				row(starstest.LedgerPayment("five", stickerbot.InvoicePayload("mosaic5", 100, now), 100, 49)),
+			}},
+			pass: telegram.Pass{Restored: 1},
+			want: ledgerDB{refunded: map[string]bool{"five": false}, units: map[string]int{"five": 5}},
+			notices: map[int64]string{100: "✅ Нашёл твою оплату. Куплено: 5\u00a0мозаик.\n\nБесплатных мозаик осталось: 3 из 3 за 30\u00a0дней.\n" +
+				"Купленных мозаик осталось: 5." + sendPicture},
+			lookups: 1,
+		},
+		{
+			name:  "missed mosaics of a payer without a profile wait for support",
+			users: payers(),
+			ledger: map[int][]ledgerRow{0: {
+				row(starstest.LedgerPayment("five", stickerbot.InvoicePayload("mosaic5", 300, now), 300, 49)),
+			}},
+			pass: telegram.Pass{Cases: 1, OpenCases: 1},
+			want: ledgerDB{
+				refunded: map[string]bool{"five": false},
+				issues:   map[string]stickerbot.PaymentIssue{"five": stickerbot.IssueNoProfile},
+			},
+			notices: map[int64]string{300: "выдать покупку сам не могу"},
+			lookups: 1,
+		},
+		{
 			name:   "two bots: another bot's order for the same payer and product waits for support",
 			users:  payers(100),
 			ledger: map[int][]ledgerRow{0: {row(starstest.LedgerPayment("theirs", foreign, 100, stickerbot.ProPrice))}},
@@ -291,22 +318,6 @@ func TestReconcileRerunConvergesAfterFailure(t *testing.T) {
 			wantErr: "lookup stars ledger payments",
 			failed: ledgerDB{
 				refunded: map[string]bool{"a": false}, pro: map[stickerbot.UserID]time.Time{"100": term},
-			},
-			done: ledgerDB{
-				refunded: map[string]bool{"a": false, "b": false},
-				pro:      map[stickerbot.UserID]time.Time{"100": term, "200": term},
-			},
-			calls: map[string]int{"AddPayment": 2},
-		},
-		{
-			name:        "payment answer lost after commit",
-			ledger:      map[int][]ledgerRow{100: {invoicePayment("a", 100), invoicePayment("b", 200)}},
-			fault:       func(r *ledgerRepo, err error) { r.Lose("AddPayment", err) },
-			wantErr:     "2 stars charges not recorded",
-			notRecorded: 2,
-			failed: ledgerDB{
-				refunded: map[string]bool{"a": false, "b": false},
-				pro:      map[stickerbot.UserID]time.Time{"100": term, "200": term},
 			},
 			done: ledgerDB{
 				refunded: map[string]bool{"a": false, "b": false},

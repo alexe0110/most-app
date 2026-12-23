@@ -1,8 +1,10 @@
 package stickerbot
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Mosaic bounds. One createNewStickerSet call takes at most 50 stickers, so a
@@ -58,6 +60,29 @@ func Grids(w, h int) []Grid {
 		out = append(out, g)
 	}
 	return out
+}
+
+// previewTiles is about how many tiles the first grid shown has: enough to
+// recognize the picture, few enough to put into a message by hand.
+const previewTiles = 18
+
+// defaultGrid is the offered grid closest to previewTiles, the smaller of two
+// equally close; grids must not be empty.
+func defaultGrid(grids []Grid) Grid {
+	off := func(g Grid) int { return max(g.Tiles()-previewTiles, previewTiles-g.Tiles()) }
+	return slices.MinFunc(grids, func(a, b Grid) int { return cmp.Compare(off(a), off(b)) })
+}
+
+// CropLoss is how much of a w×h picture a mosaic of the grid leaves out, in
+// percent, rounded: the picture is cut to the grid's proportions, around its
+// middle. Something always stays, so it is at most 99.
+func CropLoss(w, h int, g Grid) int {
+	a, b := int64(w)*int64(g.Rows), int64(h)*int64(g.Cols)
+	whole, kept := max(a, b), min(a, b)
+	if kept <= 0 {
+		return 0
+	}
+	return int(min(99, (200*(whole-kept)+whole)/(2*whole)))
 }
 
 func clampSide(v float64) int {

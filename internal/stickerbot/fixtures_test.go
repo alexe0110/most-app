@@ -26,18 +26,21 @@ type env struct {
 	repo *stickerbottest.FakeRepo
 	sets *stickerbottest.FakeSets
 	pay  *stickerbottest.FakePayments
-	mu   sync.Mutex
-	now  time.Time
+	// files scripts the downloads.
+	files *stickerbottest.Script
+	mu    sync.Mutex
+	now   time.Time
 }
 
-func newEnv(conv stickerbot.Converter) *env {
-	e := &env{now: clockStart}
+func newEnv(conv stickerbot.Converter, opts ...stickerbot.Option) *env {
+	e := &env{now: clockStart, files: &stickerbottest.Script{}}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
+	registered(nil, e)
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
 	e.svc = stickerbot.NewService(stickerbot.Ports{
-		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
-	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"}, stickerbot.WithClock(e.clock))
+		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
+	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"}, append(opts, stickerbot.WithClock(e.clock))...)
 	return e
 }
 
@@ -72,9 +75,27 @@ func parallel(n int, fn func(i int)) {
 }
 
 func proPayment(u stickerbot.User, charge string) stickerbot.Payment {
+	return paymentFor(u, charge, stickerbot.ProOffer())
+}
+
+func paymentFor(u stickerbot.User, charge string, o stickerbot.Offer) stickerbot.Payment {
 	return stickerbot.Payment{
-		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(u.TgID, clockStart),
-		Currency: stars.Currency, Amount: stickerbot.ProPrice,
+		User: u.ID, TgUserID: u.TgID, ChargeID: charge, Payload: stickerbot.InvoicePayload(o.Product, u.TgID, clockStart),
+		Currency: stars.Currency, Amount: o.Price,
+	}
+}
+
+// fiveMosaics is the pack of mosaics. It is not on sale in the default env: a
+// charge for it settles all the same.
+func fiveMosaics() stickerbot.Offer {
+	return stickerbot.Offer{Product: stickerbot.MosaicPackProduct, Price: stickerbot.MosaicPackPrice, Units: stickerbot.MosaicPackUnits}
+}
+
+// paidFive delivers alice's charge for five mosaics.
+func paidFive(charge string) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		_, err := e.svc.CompletePayment(t.Context(), paymentFor(alice, charge, fiveMosaics()))
+		require.NoError(t, err)
 	}
 }
 
@@ -108,8 +129,13 @@ func paidBy(u stickerbot.User, charge string) func(t *testing.T, e *env) {
 	}
 }
 
+// registered makes alice a user, as her first update does.
+func registered(_ *testing.T, e *env) { e.repo.TgUsers[alice.ID] = alice.TgID }
+
 func deletedData(t *testing.T, e *env) {
-	require.NoError(t, e.svc.DeleteData(context.Background(), alice))
+	st, err := e.svc.Status(context.Background(), alice)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.DeleteData(context.Background(), alice, st.Losses()))
 }
 
 // grantDays lists the recorded grants in days since start; nil if none.

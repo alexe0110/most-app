@@ -12,11 +12,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
@@ -256,4 +258,43 @@ func TestPaymentsRefund(t *testing.T) {
 
 	a.status, a.body = 400, `{"ok":false,"error_code":400,"description":"Bad Request: CHARGE_ALREADY_REFUNDED"}`
 	require.ErrorIs(t, pay.Refund(t.Context(), 7, "ch1"), stickerbot.ErrAlreadyRefunded)
+
+	a.status, a.body = 429, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 90","parameters":{"retry_after":90}}`
+	var limited *stickerbot.RateLimitedError
+	require.ErrorAs(t, pay.Refund(t.Context(), 7, "ch1"), &limited)
+	require.Equal(t, 90*time.Second, limited.RetryAfter)
+}
+
+// downloads fails every download with err.
+type downloads struct{ err error }
+
+func (d downloads) Download(context.Context, string) ([]byte, string, error) { return nil, "", d.err }
+
+func TestFilesErrorsBecomeDomainErrors(t *testing.T) {
+	boom := errors.New("connection reset")
+	limited := &bot.TooManyRequestsError{Message: "Too Many Requests", RetryAfter: 28000}
+	tests := []struct {
+		name string
+		err  error
+		want error // by errors.Is
+		wait time.Duration
+	}{
+		{name: "too large", err: fmt.Errorf("get file: %w", tg.ErrFileTooLarge), want: stickerbot.ErrFileTooLarge},
+		{name: "rate limited", err: fmt.Errorf("get file: %w", limited), wait: 28000 * time.Second},
+		{name: "any other", err: boom, want: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := telegram.Files{D: downloads{tt.err}}.Download(t.Context(), "f")
+
+			require.Error(t, err)
+			var rl *stickerbot.RateLimitedError
+			require.Equal(t, tt.wait > 0, errors.As(err, &rl))
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+			} else {
+				require.Equal(t, tt.wait, rl.RetryAfter)
+			}
+		})
+	}
 }

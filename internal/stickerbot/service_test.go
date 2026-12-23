@@ -120,6 +120,10 @@ func (f *faultyImages) Tiles(ctx context.Context, data []byte, g stickerbot.Grid
 	return stickerbottest.FakeConverter{}.Tiles(ctx, data, g)
 }
 
+func (f *faultyImages) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
+	return stickerbottest.FakeConverter{}.TilesPreview(ctx, data, g)
+}
+
 func (f *faultyImages) Cover(ctx context.Context, data []byte) ([]byte, error) {
 	return stickerbottest.FakeConverter{}.Cover(ctx, data)
 }
@@ -195,20 +199,22 @@ func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			budget := admission.New(1, nil, nil)
 			sets := stickerbottest.NewFakeSets()
+			repo := stickerbottest.NewFakeRepo(time.Now)
+			repo.TgUsers[alice.ID] = alice.TgID
 			svc := stickerbot.NewService(stickerbot.Ports{
-				Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
+				Repo: repo, Files: stickerbottest.FakeFiles{},
 				Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Media: budget, Sets: sets,
 			}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
 			require.NoError(t, svc.CheckImage(t.Context(), alice, "photo"))
 			// The same user immediately picks an action, without another slot held.
-			_, err := svc.OfferMosaic(t.Context(), alice, "photo")
+			_, err := svc.PreviewMosaic(t.Context(), alice, stickerbot.MosaicChoice{FileID: "photo"})
 			require.NoError(t, err)
 			gate := sets.Block(tc.method)
 			t.Cleanup(gate.Release)
 			done := make(chan error, 1)
 			go func() {
 				if tc.mosaic {
-					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1})
+					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 					done <- err
 				} else {
 					_, err := svc.AddSticker(t.Context(), alice, "photo", smile)

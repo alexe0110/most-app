@@ -18,11 +18,6 @@ func TestOtherImagesDuringAnAlbum(t *testing.T) {
 			return func() { e.press(data) }
 		}
 	}
-	mosaicSizes := func(e albumEnv) call {
-		e.photo("alone", "")
-		e.press(e.api.lastText(e.t).button(e.t, "st:m:"))
-		return e.api.lastText(e.t)
-	}
 	tests := []struct {
 		name string
 		// prepare is before the album; what it returns is done during it.
@@ -42,11 +37,12 @@ func TestOtherImagesDuringAnAlbum(t *testing.T) {
 			e.sticker(models.Sticker{FileID: "foreign", Emoji: "🐱", SetName: "someone_else"})
 			return e.api.lastText(e.t).button(e.t, "st:cp:")
 		}), "➕ В мой пак", "Добавил в пак"},
-		{"the sizes of a mosaic", tap(func(e albumEnv) string {
+		{"the preview of a mosaic", tap(func(e albumEnv) string {
 			e.photo("alone", "")
 			return e.api.lastText(e.t).button(e.t, "st:m:")
-		}), "⬅️ Назад", "Какой эмодзи"},
-		{"a mosaic", tap(func(e albumEnv) string { return mosaicSizes(e).button(e.t, "st:g:") }), "⬅️ Назад", "Какой эмодзи"},
+		}), retryIt, "Сделать мозаику 5×4"},
+		{"another grid", tap(func(e albumEnv) string { return e.mosaicOf("alone").named(e.t, "3×2 · 6") }), retryIt, "Сделать мозаику 3×2"},
+		{"«Сделать мозаику»", tap(func(e albumEnv) string { return e.mosaicOf("alone").named(e.t, makeIt) }), makeIt, "🧩"},
 		{"a cover", tap(func(e albumEnv) string {
 			e.ownPack()
 			return e.sendOwn(e.repo.Live(userID)[0]).named(e.t, makeCover)
@@ -63,7 +59,7 @@ func TestOtherImagesDuringAnAlbum(t *testing.T) {
 				return nil
 			})
 			e.tap(e.ready(2))
-			require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 2 стикера")
+			require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 2\u00a0стикера")
 			require.Equal(t, albumBusy, refused.form["text"])
 
 			e.press(refused.named(t, tt.again))

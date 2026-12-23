@@ -37,7 +37,7 @@ func imageOf(m *models.Message) (string, string) {
 	}
 	d := m.Document
 	if d.FileSize > tg.MaxFileBytes {
-		return "", textFileTooLarge
+		return "", explain(stickerbot.ErrFileTooLarge).text
 	}
 	return d.FileID, ""
 }
@@ -154,7 +154,7 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	if strings.HasPrefix(m.Text, "/") {
 		h.feedback.Drop(m.From.ID) // any command leaves the support mode, an unknown one too
-		out.Send(ctx, m.Chat.ID, textHelp)
+		h.sendHelp(ctx, b, m.Chat.ID)
 		return
 	}
 	unlock, locked := h.st.lock(ctx, m.From.ID)
@@ -191,16 +191,17 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		out.Send(ctx, m.Chat.ID, textNotEmoji)
 	default:
 		d.emoji = strings.Join(emoji, " ")
-		if d.stage != stageRender && !d.photo && d.msg != 0 {
+		if !d.stage.rendering() && d.photo == noPhoto && d.msg != 0 {
 			// The status goes below the user's message, not above it.
 			out.ClearKeyboard(ctx, d.chat, d.msg)
 			d.msg = 0
 		}
-		render, ok := h.emojiChosen(ctx, b, tok, &d)
+		render, left, ok := h.emojiChosen(ctx, b, tok, &d)
 		unlock()
 		if !ok {
 			out.Send(ctx, m.Chat.ID, textNoDraft)
 		}
+		h.dropMessage(ctx, b, d.chat, left)
 		if render {
 			h.makePreview(ctx, b, tok, d)
 		}
@@ -230,10 +231,10 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 		return
 	}
 	text := fmt.Sprintf(textAdded, h.Svc.ShortTitle(res.Pack.Title), res.Pack.Count, stickerbot.MaxPackStickers)
-	if res.NewPack {
-		text = fmt.Sprintf(textAddedNew, h.Svc.ShortTitle(res.Pack.Title))
+	if res.NewPack { // the title in full: the plan may have changed since /newpack named it
+		text = fmt.Sprintf(textAddedNew, res.Pack.Title)
 	}
-	h.showDraft(ctx, b, &d, text, openKeyboard(res.Pack))
+	h.showResult(ctx, b, &d, text, openKeyboard(res.Pack))
 	if res.Sticker.UniqueID == "" {
 		return
 	}
@@ -256,16 +257,20 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)
 	if !locked {
-		h.showDraft(ctx, b, &d, p.text, nil)
+		h.showResult(ctx, b, &d, p.text, nil)
 		return
 	}
+	left := 0
+	defer func() { h.dropMessage(ctx, b, d.chat, left) }() // after the lock
 	defer unlock()
 	owner, used := h.st.used.Get(tok)
 	if !p.retry || !used || owner != d.owner || (d.image && !h.st.latest(tok, d.owner)) {
-		h.showDraft(ctx, b, &d, p.text, nil)
+		left = h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
-	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) { return p.text, draftKeyboard(tok, d) })
+	left, _ = h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
+		return p.text, draftKeyboard(tok, d)
+	})
 	h.st.putBack(tok, d)
 }
 
@@ -275,6 +280,8 @@ func draftKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	switch {
 	case d.image && d.stage == stagePreview:
 		return previewKeyboard(tok, d)
+	case d.image && d.stage == stageMosaic:
+		return mosaicKeyboard(tok, d, nil) // it was about to be made, so there is nothing to offer
 	case d.image:
 		again := cbRetryView
 		if d.stage == stageCaption {
@@ -302,7 +309,7 @@ func (h *handlers) staleButton(ctx context.Context, b *bot.Bot, q *models.Callba
 	_, used := h.st.used.Get(tok)
 	_, active := h.st.drafts.Get(tok)
 	if image && !used && !active {
-		text = textDraftGone
+		text = toastDraftGone
 	}
 	h.out(b).Answer(ctx, q.ID, tg.WithToast(text))
 }

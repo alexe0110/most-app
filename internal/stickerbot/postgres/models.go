@@ -8,6 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type StickersEvent struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Name      string
+	Props     []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type StickersFeedbackMessage struct {
 	ID            pgtype.UUID
 	FeedbackID    pgtype.UUID
@@ -15,6 +23,21 @@ type StickersFeedbackMessage struct {
 	ChatID        int64
 	ChatMessageID int64
 	CreatedAt     pgtype.Timestamptz
+}
+
+type StickersMosaicUse struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Source    string
+	PaymentID pgtype.UUID
+	Status    string
+	SetName   string
+	Title     string
+	Cols      int32
+	Rows      int32
+	PackID    pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	SettledAt pgtype.Timestamptz
 }
 
 type StickersPack struct {
@@ -44,6 +67,7 @@ type StickersPayment struct {
 	PeriodStart pgtype.Timestamptz
 	PeriodEnd   pgtype.Timestamptz
 	Issue       pgtype.Text
+	Units       pgtype.Int4
 }
 
 type StickersSetting struct {

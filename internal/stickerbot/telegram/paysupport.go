@@ -128,7 +128,7 @@ func (h *handlers) onReceipt(ctx context.Context, b *bot.Bot, q *models.Callback
 // payment, so the next press tries again instead of finding the list stale.
 func (h *handlers) receiptFailed(ctx context.Context, b *bot.Bot, q *models.CallbackQuery, tok string, pick receiptPick) {
 	h.st.receipts.Set(tok, pick)
-	h.out(b).Answer(ctx, q.ID, tg.WithToast(textFailed))
+	h.out(b).Answer(ctx, q.ID, tg.WithToast(toastFailed))
 }
 
 // staleReceipts answers a button of a pick that is gone (used, expired,
@@ -141,10 +141,14 @@ func (h *handlers) staleReceipts(ctx context.Context, b *bot.Bot, q *models.Call
 	}
 }
 
-// receiptLabel is a payment as its button shows it: «Pro · 99 ⭐ · 21.12.2026».
+// receiptLabel is a payment as its button shows it: «Pro · 99 ⭐ · 21.12.2026»,
+// «🧩 ×5 · 49 ⭐ · 21.12.2026».
 func receiptLabel(r stickerbot.Receipt) string {
 	paid := r.PaidAt.UTC().Format(dateLayout)
-	if r.Product == stickerbot.ProProduct {
+	switch {
+	case r.Units > 0:
+		return fmt.Sprintf(btnReceiptOf, r.Units, r.Amount, paid)
+	case r.Product == stickerbot.ProProduct:
 		return fmt.Sprintf(btnReceiptPro, r.Amount, paid)
 	}
 	return fmt.Sprintf(btnReceipt, r.Amount, paid)
@@ -160,16 +164,26 @@ func receiptContext(r stickerbot.Receipt) string {
 	return fmt.Sprintf(textPayFromReceipt, product, r.Amount, r.PaidAt.UTC().Format(dateLayout), receiptStatus(r), r.ChargeID)
 }
 
-// receiptStatus is where the payment stands: refunded, waiting for support,
-// the Pro it granted, or a legacy charge without a recorded grant.
+// receiptStatus is where the payment stands: refunded, waiting for support, the
+// Pro or the mosaics it gave, or a legacy charge without a recorded grant.
 func receiptStatus(r stickerbot.Receipt) string {
+	used := fmt.Sprintf(textReceiptMosaics, r.Used, r.Units)
+	if r.Pending > 0 {
+		used += fmt.Sprintf(textReceiptPending, r.Pending)
+	}
 	switch {
 	case !r.RefundedAt.IsZero():
-		return fmt.Sprintf(textReceiptRefund, r.RefundedAt.UTC().Format(dateLayout))
+		refunded := fmt.Sprintf(textReceiptRefund, r.RefundedAt.UTC().Format(dateLayout))
+		if r.Units > 0 {
+			refunded += "; " + used
+		}
+		return refunded
 	case r.Issue != "":
 		return fmt.Sprintf(textReceiptCase, r.Issue)
 	case !r.Grant.IsZero():
 		return fmt.Sprintf(textReceiptPro, r.Grant.End.UTC().Format(dateLayout))
+	case r.Units > 0:
+		return used
 	}
 	return textReceiptNoGrant
 }

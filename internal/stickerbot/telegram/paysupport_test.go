@@ -93,14 +93,14 @@ func TestPaySupport_pick(t *testing.T) {
 		{
 			name: "the newest", button: 0,
 			want: []string{
-				"Источник: команда /paysupport", "Платёж: pro30, 99 ⭐, оплачен 13.12.2026",
+				"Источник: команда /paysupport", "Платёж: pro30, 99\u00a0⭐, оплачен 13.12.2026",
 				"Статус: Pro до 12.01.2027", "Charge id: ch-new",
 			},
 			without: []string{"ch-old", "ch-other"},
 		},
 		{
 			name: "a press again after a failed read", button: 0, readFails: true,
-			want:    []string{"Платёж: pro30, 99 ⭐, оплачен 13.12.2026", "Charge id: ch-new"},
+			want:    []string{"Платёж: pro30, 99\u00a0⭐, оплачен 13.12.2026", "Charge id: ch-new"},
 			without: []string{"ch-old", "ch-other"},
 		},
 		{
@@ -154,7 +154,7 @@ func TestPaySupport_pickLabels(t *testing.T) {
 		labels = append(labels, row[0].Text)
 	}
 
-	require.Equal(t, []string{"Pro · 99 ⭐ · 13.12.2026", "Pro · 99 ⭐ · 03.11.2026", "Без привязки к платежу", "Отмена"}, labels)
+	require.Equal(t, []string{"Pro · 99\u00a0⭐ · 13.12.2026", "Pro · 99\u00a0⭐ · 03.11.2026", "Без привязки к платежу", "Отмена"}, labels)
 }
 
 // A button of a pick that is not the presser's, gone or out of date starts

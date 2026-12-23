@@ -242,10 +242,21 @@ erDiagram
 
 ```mermaid
 erDiagram
+    stickers_packs |o--o| stickers_mosaic_uses : "pack_id"
+    stickers_payments |o--o{ stickers_mosaic_uses : "payment_id"
+    stickers_users |o--o{ stickers_events : "user_id"
     stickers_users |o--o{ stickers_payments : "user_id"
     stickers_users ||--o{ stickers_feedback_messages : "user_id"
+    stickers_users ||--o{ stickers_mosaic_uses : "user_id"
     stickers_users ||--o{ stickers_packs : "user_id"
     stickers_users ||--o| stickers_settings : "user_id"
+    stickers_events {
+        uuid id PK
+        uuid user_id FK
+        text name
+        jsonb props
+        timestamptz created_at
+    }
     stickers_feedback_messages {
         uuid id PK
         uuid feedback_id
@@ -253,6 +264,20 @@ erDiagram
         bigint chat_id UK
         bigint chat_message_id UK
         timestamptz created_at
+    }
+    stickers_mosaic_uses {
+        uuid id PK
+        uuid user_id FK
+        text source
+        uuid payment_id FK
+        text status
+        text set_name UK
+        text title
+        integer cols
+        integer rows
+        uuid pack_id FK, UK
+        timestamptz created_at
+        timestamptz settled_at
     }
     stickers_packs {
         uuid id PK
@@ -280,6 +305,7 @@ erDiagram
         timestamptz period_start
         timestamptz period_end
         text issue
+        integer units
     }
     stickers_settings {
         uuid user_id PK, FK
@@ -299,12 +325,29 @@ erDiagram
 
 | Таблица | Колонка | Тип | Null | Ключ |
 |---|---|---|---|---|
+| stickers.events | id | uuid | нет | PK |
+| stickers.events | user_id | uuid | да | FK → stickers.users |
+| stickers.events | name | text | нет | — |
+| stickers.events | props | jsonb | нет | — |
+| stickers.events | created_at | timestamptz | нет | — |
 | stickers.feedback_messages | id | uuid | нет | PK |
 | stickers.feedback_messages | feedback_id | uuid | нет | — |
 | stickers.feedback_messages | user_id | uuid | нет | FK → stickers.users |
 | stickers.feedback_messages | chat_id | bigint | нет | UK |
 | stickers.feedback_messages | chat_message_id | bigint | нет | UK |
 | stickers.feedback_messages | created_at | timestamptz | нет | — |
+| stickers.mosaic_uses | id | uuid | нет | PK |
+| stickers.mosaic_uses | user_id | uuid | нет | FK → stickers.users |
+| stickers.mosaic_uses | source | text | нет | — |
+| stickers.mosaic_uses | payment_id | uuid | да | FK → stickers.payments |
+| stickers.mosaic_uses | status | text | нет | — |
+| stickers.mosaic_uses | set_name | text | нет | UK |
+| stickers.mosaic_uses | title | text | нет | — |
+| stickers.mosaic_uses | cols | integer | нет | — |
+| stickers.mosaic_uses | rows | integer | нет | — |
+| stickers.mosaic_uses | pack_id | uuid | да | FK → stickers.packs, UK |
+| stickers.mosaic_uses | created_at | timestamptz | нет | — |
+| stickers.mosaic_uses | settled_at | timestamptz | да | — |
 | stickers.packs | id | uuid | нет | PK |
 | stickers.packs | user_id | uuid | нет | FK → stickers.users |
 | stickers.packs | kind | text | нет | — |
@@ -328,6 +371,7 @@ erDiagram
 | stickers.payments | period_start | timestamptz | да | — |
 | stickers.payments | period_end | timestamptz | да | — |
 | stickers.payments | issue | text | да | — |
+| stickers.payments | units | integer | да | — |
 | stickers.settings | user_id | uuid | нет | PK, FK → stickers.users |
 | stickers.settings | pro_until | timestamptz | да | — |
 | stickers.settings | next_title | text | да | — |

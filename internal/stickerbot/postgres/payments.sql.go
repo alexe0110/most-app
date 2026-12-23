@@ -25,8 +25,28 @@ func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countPaymentUses = `-- name: CountPaymentUses :one
+select count(*) filter (where status = 'committed') as used,
+       count(*) filter (where status = 'reserved')  as pending
+from stickers.mosaic_uses
+where payment_id = $1
+`
+
+type CountPaymentUsesRow struct {
+	Used    int64
+	Pending int64
+}
+
+// The mosaics a charge paid for, made and still unsettled: a refund leaves both.
+func (q *Queries) CountPaymentUses(ctx context.Context, paymentID pgtype.UUID) (CountPaymentUsesRow, error) {
+	row := q.db.QueryRow(ctx, countPaymentUses, paymentID)
+	var i CountPaymentUsesRow
+	err := row.Scan(&i.Used, &i.Pending)
+	return i, err
+}
+
 const getPayment = `-- name: GetPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = $1
 `
@@ -47,12 +67,13 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPaym
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const getPaymentForUpdate = `-- name: GetPaymentForUpdate :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = $1
 for update
@@ -74,12 +95,13 @@ func (q *Queries) GetPaymentForUpdate(ctx context.Context, chargeID string) (Sti
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const getPayments = `-- name: GetPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = any($1::text[])
 `
@@ -106,6 +128,7 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 			&i.PeriodStart,
 			&i.PeriodEnd,
 			&i.Issue,
+			&i.Units,
 		); err != nil {
 			return nil, err
 		}
@@ -118,10 +141,18 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 }
 
 const getUserPayment = `-- name: GetUserPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
-from stickers.payments
-where user_id = $1
-  and charge_id = $2
+select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.created_at, p.refunded_at, p.product, p.period_start, p.period_end, p.issue, p.units,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
+from stickers.payments p
+where p.user_id = $1
+  and p.charge_id = $2
 `
 
 type GetUserPaymentParams struct {
@@ -129,30 +160,56 @@ type GetUserPaymentParams struct {
 	ChargeID string
 }
 
+type GetUserPaymentRow struct {
+	StickersPayment StickersPayment
+	Used            int64
+	Pending         int64
+}
+
 // One of the user's own charges, by user_id for the same reason.
-func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) (StickersPayment, error) {
+func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) (GetUserPaymentRow, error) {
 	row := q.db.QueryRow(ctx, getUserPayment, arg.UserID, arg.ChargeID)
-	var i StickersPayment
+	var i GetUserPaymentRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.TgUserID,
-		&i.ChargeID,
-		&i.Payload,
-		&i.Amount,
-		&i.CreatedAt,
-		&i.RefundedAt,
-		&i.Product,
-		&i.PeriodStart,
-		&i.PeriodEnd,
-		&i.Issue,
+		&i.StickersPayment.ID,
+		&i.StickersPayment.UserID,
+		&i.StickersPayment.TgUserID,
+		&i.StickersPayment.ChargeID,
+		&i.StickersPayment.Payload,
+		&i.StickersPayment.Amount,
+		&i.StickersPayment.CreatedAt,
+		&i.StickersPayment.RefundedAt,
+		&i.StickersPayment.Product,
+		&i.StickersPayment.PeriodStart,
+		&i.StickersPayment.PeriodEnd,
+		&i.StickersPayment.Issue,
+		&i.StickersPayment.Units,
+		&i.Used,
+		&i.Pending,
 	)
 	return i, err
 }
 
+const hasOpenPaymentCase = `-- name: HasOpenPaymentCase :one
+select exists(select
+              from stickers.payments
+              where tg_user_id = $1
+                and issue is not null
+                and refunded_at is null)
+`
+
+// By tg_user_id: a payer without a profile has a case with no user_id. It tells
+// only that there is one, nothing about the payment.
+func (q *Queries) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenPaymentCase, tgUserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertPayment = `-- name: InsertPayment :one
-insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
-values ($1, $2, $3, $4, $5, $6, $7)
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, units, issue)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
 on conflict (charge_id) do nothing
 returning id
 `
@@ -164,6 +221,7 @@ type InsertPaymentParams struct {
 	Payload  string
 	Amount   int64
 	Product  pgtype.Text
+	Units    pgtype.Int4
 	Issue    pgtype.Text
 }
 
@@ -177,6 +235,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 		arg.Payload,
 		arg.Amount,
 		arg.Product,
+		arg.Units,
 		arg.Issue,
 	)
 	var id pgtype.UUID
@@ -188,7 +247,7 @@ const insertRefundMarker = `-- name: InsertRefundMarker :one
 insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
 values ($1, $2, '', 0, $3)
 on conflict (charge_id) do nothing
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 `
 
 type InsertRefundMarkerParams struct {
@@ -215,15 +274,24 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const listUserPayments = `-- name: ListUserPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
-from stickers.payments
-where user_id = $1
-order by created_at desc, charge_id
+select p.id, p.user_id, p.tg_user_id, p.charge_id, p.payload, p.amount, p.created_at, p.refunded_at, p.product, p.period_start, p.period_end, p.issue, p.units,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'committed') as used,
+       (select count(*)
+        from stickers.mosaic_uses m
+        where m.payment_id = p.id
+          and m.status = 'reserved') as pending
+from stickers.payments p
+where p.user_id = $1
+order by p.created_at desc, p.charge_id
 limit $2
 `
 
@@ -232,31 +300,41 @@ type ListUserPaymentsParams struct {
 	MaxRows int32
 }
 
-// The user's own charges for payment support, newest first. By user_id, never
-// by tg_user_id: the payments of a deleted profile stay unlinked and must not
-// show to the profile the same Telegram account makes later.
-func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]StickersPayment, error) {
+type ListUserPaymentsRow struct {
+	StickersPayment StickersPayment
+	Used            int64
+	Pending         int64
+}
+
+// The user's own charges for payment support, newest first, with the mosaics
+// each paid for, made and still unsettled. By user_id, never by tg_user_id: the
+// payments of a deleted profile stay unlinked and must not show to the profile
+// the same Telegram account makes later.
+func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsParams) ([]ListUserPaymentsRow, error) {
 	rows, err := q.db.Query(ctx, listUserPayments, arg.UserID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []StickersPayment{}
+	items := []ListUserPaymentsRow{}
 	for rows.Next() {
-		var i StickersPayment
+		var i ListUserPaymentsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.TgUserID,
-			&i.ChargeID,
-			&i.Payload,
-			&i.Amount,
-			&i.CreatedAt,
-			&i.RefundedAt,
-			&i.Product,
-			&i.PeriodStart,
-			&i.PeriodEnd,
-			&i.Issue,
+			&i.StickersPayment.ID,
+			&i.StickersPayment.UserID,
+			&i.StickersPayment.TgUserID,
+			&i.StickersPayment.ChargeID,
+			&i.StickersPayment.Payload,
+			&i.StickersPayment.Amount,
+			&i.StickersPayment.CreatedAt,
+			&i.StickersPayment.RefundedAt,
+			&i.StickersPayment.Product,
+			&i.StickersPayment.PeriodStart,
+			&i.StickersPayment.PeriodEnd,
+			&i.StickersPayment.Issue,
+			&i.StickersPayment.Units,
+			&i.Used,
+			&i.Pending,
 		); err != nil {
 			return nil, err
 		}
@@ -274,7 +352,7 @@ set refunded_at = $1,
     period_end  = coalesce($2::timestamptz, period_end)
 where charge_id = $3
   and refunded_at is null
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 `
 
 type MarkPaymentRefundedParams struct {
@@ -300,6 +378,7 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, arg MarkPaymentRefund
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }

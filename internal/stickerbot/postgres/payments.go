@@ -66,6 +66,7 @@ func insertPaymentParams(p stickerbot.Payment) (InsertPaymentParams, error) {
 	return InsertPaymentParams{
 		UserID: uid, TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
 		Amount: int64(p.Amount), Product: text(p.Product), Issue: text(string(p.Issue)),
+		Units: pgtype.Int4{Int32: int32(p.Units), Valid: p.Units > 0}, //nolint:gosec // units of an offer, a few
 	}, nil
 }
 
@@ -125,6 +126,15 @@ func (r *Repo) OpenPaymentCases(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
+// HasOpenPaymentCase reports whether the payer has one of them.
+func (r *Repo) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	open, err := r.q.HasOpenPaymentCase(ctx, tgUserID)
+	if err != nil {
+		return false, fmt.Errorf("find open payment case: %w", err)
+	}
+	return open, nil
+}
+
 // Receipts lists the user's own payments, newest first.
 func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) ([]stickerbot.Receipt, error) {
 	uid, err := parseUUID(string(user))
@@ -137,7 +147,7 @@ func (r *Repo) Receipts(ctx context.Context, user stickerbot.UserID, limit int) 
 	}
 	out := make([]stickerbot.Receipt, len(rows))
 	for i, row := range rows {
-		out[i] = receiptFromRow(row)
+		out[i] = receiptFromRow(row.StickersPayment, row.Used, row.Pending)
 	}
 	return out, nil
 }
@@ -152,14 +162,14 @@ func (r *Repo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID str
 	if err != nil {
 		return stickerbot.Receipt{}, notFound("get user payment", err)
 	}
-	return receiptFromRow(row), nil
+	return receiptFromRow(row.StickersPayment, row.Used, row.Pending), nil
 }
 
-func receiptFromRow(row StickersPayment) stickerbot.Receipt {
+func receiptFromRow(row StickersPayment, used, pending int64) stickerbot.Receipt {
 	p := paymentFromRow(row)
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: row.CreatedAt.Time,
-		Grant: p.Grant, Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: int(used), Pending: int(pending), Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }
 
@@ -167,7 +177,7 @@ func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	out := stickerbot.Payment{
 		TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
 		Currency: stars.Currency, Amount: int(p.Amount),
-		Product: p.Product.String, Issue: stickerbot.PaymentIssue(p.Issue.String),
+		Product: p.Product.String, Units: int(p.Units.Int32), Issue: stickerbot.PaymentIssue(p.Issue.String),
 		RefundedAt: p.RefundedAt.Time,
 	}
 	if p.UserID.Valid {
@@ -197,25 +207,27 @@ func (r *Repo) RefundPayment(ctx context.Context, chargeID string, payer int64, 
 		out, err = refundRecorded(ctx, q, chargeID, at)
 		return err
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, stickerbot.ErrAlreadyRefunded) {
 		return stickerbot.Refund{}, err
 	}
-	return out, nil
+	return out, err
 }
 
-// refundRecorded refunds a charge recorded before. It locks the payer's
-// settings row before the payment row: two refunds of one user queue on
-// settings and never wait for each other's payment rows, and a concurrent
-// grant holds only its own uncommitted payment row while it waits for
-// settings, a row the shift does not see.
+// refundRecorded refunds a charge recorded before. It locks the payer's row,
+// then their settings and the payment row. The first queues it with the user's
+// other refunds and with ReserveUse, so a unit is not taken from a purchase
+// being refunded. A concurrent grant holds only its own uncommitted payment row
+// while it waits for settings, a row the shift does not see.
 func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Time) (stickerbot.Refund, error) {
 	seen, err := q.GetPayment(ctx, chargeID)
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("get payment: %w", err)
 	}
 	if seen.UserID.Valid {
-		_, err := q.LockSettings(ctx, seen.UserID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockUser(ctx, seen.UserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return stickerbot.Refund{}, fmt.Errorf("lock user: %w", err)
+		}
+		if _, err := q.LockSettings(ctx, seen.UserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return stickerbot.Refund{}, fmt.Errorf("lock settings: %w", err)
 		}
 	}
@@ -225,8 +237,16 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("lock payment: %w", err)
 	}
+	// Counted under the user's lock, so what is being reserved now is either
+	// counted or finds the purchase refunded.
+	uses, err := q.CountPaymentUses(ctx, row.ID)
+	if err != nil {
+		return stickerbot.Refund{}, fmt.Errorf("count mosaics of the payment: %w", err)
+	}
 	if row.RefundedAt.Valid {
-		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{
+			Payment: paymentFromRow(row), Used: int(uses.Used), Pending: int(uses.Pending),
+		}, stickerbot.ErrAlreadyRefunded
 	}
 	grant := paymentFromRow(row).Grant
 	end, shift := stickerbot.Retract(grant, at)
@@ -236,7 +256,7 @@ func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Ti
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("mark payment refunded: %w", err)
 	}
-	out := stickerbot.Refund{Payment: paymentFromRow(refunded)}
+	out := stickerbot.Refund{Payment: paymentFromRow(refunded), Used: int(uses.Used), Pending: int(uses.Pending)}
 	if !row.UserID.Valid {
 		return out, nil
 	}

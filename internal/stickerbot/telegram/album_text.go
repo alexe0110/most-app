@@ -24,7 +24,7 @@ func plural(n int, one, few, many string) string {
 }
 
 func askText(images int) string {
-	return fmt.Sprintf(textAlbumAsk, images, plural(images, imageOne, imageFew, imageMany))
+	return fmt.Sprintf(textAlbumAsk, counted(images, imageOne, imageFew, imageMany))
 }
 
 func progressText(n, total int) string { return fmt.Sprintf(textBatchWork, n, total) }
@@ -36,10 +36,10 @@ func skipText(s albumSkips) string {
 		lines = append(lines, fmt.Sprintf(textSkipForeign, n))
 	}
 	if s.heavy > 0 {
-		lines = append(lines, fmt.Sprintf(textSkipHeavy, s.heavy))
+		lines = append(lines, fmt.Sprintf(textSkipHeavy, fileLimit(), s.heavy))
 	}
 	if s.extra > 0 {
-		lines = append(lines, fmt.Sprintf(textSkipExtra, maxAlbumImages, maxAlbumBytes>>20, s.extra))
+		lines = append(lines, fmt.Sprintf(textSkipExtra, limit(maxAlbumImages, limitImage, limitImages), megabytes(maxAlbumBytes), s.extra))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -88,7 +88,7 @@ func (r batchReport) head() string {
 	case added == 0:
 		return textBatchNone
 	case added == total:
-		text = fmt.Sprintf(textBatchAll, added, plural(added, addedOne, addedFew, addedMany))
+		text = fmt.Sprintf(textBatchAll, counted(added, addedOne, addedFew, addedMany))
 	case unsure:
 		text = fmt.Sprintf(textBatchSure, added, total)
 	default:
@@ -148,13 +148,17 @@ func (r batchReport) failures() string {
 		}
 	}
 	var lines []string
-	for _, l := range []struct {
-		n    int
-		text string
-	}{{read, textFailRead}, {huge, textFailHuge}, {heavy, textFailHeavy}, {other, textFailOther}} {
-		if l.n > 0 {
-			lines = append(lines, fmt.Sprintf(l.text, l.n))
-		}
+	if read > 0 {
+		lines = append(lines, fmt.Sprintf(textFailRead, read))
+	}
+	if huge > 0 {
+		lines = append(lines, fmt.Sprintf(textFailBig, pixelLimit(), huge))
+	}
+	if heavy > 0 {
+		lines = append(lines, fmt.Sprintf(textFailBig, fileLimit(), heavy))
+	}
+	if other > 0 {
+		lines = append(lines, fmt.Sprintf(textFailOther, other))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -204,12 +208,12 @@ func (r batchReport) again() string {
 		if n == 0 {
 			return ""
 		}
-		return fmt.Sprintf(textBatchResend, n, plural(n, retriedOne, retriedFew, retriedMany))
+		return fmt.Sprintf(textBatchResend, counted(n, retriedOne, retriedFew, retriedMany))
 	}
 	if r.retry == 0 {
 		return ""
 	}
-	text := fmt.Sprintf(textBatchRetry, r.retry, plural(r.retry, retriedOne, retriedFew, retriedMany))
+	text := fmt.Sprintf(textBatchRetry, counted(r.retry, retriedOne, retriedFew, retriedMany))
 	if r.unsure() != "" {
 		text += textBatchUnsaid
 	}

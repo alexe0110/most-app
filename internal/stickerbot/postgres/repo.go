@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -111,41 +110,41 @@ func (r *Repo) PackByName(ctx context.Context, user stickerbot.UserID, name stri
 }
 
 // CreatePack stores a pack; a sticker pack becomes current and uses up the
-// pending title, and the pack it replaces is soft-deleted, in one transaction.
+// pending title, the pack it replaces is soft-deleted and the attempt that made
+// a mosaic is committed, in one transaction.
 func (r *Repo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stickerbot.Pack, error) {
 	uid, err := parseUUID(string(np.User))
 	if err != nil {
 		return stickerbot.Pack{}, err
 	}
-	var replaced pgtype.UUID
-	if np.Replaces != "" {
-		if replaced, err = parseUUID(string(np.Replaces)); err != nil {
+	var use pgtype.UUID
+	if np.Use != "" {
+		if use, err = parseUUID(string(np.Use)); err != nil {
 			return stickerbot.Pack{}, err
 		}
 	}
-	stickers := np.Kind == stickerbot.KindStickers
 	var out StickersPack
 	err = inTx(ctx, r.pool, func(q *Queries) error {
-		if replaced.Valid {
-			if err := q.SoftDeletePack(ctx, SoftDeletePackParams{UserID: uid, ID: replaced}); err != nil {
-				return fmt.Errorf("delete replaced pack: %w", err)
+		if use.Valid {
+			if err := lockUse(ctx, q, uid, use); err != nil {
+				return err
 			}
 		}
-		if stickers {
-			if err := q.ClearCurrentPack(ctx, uid); err != nil {
-				return fmt.Errorf("clear current pack: %w", err)
-			}
-			if err := q.SetNextTitle(ctx, SetNextTitleParams{UserID: uid}); err != nil {
-				return fmt.Errorf("clear pending title: %w", err)
-			}
+		if err := makeRoom(ctx, q, uid, np); err != nil {
+			return err
 		}
 		out, err = q.InsertPack(ctx, InsertPackParams{
 			UserID: uid, Kind: string(np.Kind), Name: np.Name, Title: np.Title,
 			Count: int32(np.Count), Cols: int32(np.Grid.Cols), Rows: int32(np.Grid.Rows), //nolint:gosec // bounded by Telegram limits
-			Current: stickers,
+			Current: np.Kind == stickerbot.KindStickers,
 		})
 		if err != nil {
 			return fmt.Errorf("insert pack: %w", err)
+		}
+		if use.Valid {
+			if err := q.CommitMosaicUse(ctx, CommitMosaicUseParams{ID: use, PackID: out.ID}); err != nil {
+				return fmt.Errorf("commit mosaic use: %w", err)
+			}
 		}
 		return nil
 	})
@@ -153,6 +152,30 @@ func (r *Repo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stickerbo
 		return stickerbot.Pack{}, err
 	}
 	return toPack(out), nil
+}
+
+// makeRoom soft-deletes the pack a new one replaces and, for a sticker pack,
+// clears the current one and the pending title.
+func makeRoom(ctx context.Context, q *Queries, uid pgtype.UUID, np stickerbot.NewPack) error {
+	if np.Replaces != "" {
+		replaced, err := parseUUID(string(np.Replaces))
+		if err != nil {
+			return err
+		}
+		if err := q.SoftDeletePack(ctx, SoftDeletePackParams{UserID: uid, ID: replaced}); err != nil {
+			return fmt.Errorf("delete replaced pack: %w", err)
+		}
+	}
+	if np.Kind != stickerbot.KindStickers {
+		return nil
+	}
+	if err := q.ClearCurrentPack(ctx, uid); err != nil {
+		return fmt.Errorf("clear current pack: %w", err)
+	}
+	if err := q.SetNextTitle(ctx, SetNextTitleParams{UserID: uid}); err != nil {
+		return fmt.Errorf("clear pending title: %w", err)
+	}
+	return nil
 }
 
 // SetPackCount stores how many items the pack holds.
@@ -232,19 +255,6 @@ func (r *Repo) DeletePack(ctx context.Context, user stickerbot.UserID, id sticke
 		return fmt.Errorf("delete pack: %w", err)
 	}
 	return nil
-}
-
-// MosaicsSince counts the user's mosaics created at or after t.
-func (r *Repo) MosaicsSince(ctx context.Context, user stickerbot.UserID, t time.Time) (int, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return 0, err
-	}
-	n, err := r.q.CountMosaicsSince(ctx, CountMosaicsSinceParams{UserID: uid, Since: ts(t)})
-	if err != nil {
-		return 0, fmt.Errorf("count mosaics: %w", err)
-	}
-	return int(n), nil
 }
 
 func ids(user stickerbot.UserID, id stickerbot.PackID) (pgtype.UUID, pgtype.UUID, error) {

@@ -23,7 +23,7 @@ type Rename struct {
 // RenamePreview is what the user confirms before a rename.
 type RenamePreview struct {
 	Rename
-	Attributed bool // Title ends with the free plan's @bot suffix
+	Room TitleRoom // of Title
 }
 
 // Renamed is the result of Rename: the pack under its new title or, if the
@@ -101,7 +101,7 @@ func (s *Service) PreviewRename(ctx context.Context, u User, id PackID, shown, t
 // stripBot drops the bot's @username from the end of a typed title, in any
 // letter case, as Telegram treats usernames: packTitle adds its own.
 func (s *Service) stripBot(title string) string {
-	suffix := " @" + s.bot
+	suffix := s.attribution()
 	title = " " + strings.Join(strings.Fields(title), " ") // a title may be the username alone
 	for len(title) >= len(suffix) && strings.EqualFold(title[len(title)-len(suffix):], suffix) {
 		title = title[:len(title)-len(suffix)]
@@ -114,11 +114,11 @@ func (s *Service) packAndPlan(ctx context.Context, u User, id PackID) (Pack, boo
 	if err != nil {
 		return Pack{}, false, err
 	}
-	settings, err := s.repo.Settings(ctx, u.ID)
+	pro, err := s.hasPro(ctx, u)
 	if err != nil {
-		return Pack{}, false, fmt.Errorf("settings: %w", err)
+		return Pack{}, false, err
 	}
-	return p, settings.Pro(s.now()), nil
+	return p, pro, nil
 }
 
 // renamePreview previews base for p, whose title is the one the user was shown.
@@ -137,7 +137,7 @@ func (s *Service) renamePreview(ctx context.Context, u User, p Pack, base string
 		}
 		p = fresh
 	}
-	return RenamePreview{Rename: Rename{Pack: p.ID, Base: base, Title: title, Old: p.Title}, Attributed: !pro}, nil
+	return RenamePreview{Rename: Rename{Pack: p.ID, Base: base, Title: title, Old: p.Title}, Room: s.titleRoom(pro)}, nil
 }
 
 // Rename gives the pack the title the user confirmed: in Telegram first, then

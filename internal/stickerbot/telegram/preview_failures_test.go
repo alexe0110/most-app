@@ -112,7 +112,7 @@ func TestPreview_addWhileBusy(t *testing.T) {
 	e.press(preview.named(t, addIt))
 
 	busy := e.api.last(t, "editMessageCaption")
-	require.Contains(t, busy.form["text"], "много картинок в обработке")
+	require.Contains(t, busy.form["text"], ownBusy)
 	require.Equal(t, preview.labels(t), busy.labels(t))
 	require.Empty(t, e.sets.Calls())
 	gate.Release()

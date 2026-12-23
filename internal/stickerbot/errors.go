@@ -21,9 +21,14 @@ var (
 	ErrBadTitle         = errors.New("stickerbot: bad pack title")
 	ErrSameTitle        = errors.New("stickerbot: pack already has this title")
 	ErrBadGrid          = errors.New("stickerbot: mosaic grid out of bounds")
-	ErrMosaicLimit      = errors.New("stickerbot: free mosaics used up")
+	ErrMosaicLimit      = errors.New("stickerbot: no mosaics left")
 	ErrBadOrder         = errors.New("stickerbot: payment does not match the offer")
+	ErrNotOnSale        = errors.New("stickerbot: product is not on sale")
 	ErrAlreadyRefunded  = errors.New("stickerbot: payment already refunded")
+	// ErrChargeUnrecorded and ErrOpenCase refuse another purchase: an earlier
+	// charge of the payer has no record yet, or it waits for support.
+	ErrChargeUnrecorded = errors.New("stickerbot: an earlier charge is not recorded yet")
+	ErrOpenCase         = errors.New("stickerbot: an earlier charge waits for support")
 	// ErrRejected means Telegram answered a sticker call with a refusal the
 	// bot has no closer error for: nothing changed in Telegram.
 	ErrRejected = errors.New("stickerbot: Telegram refused the request")
@@ -35,11 +40,25 @@ var (
 	ErrDeleteUnconfirmed = errors.New("stickerbot: outcome of deleting one of the same stickers is unknown")
 	// ErrSetUnconfirmed means a new set may or may not exist, or may or may
 	// not be stored as a pack, and the bot could not confirm which: it is
-	// neither adopted nor deleted, a person settles it.
+	// neither adopted nor deleted, a person settles it. A mosaic's is
+	// ErrMosaicPending: the bot settles that itself.
 	ErrSetUnconfirmed = errors.New("stickerbot: outcome of creating a sticker set is unknown")
 	// ErrOrphanSet means Telegram created a set the database did not store
 	// and deleting it failed: the set is left without a pack.
 	ErrOrphanSet = errors.New("stickerbot: sticker set left without a pack")
+	// ErrTermsChanged means a mosaic would take something dearer than the user was
+	// told: a free one instead of nothing, or a purchase. Nothing is reserved.
+	ErrTermsChanged = errors.New("stickerbot: a mosaic would take more than was shown")
+	// ErrLossesChanged means deleting the data would take something else than the
+	// user was told: nothing is deleted.
+	ErrLossesChanged = errors.New("stickerbot: what a deletion takes has changed")
+	// ErrMosaicPending means a mosaic's set may exist without a stored pack. What
+	// it takes stays reserved and the set is kept: RecoverMosaic settles both,
+	// unless the pack was stored after all and only the answer was lost.
+	ErrMosaicPending = errors.New("stickerbot: outcome of making a mosaic is unknown")
+	// ErrUseGone means there is no unsettled attempt to commit, or no user to
+	// record one for: the user deleted their data or it was settled before.
+	ErrUseGone = errors.New("stickerbot: mosaic attempt is settled or gone")
 	// ErrStickerCopies means the set has the same sticker several times, so the
 	// one to undo cannot be told: nothing was deleted.
 	ErrStickerCopies = errors.New("stickerbot: several copies of the sticker in the set")

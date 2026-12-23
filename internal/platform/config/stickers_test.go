@@ -24,13 +24,14 @@ func TestLoadStickers(t *testing.T) {
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
-				PublicURL: "http://localhost:8080", Support: "support@example.com",
+				PublicURL: "http://localhost:8080", Support: "support@example.com", MosaicMessage: true,
 			},
 		},
 		{
 			name: "optional values",
 			extra: map[string]string{
-				"MIGRATE_ON_START": "false", "STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "true", "FEEDBACK_CHAT_ID": "-1001234567890",
+				"MIGRATE_ON_START": "false", "STICKER_ADMIN_TG_ID": "42", "STICKER_MOSAIC_MESSAGE": "false", "STICKER_MOSAIC_SALES": "true",
+				"FEEDBACK_CHAT_ID": "-1001234567890",
 			},
 			want: Stickers{
 				MigrateOnStart: false,
@@ -38,8 +39,8 @@ func TestLoadStickers(t *testing.T) {
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
-				PublicURL: "http://localhost:8080", Support: "support@example.com", AdminTgID: 42, MosaicMessage: true,
-				FeedbackChatID: -1001234567890,
+				PublicURL: "http://localhost:8080", Support: "support@example.com", AdminTgID: 42,
+				FeedbackChatID: -1001234567890, MosaicSales: true,
 			},
 		},
 		{
@@ -51,7 +52,7 @@ func TestLoadStickers(t *testing.T) {
 				MediaSlots:    1,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling",
-				PublicURL: "http://localhost:8080", Support: "support@example.com",
+				PublicURL: "http://localhost:8080", Support: "support@example.com", MosaicMessage: true,
 			},
 		},
 		{name: "invalid migration flag", extra: map[string]string{"MIGRATE_ON_START": "maybe"}, wantErr: "MIGRATE_ON_START"},
@@ -65,20 +66,21 @@ func TestLoadStickers(t *testing.T) {
 				IntakeGuard:   true,
 				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
-				PublicURL: "http://localhost:8080", Support: "support@example.com",
+				PublicURL: "http://localhost:8080", Support: "support@example.com", MosaicMessage: true,
 			},
 		},
 		{name: "unknown intake guard", extra: map[string]string{"INTAKE_GUARD": "on"}, wantErr: "INTAKE_GUARD"},
 		{name: "no support", extra: map[string]string{"STICKER_SUPPORT": ""}, wantErr: "STICKER_SUPPORT"},
 		{name: "bad admin", extra: map[string]string{"STICKER_ADMIN_TG_ID": "me"}, wantErr: "STICKER_ADMIN_TG_ID"},
 		{name: "bad flag", extra: map[string]string{"STICKER_MOSAIC_MESSAGE": "yes please"}, wantErr: "STICKER_MOSAIC_MESSAGE"},
+		{name: "bad sales flag", extra: map[string]string{"STICKER_MOSAIC_SALES": "on sale"}, wantErr: "STICKER_MOSAIC_SALES"},
 		{name: "bad support chat", extra: map[string]string{"FEEDBACK_CHAT_ID": "me"}, wantErr: "FEEDBACK_CHAT_ID"},
 		{name: "webhook needs secret", extra: map[string]string{"TELEGRAM_MODE": "webhook"}, wantErr: "TELEGRAM_WEBHOOK_SECRET"},
 		{name: "prod needs public url", extra: map[string]string{"APP_ENV": "prod"}, wantErr: "PUBLIC_URL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE", "FEEDBACK_CHAT_ID"} {
+			for _, k := range []string{"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "PUBLIC_URL", "STICKER_ADMIN_TG_ID", "STICKER_MOSAIC_MESSAGE", "STICKER_MOSAIC_SALES", "FEEDBACK_CHAT_ID"} {
 				t.Setenv(k, "")
 			}
 			for k, v := range valid {

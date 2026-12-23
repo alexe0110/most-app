@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
 	require.NoError(t, err)
-	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1})
+	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
 
 	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
@@ -298,11 +299,65 @@ func TestDeletePackAlreadyGoneInTelegram(t *testing.T) {
 	require.Empty(t, e.repo.Live(alice.ID))
 }
 
-func TestStartNewPackBadTitle(t *testing.T) {
+// The title told right after /newpack is the one the pack gets.
+func TestStartNewPack(t *testing.T) {
 	t.Parallel()
-	e := defaultEnv()
-	_, err := e.svc.StartNewPack(context.Background(), alice, "   ")
-	require.ErrorIs(t, err, stickerbot.ErrBadTitle)
+	boom := errors.New("db down")
+	chars := stickerbot.MaxTitleLen - len(attribution)
+	free, pro := stickerbot.TitleRoom{Chars: chars, Attributed: true}, stickerbot.TitleRoom{Chars: stickerbot.MaxTitleLen}
+	long := func(n int) string { return strings.Repeat("😀", n) } // two UTF-16 units each: Telegram counts them as one
+	tests := []struct {
+		name  string
+		pro   bool
+		fail  string // the method of the database that fails
+		typed string
+		want  stickerbot.NewTitle
+		err   error
+	}{
+		{name: "free ends with the bot's name", typed: "Коты", want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "pro does not", pro: true, typed: "Коты", want: stickerbot.NewTitle{Title: "Коты", Room: pro}},
+		{name: "the longest free title", typed: long(chars), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		{name: "a longer one is cut", typed: long(chars + 1), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		{name: "the longest pro title", pro: true, typed: long(stickerbot.MaxTitleLen), want: stickerbot.NewTitle{Title: long(stickerbot.MaxTitleLen), Room: pro}},
+		{name: "the typed bot name is not doubled", typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "pro drops the typed bot name", pro: true, typed: "Коты @" + bot, want: stickerbot.NewTitle{Title: "Коты", Room: pro}},
+		{name: "the typed bot name in capitals", typed: "Коты @" + strings.ToUpper(bot), want: stickerbot.NewTitle{Title: "Коты" + attribution, Room: free}},
+		{name: "the bot name does not count against the limit", pro: true, typed: long(stickerbot.MaxTitleLen) + " @" + bot, want: stickerbot.NewTitle{Title: long(stickerbot.MaxTitleLen), Room: pro}},
+		{name: "the longest of any plan is cut on the free one", typed: long(stickerbot.MaxTitleLen), want: stickerbot.NewTitle{Title: long(chars) + attribution, Room: free}},
+		// A combining mark is a code point of its own, so a cut may leave its letter bare.
+		{name: "combining marks count one each", typed: strings.Repeat("e\u0301", chars/2+1), want: stickerbot.NewTitle{Title: strings.Repeat("e\u0301", chars/2) + "e" + attribution, Room: free}},
+		{name: "only the bot name", typed: "@" + bot, err: stickerbot.ErrBadTitle},
+		{name: "empty", typed: "   ", err: stickerbot.ErrBadTitle},
+		{name: "too long on any plan", pro: true, typed: long(stickerbot.MaxTitleLen + 1), err: stickerbot.ErrBadTitle},
+		{name: "the plan is not read", fail: "Settings", typed: "Коты", err: boom},
+		{name: "not stored", fail: "SetNextTitle", typed: "Коты", err: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			e.setPro(tt.pro)
+			if tt.fail != "" {
+				e.repo.Fail(tt.fail, boom)
+			}
+
+			got, err := e.svc.StartNewPack(t.Context(), alice, tt.typed)
+
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.want, got)
+			if tt.err != nil {
+				require.Empty(t, e.repo.SettingsByUser[alice.ID].NextTitle)
+				return
+			}
+			room, err := e.svc.TitleRoom(t.Context(), alice)
+			require.NoError(t, err)
+			require.Equal(t, tt.want.Room, room)
+			added, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+			require.NoError(t, err)
+			require.Equal(t, got.Title, added.Pack.Title)
+			require.Equal(t, got.Title, e.sets.Set(added.Pack.Name).Title)
+		})
+	}
 }
 
 func TestPendingTitleWaitsForPackCreation(t *testing.T) {
@@ -338,6 +393,76 @@ func ids(ps []stickerbot.Pack) []stickerbot.PackID {
 	return out
 }
 
+// The deletion takes only what the user agreed to lose, as things stand once it is
+// their turn.
+func TestDeleteDataTakesOnlyWhatWasNamed(t *testing.T) {
+	t.Parallel()
+	pro := stickerbot.Losses{ProUntil: clockStart.Add(stickerbot.ProPeriod).Unix()}
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *env)
+		told  stickerbot.Losses
+		err   error
+	}{
+		{name: "nothing to name"},
+		{name: "free ones made", setup: mosaics(stickerbot.FreeMosaics)},
+		{name: "Pro named", setup: paidBy(alice, "a"), told: pro},
+		{name: "Pro not named", setup: paidBy(alice, "a"), err: stickerbot.ErrLossesChanged},
+		{name: "Pro longer than named", setup: steps(paidBy(alice, "a"), paidBy(alice, "b")), told: pro, err: stickerbot.ErrLossesChanged},
+		{name: "Pro over by then", setup: steps(paidBy(alice, "a"), later(stickerbot.ProPeriod)), told: pro, err: stickerbot.ErrLossesChanged},
+		{name: "mosaics named", setup: paidFive("a"), told: stickerbot.Losses{PaidLeft: 5}},
+		{name: "mosaics not named", setup: paidFive("a"), err: stickerbot.ErrLossesChanged},
+		{name: "more mosaics than named", setup: steps(paidFive("a"), paidFive("b")), told: stickerbot.Losses{PaidLeft: 5}, err: stickerbot.ErrLossesChanged},
+		{name: "mosaics refunded by then", setup: steps(paidFive("a"), refundedA), told: stickerbot.Losses{PaidLeft: 5}, err: stickerbot.ErrLossesChanged},
+		{name: "an unsettled one named", setup: failed(context.DeadlineExceeded), told: stickerbot.Losses{Pending: 1}},
+		{name: "an unsettled one not named", setup: failed(context.DeadlineExceeded), err: stickerbot.ErrLossesChanged},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			if tt.setup != nil {
+				tt.setup(t, e)
+			}
+
+			err := e.svc.DeleteData(t.Context(), alice, tt.told)
+
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+				require.Zero(t, e.repo.Count("DeleteUserData"))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, e.repo.Count("DeleteUserData"))
+		})
+	}
+}
+
+// A mosaic being made ends first; what the user agreed to is then compared with
+// what it left.
+func TestDeleteDataWaitsForTheMosaic(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	gate := e.sets.Block("Create")
+	t.Cleanup(gate.Release)
+	made, deleted := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+		made <- err
+	}()
+	gate.RequireEntered(t)
+	st, err := e.svc.Status(t.Context(), alice)
+	require.NoError(t, err)
+	require.Equal(t, stickerbot.Losses{Pending: 1}, st.Losses())
+	go func() { deleted <- e.svc.DeleteData(t.Context(), alice, st.Losses()) }()
+	gate.Release()
+
+	require.NoError(t, stickerbottest.RequireReturn(t, made))
+	require.ErrorIs(t, stickerbottest.RequireReturn(t, deleted), stickerbot.ErrLossesChanged)
+	deletedData(t, e)
+	require.Empty(t, e.repo.Live(alice.ID))
+}
+
 func TestDeleteData(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
@@ -345,14 +470,14 @@ func TestDeleteData(t *testing.T) {
 	bob := stickerbot.User{ID: "user-2", TgID: 202}
 	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
 	require.NoError(t, err)
-	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1})
+	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
 	_, err = e.svc.AddSticker(ctx, bob, "c", smile)
 	require.NoError(t, err)
 	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "ch1"))
 	require.NoError(t, err)
 
-	require.NoError(t, e.svc.DeleteData(ctx, alice))
+	deletedData(t, e)
 
 	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
 	require.NoError(t, err)

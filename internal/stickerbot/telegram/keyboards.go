@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -22,7 +21,8 @@ const (
 	cbImageCancel = "st:x:"   // <tok>
 	cbEmoji       = "st:e:"   // <tok>:<index in stickerEmoji>
 	cbMosaic      = "st:m:"   // <tok>
-	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>
+	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>, then gridBelow or nothing
+	cbMakeMosaic  = "st:mm:"  // <tok>:<revision>, like cbAdd
 	cbBackEmoji   = "st:b:"   // <tok>
 	cbCopy        = "st:cp:"  // <tok>
 	cbDelSticker  = "st:del:" // <tok>
@@ -31,10 +31,10 @@ const (
 	cbRemove      = "st:rm:"  // <pack id><list page>
 	cbRemoveYes   = "st:rmy:" // <pack id><list page>
 	cbList        = "st:list" // <list page>
-	cbBuy         = "st:buy"
-	cbTitleCancel = "st:tc" // :<tok>; without a token is an old button
+	cbBuy         = "st:buy"  // :<product>:<screen it is on>; without them is an old button: Pro
+	cbTitleCancel = "st:tc"   // :<tok>; without a token is an old button
 	cbWipeAsk     = "st:wa"
-	cbWipeYes     = "st:wy"
+	cbWipeYes     = "st:wy" // then wipeData
 	cbWipeNo      = "st:wn"
 	// cbFeedbackCancel cancels a support prompt or the payment picker.
 	cbFeedbackCancel = "st:fbx"
@@ -99,18 +99,22 @@ func emojiRows(data string) [][]models.InlineKeyboardButton {
 // text that stands for a preview Telegram did not take.
 func previewKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
-	if !d.photo {
+	if d.photo != stickerPhoto {
 		rows = append(rows, []models.InlineKeyboardButton{button(btnRetry, cbRetryView+tok)})
 	}
 	return keyboard(append(rows,
-		[]models.InlineKeyboardButton{button(btnAdd, cbAdd+tok+":"+strconv.FormatUint(d.revision, 10))},
+		[]models.InlineKeyboardButton{button(btnAdd, cbAdd+revisionData(tok, d))},
 		[]models.InlineKeyboardButton{button(btnEmoji, cbBackEmoji+tok)},
 		[]models.InlineKeyboardButton{button(btnCancel, cbImageCancel+tok)},
 	)...)
 }
 
-// parseAddData reads "<tok>:<revision>" after cbAdd.
-func parseAddData(rest string) (tok string, revision uint64, ok bool) {
+// revisionData names a draft as its buttons that add or make something do: one
+// left from an earlier choice does nothing.
+func revisionData(tok string, d draft) string { return tok + ":" + strconv.FormatUint(d.revision, 10) }
+
+// parseRevisionData reads what revisionData writes.
+func parseRevisionData(rest string) (tok string, revision uint64, ok bool) {
 	tok, rev, ok := strings.Cut(rest, ":")
 	revision, err := strconv.ParseUint(rev, 10, 64)
 	return tok, revision, ok && err == nil
@@ -125,33 +129,6 @@ func parseEmojiData(rest string) (string, string, bool) {
 		return "", "", false
 	}
 	return tok, emoji[i], true
-}
-
-// gridKeyboard offers mosaic sizes, two per row.
-func gridKeyboard(tok string, grids []stickerbot.Grid) *models.InlineKeyboardMarkup {
-	var rows [][]models.InlineKeyboardButton
-	for i, g := range grids {
-		b := button(fmt.Sprintf("%s · %d", g, g.Tiles()), fmt.Sprintf("%s%s:%dx%d", cbGrid, tok, g.Cols, g.Rows))
-		if i%2 == 0 {
-			rows = append(rows, []models.InlineKeyboardButton{b})
-		} else {
-			rows[len(rows)-1] = append(rows[len(rows)-1], b)
-		}
-	}
-	rows = append(rows, []models.InlineKeyboardButton{button(btnBack, cbBackEmoji+tok)})
-	return keyboard(rows...)
-}
-
-// parseGridData reads "<tok>:<cols>x<rows>" after cbGrid.
-func parseGridData(rest string) (string, stickerbot.Grid, bool) {
-	tok, size, ok := strings.Cut(rest, ":")
-	c, r, ok2 := strings.Cut(size, "x")
-	cols, err1 := strconv.Atoi(c)
-	rowsN, err2 := strconv.Atoi(r)
-	if !ok || !ok2 || err1 != nil || err2 != nil {
-		return "", stickerbot.Grid{}, false
-	}
-	return tok, stickerbot.Grid{Cols: cols, Rows: rowsN}, true
 }
 
 // batchKeyboard opens each pack a batch touched and, with a token, offers the
@@ -326,8 +303,11 @@ func confirmRemoveKeyboard(id stickerbot.PackID, from listPage) *models.InlineKe
 	})
 }
 
-func wipeKeyboard() *models.InlineKeyboardMarkup {
-	return keyboard([]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes), button(btnCancel, cbWipeNo)})
+func wipeKeyboard(named stickerbot.Losses) *models.InlineKeyboardMarkup {
+	return keyboard(
+		[]models.InlineKeyboardButton{button(btnWipeYes, cbWipeYes+wipeData(named))},
+		[]models.InlineKeyboardButton{button(btnCancel, cbWipeNo)},
+	)
 }
 
 // cut shortens s to n characters with an ellipsis.

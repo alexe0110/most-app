@@ -178,8 +178,7 @@ func (h *handlers) newPack(ctx context.Context, b *bot.Bot, upd *models.Update) 
 		title = strings.TrimSpace(m.Text[i:])
 	}
 	if title == "" {
-		tok := h.st.askTitle(m.From.ID, titleWait{prompt: textAskTitle})
-		h.out(b).Send(ctx, m.Chat.ID, textAskTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
+		h.askNewTitle(ctx, b, m.From, m.Chat.ID, false)
 		return
 	}
 	h.applyTitle(ctx, b, m.From, m.Chat.ID, title)
@@ -194,22 +193,42 @@ func (h *handlers) setTitle(ctx context.Context, b *bot.Bot, m *models.Message, 
 	h.applyTitle(ctx, b, m.From, m.Chat.ID, m.Text)
 }
 
+// askNewTitle asks for the next pack's title, after one that will not do too. The
+// room for it depends on the plan, so without it there is nothing to ask.
+func (h *handlers) askNewTitle(ctx context.Context, b *bot.Bot, from *models.User, chat int64, again bool) {
+	u, ok := userOf(ctx, from)
+	if !ok {
+		return
+	}
+	room, err := h.Svc.TitleRoom(ctx, u)
+	if err != nil {
+		h.logFailure(ctx, "room for a title", err)
+		h.out(b).Send(ctx, chat, explain(err).text)
+		return
+	}
+	prompt := h.attributed(fmt.Sprintf(textAskTitle, titleLimit(room.Chars)), room)
+	tok := h.st.askTitle(from.ID, titleWait{prompt: prompt, room: room})
+	if again {
+		prompt = fmt.Sprintf(textBadTitle, titleLimit(room.Chars))
+	}
+	h.out(b).Send(ctx, chat, prompt, tg.WithKeyboard(titleCancelKeyboard(tok)))
+}
+
 func (h *handlers) applyTitle(ctx context.Context, b *bot.Bot, from *models.User, chat int64, title string) {
 	out := h.out(b)
 	u, ok := userOf(ctx, from)
 	if !ok {
 		return
 	}
-	title, err := h.Svc.StartNewPack(ctx, u, title)
+	next, err := h.Svc.StartNewPack(ctx, u, title)
 	switch {
 	case errors.Is(err, stickerbot.ErrBadTitle):
-		tok := h.st.askTitle(from.ID, titleWait{prompt: textAskTitle})
-		out.Send(ctx, chat, textBadTitle, tg.WithKeyboard(titleCancelKeyboard(tok)))
+		h.askNewTitle(ctx, b, from, chat, true)
 	case err != nil:
 		h.logFailure(ctx, "start new pack", err)
 		out.Send(ctx, chat, explain(err).text)
 	default:
-		out.Send(ctx, chat, fmt.Sprintf(textTitleSet, title))
+		out.Send(ctx, chat, h.attributed(fmt.Sprintf(textTitleSet, next.Title), next.Room))
 	}
 }
 

@@ -23,9 +23,9 @@ func (r *FakeRepo) AddPayment(ctx context.Context, p stickerbot.Payment, period 
 		if existing.User != "" && !existing.Grant.IsZero() {
 			out.ProUntil = r.SettingsByUser[existing.User].ProUntil
 		}
-	} else {
-		out = r.addPayment(p, period, at)
+		return out, nil // no effect whose answer Lose could lose
 	}
+	out = r.addPayment(p, period, at)
 	if err := r.after("AddPayment"); err != nil {
 		return stickerbot.Settlement{}, err
 	}
@@ -104,6 +104,21 @@ func (r *FakeRepo) OpenPaymentCases(ctx context.Context) (int, error) {
 	return n, r.after("OpenPaymentCases")
 }
 
+// HasOpenPaymentCase finds one of them by its payer.
+func (r *FakeRepo) HasOpenPaymentCase(ctx context.Context, tgUserID int64) (bool, error) {
+	if err := r.before(ctx, "HasOpenPaymentCase"); err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.PaymentsByCharge {
+		if p.TgUserID == tgUserID && p.Issue != "" && p.RefundedAt.IsZero() {
+			return true, r.after("HasOpenPaymentCase")
+		}
+	}
+	return false, r.after("HasOpenPaymentCase")
+}
+
 func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (stickerbot.Refund, error) {
 	if err := r.before(ctx, "RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err
@@ -114,11 +129,13 @@ func (r *FakeRepo) RefundPayment(ctx context.Context, chargeID string, payer int
 	if !ok {
 		p = stickerbot.Payment{ChargeID: chargeID, TgUserID: payer, Currency: stars.Currency}
 	}
+	used, pending := r.used(chargeID)
 	if !p.RefundedAt.IsZero() {
-		return stickerbot.Refund{}, stickerbot.ErrAlreadyRefunded
+		return stickerbot.Refund{Payment: p, Used: used, Pending: pending}, stickerbot.ErrAlreadyRefunded
 	}
 	p.RefundedAt = at
 	out := r.retract(p, at)
+	out.Used, out.Pending = used, pending
 	if err := r.after("RefundPayment"); err != nil {
 		return stickerbot.Refund{}, err
 	}

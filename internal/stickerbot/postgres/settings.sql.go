@@ -62,7 +62,8 @@ where user_id = $1
 for update
 `
 
-// Locks the user's settings row; a refund takes it before the payment rows.
+// Locks the user's settings row; a refund takes it after the user's row and
+// before the payment rows.
 func (q *Queries) LockSettings(ctx context.Context, userID pgtype.UUID) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lockSettings, userID)
 	var pro_until pgtype.Timestamptz

@@ -13,10 +13,10 @@ import (
 )
 
 // FakeRepo is an in-memory stickerbot.Repo and stickerbot.Feedback with the
-// same rules as the Postgres ones: one current sticker pack per user,
-// soft-deleted packs still count toward the mosaic quota, payments are
-// idempotent by charge id, deleting a user drops their support links. Its
-// Script scripts every method by its name.
+// same rules as the Postgres ones: one current sticker pack per user, mosaics
+// are paid for by attempts and soft-deleted packs still count, payments are
+// idempotent by charge id, deleting a user drops their attempts, events and
+// support links. Its Script scripts every method by its name.
 type FakeRepo struct {
 	Script
 	mu               sync.Mutex // guards every field below; fakes are used by parallel tests
@@ -27,10 +27,14 @@ type FakeRepo struct {
 	// paidAt and paidOrder are when and in what order charges were recorded.
 	paidAt    map[string]time.Time
 	paidOrder []string
-	// Feedbacks are the recorded support requests; FeedbackTgUsers maps the
-	// users behind them to their Telegram ids.
-	Feedbacks       []FeedbackEntry
-	FeedbackTgUsers map[stickerbot.UserID]int64
+	uses      []UseEntry // oldest first
+	// Events are the recorded product events; a test may put in more.
+	Events []EventEntry
+	// Feedbacks are the recorded support requests.
+	Feedbacks []FeedbackEntry
+	// TgUsers maps users to their Telegram ids, for the methods that return one.
+	// Only a user in it can reserve a mosaic.
+	TgUsers map[stickerbot.UserID]int64
 	// Now stamps created packs and support requests; tests move it with the
 	// service clock.
 	Now func() time.Time
@@ -49,7 +53,7 @@ func NewFakeRepo(now func() time.Time) *FakeRepo {
 		SettingsByUser:   map[stickerbot.UserID]stickerbot.Settings{},
 		PaymentsByCharge: map[string]stickerbot.Payment{},
 		paidAt:           map[string]time.Time{},
-		FeedbackTgUsers:  map[stickerbot.UserID]int64{},
+		TgUsers:          map[stickerbot.UserID]int64{},
 		Now:              now,
 	}
 }
@@ -173,6 +177,12 @@ func (r *FakeRepo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stick
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var use *UseEntry
+	if np.Use != "" {
+		if use = r.reserved(np.Use); use == nil || use.User != np.User {
+			return stickerbot.Pack{}, stickerbot.ErrUseGone
+		}
+	}
 	for _, p := range r.packs {
 		if p.Name == np.Name {
 			return stickerbot.Pack{}, fmt.Errorf("duplicate pack name %q", np.Name)
@@ -203,6 +213,9 @@ func (r *FakeRepo) CreatePack(ctx context.Context, np stickerbot.NewPack) (stick
 		replaced.deleted, replaced.Current = true, false
 	}
 	r.packs = append(r.packs, packRow{Pack: p})
+	if use != nil {
+		use.Status, use.Pack = UseCommitted, p.ID
+	}
 	if err := r.after("CreatePack"); err != nil {
 		return stickerbot.Pack{}, err
 	}
@@ -290,24 +303,6 @@ func (r *FakeRepo) DeletePack(ctx context.Context, user stickerbot.UserID, id st
 	return r.after("DeletePack")
 }
 
-func (r *FakeRepo) MosaicsSince(ctx context.Context, user stickerbot.UserID, t time.Time) (int, error) {
-	if err := r.before(ctx, "MosaicsSince"); err != nil {
-		return 0, err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n := 0
-	for _, p := range r.packs {
-		if p.User == user && p.Kind == stickerbot.KindMosaic && !p.CreatedAt.Before(t) {
-			n++
-		}
-	}
-	if err := r.after("MosaicsSince"); err != nil {
-		return 0, err
-	}
-	return n, nil
-}
-
 func (r *FakeRepo) Settings(ctx context.Context, user stickerbot.UserID) (stickerbot.Settings, error) {
 	if err := r.before(ctx, "Settings"); err != nil {
 		return stickerbot.Settings{}, err
@@ -346,13 +341,16 @@ func (r *FakeRepo) DeleteUserData(ctx context.Context, user stickerbot.UserID) e
 	}
 	r.packs = kept
 	delete(r.SettingsByUser, user)
+	delete(r.TgUsers, user)
 	for id, p := range r.PaymentsByCharge {
 		if p.User == user {
 			p.User = ""
 			r.PaymentsByCharge[id] = p
 		}
 	}
-	// The support links go with the user (on delete cascade).
+	// The rest goes with the user (on delete cascade).
+	r.uses = slices.DeleteFunc(r.uses, func(u UseEntry) bool { return u.User == user })
+	r.Events = slices.DeleteFunc(r.Events, func(e EventEntry) bool { return e.User == user })
 	r.Feedbacks = slices.DeleteFunc(r.Feedbacks, func(f FeedbackEntry) bool { return f.Record.User == user })
 	return r.after("DeleteUserData")
 }

@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
@@ -85,24 +87,24 @@ func TestAlbumIsCollected(t *testing.T) {
 		texts []string          // all the bot says, before any choice
 		files []string          // added after a tap on the first emoji; nil: no question
 	}{
-		{"two", many(2, photo), []string{"2 картинки. Какой эмодзи"}, files(1, 2)},
-		{"ten", many(10, photo), []string{"10 картинок. Какой эмодзи"}, files(1, 10)},
-		{"out of order", []*models.Message{photo(3), photo(1), photo(2)}, []string{"3 картинки."}, files(1, 3)},
-		{"delivered twice", []*models.Message{photo(1), photo(2), photo(1), photo(2)}, []string{"2 картинки."}, files(1, 2)},
-		{"over the count", many(12, photo), []string{"Не взял: 2 — пришли их отдельно.\n\n10 картинок."}, files(1, 10)},
-		{"over the size", many(7, func(n int) *models.Message { return filePart(n, "image/png", 19*mb) }), []string{"Не взял: 2 — пришли их отдельно.\n\n5 картинок."}, files(1, 5)},
+		{"two", many(2, photo), []string{"2\u00a0картинки. Какой эмодзи"}, files(1, 2)},
+		{"ten", many(10, photo), []string{"10\u00a0картинок. Какой эмодзи"}, files(1, 10)},
+		{"out of order", []*models.Message{photo(3), photo(1), photo(2)}, []string{"3\u00a0картинки."}, files(1, 3)},
+		{"delivered twice", []*models.Message{photo(1), photo(2), photo(1), photo(2)}, []string{"2\u00a0картинки."}, files(1, 2)},
+		{"over the count", many(12, photo), []string{"Не взял: 2 — пришли их отдельно.\n\n10\u00a0картинок."}, files(1, 10)},
+		{"over the size", many(7, func(n int) *models.Message { return filePart(n, "image/png", 19*mb) }), []string{"Не взял: 2 — пришли их отдельно.\n\n5\u00a0картинок."}, files(1, 5)},
 		{
 			"mixed", []*models.Message{videoPart(1), photo(2), filePart(3, "application/pdf", mb), photo(4), {ID: 5, Audio: &models.Audio{FileID: "a"}}},
-			[]string{"Не картинки пропустил: 3.\n\n2 картинки."}, []string{"f2", "f4"},
+			[]string{"Не картинки пропустил: 3.\n\n2\u00a0картинки."}, []string{"f2", "f4"},
 		},
 		{
 			"files without a useful type", []*models.Message{filePart(1, "", mb), filePart(2, "application/octet-stream", mb), filePart(3, "?", mb), filePart(4, "image/heic", mb)},
-			[]string{"4 картинки."}, files(1, 4),
+			[]string{"4\u00a0картинки."}, files(1, 4),
 		},
-		{"a file too large to download", []*models.Message{photo(1), photo(2), filePart(3, "image/png", 21*mb)}, []string{"Файлы больше 20 МБ не взял: 1"}, files(1, 2)},
+		{"a file too large to download", []*models.Message{photo(1), photo(2), filePart(3, "image/png", 21*mb)}, []string{"Файлы больше 20\u00a0МБ не взял: 1"}, files(1, 2)},
 		{"no image", []*models.Message{filePart(1, "application/pdf", mb), filePart(2, "text/plain", mb)}, []string{"Пришли картинку"}, nil},
 		{"only videos", []*models.Message{videoPart(1), videoPart(2)}, []string{"без анимации и видео"}, nil},
-		{"only too large", many(2, func(n int) *models.Message { return filePart(n, "image/png", 21*mb) }), []string{"Файлы больше 20 МБ не взял: 2"}, nil},
+		{"only too large", many(2, func(n int) *models.Message { return filePart(n, "image/png", 21*mb) }), []string{"Файлы больше 20\u00a0МБ не взял: 2"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -239,7 +241,7 @@ func TestAlbumLatePart(t *testing.T) {
 			}
 			require.Len(t, e.api.all("sendMessage"), sent, "the question itself is changed")
 			ask := e.api.last(t, "editMessageText")
-			require.Contains(t, ask.form["text"], fmt.Sprintf("%d картинки.", tt.joins))
+			require.Contains(t, ask.form["text"], fmt.Sprintf("%d\u00a0картинки.", tt.joins))
 			e.tap(ask.button(t, "st:ae:"))
 			require.Equal(t, files(1, tt.joins), e.conv.Rendered()[rendered:], "in the order of the chat")
 		})
@@ -254,7 +256,7 @@ func TestAlbumLatePartDuringTheBatch(t *testing.T) {
 	e.tap(e.api.lastText(t).button(t, "st:ae:"))
 	require.Contains(t, e.api.all("sendMessage")[1].form["text"], "слишком поздно")
 	require.Equal(t, files(1, 3), e.conv.Rendered())
-	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3 стикера в пак")
+	require.Contains(t, e.api.lastText(t).form["text"], "✅ Добавил 3\u00a0стикера в пак")
 }
 
 func TestAlbumLateCaptionStartsIt(t *testing.T) {
@@ -327,6 +329,99 @@ func TestAlbumNextToAPicture(t *testing.T) {
 	e.text("😎")
 	e.timer.fire()
 	require.Equal(t, []int{4}, e.sets.Sizes(), "the album asked last")
+}
+
+// A preview that came as a new message is the lowest question: a typed emoji is
+// for its picture, though the album was asked about after that picture. So is any
+// other screen of the picture that had to become a new message, while the picture
+// still waits for its choice.
+func TestTypedEmojiAfterAPreviewBelowAnAlbum(t *testing.T) {
+	makeLimited := func(e albumEnv, preview call) {
+		e.sets.Fail("Create", &stickerbot.RateLimitedError{RetryAfter: time.Minute})
+		e.press(preview.named(e.t, makeIt))
+		e.sets.Fail("Create", nil)
+	}
+	tests := []struct {
+		name  string
+		open  string // the button of the picture's question
+		photo answer
+		album bool // the emoji is for the album
+		// then acts on the preview once another album has asked below it; captions
+		// are the answers to the edits of the preview's caption.
+		then     func(e albumEnv, ask, preview call)
+		captions []answer
+	}{
+		{name: "a mosaic", open: "st:m:"},
+		{name: "a sticker", open: "st:e:"},
+		{name: "a text on the old message", open: "st:m:", photo: badPhoto(), album: true},
+		{
+			name: "another emoji, in the caption", open: "st:e:", album: true,
+			then: func(e albumEnv, ask, _ call) { e.press(ask.button(e.t, "st:e:")) },
+		},
+		{
+			name: "another emoji, in a new message", open: "st:e:", captions: []answer{serverError()},
+			then: func(e albumEnv, ask, _ call) { e.press(ask.button(e.t, "st:e:")) },
+		},
+		{
+			name: "back from the mosaic", open: "st:m:",
+			then: func(e albumEnv, _, preview call) { e.press(preview.named(e.t, backIt)) },
+		},
+		{
+			name: "the mosaic is not made, in the caption", open: "st:m:", album: true,
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "the mosaic is not made, in a new message", open: "st:m:", captions: []answer{{}, serverError()},
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "the mosaic is not made, its status in a new message", open: "st:m:", captions: []answer{serverError()},
+			then: func(e albumEnv, _, preview call) { makeLimited(e, preview) },
+		},
+		{
+			name: "refused in a new message", open: "st:m:", album: true,
+			then: func(e albumEnv, ask, _ call) {
+				e.conv.On("alone", func() error { return stickerbot.ErrUnsupportedImage })
+				e.press(ask.button(e.t, "st:e:"))
+			},
+		},
+		{
+			name: "made, the link in a new message", open: "st:m:", captions: []answer{serverError()}, album: true,
+			then: func(e albumEnv, _, preview call) { e.press(preview.named(e.t, makeIt)) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAlbumEnv(t)
+			e.photo("alone", "")
+			ask := e.api.lastText(t)
+			e.album("g", 1, 2)
+			album := e.api.lastText(t).button(t, "st:ae:")
+			lowest := files(1, 2)
+			e.api.script("sendPhoto", tt.photo)
+			e.press(ask.button(t, tt.open))
+			if tt.then != nil {
+				preview := e.api.lastText(t)
+				e.album("h", 3, 4)
+				album, lowest = e.api.lastText(t).button(t, "st:ae:"), files(3, 4)
+				e.api.script("editMessageCaption", tt.captions...)
+				tt.then(e, ask, preview)
+			}
+			before := len(e.conv.Rendered())
+
+			e.text("🔥")
+			e.timer.fire()
+
+			if tt.album {
+				require.Equal(t, lowest, e.conv.Rendered()[before:])
+				return
+			}
+			require.Contains(t, e.api.lastText(t).form["text"], "Эмодзи: 🔥")
+			require.Empty(t, e.sets.Sizes(), "the album still waits")
+			e.tap(album)
+			require.Equal(t, []int{2}, e.sets.Sizes())
+		})
+	}
 }
 
 // An album ends the wait for a title, like a picture, and starts the pack that

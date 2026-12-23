@@ -25,15 +25,20 @@ func (h *handlers) onRename(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 		if err != nil {
 			return "", nil, err
 		}
+		room, err := h.Svc.TitleRoom(ctx, u)
+		if err != nil {
+			return "", nil, err
+		}
 		h.st.discardImage(u.TgID)
-		w := renameWait(p.Title, btn)
+		w := h.renameWait(p.Title, room, btn)
 		return w.prompt, titleCancelKeyboard(h.st.askTitle(u.TgID, w)), nil
 	}})
 }
 
 // renameWait is the wait for a new title of the pack now called title.
-func renameWait(title string, btn packButton) titleWait {
-	return titleWait{prompt: fmt.Sprintf(textAskRename, title), rename: btn, title: title}
+func (h *handlers) renameWait(title string, room stickerbot.TitleRoom, btn packButton) titleWait {
+	prompt := h.attributed(fmt.Sprintf(textAskRename, title, titleLimit(room.Chars)), room)
+	return titleWait{prompt: prompt, rename: btn, title: title, room: room}
 }
 
 // previewRename shows the title the pack would get for what the user typed; the
@@ -49,7 +54,12 @@ func (h *handlers) previewRename(ctx context.Context, b *bot.Bot, m *models.Mess
 	var kb *models.InlineKeyboardMarkup
 	switch {
 	case errors.Is(err, stickerbot.ErrBadTitle):
-		text, kb = textBadTitle, titleCancelKeyboard(h.st.askTitle(u.TgID, w))
+		if room, err := h.Svc.TitleRoom(ctx, u); err != nil {
+			h.logFailure(ctx, "room for a title", err)
+		} else { // the plan may have changed since the prompt
+			w = h.renameWait(w.title, room, w.rename)
+		}
+		text, kb = fmt.Sprintf(textBadTitle, titleLimit(w.room.Chars)), titleCancelKeyboard(h.st.askTitle(u.TgID, w))
 	case err != nil:
 		h.logFailure(ctx, "preview rename", err)
 		p := explain(err)
@@ -58,15 +68,19 @@ func (h *handlers) previewRename(ctx context.Context, b *bot.Bot, m *models.Mess
 			kb = titleCancelKeyboard(h.st.askTitle(u.TgID, w))
 		}
 	default:
-		text, kb = h.renameText(pr), renameKeyboard(h.st.putRename(u.TgID, pr.Rename, w.rename.from))
+		text, kb = h.renameText(pr), renameKeyboard(h.st.putRename(u.TgID, pr, w.rename.from))
 	}
 	h.out(b).Send(ctx, m.Chat.ID, text, tg.WithKeyboard(kb))
 }
 
 func (h *handlers) renameText(pr stickerbot.RenamePreview) string {
-	text := fmt.Sprintf(textRenamePreview, pr.Title, pr.Old)
-	if pr.Attributed {
-		text += fmt.Sprintf(textRenameFree, h.Svc.BotUsername())
+	return h.attributed(fmt.Sprintf(textRenamePreview, pr.Title, pr.Old), pr.Room)
+}
+
+// attributed adds to a text about a title how the free plan ends it.
+func (h *handlers) attributed(text string, room stickerbot.TitleRoom) string {
+	if room.Attributed {
+		text += fmt.Sprintf(textTitleFree, h.Svc.BotUsername())
 	}
 	return text
 }
@@ -140,7 +154,7 @@ func (h *handlers) failRename(ctx context.Context, b *bot.Bot, q *models.Callbac
 		kb = renameKeyboard(d.tok)
 	case errors.Is(err, stickerbot.ErrTitleRejected) && h.canAskTitle(q.From.ID):
 		text += textAnotherTitle
-		kb = titleCancelKeyboard(h.st.askTitle(q.From.ID, renameWait(d.want.Old, btn)))
+		kb = titleCancelKeyboard(h.st.askTitle(q.From.ID, h.renameWait(d.want.Old, d.room, btn)))
 	}
 	chat, msg := where(q)
 	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))
@@ -163,7 +177,7 @@ func (h *handlers) offerAgain(ctx context.Context, b *bot.Bot, q *models.Callbac
 	defer unlock()
 	text, kb := textRenameStale, toPackKeyboard(packButton{d.want.Pack, d.from})
 	if restore {
-		text, kb = textRenameAgain+h.renameText(pr), renameKeyboard(h.st.putRename(q.From.ID, pr.Rename, d.from))
+		text, kb = textRenameAgain+h.renameText(pr), renameKeyboard(h.st.putRename(q.From.ID, pr, d.from))
 	}
 	chat, msg := where(q)
 	h.show(ctx, b, chat, msg, text, tg.WithKeyboard(kb))

@@ -48,7 +48,7 @@ func TestAlbumRetryAfterTimeRanOut(t *testing.T) {
 		m.tap(m.button(cbAlbumRetry, "g"))
 		time.Sleep(tg.HandlerTimeout)
 
-		require.Contains(t, m.lastText(), "✅ Добавил 2 стикера")
+		require.Contains(t, m.lastText(), "✅ Добавил 2\u00a0стикера")
 		require.Equal(t, []string{"f1", "f2", "f3", "f4", "f5"}, m.conv.Rendered())
 		require.Equal(t, 5, m.sets.Count("Upload"))
 		require.Equal(t, []int{5}, m.sets.Sizes())
@@ -261,6 +261,6 @@ func TestAlbumProgressPanics(t *testing.T) {
 		require.Equal(t, []int{3}, m.sets.Sizes())
 		last := m.api.sent()[len(m.api.sent())-1]
 		require.Equal(t, "sendMessage", last.method)
-		require.Contains(t, last.text, "✅ Добавил 3 стикера")
+		require.Contains(t, last.text, "✅ Добавил 3\u00a0стикера")
 	})
 }

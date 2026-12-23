@@ -10,7 +10,7 @@ import (
 )
 
 // Lifetimes of the in-memory state. A restart empties it: a button of a lost
-// draft answers textDraftGone and the user sends the picture again; a lost title
+// draft answers toastDraftGone and the user sends the picture again; a lost title
 // wait makes the title an ordinary message; a button of a lost rename preview
 // answers textActionGone and the user starts from the pack's card; a button of a
 // lost payment pick answers textPayStale and the user sends /paysupport again; a
@@ -22,10 +22,10 @@ const (
 	receiptTTL = 10 * time.Minute
 )
 
-// draft is a file waiting for the user's choice: an image (emoji, mosaic, add
-// after the preview), a foreign sticker (add to my pack) or a sticker of the
-// user's pack (delete, make it the cover, undo its addition).
-// It holds file ids and choices only, never the file.
+// draft is a file waiting for the user's choice: an image (emoji, a mosaic and
+// its grid, add or make after the preview), a foreign sticker (add to my pack)
+// or a sticker of the user's pack (delete, make it the cover, undo its
+// addition). It holds file ids and choices only, never the file.
 type draft struct {
 	owner       int64  // Telegram id of the user who may press its buttons
 	fileID      string // the image or the sticker; unused by a delete, which reads a fresh one
@@ -37,32 +37,61 @@ type draft struct {
 	cover       bool   // the sticker may become the cover of setName
 	undo        bool   // the bot has just added the sticker: its button takes that back
 	chat        int64  // where the result goes
-	revision    uint64 // invalidates a grid offer or a preview in flight, and old «Add» buttons, when the choice changes
+	revision    uint64 // invalidates a preview in flight, and old buttons that add or make something, when the choice changes
 	msg         int    // the message the result replaces; 0 sends a new one
-	photo       bool   // msg is the preview's photo: its text is a caption
-	transparent bool   // the sticker has transparent pixels, which the photo shows white
+	left        int    // the photo the draft moved off, until a new message stands in for it; msg is 0 meanwhile
+	lowest      bool   // msg is a new message, below every question asked before it: prompted takes note
+	photo       photoKind
+	transparent bool // the sticker has transparent pixels, which the photo shows white
+	// The mosaic of an image: the grid shown or being drawn (zero: the service
+	// picks it) and, after the first preview, the grids to choose from and the
+	// image's size.
+	grid          stickerbot.Grid
+	grids         []stickerbot.Grid
+	width, height int
+	takes         stickerbot.UseSource // what its screen says the mosaic takes; empty: nothing left
+	limitHit      bool                 // its screen has offered purchases once: the event is not repeated
 }
+
+// photoKind is the picture on a draft's message. With one the message's text is
+// a caption, and it cannot become a text message.
+type photoKind int
+
+const (
+	noPhoto photoKind = iota
+	stickerPhoto
+	mosaicPhoto // never above a screen about the sticker: see showSticker
+)
 
 // stage is what an image waits for. It tells which buttons come back after a
 // failure and what a newly chosen emoji does.
 type stage int
 
 const (
-	stageEmoji   stage = iota // the user's choice of an emoji or a mosaic
-	stageCaption              // nothing: the emoji came in the caption, no preview
-	stageRender               // the preview being made
-	stagePreview              // the user's «Add»
+	stageEmoji        stage = iota // the user's choice of an emoji or a mosaic
+	stageCaption                   // nothing: the emoji came in the caption, no preview
+	stageRender                    // the preview being made
+	stagePreview                   // the user's «Add»
+	stageMosaicRender              // the mosaic's preview being made
+	stageMosaic                    // the user's «Make the mosaic», or another grid
 )
+
+// rendering reports whether a preview is being made; its message is the
+// render's own until it is done.
+func (s stage) rendering() bool { return s == stageRender || s == stageMosaicRender }
 
 // change starts another step of an image: whatever is in flight for the
 // earlier one no longer counts. The message of a preview being made stays with
 // that preview, which deletes it, so the next screen is a new message.
 func (d *draft) change() {
-	if d.stage == stageRender {
-		d.stage, d.msg = stageEmoji, 0
+	if d.stage.rendering() {
+		d.stage, d.msg, d.photo = stageEmoji, 0, noPhoto
 	}
 	d.revision++
 }
+
+// leavePhoto moves the draft off its photo: the next screen is a new message.
+func (d *draft) leavePhoto() { d.left, d.msg, d.photo = d.msg, 0, noPhoto }
 
 // titleWait is the title the user is typing: for the next new pack or, if
 // rename names a pack, for that one. Only the former has to do with the pending
@@ -71,14 +100,16 @@ type titleWait struct {
 	tok    string // of the prompt's cancel button
 	prompt string // asked again when the user sends emoji instead
 	rename packButton
-	title  string // of the pack to rename, as the prompt shows it
+	title  string               // of the pack to rename, as the prompt shows it
+	room   stickerbot.TitleRoom // for the title, as the prompt tells it
 }
 
 // renameDraft is the new title shown to the user, until they save or cancel it.
 type renameDraft struct {
 	tok  string
 	want stickerbot.Rename
-	from listPage // where the pack's card leads back to
+	room stickerbot.TitleRoom // of the new title
+	from listPage             // where the pack's card leads back to
 }
 
 // receiptPick is the payments /paysupport offered one user, by the index of
@@ -93,7 +124,7 @@ type receiptPick struct {
 type stores struct {
 	drafts   *tg.TTLMap[string, draft]
 	used     *tg.TTLMap[string, int64]
-	mu       sync.Mutex // guards locks, and setEmoji against endRender
+	mu       sync.Mutex // guards locks, and setChoice against endRender
 	locks    map[int64]*dialogLock
 	last     *tg.TTLMap[int64, string]
 	titles   *tg.TTLMap[int64, titleWait]
@@ -203,9 +234,9 @@ func (s *stores) askTitle(user int64, w titleWait) string {
 
 // putRename keeps a previewed rename under a new token; it replaces the
 // user's earlier one.
-func (s *stores) putRename(user int64, want stickerbot.Rename, from listPage) string {
+func (s *stores) putRename(user int64, pr stickerbot.RenamePreview, from listPage) string {
 	tok := tg.NewToken()
-	s.renames.Set(user, renameDraft{tok: tok, want: want, from: from})
+	s.renames.Set(user, renameDraft{tok: tok, want: pr.Rename, room: pr.Room, from: from})
 	return tok
 }
 
@@ -249,18 +280,24 @@ func (s *stores) latest(tok string, user int64) bool {
 	return ok && last == tok
 }
 
-// prompted records the current destination before new buttons can be used.
+// prompted records the current destination before new buttons can be used. Only
+// here does a draft that moved to a new message become the newest prompt: one
+// that was refused or taken is not recorded and must not get the typed emoji.
 func (s *stores) prompted(tok string, d draft) {
+	if d.image && d.lowest {
+		s.askedNow(d.owner, prompt{image: tok})
+	}
+	d.lowest = false
 	s.drafts.Set(tok, d)
 	if d.image {
 		s.last.Set(d.owner, tok)
 	}
 }
 
-// setEmoji stores d, a draft peeked in stageRender, with its new emoji. It
-// reports false if endRender was first: a draft put back then would wait for a
-// render nobody makes.
-func (s *stores) setEmoji(tok string, d draft) bool {
+// setChoice stores d, a draft peeked while its preview is being made, with its
+// new emoji or grid. It reports false if endRender was first: a draft put back
+// then would wait for a render nobody makes.
+func (s *stores) setChoice(tok string, d draft) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.drafts.Get(tok); !ok || cur.revision != d.revision {

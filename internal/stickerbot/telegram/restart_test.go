@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,10 +19,10 @@ func TestRestart_oldButtons(t *testing.T) {
 	const tok = "0123456789abcdef"
 	for _, data := range []string{
 		"st:e:" + tok + ":0", "st:m:" + tok, "st:g:" + tok + ":4x3", "st:b:" + tok,
-		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:x:" + tok,
+		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:mm:" + tok + ":1", "st:x:" + tok,
 	} {
 		e.press(data)
-		require.Contains(t, e.lastToast(), "устарела", data)
+		require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast(), data)
 	}
 	for _, data := range []string{"st:cp:" + tok, "st:del:" + tok, "st:cvs:" + tok, "st:rns:" + tok, "st:rnx:" + tok} {
 		e.press(data)
@@ -62,6 +63,95 @@ func TestRestart_preview(t *testing.T) {
 	e.text("🔥")
 	e.confirm()
 	require.Equal(t, []int{1}, e.sets.Sizes())
+}
+
+// So does a mosaic with its grids: nothing is made of a picture chosen before
+// the restart.
+func TestRestart_mosaicPreview(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	e.resetDialogs()
+
+	for _, data := range preview.data(t) {
+		e.press(data)
+		require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast(), data)
+	}
+	require.Equal(t, preview, e.api.lastText(t), "the message is left as it is")
+	e.requireNothingMade()
+
+	e.mosaic("ph1")
+	require.Equal(t, []int{20}, e.sets.Sizes())
+}
+
+// A purchase begun before the restart goes on: its button and its invoice name all
+// they need. The picture it was for is gone, so the thanks ask for one.
+func TestRestart_purchase(t *testing.T) {
+	e := salesEnv(t, true)
+	e.useUpFree()
+	limit := e.mosaicOf("ph1")
+	e.resetDialogs()
+
+	e.press(limit.named(t, fiveButton))
+	require.Equal(t, "true", e.preCheckout(e.api.last(t, "sendInvoice").form["payload"], 49).form["ok"])
+	e.mosaicOf("ph2")
+	e.paidFive("ch1")
+	back := e.api.lastText(t)
+	e.resetDialogs()
+	e.press(back.named(t, toMosaic))
+	require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast())
+
+	e.press(e.mosaicOf("ph2").named(t, makePaid))
+	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
+}
+
+// The mark of a charge the bot failed to record is lost in a restart, and nothing
+// is lost with it: the new process serves nobody until reconciliation has
+// recorded every charge of the ledger.
+func TestRestart_unrecordedCharge(t *testing.T) {
+	e := salesEnv(t, true)
+	e.repo.Fail("AddPayment", errors.New("db down"))
+	e.paid("ch1")
+	e.press("st:buy")
+	require.Contains(t, e.api.lastText(t).form["text"], unrecorded)
+
+	e.restart()
+	require.Error(t, e.reconcile(invoicePayment("ch1", userTg)), "the database is still down: the process exits")
+	e.repo.Fail("AddPayment", nil)
+	e.restart()
+	require.NoError(t, e.reconcile(invoicePayment("ch1", userTg)))
+
+	until := e.now.Add(stickerbot.ProPeriod)
+	require.Equal(t, until, e.repo.SettingsByUser[userID].ProUntil, "what was paid for is there")
+	require.Empty(t, e.api.all("sendInvoice"))
+	e.press("st:buy")
+	require.Len(t, e.api.all("sendInvoice"), 1)
+}
+
+// A process that died after Telegram made the mosaic's set left the attempt in the
+// database: the recovery of the next one stores the pack and gives the user the
+// link, once.
+func TestRestart_mosaicBeingMade(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	e.repo.Fail("CreatePack", errors.New("the process died"))
+	e.press(preview.named(t, makeIt))
+	require.Empty(t, e.repo.Live(userID))
+	e.repo.Fail("CreatePack", nil)
+	e.resetDialogs()
+
+	e.recoverMosaics() // right after the start: too early to tell
+	require.Empty(t, e.repo.Live(userID))
+	require.Empty(t, e.notices())
+
+	e.now = e.now.Add(20 * time.Minute)
+	e.recoverMosaics()
+	e.recoverMosaics()
+
+	pack := e.repo.Live(userID)
+	require.Len(t, pack, 1)
+	require.Equal(t, e.sets.Names(), []string{pack[0].Name})
+	require.Len(t, e.notices(), 1)
+	require.Contains(t, e.api.last(t, "sendMessage").form["reply_markup"], pack[0].Link())
 }
 
 // Albums live in memory. After a restart one whose parts were still coming is
@@ -208,8 +298,9 @@ func TestStrangerCannotUseDraft(t *testing.T) {
 func TestMalformedData(t *testing.T) {
 	e := defaultEnv(t)
 	malformed := []string{
-		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:zz",
-		"st:list:", "st:list:x1", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
+		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:g:tok:11x1", "st:mm:tok", "st:mm:tok:x", "st:zz",
+		"st:list:", "st:list:x1", "st:g:tok:99999999999999999999x1", "st:g:tok:2x1:n:n", "st:g::n",
+		"st:mm:tok:99999999999999999999", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
 	}
 	for _, data := range malformed {
 		e.press(data)

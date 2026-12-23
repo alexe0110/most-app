@@ -35,7 +35,7 @@ type Reconciliation struct {
 // Pass is what one reconciliation pass did.
 type Pass struct {
 	Next      int // the ledger offset the next pass reads from
-	Restored  int // missed charges recorded with Pro
+	Restored  int // missed charges recorded with what they bought
 	Refunded  int // missed refunds recorded
 	Cases     int // missed charges recorded for support
 	Failed    int // charges whose write failed; the next pass retries them
@@ -44,8 +44,8 @@ type Pass struct {
 
 // Reconcile records the invoice charges and refunds the update handler
 // missed, reading the Stars ledger page by page from offset from. A valid
-// charge grants Pro, any other waits for support, and the payer hears of it
-// once. Every write is idempotent, so a failed pass is simply repeated: it
+// charge gives what it bought, any other waits for support, and the payer hears
+// of it once. Every write is idempotent, so a failed pass is simply repeated: it
 // returns an error with Next = from.
 func (p Payments) Reconcile(ctx context.Context, d Reconciliation, from int) (Pass, error) {
 	pass := Pass{Next: from}
@@ -188,10 +188,28 @@ func (p Payments) restore(ctx context.Context, d Reconciliation, payment sticker
 	case !st.ProUntil.IsZero():
 		pass.Restored++
 		text = fmt.Sprintf(textPaidRecovered, st.ProUntil.UTC().Format(dateLayout))
+	case st.Payment.HasMosaics():
+		pass.Restored++
+		text = p.foundMosaics(ctx, d, st.Payment)
 	default:
 		return
 	}
 	p.notify(ctx, st.Payment, text)
+}
+
+// foundMosaics tells the payer about a missed purchase of mosaics and, if it can
+// be read, what they have now.
+func (p Payments) foundMosaics(ctx context.Context, d Reconciliation, payment stickerbot.Payment) string {
+	ctx, cancel := replyCtx(ctx)
+	defer cancel()
+	has := ""
+	st, err := d.Service.Status(ctx, stickerbot.User{ID: payment.User, TgID: payment.TgUserID})
+	if err != nil {
+		p.log.WarnContext(ctx, "status after a restored payment", "err", err, "charge_id", payment.ChargeID)
+	} else {
+		has = balance(st)
+	}
+	return paragraphs(fmt.Sprintf(textPaidFound, mosaicsText(payment.Units)), has, textPaidNext)
 }
 
 // complete settles a charge for the payer's account, if they still have one.
@@ -213,9 +231,10 @@ func (d Reconciliation) complete(ctx context.Context, payment stickerbot.Payment
 }
 
 // notify tells the payer privately about a charge just recorded. It is sent
-// at most once: the charge is recorded either way, and a rerun finds its row.
+// at most once: the charge is recorded either way, and a rerun finds its row. The
+// message goes out even if the process is stopping.
 func (p Payments) notify(ctx context.Context, payment stickerbot.Payment, text string) {
-	ctx, cancel := context.WithTimeout(ctx, ledgerCallTimeout)
+	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	out := tg.NewSender(p.api, p.log)
 	_, err := out.TrySend(ctx, payment.TgUserID, text)

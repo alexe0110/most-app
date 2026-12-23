@@ -20,6 +20,10 @@ const (
 	maxFileSize = 512 * 1024
 )
 
+// maxPreviewSize fits any mosaic in full color: 50 tiles are 500 000 pixels of
+// three bytes. It is far below the 10 MB Telegram takes as a photo.
+const maxPreviewSize = 2 << 20
+
 // Converter implements stickerbot.Converter.
 type Converter struct{}
 
@@ -66,6 +70,15 @@ func (Converter) Tiles(ctx context.Context, data []byte, g stickerbot.Grid) ([][
 		return nil, mapErr("cut tiles", err)
 	}
 	return out, nil
+}
+
+// TilesPreview draws the mosaic that Tiles cuts.
+func (Converter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
+	out, transparent, err := convert.TilesPreviewPNG(ctx, data, g.Cols, g.Rows, stickerbot.TileSize, maxPreviewSize)
+	if err != nil {
+		return nil, false, mapErr("draw mosaic preview", err)
+	}
+	return out, transparent, nil
 }
 
 // Cover makes a sticker pack's cover. The result is checked against

@@ -1,7 +1,9 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,6 +31,8 @@ type memoryAPI struct {
 	held  map[string]chan struct{}
 	// panics is a method whose call panics, "" for none.
 	panics string
+	// plain makes Telegram drop the entities of a message it takes.
+	plain bool
 }
 
 type memoryCall struct {
@@ -37,6 +41,9 @@ type memoryCall struct {
 }
 
 func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err // like a real client: nothing is sent
+	}
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	a.mu.Lock()
 	a.calls = append(a.calls, memoryCall{method, r.FormValue("text") + r.FormValue("caption"), time.Now()})
@@ -53,7 +60,11 @@ func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
 	}
 	body := `{"ok":true,"result":true}`
 	if strings.HasPrefix(method, "send") || strings.HasPrefix(method, "edit") {
-		body = `{"ok":true,"result":{"message_id":9,"chat":{"id":7}}}`
+		entities := cmp.Or(r.FormValue("entities"), "[]")
+		if a.plain {
+			entities = "[]"
+		}
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":9,"chat":{"id":7},"entities":%s}}`, entities)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -95,8 +106,10 @@ func memoryEnvWith(t *testing.T, conv stickerbot.Converter) memoryEnv {
 	b, err := bot.New("1:A", bot.WithHTTPClient(time.Minute, api), bot.WithSkipGetMe())
 	require.NoError(t, err)
 	sets := stickerbottest.NewFakeSets()
+	repo := stickerbottest.NewFakeRepo(time.Now)
+	repo.TgUsers["user-1"] = lockUser
 	svc := stickerbot.NewService(stickerbot.Ports{
-		Repo: stickerbottest.NewFakeRepo(time.Now), Files: stickerbottest.FakeFiles{},
+		Repo: repo, Files: stickerbottest.FakeFiles{},
 		Converter: conv, Sets: sets, Payments: &stickerbottest.FakePayments{},
 	}, "most_stickers_bot", stickerbot.Titles{Stickers: TitleStickers, Mosaic: TitleMosaic})
 	deps := Deps{Log: slog.New(slog.DiscardHandler), Svc: svc}
@@ -155,7 +168,7 @@ func TestPreviewLockWaitExpires(t *testing.T) {
 				require.Equal(t, []memoryCall{tt.want}, m.api.sent())
 				_, active := m.h.st.peek(tok, lockUser)
 				require.Equal(t, tt.replaced, active)
-				require.False(t, m.h.st.setEmoji(tok, d), "an emoji chosen too late does not bring it back")
+				require.False(t, m.h.st.setChoice(tok, d), "an emoji chosen too late does not bring it back")
 				require.Empty(t, m.sets.Calls())
 				require.Empty(t, m.h.st.locks)
 			})
@@ -170,11 +183,11 @@ func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
 	tests := []struct {
 		name  string
 		data  func(tok string) string
-		shown string // emoji of the preview the render in flight ends with, "" if it no longer counts
+		shown []string // a part of the caption of each photo sent; none is the first render's if it no longer counts
 	}{
-		{"another emoji", func(tok string) string { return cbEmoji + tok + ":1" }, stickerEmoji()[1]},
-		{"mosaic", func(tok string) string { return cbMosaic + tok }, ""},
-		{"back to the emoji", func(tok string) string { return cbBackEmoji + tok }, ""},
+		{"another emoji", func(tok string) string { return cbEmoji + tok + ":1" }, []string{stickerEmoji()[1]}},
+		{"mosaic", func(tok string) string { return cbMosaic + tok }, []string{"Сделать мозаику 5×4"}},
+		{"back to the emoji", func(tok string) string { return cbBackEmoji + tok }, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -195,15 +208,12 @@ func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
 				time.Sleep(replyBudget + time.Second)
 				synctest.Wait()
 
-				if tt.shown == "" {
-					require.NotContains(t, m.api.methods(), "sendPhoto")
-					require.Contains(t, m.api.methods(), "deleteMessage", "the status of the dropped preview")
-				} else {
-					calls := m.api.sent()
-					photo := slices.IndexFunc(calls, func(c memoryCall) bool { return c.method == "sendPhoto" })
-					require.Positive(t, photo)
-					require.Contains(t, calls[photo].text, tt.shown)
+				photos := slices.DeleteFunc(m.api.sent(), func(c memoryCall) bool { return c.method != "sendPhoto" })
+				require.Len(t, photos, len(tt.shown), "%v", m.api.methods())
+				for i, photo := range photos {
+					require.Contains(t, photo.text, tt.shown[i])
 				}
+				require.Contains(t, m.api.methods(), "deleteMessage", "the status of the first render")
 				m.h.onText(ctx, m.b, typedEmoji("👻"))
 				require.True(t, slices.ContainsFunc(m.api.sent(), func(c memoryCall) bool {
 					return (c.method == "sendPhoto" || c.method == "editMessageCaption") && strings.Contains(c.text, "👻")

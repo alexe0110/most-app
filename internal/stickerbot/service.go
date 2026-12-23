@@ -47,6 +47,9 @@ type Service struct {
 	// never while holding them: a batch takes locks for each of its images.
 	batches *userLocks
 	media   *admission.Budget
+	// mosaicSales offers mosaics by the piece and lets their invoices be charged.
+	// What is bought already does not depend on it.
+	mosaicSales bool
 }
 
 // Option tunes a Service.
@@ -57,6 +60,9 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 
 // WithLogger sets the logger; the default discards.
 func WithLogger(log *slog.Logger) Option { return func(s *Service) { s.log = log } }
+
+// WithMosaicSales sells mosaics by the piece; the default sells only Pro.
+func WithMosaicSales(on bool) Option { return func(s *Service) { s.mosaicSales = on } }
 
 // Titles are the default pack titles; they are user-facing text, so the
 // inbound adapter owns them and main passes them in.
@@ -92,11 +98,40 @@ func (s *Service) BotUsername() string { return s.bot }
 // packTitle is the title Telegram shows: on the free plan it ends with the bot's
 // @username, which is how other people find the bot; the base is cut to fit.
 func (s *Service) packTitle(base string, pro bool) string {
-	if pro {
-		return fitTitle(base, MaxTitleLen)
+	room := s.titleRoom(pro)
+	title := fitTitle(base, room.Chars)
+	if room.Attributed {
+		title += s.attribution()
 	}
-	suffix := " @" + s.bot
-	return fitTitle(base, MaxTitleLen-len([]rune(suffix))) + suffix
+	return title
+}
+
+// attribution is how a title ends on the free plan.
+func (s *Service) attribution() string { return " @" + s.bot }
+
+// titleRoom is the room packTitle leaves for the base.
+func (s *Service) titleRoom(pro bool) TitleRoom {
+	if pro {
+		return TitleRoom{Chars: MaxTitleLen}
+	}
+	return TitleRoom{Chars: MaxTitleLen - len([]rune(s.attribution())), Attributed: true}
+}
+
+// TitleRoom tells how much of a pack title is the user's on their plan now.
+func (s *Service) TitleRoom(ctx context.Context, u User) (TitleRoom, error) {
+	pro, err := s.hasPro(ctx, u)
+	if err != nil {
+		return TitleRoom{}, err
+	}
+	return s.titleRoom(pro), nil
+}
+
+func (s *Service) hasPro(ctx context.Context, u User) (bool, error) {
+	settings, err := s.repo.Settings(ctx, u.ID)
+	if err != nil {
+		return false, fmt.Errorf("settings: %w", err)
+	}
+	return settings.Pro(s.now()), nil
 }
 
 // fitTitle preserves the spelling of a trailing number when trimming a title,
@@ -126,7 +161,7 @@ func CleanTitle(title string) (string, error) {
 
 // baseTitle undoes packTitle's suffix.
 func (s *Service) baseTitle(title string) string {
-	return strings.TrimSuffix(title, " @"+s.bot)
+	return strings.TrimSuffix(title, s.attribution())
 }
 
 // nextTitle increments only a counter the bot put itself (generatedCounter).

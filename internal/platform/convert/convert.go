@@ -20,10 +20,10 @@ const (
 	PNG  Format = "png"
 )
 
-// maxPixels guards against decompression bombs (a tiny file claiming huge
-// dimensions). 25 Mpx covers current phone cameras, and a decoded RGBA frame of
-// that size is about 100 MB.
-const maxPixels = 25_000_000
+// MaxPixels is the largest picture taken, a guard against decompression bombs (a
+// tiny file claiming huge dimensions). 25 Mpx covers current phone cameras, and a
+// decoded RGBA frame of that size is about 100 MB.
+const MaxPixels = 25_000_000
 
 // Sentinel errors; callers map them to user messages with errors.Is.
 var (

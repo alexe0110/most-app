@@ -206,7 +206,7 @@ func TestCover_stickerFailureRestoresBothButtons(t *testing.T) {
 		want         string
 	}{
 		{"refused", "SetStickerCover", stickerbot.ErrRejected, "не принял обложку, она осталась прежней"},
-		{"rate limited", "SetStickerCover", limited, "подождать 5 с"},
+		{"rate limited", "SetStickerCover", limited, "подождать 5\u00a0секунд"},
 		{"no answer", "SetStickerCover", context.DeadlineExceeded, "не знаю, поменялась ли обложка"},
 		{"budget busy", "", admission.ErrBusy, "много картинок в обработке"},
 	}

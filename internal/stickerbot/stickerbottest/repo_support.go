@@ -52,8 +52,8 @@ func (r *FakeRepo) CountFeedbackSince(ctx context.Context, user stickerbot.UserI
 	return n, r.after("CountFeedbackSince")
 }
 
-// FeedbackAuthor finds the Telegram id of the user behind a recorded message;
-// FeedbackTgUsers maps the user ids to the Telegram ids a test expects.
+// FeedbackAuthor finds the Telegram id (TgUsers) of the user behind a recorded
+// message.
 func (r *FakeRepo) FeedbackAuthor(ctx context.Context, chatID int64, msgID int) (int64, error) {
 	if err := r.before(ctx, "FeedbackAuthor"); err != nil {
 		return 0, err
@@ -64,7 +64,7 @@ func (r *FakeRepo) FeedbackAuthor(ctx context.Context, chatID int64, msgID int) 
 		if f.Record.ChatID != chatID || !slices.Contains(f.Record.MessageIDs, msgID) {
 			continue
 		}
-		if tg, ok := r.FeedbackTgUsers[f.Record.User]; ok {
+		if tg, ok := r.TgUsers[f.Record.User]; ok {
 			return tg, r.after("FeedbackAuthor")
 		}
 	}
@@ -103,8 +103,9 @@ func (r *FakeRepo) Receipt(ctx context.Context, user stickerbot.UserID, chargeID
 
 // receipt is the support view of a stored payment. r.mu is held.
 func (r *FakeRepo) receipt(p stickerbot.Payment) stickerbot.Receipt {
+	used, pending := r.used(p.ChargeID)
 	return stickerbot.Receipt{
 		ChargeID: p.ChargeID, Product: p.Product, Amount: p.Amount, PaidAt: r.paidAt[p.ChargeID],
-		Grant: p.Grant, Issue: p.Issue, RefundedAt: p.RefundedAt,
+		Grant: p.Grant, Units: p.Units, Used: used, Pending: pending, Issue: p.Issue, RefundedAt: p.RefundedAt,
 	}
 }

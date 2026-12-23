@@ -68,8 +68,10 @@ func TestCompletePaymentGrantsNothing(t *testing.T) {
 			added: true, issue: stickerbot.IssueUnknownOffer,
 		},
 		{
-			name:  "invoice of another payer",
-			pay:   pay(func(p *stickerbot.Payment) { p.Payload = stickerbot.InvoicePayload(alice.TgID+1, clockStart) }),
+			name: "invoice of another payer",
+			pay: pay(func(p *stickerbot.Payment) {
+				p.Payload = stickerbot.InvoicePayload(stickerbot.ProProduct, alice.TgID+1, clockStart)
+			}),
 			added: true, issue: stickerbot.IssuePayerMismatch,
 		},
 		{
@@ -82,7 +84,7 @@ func TestCompletePaymentGrantsNothing(t *testing.T) {
 			before: func(t *testing.T, e *env) {
 				_, err := e.svc.CompletePayment(context.Background(), proPayment(alice, "ch"))
 				require.NoError(t, err)
-				require.NoError(t, e.svc.DeleteData(context.Background(), alice))
+				deletedData(t, e)
 			},
 			pay: proPayment(alice, "ch"),
 		},
@@ -125,14 +127,47 @@ func TestCompletePaymentGrantsNothing(t *testing.T) {
 	}
 }
 
+// A charge for mosaics gives them once, on or off sale, and no Pro.
+func TestCompletePaymentGivesMosaics(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	five := paymentFor(alice, "ch", fiveMosaics())
+	for i, added := range []bool{true, false} { // the second time Telegram repeats it
+		st, err := e.svc.CompletePayment(t.Context(), five)
+
+		require.NoError(t, err)
+		require.Equal(t, added, st.Added, i)
+		require.True(t, st.Payment.HasMosaics())
+		require.Equal(t, stickerbot.MosaicPackProduct, st.Payment.Product)
+		require.Equal(t, 5, st.Payment.Units)
+		require.True(t, st.ProUntil.IsZero())
+		require.True(t, st.Payment.Grant.IsZero())
+		plan, err := e.svc.Status(t.Context(), alice)
+		require.NoError(t, err)
+		require.Equal(t, stickerbot.ProStatus{FreeLeft: stickerbot.FreeMosaics, PaidLeft: 5}, plan)
+	}
+
+	deletedData(t, e)
+	again, err := e.svc.CompletePayment(t.Context(), five)
+	require.NoError(t, err)
+	require.False(t, again.Payment.HasMosaics(), "they went with the profile")
+
+	off := five
+	off.ChargeID, off.Amount = "off", 15
+	st, err := e.svc.CompletePayment(t.Context(), off)
+	require.NoError(t, err)
+	require.Equal(t, stickerbot.IssueUnknownOffer, st.Payment.Issue)
+	require.Zero(t, st.Payment.Units, "a case gives nothing")
+}
+
 func TestCompletePaymentAfterFailedWrite(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	tests := []struct {
 		name string
 		// fault breaks recording the payment with err; a nil err repairs it.
-		fault func(r *stickerbottest.FakeRepo, err error)
-		proOn bool // the write committed before its answer was lost
+		fault    func(r *stickerbottest.FakeRepo, err error)
+		recorded bool // the write committed before its answer was lost
 	}{
 		{"write fails", func(r *stickerbottest.FakeRepo, err error) { r.Fail("AddPayment", err) }, false},
 		{"answer lost after commit", func(r *stickerbottest.FakeRepo, err error) { r.Lose("AddPayment", err) }, true},
@@ -145,14 +180,18 @@ func TestCompletePaymentAfterFailedWrite(t *testing.T) {
 			oneTerm := e.clock().Add(stickerbot.ProPeriod)
 			tt.fault(e.repo, boom)
 
-			_, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
+			first, err := e.svc.CompletePayment(ctx, proPayment(alice, "ch-1"))
 
-			require.ErrorIs(t, err, boom)
-			st, err := e.svc.Status(ctx, alice)
-			require.NoError(t, err)
-			if tt.proOn {
+			require.Equal(t, 2, e.repo.Count("AddPayment"), "tried once more")
+			st, statusErr := e.svc.Status(ctx, alice)
+			require.NoError(t, statusErr)
+			if tt.recorded {
+				require.NoError(t, err)
+				require.True(t, first.Added)
+				require.Equal(t, oneTerm, first.ProUntil)
 				require.Equal(t, oneTerm, st.Until)
 			} else {
+				require.ErrorIs(t, err, boom)
 				require.True(t, st.Until.IsZero(), "no Pro without a recorded payment")
 			}
 
@@ -163,7 +202,7 @@ func TestCompletePaymentAfterFailedWrite(t *testing.T) {
 			st, err = e.svc.Status(ctx, alice)
 			require.NoError(t, err)
 			require.Equal(t, oneTerm, st.Until)
-			require.Equal(t, 2, e.repo.Count("AddPayment"))
+			require.Equal(t, 3, e.repo.Count("AddPayment"))
 		})
 	}
 }
@@ -362,4 +401,54 @@ func TestRefundCatchesUpAfterFailedWrite(t *testing.T) {
 	require.True(t, st.Until.IsZero(), "Pro is taken back")
 	require.Equal(t, 2, e.pay.Count("Refund"))
 	require.Equal(t, []string{"ch-1"}, e.pay.Refunded, "the Stars are returned once")
+}
+
+// A refund leaves the mosaics the purchase paid for, unsettled ones too, and
+// takes the rest. Reported again, it says how things stand by then.
+func TestRefundTakesUnusedMosaics(t *testing.T) {
+	t.Parallel()
+	const free = stickerbot.FreeMosaics
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *env) // after the free ones and the purchase
+		used  int
+		taken int
+		plan  stickerbot.ProStatus // after the refund
+	}{
+		{name: "unused", taken: 5},
+		{name: "partly used", setup: mosaics(2), used: 2, taken: 3},
+		{name: "fully used", setup: mosaics(5), used: 5},
+		{name: "deleted ones are used too", setup: steps(mosaics(1), deletedMosaics), used: 1, taken: 4},
+		{name: "a refused one is not", setup: failed(stickerbot.ErrRejected), taken: 5},
+		{
+			name:  "an unsettled one is left to finish",
+			setup: failed(context.DeadlineExceeded), taken: 4, plan: stickerbot.ProStatus{Pending: 1},
+		},
+		{name: "another purchase stays", setup: steps(mosaics(2), bought("b", 3)), used: 2, taken: 3, plan: stickerbot.ProStatus{PaidLeft: 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			steps(mosaics(free), paidFive("a"))(t, e)
+			if tt.setup != nil {
+				tt.setup(t, e)
+			}
+
+			r, err := e.svc.Refund(t.Context(), "a", 0)
+
+			require.NoError(t, err)
+			require.Equal(t, 5, r.Payment.Units)
+			require.Equal(t, tt.used, r.Used)
+			require.Equal(t, tt.plan.Pending, r.Pending)
+			require.Equal(t, tt.taken, r.TakenBack())
+			plan, err := e.svc.Status(t.Context(), alice)
+			require.NoError(t, err)
+			require.Equal(t, tt.plan, plan)
+			again, err := e.svc.RecordRefund(t.Context(), "a", alice.TgID)
+			require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+			require.Equal(t, r, again, "nothing has been settled since")
+			require.Equal(t, []string{"a"}, e.pay.Refunded, "the whole charge, once")
+		})
+	}
 }

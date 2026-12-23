@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -28,9 +27,11 @@ type problem struct {
 func explain(err error) problem {
 	var rl *stickerbot.RateLimitedError
 	switch {
-	// The unconfirmed errors go first: they also wrap the call's own failure.
-	// Repeating could make the sticker or the set twice, or delete two stickers,
-	// so no retry buttons.
+	// The unconfirmed errors go first: they also wrap the call's own failure, and
+	// a pending mosaic wraps ErrSetUnconfirmed. Repeating could make the sticker
+	// or the set twice, or delete two stickers, so no retry buttons.
+	case errors.Is(err, stickerbot.ErrMosaicPending):
+		return problem{textMosaicPending, false}
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
 		return problem{textUnconfirmed, false}
 	case errors.Is(err, stickerbot.ErrSetUnconfirmed):
@@ -51,29 +52,44 @@ func explain(err error) problem {
 	case errors.Is(err, stickerbot.ErrSameTitle):
 		return problem{textSameTitle, false}
 	case errors.As(err, &rl):
-		return problem{fmt.Sprintf(textRateLimited, max(1, int(math.Ceil(rl.RetryAfter.Seconds())))), true}
+		return problem{fmt.Sprintf(textRateLimited, waitText(rl.RetryAfter)), true}
+	case errors.Is(err, admission.ErrUserBusy):
+		return problem{textUserBusy, true}
 	case admission.Rejected(err):
 		return problem{textMediaBusy, true}
 	case errors.Is(err, stickerbot.ErrFileTooLarge):
-		return problem{textFileTooLarge, false}
+		return problem{fmt.Sprintf(textFileTooLarge, fileLimit()), false}
 	case errors.Is(err, stickerbot.ErrUnsupportedImage):
 		return problem{textBadImage, false}
 	case errors.Is(err, stickerbot.ErrImageTooLarge):
-		return problem{textHugeImage, false}
+		return problem{fmt.Sprintf(textHugeImage, pixelLimit()), false}
 	case errors.Is(err, stickerbot.ErrBadEmoji):
 		return problem{textBadEmojiTg, true}
 	case errors.Is(err, stickerbot.ErrBadGrid):
 		return problem{textMosaicTooThin, false}
+	// The preview is shown again for these two; the text is for when it cannot be.
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
-		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), false}
+		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}
+	case errors.Is(err, stickerbot.ErrTermsChanged):
+		return problem{textMosaicUnasked, false}
 	case errors.Is(err, stickerbot.ErrStickerCopies):
 		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
 		return problem{textStickerGone, false}
+	// The user deleted their data while the mosaic was being made, the picture's
+	// draft with it. Before ErrNotFound, which it may wrap: no pack is missing.
+	case errors.Is(err, stickerbot.ErrUseGone):
+		return problem{textDraftGone, false}
 	case errors.Is(err, stickerbot.ErrNotFound), errors.Is(err, stickerbot.ErrSetGone):
 		return problem{textPackGone, false}
 	}
 	return problem{textFailed, true}
+}
+
+// mosaicRefused reports that a mosaic cannot be made on the terms its preview
+// named: there is nothing left for it, or only something dearer.
+func mosaicRefused(err error) bool {
+	return errors.Is(err, stickerbot.ErrMosaicLimit) || errors.Is(err, stickerbot.ErrTermsChanged)
 }
 
 // explainTo is explain for the user's own work on an image. The media budget
@@ -93,13 +109,15 @@ func known(err error) bool { return explain(err).text != textFailed }
 
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,
-// whatever the cause) at Error, an unconfirmed add or delete of a sticker, a
-// refused title and a cover that was refused or left unconfirmed at Warn, the
-// rest at Info.
+// whatever the cause) at Error, a mosaic left to MosaicRecovery, an unconfirmed
+// add or delete of a sticker, a refused title and a cover that was refused or
+// left unconfirmed at Warn, the rest at Info.
 // Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
 	switch {
+	case errors.Is(err, stickerbot.ErrMosaicPending): // first: it wraps ErrSetUnconfirmed
+		level = slog.LevelWarn
 	case errors.Is(err, stickerbot.ErrOrphanSet), errors.Is(err, stickerbot.ErrSetUnconfirmed),
 		!known(err) && !errors.Is(err, context.Canceled):
 		level = slog.LevelError
@@ -162,31 +180,62 @@ func (h *handlers) edit(ctx context.Context, b *bot.Bot, chat int64, msg int, te
 }
 
 // showDraft is show for the message of a draft, with a screen that is the same
-// under the preview's photo and without it. A nil kb leaves no buttons.
-func (h *handlers) showDraft(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) {
-	h.showDraftAs(ctx, b, d, func(draft) (string, *models.InlineKeyboardMarkup) { return text, kb })
+// under a photo and without it. A nil kb leaves no buttons. It runs under the
+// dialogue lock; left is as in showDraftAs.
+func (h *handlers) showDraft(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) (left int) {
+	left, _ = h.showDraftAs(ctx, b, d, func(draft) (string, *models.InlineKeyboardMarkup) { return text, kb })
+	return left
 }
 
-// showDraftAs shows a draft's screen on its message. For the preview's photo it
-// edits the caption. If that fails the draft moves to a new message, always a
-// text, so the screen is built again for a draft without the photo.
-func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen func(draft) (string, *models.InlineKeyboardMarkup)) {
+// showResult is showDraft without the dialogue lock: it deletes the photo left
+// behind itself. It reports whether the screen was shown.
+func (h *handlers) showResult(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) bool {
+	left, shown := h.showDraftAs(ctx, b, d, func(draft) (string, *models.InlineKeyboardMarkup) { return text, kb })
+	h.dropMessage(ctx, b, d.chat, left)
+	return shown
+}
+
+// showSticker is showDraft for a screen about the sticker. The picture of a
+// mosaic must not stay above it, so the screen then goes into a new message.
+func (h *handlers) showSticker(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) (left int) {
+	if d.photo == mosaicPhoto {
+		d.leavePhoto()
+	}
+	return h.showDraft(ctx, b, d, text, kb)
+}
+
+// showDraftAs shows a draft's screen on its message, for a photo in the caption,
+// and reports whether it did or the user blocked the bot. If the edit fails the
+// draft moves to a new message, always a text, so the screen is built again for
+// a draft without the photo.
+//
+// left is the photo the new message stands in for, 0 if there is none. The
+// caller deletes it after the dialogue lock, which the user's next action may be
+// waiting for. While nothing new is shown the photo stays, its buttons still
+// lead on, and the draft remembers it.
+func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen func(draft) (string, *models.InlineKeyboardMarkup)) (left int, shown bool) {
 	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	text, kb := screen(*d)
-	if !d.photo {
-		d.msg = h.showBy(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(kb))
-		return
+	opts := []tg.MsgOpt{tg.WithKeyboard(kb)}
+	if d.photo != noPhoto {
+		opts = append(opts, tg.OnCaption())
 	}
-	if h.edit(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(kb), tg.OnCaption()) {
-		return
+	if d.msg != 0 && h.edit(ctx, b, d.chat, d.msg, text, opts...) {
+		return 0, true
 	}
 	moved := *d
-	moved.photo = false
-	text, kb = screen(moved)
-	if moved.msg = h.out(b).Send(ctx, d.chat, text, tg.WithKeyboard(kb)); moved.msg != 0 {
-		*d = moved
+	if d.photo != noPhoto {
+		moved.leavePhoto()
+		text, kb = screen(moved)
 	}
+	if moved.msg = h.out(b).Send(ctx, d.chat, text, tg.WithKeyboard(kb)); moved.msg == 0 {
+		return 0, false
+	}
+	left, moved.left = moved.left, 0
+	moved.lowest = true
+	*d = moved
+	return left, true
 }
 
 // editWaiting edits a message and, if Telegram answers 429, waits the

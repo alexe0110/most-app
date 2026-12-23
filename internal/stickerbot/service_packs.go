@@ -106,16 +106,22 @@ func (s *Service) DeletePack(ctx context.Context, u User, id PackID) (Pack, erro
 	return p, nil
 }
 
-// StartNewPack makes the next sticker start a pack with this title.
-func (s *Service) StartNewPack(ctx context.Context, u User, title string) (string, error) {
-	title, err := CleanTitle(title)
+// StartNewPack makes the next sticker start a pack with the title the user typed
+// and tells the exact title it will get on their plan now: ErrBadTitle if it
+// cannot be one.
+func (s *Service) StartNewPack(ctx context.Context, u User, typed string) (NewTitle, error) {
+	base, err := CleanTitle(s.stripBot(typed))
 	if err != nil {
-		return "", err
+		return NewTitle{}, err
 	}
-	if err := s.setNextTitle(ctx, u, title); err != nil {
-		return "", err
+	pro, err := s.hasPro(ctx, u) // before the write: a failure must not leave a title unannounced
+	if err != nil {
+		return NewTitle{}, err
 	}
-	return title, nil
+	if err := s.setNextTitle(ctx, u, base); err != nil {
+		return NewTitle{}, err
+	}
+	return NewTitle{Title: s.packTitle(base, pro), Room: s.titleRoom(pro)}, nil
 }
 
 // CancelNewPack clears the pending title without changing the current pack.
@@ -135,13 +141,32 @@ func (s *Service) setNextTitle(ctx context.Context, u User, title string) error 
 	return nil
 }
 
+// Losses is what a deletion takes besides the packs and the settings: what was
+// paid for and the word on unsettled mosaics. It compares with ==.
+type Losses struct {
+	ProUntil int64 // the end of Pro in Unix seconds; 0 without it
+	PaidLeft int
+	Pending  int
+}
+
+// Losses is what deleting the data now would take.
+func (s ProStatus) Losses() Losses {
+	l := Losses{PaidLeft: s.PaidLeft, Pending: s.Pending}
+	if !s.Until.IsZero() {
+		l.ProUntil = s.Until.Unix()
+	}
+	return l
+}
+
 // DeleteData forgets the user in this bot only: the pack list, the pending
-// title and Pro. The packs stay in Telegram, they are the user's. Payments stay,
+// title, Pro, the purchased mosaics, the attempts whose outcome is not known yet
+// and the events. The packs stay in Telegram, they are the user's. Payments stay,
 // unlinked, because a refund needs them. A new pack list starts the free mosaic
 // count over: losing control of every pack costs more than three mosaics. A
 // batch must not go on for a deleted user: this waits for it to end, and the
-// caller stops it first.
-func (s *Service) DeleteData(ctx context.Context, u User) error {
+// caller stops it first. told is what the user agreed to lose: if it is not so
+// after the wait, nothing is deleted (ErrLossesChanged).
+func (s *Service) DeleteData(ctx context.Context, u User, told Losses) error {
 	leave, err := s.batches.lock(ctx, u.ID)
 	if err != nil {
 		return err
@@ -153,6 +178,13 @@ func (s *Service) DeleteData(ctx context.Context, u User) error {
 	}
 	defer unlock()
 
+	st, err := s.Status(ctx, u)
+	if err != nil {
+		return err
+	}
+	if st.Losses() != told {
+		return ErrLossesChanged
+	}
 	if err := s.repo.DeleteUserData(ctx, u.ID); err != nil {
 		return fmt.Errorf("delete user data: %w", err)
 	}

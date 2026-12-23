@@ -7,10 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -23,6 +27,7 @@ import (
 // call is one request the bot made to the fake Bot API.
 type call struct {
 	method string
+	msg    int               // the message sent or changed, 0 for other calls
 	form   map[string]string // "text" of a photo is its caption
 	photo  string            // the uploaded photo
 	// failed means Telegram rejected the call: the user never saw it.
@@ -73,6 +78,7 @@ type answer struct {
 	// after success. The call counts as delivered.
 	applied bool
 	drop    bool // the connection breaks instead of an answer; code is not used
+	plain   bool // Telegram takes the message and drops its entities; code is not used
 }
 
 // The answers below are shaped after the Bot API docs (Making requests and
@@ -192,8 +198,14 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if caption, ok := form["caption"]; ok {
 		form["text"] = caption
 	}
+	file := "photo"
+	if method == "editMessageMedia" {
+		var media struct{ Media, Caption string }
+		_ = json.Unmarshal([]byte(form["media"]), &media) // bad media is recorded as an empty photo
+		form["text"], file = media.Caption, strings.TrimPrefix(media.Media, "attach://")
+	}
 	var photo []byte
-	if f, _, err := r.FormFile("photo"); err == nil { // most calls upload none
+	if f, _, err := r.FormFile(file); err == nil { // most calls upload none
 		photo, _ = io.ReadAll(f) // an in-memory part always reads
 	}
 	var copied []int
@@ -203,9 +215,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	i := len(a.calls)
 	gate := a.gates[method]
-	a.calls = append(a.calls, call{method: method, form: form, photo: string(photo), held: gate != nil})
 	a.msgID++
 	id := a.msgID
+	msg, _ := strconv.Atoi(form["message_id"]) // none in a send, which makes a new one
+	if strings.HasPrefix(method, "send") {
+		msg = id
+	}
+	a.calls = append(a.calls, call{method: method, msg: msg, form: form, photo: string(photo), held: gate != nil})
 	ids := make([]map[string]int, len(copied))
 	for k := range copied {
 		ids[k] = map[string]int{"message_id": a.msgID}
@@ -229,8 +245,12 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := `{"ok":true,"result":true}`
 	switch method {
-	case "sendMessage", "sendSticker", "sendPhoto":
-		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
+	case "sendMessage", "sendSticker", "sendPhoto", "sendInvoice":
+		entities := form["entities"]
+		if entities == "" || ans.plain {
+			entities = "[]"
+		}
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d},"entities":%s}}`, id, userTg, entities)
 	case "copyMessage":
 		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id)
 	case "copyMessages":
@@ -277,6 +297,14 @@ func (a *api) all(method string) []call {
 	return out
 }
 
+// index is the place of the first call that is wanted among all calls, -1 if
+// there is none.
+func (a *api) index(wanted func(call) bool) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.IndexFunc(a.calls, wanted)
+}
+
 // last returns the newest call of a method, failed or not.
 func (a *api) last(t *testing.T, method string) call {
 	t.Helper()
@@ -294,7 +322,7 @@ func (a *api) lastText(t *testing.T) call {
 	for i := len(a.calls) - 1; i >= 0; i-- {
 		c := a.calls[i]
 		switch c.method {
-		case "sendMessage", "editMessageText", "sendPhoto", "editMessageCaption":
+		case "sendMessage", "editMessageText", "sendPhoto", "editMessageCaption", "editMessageMedia":
 			if !c.failed && !c.held {
 				return c
 			}
@@ -412,3 +440,35 @@ func TestAPIScriptIsolatedBetweenEnvs(t *testing.T) {
 	require.False(t, plain.api.last(t, "sendMessage").failed)
 	require.True(t, scripted.api.last(t, "sendMessage").failed)
 }
+
+// leakedVerb is a format verb Sprintf did not fill or was not asked to;
+// looseUnit is a unit that may wrap to the next line without its number.
+var (
+	leakedVerb = regexp.MustCompile(`%[!sd]`)
+	looseUnit  = regexp.MustCompile(`\d (МБ|⭐|%|мегапиксел|символ|секунд|минут|час|дн)`)
+)
+
+// requireTidyTexts checks what the user was shown in a test, whatever it is
+// about: the rules of docs/texts.md and the limits of the Bot API.
+func (a *api) requireTidyTexts(t *testing.T) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, c := range a.calls {
+		for _, field := range []string{"text", "error_message", "title", "description", "prices"} {
+			require.NotRegexp(t, leakedVerb, c.form[field], c.method)
+			require.NotRegexp(t, looseUnit, c.form[field], c.method)
+		}
+		switch text := c.form["text"]; c.method {
+		case "answerCallbackQuery":
+			require.False(t, strings.HasSuffix(text, "."), "a toast has no full stop: %q", text)
+			require.LessOrEqual(t, utf16Len(text), 200, text)
+		case "sendPhoto", "editMessageCaption", "editMessageMedia":
+			require.LessOrEqual(t, utf16Len(text), 1024, text)
+		case "sendInvoice":
+			require.LessOrEqual(t, utf16Len(c.form["title"]), 32, c.form["title"])
+			require.LessOrEqual(t, utf16Len(c.form["description"]), 255, c.form["description"])
+		}
+	}
+}
+
+func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }

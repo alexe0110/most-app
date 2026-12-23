@@ -5,6 +5,7 @@ package telegram
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -32,20 +33,22 @@ type Deps struct {
 	AlbumTimer feedback.AfterFunc
 	// AdminTgID may use /refund; zero turns the command off.
 	AdminTgID int64
-	// MosaicMessage sends a finished mosaic as a message of custom emoji. Bots
-	// may use custom emoji only when the bot's owner has Telegram Premium.
+	// MosaicMessage also sends a finished mosaic as a message of custom emoji.
+	// Bots may use custom emoji only while the bot's owner has Telegram Premium;
+	// without it the user is told how to put the message together.
 	MosaicMessage bool
 }
 
 // handlers holds the adapter's state: drafts waiting for the user's choice,
 // users who are typing a pack title, rename previews, payment picks and albums,
-// and the support desk.
-// All of it is memory only (see stores.go).
+// the support desk and the charges it failed to record.
+// All of it is memory only (see stores.go and unresolved.go).
 type handlers struct {
 	Deps
 	st       *stores
 	groups   *tg.Groups[albumKey, collected] // albums whose parts are arriving
 	feedback *feedback.Desk
+	missed   missedCharges
 }
 
 func newHandlers(deps Deps) *handlers {
@@ -54,6 +57,7 @@ func newHandlers(deps Deps) *handlers {
 	}
 	return &handlers{
 		Deps: deps, st: newStores(time.Now), groups: newAlbumGroups(tg.AfterFunc(deps.AlbumTimer)), feedback: newFeedbackDesk(deps),
+		missed: newMissedCharges(time.Now),
 	}
 }
 
@@ -89,6 +93,8 @@ func Register(b *bot.Bot, deps Deps) func() {
 		h.feedback.Reset()
 		h.groups.Drop(func(albumKey) bool { return true })
 		h.st = newStores(time.Now)
+		// h.missed stays: it is no dialogue, and it is checked against the database
+		// each time, so what another process has done meanwhile cannot make it stale.
 	}
 }
 
@@ -163,18 +169,37 @@ func (h *handlers) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 		unlock()
 	}
 	if _, arg, _ := strings.Cut(u.Message.Text, " "); strings.TrimSpace(arg) == startPro {
-		h.pro(ctx, b, u)
+		h.showPro(ctx, b, u.Message, stickerbot.EntryStart)
 		return
 	}
 	h.out(b).Send(ctx, u.Message.Chat.ID, textStart)
 }
 
 func (h *handlers) help(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.out(b).Send(ctx, u.Message.Chat.ID, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
+	h.sendHelp(ctx, b, u.Message.Chat.ID)
 }
 
+// sendHelp is the one way to show the help: its text names the button.
+func (h *handlers) sendHelp(ctx context.Context, b *bot.Bot, chat int64) {
+	h.out(b).Send(ctx, chat, textHelp, tg.WithKeyboard(oneButton(btnWipe, cbWipeAsk)))
+}
+
+// terms are /terms. Those of mosaics by the piece are for who can buy them or has
+// some left, since what is bought keeps working once the sales stop.
 func (h *handlers) terms(ctx context.Context, b *bot.Bot, u *models.Update) {
-	h.out(b).Send(ctx, u.Message.Chat.ID, textTerms)
+	pieces := len(h.Svc.MosaicOffers()) > 0
+	if user, ok := userOf(ctx, u.Message.From); ok && !pieces {
+		st, err := h.Svc.Status(ctx, user)
+		if err != nil {
+			h.logFailure(ctx, "status for the terms", err)
+		}
+		pieces = st.PaidLeft > 0
+	}
+	mosaics := ""
+	if pieces {
+		mosaics = textTermsMosaics
+	}
+	h.out(b).Send(ctx, u.Message.Chat.ID, fmt.Sprintf(textTerms, days(stickerbot.ProPeriod), mosaics))
 }
 
 // onOtherMedia tells which media the bot takes.
@@ -196,6 +221,7 @@ type route struct {
 func (h *handlers) routes() []route {
 	return []route{
 		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
+		{cbMakeMosaic, h.onMakeMosaic},
 		{cbRetryView, h.onRetryPreview}, {cbAdd, h.onAdd}, {cbImageCancel, h.onImageCancel},
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},

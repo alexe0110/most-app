@@ -82,7 +82,7 @@ func TestAlbumEndsInTime(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 		synctest.Wait()
-		require.Contains(t, m.lastText(), "10 картинок.")
+		require.Contains(t, m.lastText(), "10\u00a0картинок.")
 	})
 }
 
@@ -94,9 +94,9 @@ func TestAlbumProgress(t *testing.T) {
 		want []string
 		took time.Duration
 	}{
-		{"shown", false, []string{second, third, "✅ Добавил 3 стикера"}, 6 * time.Second},
+		{"shown", false, []string{second, third, "✅ Добавил 3\u00a0стикера"}, 6 * time.Second},
 		// The lost edit may still land, so the result is a message of its own.
-		{"edits hang", true, []string{second, "✅ Добавил 3 стикера"}, 6 * time.Second},
+		{"edits hang", true, []string{second, "✅ Добавил 3\u00a0стикера"}, 6 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,8 +135,8 @@ func TestAlbumPauses(t *testing.T) {
 		pause time.Duration
 		want  string
 	}{
-		{"fits", 30 * time.Second, "✅ Добавил 3 стикера"},
-		{"does not fit", 80 * time.Second, "Не дошла очередь: 2. Telegram просит подождать 80 с."},
+		{"fits", 30 * time.Second, "✅ Добавил 3\u00a0стикера"},
+		{"does not fit", 80 * time.Second, "Не дошла очередь: 2. Telegram просит подождать 2\u00a0минуты."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

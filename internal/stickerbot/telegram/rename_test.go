@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -45,6 +46,35 @@ func (e *env) previewed(card call, typed string) call {
 	return e.api.lastText(e.t)
 }
 
+// A title that will not do is answered with the room it has now, whatever the plan
+// was when the bot asked.
+func TestRename_badTitleAfterPlanChange(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		before bool // Pro when the bot asks
+		room   string
+	}{{"Pro began", false, "64\u00a0символов"}, {"Pro ended", true, "45\u00a0символов"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			if tt.before {
+				e.paid("ch1")
+			}
+			e.startRename(e.ownPack())
+			if tt.before {
+				e.now = e.now.Add(stickerbot.ProPeriod + time.Second)
+			} else {
+				e.paid("ch1")
+			}
+
+			e.text(strings.Repeat("я", stickerbot.MaxTitleLen+1))
+
+			require.Equal(t, "Название должно быть от 1 до "+tt.room+". Пришли другое.", e.api.lastText(t).form["text"])
+			e.text("Псы")
+			require.Contains(t, e.api.lastText(t).form["text"], "Пак будет называться «Псы", "the bot still waits for a title")
+		})
+	}
+}
+
 func TestRename_flow(t *testing.T) {
 	e := defaultEnv(t)
 	card := e.ownPack()
@@ -52,12 +82,13 @@ func TestRename_flow(t *testing.T) {
 
 	prompt := e.startRename(card)
 	require.Equal(t, "editMessageText", prompt.method)
-	require.Contains(t, prompt.form["text"], "Сейчас пак называется «Коты"+suffix+"»")
+	require.Equal(t, "Сейчас пак называется «Коты"+suffix+"». Пришли новое название — до 45\u00a0символов.\n\n"+
+		"Без Pro название заканчивается на @"+botName+".", prompt.form["text"])
 
 	e.text("🔥")
 	require.Equal(t, prompt.form["text"], e.api.lastText(t).form["text"], "emoji repeat the prompt")
 	e.text(strings.Repeat("я", stickerbot.MaxTitleLen+1))
-	require.Contains(t, e.api.lastText(t).form["text"], "от 1 до 64")
+	require.Contains(t, e.api.lastText(t).form["text"], "от 1 до 45\u00a0символов")
 	e.text("Псы @" + botName)
 	preview := e.api.lastText(t)
 	require.Equal(t,
@@ -83,6 +114,7 @@ func TestRename_withPro(t *testing.T) {
 	e := defaultEnv(t)
 	card := e.ownPack()
 	e.paid("ch-1")
+	require.Equal(t, "Сейчас пак называется «Коты"+suffix+"». Пришли новое название — до 64\u00a0символов.", e.startRename(card).form["text"])
 
 	preview := e.previewed(card, "Коты")
 
@@ -162,7 +194,7 @@ func TestRename_waits(t *testing.T) {
 		e.press(old)
 		require.Contains(t, e.lastToast(), "недоступно")
 		e.text("Псы")
-		require.Contains(t, e.api.lastText(t).form["text"], "Следующий стикер начнёт пак «Псы»")
+		require.Contains(t, e.api.lastText(t).form["text"], "Следующий стикер начнёт пак «Псы"+suffix+"»")
 		require.Equal(t, "Коты"+suffix, e.repo.Live(userID)[0].Title)
 	})
 	t.Run("an image after rename", func(t *testing.T) {

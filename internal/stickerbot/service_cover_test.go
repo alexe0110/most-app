@@ -17,7 +17,7 @@ func coverEnv(t *testing.T) (*env, stickerbot.Pack, stickerbot.Pack) {
 	t.Helper()
 	e := defaultEnv()
 	p := e.namedPack(t, "Коты")
-	m, err := e.svc.MakeMosaic(t.Context(), alice, "m", stickerbot.Grid{Cols: 3, Rows: 2})
+	m, err := e.svc.MakeMosaic(t.Context(), alice, "m", stickerbot.Grid{Cols: 3, Rows: 2}, stickerbot.UseFree)
 	require.NoError(t, err)
 	return e, p, m.Pack
 }

@@ -15,7 +15,7 @@ import (
 // reduced to 256 colors with dithering, which always fits a side of 512 in
 // 512 KB, since one byte per pixel is 256 KB before compression.
 func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
+	if side <= 0 || side > MaxPixels/side || maxBytes <= 0 {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -55,7 +55,7 @@ func PNGOnWhite(ctx context.Context, img []byte) ([]byte, bool, error) {
 // square of side pixels, in the middle and with its proportions kept, and
 // encodes a PNG of at most maxBytes.
 func ThumbnailPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || side > maxPixels/side || maxBytes <= 0 {
+	if side <= 0 || side > MaxPixels/side || maxBytes <= 0 {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -85,19 +85,15 @@ func fitSide(b image.Rectangle, side int) (w, h int) {
 // TilesPNG crops the image's center to the proportions of a cols×rows grid,
 // scales it to tiles of size×size and returns them as PNGs, row by row.
 func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([][]byte, error) {
-	if cols <= 0 || rows <= 0 || size <= 0 || maxBytes <= 0 || cols > maxPixels/size || rows > maxPixels/size || cols*size > maxPixels/(rows*size) {
+	if !validTiles(cols, rows, size, maxBytes) {
 		return nil, ErrInvalidTarget
 	}
 	var tiles [][]byte
 	err := run(ctx, func(ctx context.Context) error {
-		src, err := decodeUpright(img)
+		full, err := tiledImage(ctx, img, cols, rows, size)
 		if err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		full := resize(src, centerCrop(src.Bounds(), cols, rows), cols*size, rows*size)
 		for r := range rows {
 			for c := range cols {
 				if err := ctx.Err(); err != nil {
@@ -117,6 +113,71 @@ func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) (
 		return nil, err
 	}
 	return tiles, nil
+}
+
+// TilesPreviewPNG draws the tiles that TilesPNG would cut, put back together on
+// white (a photo shows no transparency) with lines where they meet, as a PNG of
+// cols*size×rows*size pixels and at most maxBytes. It reports whether the tiles
+// have transparent pixels, like PNGOnWhite.
+func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([]byte, bool, error) {
+	if !validTiles(cols, rows, size, maxBytes) {
+		return nil, false, ErrInvalidTarget
+	}
+	var transparent bool // of the render's goroutine until it returned nil
+	out, err := runBytes(ctx, func(ctx context.Context) ([]byte, error) {
+		full, err := tiledImage(ctx, img, cols, rows, size)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		b := full.Bounds()
+		sheet := image.NewRGBA(b)
+		flat := flattenOnWhite(full)
+		transparent = flat != image.Image(full)
+		draw.Draw(sheet, b, flat, b.Min, draw.Src)
+		drawGrid(sheet, size)
+		return fitPNG(ctx, sheet, maxBytes)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, transparent, nil
+}
+
+func validTiles(cols, rows, size, maxBytes int) bool {
+	return cols > 0 && rows > 0 && size > 0 && maxBytes > 0 &&
+		cols <= MaxPixels/size && rows <= MaxPixels/size && cols*size <= MaxPixels/(rows*size)
+}
+
+// tiledImage is the picture as a mosaic of cols×rows tiles shows it, in one
+// piece. The tiles and their preview both come from here, so the preview cannot
+// show another crop.
+func tiledImage(ctx context.Context, img []byte, cols, rows, size int) (*image.NRGBA, error) {
+	src, err := decodeUpright(img)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return resize(src, centerCrop(src.Bounds(), cols, rows), cols*size, rows*size), nil
+}
+
+// drawGrid draws a line between the tiles of size×size: a dark pixel on one
+// side and a light one on the other, to be seen on any picture.
+func drawGrid(dst draw.Image, size int) {
+	b := dst.Bounds()
+	dark, light := image.NewUniform(color.Black), image.NewUniform(color.White)
+	for x := b.Min.X + size; x < b.Max.X; x += size {
+		draw.Draw(dst, image.Rect(x-1, b.Min.Y, x, b.Max.Y), dark, image.Point{}, draw.Src)
+		draw.Draw(dst, image.Rect(x, b.Min.Y, x+1, b.Max.Y), light, image.Point{}, draw.Src)
+	}
+	for y := b.Min.Y + size; y < b.Max.Y; y += size {
+		draw.Draw(dst, image.Rect(b.Min.X, y-1, b.Max.X, y), dark, image.Point{}, draw.Src)
+		draw.Draw(dst, image.Rect(b.Min.X, y, b.Max.X, y+1), light, image.Point{}, draw.Src)
+	}
 }
 
 // centerCrop is the largest rectangle in the middle of b with proportions cols:rows.

@@ -156,12 +156,12 @@ func TestPacksLifecycle(t *testing.T) {
 	require.Equal(t, []stickerbot.PackID{b.ID}, f.listed(t, u, stickerbot.KindStickers))
 	require.Empty(t, f.listed(t, u, stickerbot.KindMosaic))
 
-	n, err := f.repo.MosaicsSince(ctx, u, time.Now().Add(-time.Hour))
+	left, err := f.repo.Allowance(ctx, u, time.Now())
 	require.NoError(t, err)
-	require.Equal(t, 1, n, "deleted mosaics still count")
-	n, err = f.repo.MosaicsSince(ctx, u, time.Now().Add(time.Hour))
+	require.Equal(t, 1, left.FreeUsed, "a deleted mosaic without an attempt still counts")
+	left, err = f.repo.Allowance(ctx, u, time.Now().Add(stickerbot.FreeWindow+time.Hour))
 	require.NoError(t, err)
-	require.Zero(t, n)
+	require.Zero(t, left.FreeUsed, "until it leaves the window")
 }
 
 // A pack whose set is gone is forgotten in the transaction that stores its
@@ -340,7 +340,7 @@ func TestDeleteUserData(t *testing.T) {
 		require.NoError(t, err)
 	}
 	paid := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7, time.Now()),
+		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 7, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	_, err = f.repo.AddPayment(ctx, paid, stickerbot.ProPeriod, time.Now())
@@ -386,9 +386,9 @@ func TestDeleteUserData(t *testing.T) {
 	_, err = f.repo.CurrentPack(ctx, stickerbot.UserID(again))
 	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 	require.Empty(t, f.listed(t, stickerbot.UserID(again), stickerbot.KindMosaic))
-	n, err := f.repo.MosaicsSince(ctx, stickerbot.UserID(again), time.Now().Add(-time.Hour))
+	a, err := f.repo.Allowance(ctx, stickerbot.UserID(again), time.Now())
 	require.NoError(t, err)
-	require.Zero(t, n, "the free mosaic count starts over")
+	require.Equal(t, stickerbot.Allowance{Lots: []stickerbot.Lot{}}, a, "the free mosaic count starts over")
 	set, err := f.repo.Settings(ctx, stickerbot.UserID(again))
 	require.NoError(t, err)
 	require.Equal(t, stickerbot.Settings{}, set, "no Pro")

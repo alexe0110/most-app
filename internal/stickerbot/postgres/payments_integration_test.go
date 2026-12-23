@@ -6,6 +6,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func TestPaymentsAndPro(t *testing.T) {
 	u := f.user(t)
 	charge := uniqueName("ch")
 	p := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(1, time.Now()),
+		User: u, TgUserID: 1, ChargeID: charge, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	at := time.Now().Truncate(time.Microsecond) // what Postgres keeps
@@ -97,21 +98,21 @@ func TestPaymentWithoutGrant(t *testing.T) {
 		{
 			name: "support case, recorded as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: 149,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "amount beyond 32 bits: a case, stored as charged",
 			p: stickerbot.Payment{
-				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: math.MaxInt32 + 1,
+				User: u, TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: math.MaxInt32 + 1,
 				Issue: stickerbot.IssueUnknownOffer,
 			},
 		},
 		{
 			name: "unlinked charge",
 			p: stickerbot.Payment{
-				TgUserID: 1, Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: stickerbot.ProPrice,
+				TgUserID: 1, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: stickerbot.ProPrice,
 				Product: stickerbot.ProProduct,
 			},
 			period: stickerbot.ProPeriod,
@@ -147,7 +148,7 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	require.True(t, set.ProUntil.IsZero(), "no Pro")
 
 	refunded := stickerbot.Payment{
-		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(1, time.Now()), Amount: 149,
+		User: u, TgUserID: 1, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 1, time.Now()), Amount: 149,
 		Issue: stickerbot.IssueUnknownOffer,
 	}
 	_, err = f.repo.AddPayment(ctx, refunded, 0, time.Now())
@@ -157,6 +158,151 @@ func TestPaymentWithoutGrant(t *testing.T) {
 	open, err := f.repo.OpenPaymentCases(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 2, open, "only the unrefunded support cases are open")
+}
+
+// A case is found by the payer's Telegram account, with a profile or without, and
+// is over once refunded.
+func TestHasOpenPaymentCase(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u := f.user(t)
+	charge := func(payer int64, user stickerbot.UserID, issue stickerbot.PaymentIssue) stickerbot.Payment {
+		p := stickerbot.Payment{User: user, TgUserID: payer, ChargeID: uniqueName("ch"), Amount: 1, Issue: issue}
+		_, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+		require.NoError(t, err)
+		return p
+	}
+	refund := func(p stickerbot.Payment) {
+		_, err := f.repo.RefundPayment(ctx, p.ChargeID, p.TgUserID, time.Now())
+		require.NoError(t, err)
+	}
+	charge(1, u, "")
+	charge(2, u, stickerbot.IssueUnknownOffer)
+	charge(3, "", stickerbot.IssueNoProfile)
+	refund(charge(4, u, stickerbot.IssuePayerMismatch))
+	refund(charge(5, "", stickerbot.IssueNoProfile))
+	charge(5, "", stickerbot.IssueNoProfile)
+	refund(stickerbot.Payment{ChargeID: uniqueName("ch"), TgUserID: 6}) // a marker without a purchase
+
+	for payer, want := range map[int64]bool{1: false, 2: true, 3: true, 4: false, 5: true, 6: false, 7: false} {
+		got, err := f.repo.HasOpenPaymentCase(ctx, payer)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "payer %d", payer)
+	}
+}
+
+// A refund says how many mosaics the purchase made and how many are unsettled, and
+// repeated, how many by then. The receipt counts the same.
+func TestRefundOfMosaics(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	tests := []struct {
+		name                        string
+		committed, reserved, failed int
+	}{
+		{name: "unused"},
+		{name: "given back", failed: 2},
+		{name: "partly used", committed: 2, reserved: 1, failed: 1},
+		{name: "fully used", committed: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := f.user(t)
+			for range stickerbot.FreeMosaics {
+				f.reserve(t, u, time.Now())
+			}
+			charge := f.buy(t, u, 5)
+			for range tt.failed {
+				_, err := f.repo.ReleaseUse(ctx, f.reserve(t, u, time.Now()).ID)
+				require.NoError(t, err)
+			}
+			for range tt.committed {
+				p, err := f.repo.CreatePack(ctx, packOf(f.reserve(t, u, time.Now())))
+				require.NoError(t, err)
+				require.NoError(t, f.repo.DeletePack(ctx, u, p.ID), "a deleted one is used too")
+			}
+			var unsettled []stickerbot.UseID
+			for range tt.reserved {
+				unsettled = append(unsettled, f.reserve(t, u, time.Now()).ID)
+			}
+			other := f.buy(t, u, 1)
+
+			r, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
+
+			require.NoError(t, err)
+			require.Equal(t, 5, r.Payment.Units)
+			require.Equal(t, tt.committed, r.Used)
+			require.Equal(t, tt.reserved, r.Pending)
+			one, err := f.repo.Receipt(ctx, u, charge)
+			require.NoError(t, err)
+			require.Equal(t, 5, one.Units)
+			require.Equal(t, tt.committed, one.Used)
+			require.Equal(t, tt.reserved, one.Pending)
+			require.False(t, one.RefundedAt.IsZero())
+			for _, id := range unsettled {
+				_, err := f.repo.ReleaseUse(ctx, id)
+				require.NoError(t, err)
+			}
+			again, err := f.repo.RefundPayment(ctx, charge, 7, time.Now())
+			require.ErrorIs(t, err, stickerbot.ErrAlreadyRefunded)
+			require.Equal(t, r.Payment, again.Payment)
+			require.Equal(t, tt.committed, again.Used)
+			require.Zero(t, again.Pending)
+			all, err := f.repo.Receipts(ctx, u, stickerbot.MaxReceipts)
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+			one.Pending = 0 // settled since
+			require.Contains(t, all, one)
+			a, err := f.repo.Allowance(ctx, u, time.Now())
+			require.NoError(t, err)
+			require.Equal(t, []stickerbot.Lot{{ChargeID: other, Left: 1}}, a.Lots, "another purchase stays")
+		})
+	}
+}
+
+// A mosaic charge delivered to two processes at once gives one purchase. It stays
+// without a user once their data is deleted, and can still be refunded.
+func TestMosaicPurchase_onceAndOutlivesItsUser(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	u := f.user(t)
+	p := stickerbot.Payment{User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: "p", Amount: 49, Units: 5}
+	const n = 8
+	added, errs := make([]bool, n), make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			st, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+			added[i], errs[i] = st.Added, err
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	wins := 0
+	for i := range n {
+		require.NoError(t, errs[i])
+		if added[i] {
+			wins++
+		}
+	}
+	require.Equal(t, 1, wins)
+	a, err := f.repo.Allowance(ctx, u, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, []stickerbot.Lot{{ChargeID: p.ChargeID, Left: 5}}, a.Lots)
+
+	require.NoError(t, f.repo.DeleteUserData(ctx, u))
+	again, err := f.repo.AddPayment(ctx, p, 0, time.Now())
+	require.NoError(t, err)
+	require.False(t, again.Added)
+	require.Empty(t, again.Payment.User)
+	r, err := f.repo.RefundPayment(ctx, p.ChargeID, 7, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 5, r.Payment.Units)
+	require.Empty(t, r.Payment.User)
+	require.Zero(t, r.Used)
 }
 
 func requireGrant(t *testing.T, want, got stickerbot.Grant) {
@@ -177,7 +323,7 @@ func TestConcurrentRefundAndPayment(t *testing.T) {
 		first, second := base+"1", base+"2"
 		pay := func(charge string) error {
 			_, err := f.repo.AddPayment(ctx, stickerbot.Payment{
-				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(7, time.Now()),
+				User: u, TgUserID: 7, ChargeID: charge, Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 7, time.Now()),
 				Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 			}, stickerbot.ProPeriod, time.Now())
 			return err
@@ -243,7 +389,7 @@ func TestPaymentWritesRollBack(t *testing.T) {
 	ctx := t.Context()
 	u := f.user(t)
 	p := stickerbot.Payment{
-		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(7, time.Now()),
+		User: u, TgUserID: 7, ChargeID: uniqueName("ch"), Payload: stickerbot.InvoicePayload(stickerbot.ProProduct, 7, time.Now()),
 		Amount: stickerbot.ProPrice, Product: stickerbot.ProProduct,
 	}
 	paid, err := f.repo.AddPayment(ctx, p, stickerbot.ProPeriod, time.Now())

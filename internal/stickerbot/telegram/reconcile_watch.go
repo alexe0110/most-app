@@ -6,17 +6,17 @@ import (
 	"time"
 )
 
-// Schedule is how often Watch reconciles and how it backs off after a failed
-// pass.
+// Schedule is how often a periodic pass runs and how it backs off after a
+// failed one.
 type Schedule struct {
 	Every    time.Duration // between successful passes
 	RetryMin time.Duration // the first wait after a failure
 	RetryMax time.Duration // the cap of the doubling waits after failures
 }
 
-// ReconcileSchedule is the production schedule: a missed charge is found
-// within minutes, and a broken ledger or database is retried without
-// flooding the log.
+// ReconcileSchedule is the production schedule of both passes: a missed charge
+// or an unsettled mosaic is found within minutes, and a broken ledger or
+// database is retried without flooding the log.
 func ReconcileSchedule() Schedule {
 	return Schedule{Every: 5 * time.Minute, RetryMin: time.Minute, RetryMax: 30 * time.Minute}
 }
@@ -25,8 +25,23 @@ func ReconcileSchedule() Schedule {
 // from offset from. The cursor lives in memory only: a restart passes the
 // whole ledger again, which changes nothing that is already recorded.
 func (p Payments) Watch(ctx context.Context, d Reconciliation, from int, s Schedule) {
-	cursor, retry := from, time.Duration(0)
-	timer := time.NewTimer(s.Every)
+	cursor := from
+	s.run(ctx, p.log, "stars reconcile failed", s.Every, func(ctx context.Context) error {
+		pass, err := p.Reconcile(ctx, d, cursor)
+		cursor = pass.Next
+		if err != nil {
+			return err
+		}
+		pass.Log(ctx, p.log)
+		return nil
+	})
+}
+
+// run repeats pass until ctx is done, the first time after wait. A failure is
+// logged here with the message failed.
+func (s Schedule) run(ctx context.Context, log *slog.Logger, failed string, wait time.Duration, pass func(context.Context) error) {
+	retry := time.Duration(0)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		select {
@@ -34,18 +49,16 @@ func (p Payments) Watch(ctx context.Context, d Reconciliation, from int, s Sched
 			return
 		case <-timer.C:
 		}
-		pass, err := p.Reconcile(ctx, d, cursor)
-		cursor = pass.Next
+		err := pass(ctx)
 		switch {
 		case ctx.Err() != nil:
 			return
 		case err != nil:
 			retry = s.backoff(retry)
-			p.log.ErrorContext(ctx, "stars reconcile failed", "err", err, "retry_in", retry)
+			log.ErrorContext(ctx, failed, "err", err, "retry_in", retry)
 			timer.Reset(retry)
 		default:
 			retry = 0
-			pass.Log(ctx, p.log)
 			timer.Reset(s.Every)
 		}
 	}

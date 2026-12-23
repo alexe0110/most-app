@@ -35,7 +35,7 @@ func TestGenerateWideStickerBenchmarkFixture(t *testing.T) {
 	}
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	header := make([]byte, 13)
-	binary.BigEndian.PutUint32(header, maxPixels)
+	binary.BigEndian.PutUint32(header, MaxPixels)
 	binary.BigEndian.PutUint32(header[4:], 1)
 	header[8], header[9] = 16, 6 // RGBA, 16 bits per channel
 	var compressed bytes.Buffer
@@ -44,7 +44,7 @@ func TestGenerateWideStickerBenchmarkFixture(t *testing.T) {
 	require.NoError(t, err)
 	pixel := []byte{0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00}
 	block := bytes.Repeat(pixel, 8192)
-	for remaining := maxPixels; remaining > 0; remaining -= min(remaining, 8192) {
+	for remaining := MaxPixels; remaining > 0; remaining -= min(remaining, 8192) {
 		_, err := z.Write(block[:min(remaining, 8192)*len(pixel)])
 		require.NoError(t, err)
 	}

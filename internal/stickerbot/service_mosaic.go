@@ -16,60 +16,95 @@ type Mosaic struct {
 	EmojiIDs []string
 }
 
-// MosaicOffer is what the user picks a mosaic size from.
-type MosaicOffer struct {
-	Grids []Grid
-	// FreeLeft is how many free mosaics remain; -1 with Pro.
-	FreeLeft int
+// MosaicChoice is the mosaic to preview.
+type MosaicChoice struct {
+	FileID string
+	Grid   Grid // zero: the service picks one of the offered
+	// Width and Height are the picture's, known from its earlier preview; zero:
+	// the service reads them.
+	Width, Height int
 }
 
-// OfferMosaic reads the image's size and offers grids, after checking the
-// free quota, so the user learns about the limit before picking a size.
-func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (MosaicOffer, error) {
-	left, err := s.freeLeft(ctx, u)
+// MosaicPreview is a mosaic to look at before making it.
+type MosaicPreview struct {
+	PNG           []byte // the tiles together on white, with the lines between them
+	Transparent   bool   // the tiles have transparent pixels, which PNG cannot show
+	Grid          Grid
+	Grids         []Grid // the grids to choose from, smallest first
+	Width, Height int    // of the picture
+	CropLoss      int    // percent of the picture that Grid leaves out
+	// Takes is what the mosaic would take if made now; empty if there is nothing
+	// left to make it with.
+	Takes    UseSource
+	FreeLeft int // free mosaics left; -1 with Pro
+	PaidLeft int // mosaics left of the purchases, Pro or not
+}
+
+// PreviewMosaic draws the mosaic MakeMosaic would make and changes nothing. The
+// quota is only reported: a user without free mosaics may look at any grid too.
+// It takes no user lock, since it touches no pack.
+func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (MosaicPreview, error) {
+	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
-		return MosaicOffer{}, err
+		return MosaicPreview{}, err
 	}
-	if left == 0 {
-		return MosaicOffer{}, ErrMosaicLimit
-	}
-	w, h, err := s.imageSize(ctx, u, fileID)
+	defer release()
+	data, err := s.files.Download(ctx, c.FileID)
 	if err != nil {
-		return MosaicOffer{}, err
+		return MosaicPreview{}, err
 	}
-	grids := Grids(w, h)
-	if len(grids) == 0 {
-		return MosaicOffer{}, ErrBadGrid
+	if c.Width <= 0 || c.Height <= 0 {
+		if c.Width, c.Height, err = s.conv.Size(ctx, data); err != nil {
+			return MosaicPreview{}, fmt.Errorf("image size: %w", err)
+		}
 	}
-	return MosaicOffer{Grids: grids, FreeLeft: left}, nil
+	grids := Grids(c.Width, c.Height)
+	if c.Grid == (Grid{}) && len(grids) > 0 {
+		c.Grid = defaultGrid(grids)
+	}
+	if !c.Grid.Valid() {
+		return MosaicPreview{}, ErrBadGrid
+	}
+	png, transparent, err := s.conv.TilesPreview(ctx, data, c.Grid)
+	if err != nil {
+		return MosaicPreview{}, fmt.Errorf("draw mosaic: %w", err)
+	}
+	release()
+	// Last: a purchase or a refund may come while the picture is drawn.
+	now := s.now()
+	allowance, err := s.allowance(ctx, u, now)
+	if err != nil {
+		return MosaicPreview{}, err
+	}
+	return MosaicPreview{
+		PNG: png, Transparent: transparent, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
+		CropLoss: CropLoss(c.Width, c.Height, c.Grid),
+		Takes:    allowance.next(now), FreeLeft: allowance.freeLeft(now), PaidLeft: allowance.paidLeft(),
+	}, nil
 }
 
 // CheckImage checks a document with an unrecognized MIME label before asking
 // for an emoji. The slot is released before the user is asked to decide.
 func (s *Service) CheckImage(ctx context.Context, u User, fileID string) error {
-	_, _, err := s.imageSize(ctx, u, fileID)
-	return err
-}
-
-func (s *Service) imageSize(ctx context.Context, u User, fileID string) (int, int, error) {
 	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
 	defer release()
 	data, err := s.files.Download(ctx, fileID)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
-	w, h, err := s.conv.Size(ctx, data)
-	if err != nil {
-		return 0, 0, fmt.Errorf("image size: %w", err)
+	if _, _, err := s.conv.Size(ctx, data); err != nil {
+		return fmt.Errorf("image size: %w", err)
 	}
-	return w, h, nil
+	return nil
 }
 
-// MakeMosaic cuts the image into a grid of custom emoji and creates a set of them.
-func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid) (Mosaic, error) {
+// MakeMosaic cuts the image into a grid of custom emoji and creates a set of
+// them. shown is what the user was told the mosaic takes. ErrMosaicPending if
+// the outcome is unknown: RecoverMosaic settles it later.
+func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid, shown UseSource) (Mosaic, error) {
 	if !g.Valid() {
 		return Mosaic{}, ErrBadGrid
 	}
@@ -84,12 +119,15 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	}
 	defer unlock()
 
-	left, err := s.freeLeft(ctx, u)
+	// Only to refuse early: what the mosaic takes is decided when it is reserved,
+	// right before its set is created.
+	now := s.now()
+	allowance, err := s.allowance(ctx, u, now)
 	if err != nil {
 		return Mosaic{}, err
 	}
-	if left == 0 {
-		return Mosaic{}, ErrMosaicLimit
+	if _, _, err := allowance.Choose(now, shown); err != nil {
+		return Mosaic{}, err
 	}
 	ctx, release, err := reservation.Acquire(ctx)
 	if err != nil {
@@ -109,10 +147,10 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	for i, t := range tiles {
 		stickers[i] = InputSticker{PNG: t, Emoji: []string{MosaicEmoji}}
 	}
-	title := s.packTitle(s.titles.Mosaic, left < 0)
-	p, err := s.createPack(ctx,
+	title := s.packTitle(s.titles.Mosaic, allowance.pro(now))
+	p, err := s.createMosaic(ctx,
 		NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers},
-		NewPack{User: u.ID, Grid: g}, false)
+		NewUse{User: u.ID, Shown: shown, Title: title, Grid: g})
 	if err != nil {
 		return Mosaic{}, err
 	}
@@ -139,38 +177,32 @@ func (s *Service) emojiIDs(ctx context.Context, name string, n int) []string {
 	return ids
 }
 
-// freeLeft is how many free mosaics the user has left, -1 with Pro.
-func (s *Service) freeLeft(ctx context.Context, u User) (int, error) {
-	set, err := s.repo.Settings(ctx, u.ID)
+func (s *Service) allowance(ctx context.Context, u User, now time.Time) (Allowance, error) {
+	a, err := s.repo.Allowance(ctx, u.ID, now)
 	if err != nil {
-		return 0, fmt.Errorf("settings: %w", err)
+		return Allowance{}, fmt.Errorf("mosaic allowance: %w", err)
 	}
-	now := s.now()
-	if set.Pro(now) {
-		return -1, nil
-	}
-	used, err := s.repo.MosaicsSince(ctx, u.ID, now.Add(-FreeWindow))
-	if err != nil {
-		return 0, fmt.Errorf("count mosaics: %w", err)
-	}
-	return max(0, FreeMosaics-used), nil
+	return a, nil
 }
 
-// ProStatus is what /pro shows.
+// ProStatus is the user's plan.
 type ProStatus struct {
 	Until    time.Time // zero without Pro
 	FreeLeft int       // -1 with Pro
+	PaidLeft int       // mosaics left of the purchases, Pro or not
+	Pending  int       // mosaics whose outcome is unknown yet
 }
 
 // Status reports the user's plan.
 func (s *Service) Status(ctx context.Context, u User) (ProStatus, error) {
-	set, err := s.repo.Settings(ctx, u.ID)
+	now := s.now()
+	a, err := s.allowance(ctx, u, now)
 	if err != nil {
-		return ProStatus{}, fmt.Errorf("settings: %w", err)
+		return ProStatus{}, err
 	}
-	if set.Pro(s.now()) {
-		return ProStatus{Until: set.ProUntil, FreeLeft: -1}, nil
+	st := ProStatus{FreeLeft: a.freeLeft(now), PaidLeft: a.paidLeft(), Pending: a.Pending}
+	if a.pro(now) {
+		st.Until = a.ProUntil
 	}
-	left, err := s.freeLeft(ctx, u)
-	return ProStatus{FreeLeft: left}, err
+	return st, nil
 }

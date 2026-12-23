@@ -33,6 +33,32 @@ func TestGrids(t *testing.T) {
 	}
 }
 
+func TestCropLoss(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		w, h int
+		g    stickerbot.Grid
+		want int // percent
+	}{
+		{"exact fit", 800, 600, stickerbot.Grid{Cols: 8, Rows: 6}, 0},
+		{"exact fit of a small grid", 3000, 1000, stickerbot.Grid{Cols: 3, Rows: 1}, 0},
+		{"panorama", 3000, 100, stickerbot.Grid{Cols: 10, Rows: 1}, 67},
+		{"tall panorama", 100, 3000, stickerbot.Grid{Cols: 1, Rows: 10}, 67},
+		{"sides", 800, 600, stickerbot.Grid{Cols: 5, Rows: 4}, 6},
+		{"top and bottom", 600, 800, stickerbot.Grid{Cols: 4, Rows: 5}, 6},
+		{"less than half a percent", 1000, 999, stickerbot.Grid{Cols: 4, Rows: 4}, 0},
+		{"a line: something stays", 25_000_000, 1, stickerbot.Grid{Cols: 10, Rows: 1}, 99},
+		{"unknown size", 0, 0, stickerbot.Grid{Cols: 3, Rows: 2}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, stickerbot.CropLoss(tt.w, tt.h, tt.g))
+		})
+	}
+}
+
 func TestGridValid(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

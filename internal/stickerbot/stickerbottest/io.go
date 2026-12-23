@@ -15,11 +15,19 @@ import (
 // FakeFiles downloads a file as its own id; Err fails every download.
 type FakeFiles struct {
 	Err error
+	// Script, if set, scripts the method "Download"; a pointer, since the fake
+	// is passed by value.
+	Script *Script
 }
 
 var _ stickerbot.Files = FakeFiles{}
 
-func (f FakeFiles) Download(_ context.Context, fileID string) ([]byte, error) {
+func (f FakeFiles) Download(ctx context.Context, fileID string) ([]byte, error) {
+	if f.Script != nil {
+		if err := f.Script.before(ctx, "Download"); err != nil {
+			return nil, err
+		}
+	}
 	if f.Err != nil {
 		return nil, f.Err
 	}
@@ -30,23 +38,28 @@ func (f FakeFiles) Download(_ context.Context, fileID string) ([]byte, error) {
 type FakeConverter struct {
 	W, H int
 	Err  error
-	// Transparent makes every sticker one with transparent pixels.
+	// Transparent makes every picture one with transparent pixels.
 	Transparent bool
-	// Script, if set, scripts the method "Sticker"; a pointer, since the fake
-	// is passed by value.
+	// Script, if set, scripts the methods "Sticker", "Tiles" and
+	// "TilesPreview"; a pointer, since the fake is passed by value.
 	Script *Script
 }
 
 var _ stickerbot.Converter = FakeConverter{}
 
-func (c FakeConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+// before runs the script of a method, if there is one, and then fails with Err.
+func (c FakeConverter) before(ctx context.Context, method string) error {
 	if c.Script != nil {
-		if err := c.Script.before(ctx, "Sticker"); err != nil {
-			return nil, err
+		if err := c.Script.before(ctx, method); err != nil {
+			return err
 		}
 	}
-	if c.Err != nil {
-		return nil, c.Err
+	return c.Err
+}
+
+func (c FakeConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+	if err := c.before(ctx, "Sticker"); err != nil {
+		return nil, err
 	}
 	return append([]byte("png:"), data...), nil
 }
@@ -62,15 +75,23 @@ func (c FakeConverter) Size(context.Context, []byte) (int, int, error) {
 	return c.W, c.H, c.Err
 }
 
-func (c FakeConverter) Tiles(_ context.Context, _ []byte, g stickerbot.Grid) ([][]byte, error) {
-	if c.Err != nil {
-		return nil, c.Err
+func (c FakeConverter) Tiles(ctx context.Context, _ []byte, g stickerbot.Grid) ([][]byte, error) {
+	if err := c.before(ctx, "Tiles"); err != nil {
+		return nil, err
 	}
 	out := make([][]byte, g.Tiles())
 	for i := range out {
 		out[i] = fmt.Appendf(nil, "tile-%d", i)
 	}
 	return out, nil
+}
+
+// TilesPreview names the grid and the file it was asked for.
+func (c FakeConverter) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, bool, error) {
+	if err := c.before(ctx, "TilesPreview"); err != nil {
+		return nil, false, err
+	}
+	return fmt.Appendf(nil, "mosaic:%dx%d:%s", g.Cols, g.Rows, data), c.Transparent, nil
 }
 
 // Cover returns an empty PNG of Telegram's size, which FakeSets accepts.

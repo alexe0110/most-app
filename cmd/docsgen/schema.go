@@ -107,7 +107,7 @@ func (s *schema) apply(file, src string) error {
 func ignored(stmt string) bool {
 	prefixes := []string{
 		"create index ", "create extension ", "create schema ", "create sequence ", "create function ", "create or replace function ",
-		"insert into ", "update ", "delete from ", "comment on ", "grant ",
+		"insert into ", "update ", "delete from ", "comment on ", "grant ", "lock table ",
 	}
 	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(stmt, p) })
 }

@@ -56,6 +56,20 @@ func (s Sender) TrySendPhoto(ctx context.Context, chatID int64, png []byte, capt
 	return msg.ID, nil
 }
 
+// TryEditPhoto puts another PNG with its caption into a photo message, with the
+// keyboard of WithKeyboard. Like TryEdit it takes "message is not modified" for
+// success.
+func (s Sender) TryEditPhoto(ctx context.Context, chatID int64, msgID int, png []byte, caption string, opts ...MsgOpt) error {
+	const name = "photo.png" // of the attached part; Media refers to it
+	start := time.Now()
+	_, err := s.api.EditMessageMedia(ctx, &bot.EditMessageMediaParams{
+		ChatID: chatID, MessageID: msgID, ReplyMarkup: collect(opts).editMarkup(),
+		Media: &models.InputMediaPhoto{Media: "attach://" + name, Caption: caption, MediaAttachment: bytes.NewReader(png)},
+	})
+	TraceAPI(ctx, s.log, "editMessageMedia", start)
+	return editError("editMessageMedia", err)
+}
+
 // IsRefusal reports an answer by which Telegram refused a call, a 4xx or a
 // flood limit: it did nothing. After any other error it may have acted.
 func IsRefusal(err error) bool {

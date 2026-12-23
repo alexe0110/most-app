@@ -105,6 +105,17 @@ func (s Sender) Send(ctx context.Context, chatID int64, text string, opts ...Msg
 
 // TrySend is Send that returns the error instead of logging it.
 func (s Sender) TrySend(ctx context.Context, chatID int64, text string, opts ...MsgOpt) (int, error) {
+	msg, err := s.TrySendMessage(ctx, chatID, text, opts...)
+	if err != nil || msg == nil {
+		return 0, err
+	}
+	return msg.ID, nil
+}
+
+// TrySendMessage is TrySend that returns the message as Telegram keeps it, for
+// a caller that must know what became of it: Telegram may accept a message and
+// silently drop the entities the bot may not use. The message may be nil.
+func (s Sender) TrySendMessage(ctx context.Context, chatID int64, text string, opts ...MsgOpt) (*models.Message, error) {
 	o := collect(opts)
 	params := &bot.SendMessageParams{ChatID: chatID, Text: text, LinkPreviewOptions: o.linkPreview(), Entities: o.entities}
 	if o.html {
@@ -117,12 +128,9 @@ func (s Sender) TrySend(ctx context.Context, chatID int64, text string, opts ...
 	msg, err := s.api.SendMessage(ctx, params)
 	TraceAPI(ctx, s.log, "sendMessage", start)
 	if err != nil {
-		return 0, apiError("sendMessage", err)
+		return nil, apiError("sendMessage", err)
 	}
-	if msg == nil {
-		return 0, nil
-	}
-	return msg.ID, nil
+	return msg, nil
 }
 
 // TryCopy copies a message to another chat without the "forwarded from" mark and

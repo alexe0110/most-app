@@ -162,6 +162,12 @@ func TestSender_keyboardOnTheWire(t *testing.T) {
 		{"photo keeps the keyboard", func(s Sender, ctx context.Context) {
 			_, _ = s.TrySendPhoto(ctx, 42, []byte("png"), "cap", WithKeyboard(sendTestKeyboard))
 		}, "sendPhoto", sendTestKeyboardJSON},
+		{"edited photo keeps the keyboard", func(s Sender, ctx context.Context) {
+			_ = s.TryEditPhoto(ctx, 42, 7, []byte("png"), "cap", WithKeyboard(sendTestKeyboard))
+		}, "editMessageMedia", sendTestKeyboardJSON},
+		{"edited photo with a nil keyboard clears it", func(s Sender, ctx context.Context) {
+			_ = s.TryEditPhoto(ctx, 42, 7, []byte("png"), "cap", WithKeyboard(nil))
+		}, "editMessageMedia", `{"inline_keyboard":[]}`},
 		{"edit without WithKeyboard keeps the old keyboard", func(s Sender, ctx context.Context) {
 			s.Edit(ctx, 42, 7, "hi")
 		}, "editMessageText", ""},
@@ -238,6 +244,34 @@ func TestSender_sendsTextOptions(t *testing.T) {
 
 	s.Delete(t.Context(), 42, 7)
 	require.Equal(t, "deleteMessage", srv.last(t).method)
+}
+
+// Telegram may take a message and drop its custom emoji: the caller sees what is
+// left of them.
+func TestSender_sendMessageReturnsWhatTelegramKept(t *testing.T) {
+	t.Parallel()
+	sent := []models.MessageEntity{{Type: models.MessageEntityTypeCustomEmoji, Length: 2, CustomEmojiID: "e1"}}
+	tests := []struct {
+		name, body string
+		want       []models.MessageEntity
+	}{
+		{"kept", `{"ok":true,"result":{"message_id":5,"entities":[{"type":"custom_emoji","offset":0,"length":2,"custom_emoji_id":"e1"}]}}`, sent},
+		{"dropped", `{"ok":true,"result":{"message_id":5,"text":"🧩"}}`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, srv, _ := newSendEnv(t, slog.LevelDebug)
+			srv.bodies = map[string]string{"sendMessage": tt.body}
+
+			msg, err := s.TrySendMessage(t.Context(), 42, "🧩", WithEntities(sent))
+
+			require.NoError(t, err)
+			require.JSONEq(t, `[{"type":"custom_emoji","offset":0,"length":2,"custom_emoji_id":"e1"}]`, srv.last(t).form["entities"])
+			require.Equal(t, 5, msg.ID)
+			require.Equal(t, tt.want, msg.Entities)
+		})
+	}
 }
 
 func TestSender_editNotModifiedIsSuccess(t *testing.T) {
