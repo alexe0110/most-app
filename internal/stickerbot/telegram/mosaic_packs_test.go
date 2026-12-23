@@ -19,16 +19,24 @@ import (
 // packShown is the newest message the user sees with the link of a mosaic.
 func (e *env) packShown() call {
 	e.t.Helper()
+	shown := e.packsShown()
+	require.NotEmpty(e.t, shown, "no link to a mosaic")
+	return shown[len(shown)-1]
+}
+
+// packsShown are the screens with the link of a mosaic, oldest first.
+func (e *env) packsShown() []call {
 	e.api.mu.Lock()
 	defer e.api.mu.Unlock()
-	for _, c := range slices.Backward(e.api.calls) {
-		if !c.failed && strings.Contains(c.form["reply_markup"], "https://t.me/addemoji/") {
-			return c
-		}
-	}
-	require.Fail(e.t, "no link to a mosaic")
-	return call{}
+	return slices.DeleteFunc(slices.Clone(e.api.calls), func(c call) bool { return !c.showsPack() })
 }
+
+func (c call) showsPack() bool {
+	return !c.failed && strings.Contains(c.form["reply_markup"], "https://t.me/addemoji/")
+}
+
+// assembled reports whether the call sends a mosaic put together in a message.
+func (c call) assembled() bool { return c.method == "sendMessage" && c.form["entities"] != "" }
 
 func TestMosaic(t *testing.T) {
 	e := defaultEnv(t)
@@ -104,6 +112,19 @@ func TestMosaicAfterThePurchase(t *testing.T) {
 	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
 }
 
+// The user deleted the preview, or it cannot be edited: the link still arrives.
+func TestMosaicResult_previewMessageGone(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	e.api.script("editMessageCaption", messageGone(), messageGone())
+
+	e.press(preview.named(t, makeIt))
+
+	require.NotEqual(t, preview.msg, e.packShown().msg, "in a new message")
+	require.Contains(t, e.packShown().form["text"], "Мозаика 5×4 готова")
+	require.Equal(t, 1, e.sets.Count("Create"))
+}
+
 // From /start to the link: the pack is given first and always. Only the assembled picture depends on
 // what Telegram allows the bot: without it the pack comes with how to use it.
 func TestMosaicResult(t *testing.T) {
@@ -113,13 +134,15 @@ func TestMosaicResult(t *testing.T) {
 	const done = "✅ Мозаика 5×4 готова. Открой пак и добавь его себе."
 	tests := []struct {
 		name    string
-		off     bool // STICKER_MOSAIC_MESSAGE=false
-		ans     answer
+		off     bool     // STICKER_MOSAIC_MESSAGE=false
+		link    answer   // to the edit with the link
+		ans     answer   // to the assembled picture
 		lostIDs bool     // the set exists, but its emoji are not known
 		undone  bool     // deleting the message fails
 		packs   []string // texts of the pack's message, in order
 		sent    int      // attempts to send the picture
 		deleted int      // attempts to delete it
+		moved   bool     // the link is in a new message, in place of the preview
 	}{
 		{name: "assembled", packs: []string{done}, sent: 1},
 		{name: "the message is off", off: true, packs: []string{byHand}},
@@ -127,15 +150,19 @@ func TestMosaicResult(t *testing.T) {
 		{name: "refused", ans: answer{code: http.StatusBadRequest, desc: "Bad Request: DOCUMENT_INVALID"}, packs: []string{done, byHand}, sent: 1},
 		{name: "flood limit", ans: tooManyRequests(30), packs: []string{done, byHand}, sent: 1},
 		{name: "answer lost", ans: lostAnswer(), packs: []string{done, byHand}, sent: 1},
+		{name: "bot blocked", ans: answer{code: http.StatusForbidden, desc: "Forbidden: bot was blocked by the user"}, packs: []string{done, byHand}, sent: 1},
 		{name: "emoji dropped", ans: answer{plain: true}, packs: []string{done, byHand}, sent: 1, deleted: 1},
 		{name: "emoji dropped, not deleted", ans: answer{plain: true}, undone: true, packs: []string{done, byHand}, sent: 1, deleted: 1},
+		{name: "link not edited in", link: serverError(), packs: []string{done}, sent: 1, moved: true},
+		{name: "link not edited in, the message is off", off: true, link: serverError(), packs: []string{byHand}, moved: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnvWith(t, fakeConverter(800, 600), func(d *telegram.Deps) { d.MosaicMessage = !tt.off })
 			e.text("/start")
 			preview := e.mosaicOf("ph1")
-			sent, deleted, edits := len(e.api.all("sendMessage")), len(e.api.all("deleteMessage")), len(e.api.all("editMessageCaption"))
+			deleted := len(e.api.all("deleteMessage"))
+			e.api.script("editMessageCaption", answer{}, tt.link) // the status comes first
 			e.api.script("sendMessage", tt.ans)
 			if tt.undone {
 				e.api.script("deleteMessage", serverError())
@@ -147,20 +174,28 @@ func TestMosaicResult(t *testing.T) {
 			e.press(preview.named(t, makeIt))
 
 			var packs []string
-			for _, c := range e.api.all("editMessageCaption")[edits+1:] { // after the status
-				require.Equal(t, preview.msg, c.msg)
+			for _, c := range e.packsShown() {
+				require.Equal(t, tt.moved, c.msg != preview.msg)
 				require.Len(t, c.labels(t), 1)
-				require.Contains(t, c.data(t)[0], "https://t.me/addemoji/")
 				packs = append(packs, c.form["text"])
 			}
 			require.Equal(t, tt.packs, packs)
-			require.Len(t, e.api.all("sendMessage"), sent+tt.sent, "one attempt")
-			require.Len(t, e.api.all("deleteMessage"), deleted+tt.deleted)
+			pictures := slices.DeleteFunc(e.api.all("sendMessage"), func(c call) bool { return !c.assembled() })
+			require.Len(t, pictures, tt.sent, "one attempt")
 			if tt.sent > 0 {
-				require.Less(t, e.api.index(t, "editMessageCaption", edits+1), e.api.index(t, "sendMessage", sent), "the link comes first")
+				require.Less(t, e.api.index(call.showsPack), e.api.index(call.assembled), "the link comes first")
 			}
-			if tt.deleted > 0 {
-				require.Equal(t, e.api.last(t, "sendMessage").msg, e.api.last(t, "deleteMessage").msg)
+			var gone []int
+			for _, c := range e.api.all("deleteMessage")[deleted:] {
+				gone = append(gone, c.msg)
+			}
+			switch {
+			case tt.moved:
+				require.Equal(t, []int{preview.msg}, gone)
+			case tt.deleted > 0:
+				require.Equal(t, []int{pictures[0].msg}, gone)
+			default:
+				require.Empty(t, gone)
 			}
 			require.Equal(t, 1, e.sets.Count("Create"), "never another set")
 			require.Len(t, e.repo.Live(userID), 1)

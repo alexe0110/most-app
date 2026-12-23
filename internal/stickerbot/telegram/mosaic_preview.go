@@ -42,56 +42,69 @@ func (h *handlers) previewMosaic(ctx context.Context, b *bot.Bot, q *models.Call
 		unlock()
 		return
 	}
-	if d.stage == stageMosaicRender && d.grid == g { // a double tap: it is being made
+	if d.stage == stageMosaicRender { // the render under way will see the grid
+		d.grid = g
+		ok = h.st.setChoice(tok, d)
 		unlock()
+		if !ok {
+			h.staleButton(ctx, b, q, tok, true)
+			return
+		}
 		h.answerSoon(ctx, b, q)
 		return
 	}
 	d.change()
 	d.stage, d.grid = stageMosaicRender, g
 	h.st.prompted(tok, d) // before the screen: a preview being made no longer counts
-	h.showDraft(ctx, b, &d, textMosaicPreviewWork, nil)
+	left := h.showDraft(ctx, b, &d, textMosaicPreviewWork, nil)
 	h.st.prompted(tok, d)
 	unlock()
 	h.answerSoon(ctx, b, q)
+	h.dropMessage(ctx, b, d.chat, left)
 	h.makeMosaicPreview(ctx, b, tok, d)
 }
 
 // makeMosaicPreview renders the mosaic of d's grid and shows it like makePreview
-// does the sticker.
+// does the sticker. The user may render one picture at a time, so a grid chosen
+// meanwhile is drawn here next, in place of the one no longer wanted.
 func (h *handlers) makeMosaicPreview(ctx context.Context, b *bot.Bot, tok string, d draft) {
 	u, ok := userOf(ctx, &models.User{ID: d.owner})
 	if !ok {
 		return
 	}
-	p, err := h.Svc.PreviewMosaic(ctx, u, stickerbot.MosaicChoice{
-		FileID: d.fileID, Grid: d.grid, Width: d.width, Height: d.height,
-	})
-	if err != nil {
-		h.logFailure(ctx, "preview mosaic", err)
-	}
-	left := h.showRender(ctx, b, tok, d, func(cur draft) bool {
+	for again := true; again; {
+		again = false
+		p, err := h.Svc.PreviewMosaic(ctx, u, stickerbot.MosaicChoice{
+			FileID: d.fileID, Grid: d.grid, Width: d.width, Height: d.height,
+		})
 		if err != nil {
-			h.mosaicPreviewFailed(ctx, b, tok, cur, err)
-			return false
+			h.logFailure(ctx, "preview mosaic", err)
 		}
-		cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
-		cur.width, cur.height = p.Width, p.Height
-		return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, p))
-	})
-	if left {
-		h.dropMessage(ctx, b, d.chat, d.msg)
+		left := h.showRender(ctx, b, tok, d, func(cur draft) int {
+			if cur.grid != d.grid && (err != nil || cur.grid != p.Grid) {
+				d, again = cur, true
+				return 0
+			}
+			if err != nil {
+				return h.mosaicPreviewFailed(ctx, b, tok, cur, err)
+			}
+			cur.stage, cur.grid, cur.grids = stageMosaic, p.Grid, p.Grids
+			cur.width, cur.height = p.Width, p.Height
+			return h.sendPreview(ctx, b, tok, cur, mosaicPreview(tok, p))
+		})
+		h.dropMessage(ctx, b, d.chat, left)
 	}
 }
 
 // mosaicPreviewFailed explains why there is no preview. A photo already on the
 // screen stays above the explanation. The sticker is still possible, whatever
 // the reason.
-func (h *handlers) mosaicPreviewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
+func (h *handlers) mosaicPreviewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) (left int) {
 	p := h.explainTo(d.owner, err)
 	d.stage = stageEmoji
-	h.showDraft(ctx, b, &d, p.text, mosaicFailKeyboard(tok, d, p.retry))
+	left = h.showDraft(ctx, b, &d, p.text, mosaicFailKeyboard(tok, d, p.retry))
 	h.st.prompted(tok, d)
+	return left
 }
 
 // mosaicPreview shows a mosaic before it is made.

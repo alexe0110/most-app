@@ -137,6 +137,9 @@ func TestMosaicPreview_photoNotReplaced(t *testing.T) {
 	}{
 		{"a new photo replaces it", badPhoto(), nil, "sendPhoto"},
 		{"message gone", messageGone(), nil, "sendPhoto"},
+		{"flood limit", tooManyRequests(30), nil, "sendPhoto"},
+		{"telegram is down", serverError(), nil, "sendPhoto"},
+		{"timeout after the edit", lostAnswer(), nil, "sendPhoto"},
 		{"no photo at all", badPhoto(), []answer{badPhoto()}, "sendMessage"},
 	}
 	for _, tt := range tests {
@@ -365,4 +368,58 @@ func TestMosaicPreview_unconfirmedOffersNoRetry(t *testing.T) {
 	e.press(preview.named(t, makeIt))
 	require.Contains(t, e.lastToast(), "недоступно")
 	require.Equal(t, 1, e.sets.Count("Create"))
+}
+
+func TestMosaicPreview_editAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		ans  answer
+	}{
+		{"not modified", answer{code: http.StatusBadRequest, desc: "Bad Request: message is not modified"}},
+		{"bot blocked", answer{code: http.StatusForbidden, desc: "Forbidden: bot was blocked by the user"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := defaultEnv(t)
+			first := e.mosaicOf("ph1")
+			sent := len(e.api.all("sendMessage"))
+			e.api.script("editMessageMedia", tt.ans)
+
+			e.press(first.named(t, "8×6 · 48"))
+
+			require.Len(t, e.api.all("sendPhoto"), 1, "nothing replaces the photo")
+			require.Len(t, e.api.all("sendMessage"), sent)
+			require.Len(t, e.api.all("deleteMessage"), 1, "only the first status")
+			e.requireNothingMade()
+		})
+	}
+}
+
+// The grid is switched but the photo cannot get the status: the new picture
+// takes the place of the old one, which does not stay in the chat.
+func TestMosaicPreview_statusNotPutOnThePhoto(t *testing.T) {
+	e := defaultEnv(t)
+	first := e.mosaicOf("ph1")
+	e.api.script("editMessageCaption", serverError())
+
+	e.press(first.named(t, "8×6 · 48"))
+	second := e.api.lastText(t)
+	require.Equal(t, "mosaic:8x6:ph1", second.photo)
+	e.press(second.named(t, backIt))
+	e.text("🔥")
+
+	e.requireStickerTextsOffMosaics()
+}
+
+func TestMosaicPreview_strangersTaps(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	for _, data := range preview.data(t) {
+		e.send(strangerPress(data))
+		require.Contains(t, e.lastToast(), "недоступно", data)
+	}
+	require.Equal(t, preview, e.api.lastText(t))
+	e.requireNothingMade()
+	e.press(preview.named(t, makeIt))
+	require.Len(t, e.repo.Live(userID), 1, "the owner's tap still works")
 }

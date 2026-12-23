@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -294,22 +295,12 @@ func (a *api) all(method string) []call {
 	return out
 }
 
-// index is the place of the n-th call of a method, from 0, among all calls.
-func (a *api) index(t *testing.T, method string, n int) int {
-	t.Helper()
+// index is the place of the first call that is wanted among all calls, -1 if
+// there is none.
+func (a *api) index(wanted func(call) bool) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for i, c := range a.calls {
-		if c.method != method {
-			continue
-		}
-		if n == 0 {
-			return i
-		}
-		n--
-	}
-	require.Failf(t, "no such call", "%s, %d short", method, n+1)
-	return 0
+	return slices.IndexFunc(a.calls, wanted)
 }
 
 // last returns the newest call of a method, failed or not.

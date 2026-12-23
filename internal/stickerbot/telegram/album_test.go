@@ -329,6 +329,44 @@ func TestAlbumNextToAPicture(t *testing.T) {
 	require.Equal(t, []int{4}, e.sets.Sizes(), "the album asked last")
 }
 
+// A preview that came as a new message is the lowest question: a typed emoji is
+// for its picture, though the album was asked about after that picture.
+func TestTypedEmojiAfterAPreviewBelowAnAlbum(t *testing.T) {
+	tests := []struct {
+		name  string
+		open  string // the button of the picture's question
+		photo answer
+		album bool // the emoji is for the album
+	}{
+		{"a mosaic", "st:m:", answer{}, false},
+		{"a sticker", "st:e:", answer{}, false},
+		{"a text on the old message", "st:m:", badPhoto(), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAlbumEnv(t)
+			e.photo("alone", "")
+			ask := e.api.lastText(t)
+			e.album("g", 1, 2)
+			album := e.api.lastText(t).button(t, "st:ae:")
+			e.api.script("sendPhoto", tt.photo)
+			e.press(ask.button(t, tt.open))
+
+			e.text("🔥")
+			e.timer.fire()
+
+			if tt.album {
+				require.Equal(t, []int{2}, e.sets.Sizes())
+				return
+			}
+			require.Contains(t, e.api.lastText(t).form["text"], "Эмодзи: 🔥")
+			require.Empty(t, e.sets.Calls(), "the album still waits")
+			e.tap(album)
+			require.Equal(t, []int{2}, e.sets.Sizes())
+		})
+	}
+}
+
 // An album ends the wait for a title, like a picture, and starts the pack that
 // /newpack named.
 func TestAlbumAndNewPack(t *testing.T) {

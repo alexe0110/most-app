@@ -334,4 +334,8 @@ func stickerEmoji() []string {
 // defaultEmoji tags a copied sticker that came without one.
 const defaultEmoji = "🙂"
 
-const textMediaBusy = "Сейчас много картинок в обработке. Попробуй чуть позже."
+const (
+	textMediaBusy = "Сейчас много картинок в обработке. Попробуй чуть позже."
+	// textUserBusy is for the user's own earlier work, whatever it is: a preview, a sticker, a mosaic or a cover.
+	textUserBusy = "Ещё выполняю твой прошлый запрос. Повтори чуть позже."
+)

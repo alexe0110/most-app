@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 
@@ -37,9 +36,10 @@ func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.Callb
 		unlock()
 		return
 	}
-	h.out(b).Answer(ctx, q.ID)
-	h.showDraft(ctx, b, &d, fmt.Sprintf(textMosaicWork, d.grid.Tiles()), nil)
+	left := h.showDraft(ctx, b, &d, fmt.Sprintf(textMosaicWork, d.grid.Tiles()), nil)
 	unlock()
+	h.answerSoon(ctx, b, q)
+	h.dropMessage(ctx, b, d.chat, left)
 	// The preview names free mosaics or nothing (Pro), never a purchased one.
 	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, d.grid, stickerbot.UseFree)
 	if err != nil {
@@ -52,17 +52,22 @@ func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.Callb
 
 // showMosaic gives the user the pack and then, if the bot can, the picture
 // assembled in a message. Without that message the pack comes with how to put
-// it together; the set is there either way, so nothing is made again.
+// it together; the set is there either way, so nothing is made again. A link
+// Telegram did not show is tried once more, whatever became of the picture.
 func (h *handlers) showMosaic(ctx context.Context, b *bot.Bot, d draft, m stickerbot.Mosaic) {
 	done := fmt.Sprintf(textMosaicDone, d.grid)
 	byHand := done + fmt.Sprintf(textMosaicByHand, d.grid.Rows, d.grid.Cols)
-	if !h.MosaicMessage || len(m.EmojiIDs) != d.grid.Tiles() {
-		h.showDraft(ctx, b, &d, byHand, openKeyboard(m.Pack))
-		return
+	assemble := h.MosaicMessage && len(m.EmojiIDs) == d.grid.Tiles()
+	text := byHand
+	if assemble {
+		text = done
 	}
-	h.showDraft(ctx, b, &d, done, openKeyboard(m.Pack))
-	if !h.sendMosaic(ctx, b, d, m.EmojiIDs) {
-		h.showDraft(ctx, b, &d, byHand, openKeyboard(m.Pack))
+	shown := h.showResult(ctx, b, &d, text, openKeyboard(m.Pack))
+	if assemble && !h.sendMosaic(ctx, b, d, m.EmojiIDs) {
+		text, shown = byHand, false
+	}
+	if !shown {
+		h.showResult(ctx, b, &d, text, openKeyboard(m.Pack))
 	}
 }
 
@@ -71,11 +76,11 @@ func (h *handlers) showMosaic(ctx context.Context, b *bot.Bot, d draft, m sticke
 // Premium, Telegram may refuse the message or keep it without the custom emoji;
 // such a message is deleted.
 func (h *handlers) sendMosaic(ctx context.Context, b *bot.Bot, d draft, ids []string) bool {
-	ctx, cancel := replyCtx(ctx)
+	sendCtx, cancel := replyCtx(ctx)
 	defer cancel()
 	out := h.out(b)
 	text, entities := mosaicMessage(d.grid, ids)
-	msg, err := out.TrySendMessage(ctx, d.chat, text, tg.WithEntities(entities))
+	msg, err := out.TrySendMessage(sendCtx, d.chat, text, tg.WithEntities(entities))
 	switch {
 	case err != nil:
 		out.LogFailure(ctx, logLevel(err), "send mosaic", err)
@@ -86,7 +91,7 @@ func (h *handlers) sendMosaic(ctx context.Context, b *bot.Bot, d draft, ids []st
 		return true
 	}
 	h.Log.WarnContext(ctx, "telegram dropped the custom emoji of a mosaic")
-	out.LogFailure(ctx, slog.LevelWarn, "delete mosaic without emoji", out.TryDelete(ctx, d.chat, msg.ID))
+	h.dropMessage(ctx, b, d.chat, msg.ID)
 	return false
 }
 

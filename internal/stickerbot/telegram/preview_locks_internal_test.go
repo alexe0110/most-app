@@ -1,7 +1,9 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,6 +31,8 @@ type memoryAPI struct {
 	held  map[string]chan struct{}
 	// panics is a method whose call panics, "" for none.
 	panics string
+	// plain makes Telegram drop the entities of a message it takes.
+	plain bool
 }
 
 type memoryCall struct {
@@ -37,6 +41,9 @@ type memoryCall struct {
 }
 
 func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err // like a real client: nothing is sent
+	}
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	a.mu.Lock()
 	a.calls = append(a.calls, memoryCall{method, r.FormValue("text") + r.FormValue("caption"), time.Now()})
@@ -53,7 +60,11 @@ func (a *memoryAPI) Do(r *http.Request) (*http.Response, error) {
 	}
 	body := `{"ok":true,"result":true}`
 	if strings.HasPrefix(method, "send") || strings.HasPrefix(method, "edit") {
-		body = `{"ok":true,"result":{"message_id":9,"chat":{"id":7}}}`
+		entities := cmp.Or(r.FormValue("entities"), "[]")
+		if a.plain {
+			entities = "[]"
+		}
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":9,"chat":{"id":7},"entities":%s}}`, entities)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -155,7 +166,7 @@ func TestPreviewLockWaitExpires(t *testing.T) {
 				require.Equal(t, []memoryCall{tt.want}, m.api.sent())
 				_, active := m.h.st.peek(tok, lockUser)
 				require.Equal(t, tt.replaced, active)
-				require.False(t, m.h.st.setEmoji(tok, d), "an emoji chosen too late does not bring it back")
+				require.False(t, m.h.st.setChoice(tok, d), "an emoji chosen too late does not bring it back")
 				require.Empty(t, m.sets.Calls())
 				require.Empty(t, m.h.st.locks)
 			})

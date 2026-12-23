@@ -3,10 +3,12 @@ package imaging_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"image/png"
 	"math/rand/v2"
 	"testing"
@@ -143,6 +145,77 @@ func TestPreviewMatchesTheMosaic(t *testing.T) {
 				draw.Draw(want, want.Rect, made, middle, draw.Over)
 				at := image.Pt(i%p.Grid.Cols, i/p.Grid.Cols).Mul(stickerbot.TileSize).Add(middle)
 				require.Equal(t, want.At(0, 0), color.RGBAModel.Convert(shown.At(at.X, at.Y)), "tile %d", i)
+			}
+		})
+	}
+}
+
+// sideways is a JPEG stored w×h that its EXIF turns by a quarter.
+func sideways(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}))
+	// A TIFF header and one IFD entry: Orientation (0x0112), a SHORT, 6.
+	tiff := []byte{'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0}
+	body := append([]byte("Exif\x00\x00"), tiff...)
+	app1 := append(binary.BigEndian.AppendUint16([]byte{0xff, 0xe1}, uint16(len(body)+2)), body...)
+	raw := buf.Bytes()
+	return append(append(append([]byte{}, raw[:2]...), app1...), raw[2:]...)
+}
+
+// The percent named under the preview is what the picture on it really lacks.
+// Red grows from left to right and green from top to bottom, so the colors at
+// the preview's edges tell how much of the picture is left.
+func TestCropLossMatchesTheCrop(t *testing.T) {
+	gradient := func(w, h int) *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.SetNRGBA(x, y, color.NRGBA{R: uint8(255 * x / max(1, w-1)), G: uint8(255 * y / max(1, h-1)), A: 255})
+			}
+		}
+		return img
+	}
+	encode := func(img image.Image) []byte {
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, img))
+		return buf.Bytes()
+	}
+	tests := []struct {
+		name          string
+		data          []byte
+		width, height int // as shown
+		turned        bool
+	}{
+		{"wide panorama", encode(gradient(3000, 100)), 3000, 100, false},
+		{"tall panorama", encode(gradient(100, 3000)), 100, 3000, false},
+		{"square", encode(gradient(600, 600)), 600, 600, false},
+		{"turned by exif", sideways(t, gradient(900, 300)), 300, 900, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := stickerbot.NewService(stickerbot.Ports{
+				Repo: stickerbottest.NewFakeRepo(time.Now), Files: oneFile(tt.data), Converter: imaging.Converter{},
+				Sets: stickerbottest.NewFakeSets(), Payments: &stickerbottest.FakePayments{},
+			}, "most_stickers_bot", stickerbot.Titles{Stickers: "s", Mosaic: "m"})
+			for _, g := range stickerbot.Grids(tt.width, tt.height) {
+				p, err := svc.PreviewMosaic(t.Context(), stickerbot.User{ID: "user-1", TgID: 1},
+					stickerbot.MosaicChoice{FileID: "f", Grid: g})
+				require.NoError(t, err)
+				require.Equal(t, [2]int{tt.width, tt.height}, [2]int{p.Width, p.Height})
+
+				shown, err := png.Decode(bytes.NewReader(p.PNG))
+				require.NoError(t, err)
+				at := func(x, y int) color.RGBA { return color.RGBAModel.Convert(shown.At(x, y)).(color.RGBA) }
+				b := shown.Bounds()
+				right, bottom := at(b.Max.X-1, 0), at(0, b.Max.Y-1)
+				across, down := float64(right.R)-float64(at(0, 0).R), float64(bottom.G)-float64(at(0, 0).G)
+				if tt.turned { // a quarter turn swaps the gradients and reverses one
+					across = float64(at(0, 0).G) - float64(right.G)
+					down = float64(bottom.R) - float64(at(0, 0).R)
+				}
+				kept := across / 255 * down / 255
+				require.InDelta(t, p.CropLoss, 100*(1-kept), 2.5, "%s", g)
 			}
 		})
 	}

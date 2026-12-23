@@ -234,7 +234,7 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 	if res.NewPack {
 		text = fmt.Sprintf(textAddedNew, h.Svc.ShortTitle(res.Pack.Title))
 	}
-	h.showDraft(ctx, b, &d, text, openKeyboard(res.Pack))
+	h.showResult(ctx, b, &d, text, openKeyboard(res.Pack))
 	if res.Sticker.UniqueID == "" {
 		return
 	}
@@ -257,16 +257,18 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)
 	if !locked {
-		h.showDraft(ctx, b, &d, p.text, nil)
+		h.showResult(ctx, b, &d, p.text, nil)
 		return
 	}
+	left := 0
+	defer func() { h.dropMessage(ctx, b, d.chat, left) }() // after the lock
 	defer unlock()
 	owner, used := h.st.used.Get(tok)
 	if !p.retry || !used || owner != d.owner || (d.image && !h.st.latest(tok, d.owner)) {
-		h.showDraft(ctx, b, &d, p.text, nil)
+		left = h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
-	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
+	left, _ = h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
 		if mosaicRefused(err) {
 			return p.text, mosaicLimitKeyboard(tok, d)
 		}

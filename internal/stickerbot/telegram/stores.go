@@ -39,6 +39,7 @@ type draft struct {
 	chat        int64  // where the result goes
 	revision    uint64 // invalidates a preview in flight, and old buttons that add or make something, when the choice changes
 	msg         int    // the message the result replaces; 0 sends a new one
+	left        int    // the photo the draft moved off, until a new message stands in for it; msg is 0 meanwhile
 	photo       photoKind
 	transparent bool // the sticker has transparent pixels, which the photo shows white
 	// The mosaic of an image: the grid shown or being drawn (zero: the service
@@ -86,6 +87,9 @@ func (d *draft) change() {
 	d.revision++
 }
 
+// leavePhoto moves the draft off its photo: the next screen is a new message.
+func (d *draft) leavePhoto() { d.left, d.msg, d.photo = d.msg, 0, noPhoto }
+
 // titleWait is the title the user is typing: for the next new pack or, if
 // rename names a pack, for that one. Only the former has to do with the pending
 // title in the database.
@@ -115,7 +119,7 @@ type receiptPick struct {
 type stores struct {
 	drafts   *tg.TTLMap[string, draft]
 	used     *tg.TTLMap[string, int64]
-	mu       sync.Mutex // guards locks, and setEmoji against endRender
+	mu       sync.Mutex // guards locks, and setChoice against endRender
 	locks    map[int64]*dialogLock
 	last     *tg.TTLMap[int64, string]
 	titles   *tg.TTLMap[int64, titleWait]
@@ -279,10 +283,10 @@ func (s *stores) prompted(tok string, d draft) {
 	}
 }
 
-// setEmoji stores d, a draft peeked in stageRender, with its new emoji. It
-// reports false if endRender was first: a draft put back then would wait for a
-// render nobody makes.
-func (s *stores) setEmoji(tok string, d draft) bool {
+// setChoice stores d, a draft peeked while its preview is being made, with its
+// new emoji or grid. It reports false if endRender was first: a draft put back
+// then would wait for a render nobody makes.
+func (s *stores) setChoice(tok string, d draft) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.drafts.Get(tok); !ok || cur.revision != d.revision {

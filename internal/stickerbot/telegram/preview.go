@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -66,17 +67,16 @@ func (h *handlers) answerSoon(ctx context.Context, b *bot.Bot, q *models.Callbac
 // The picture does not depend on the emoji: a preview on the screen gets a new
 // caption, and one being made will show the emoji the draft has by then. Only
 // without either render is true: the caller unlocks and calls makePreview. left
-// is a mosaic's photo the choice leaves behind, for the caller to delete then.
-// ok is false if the preview being made has just been given up, and the draft
-// with it.
+// is the photo the choice leaves behind, for the caller to delete then. ok is
+// false if the preview being made has just been given up, and the draft with it.
 func (h *handlers) emojiChosen(ctx context.Context, b *bot.Bot, tok string, d *draft) (render bool, left int, ok bool) {
 	if d.stage == stageRender {
-		return false, 0, h.st.setEmoji(tok, *d)
+		return false, 0, h.st.setChoice(tok, *d)
 	}
 	d.change()
 	if d.photo == stickerPhoto {
 		d.stage = stagePreview
-		h.showDraftAs(ctx, b, d, func(d draft) (string, *models.InlineKeyboardMarkup) {
+		left, _ = h.showDraftAs(ctx, b, d, func(d draft) (string, *models.InlineKeyboardMarkup) {
 			return previewCaption(d), previewKeyboard(tok, d)
 		})
 	} else {
@@ -97,57 +97,54 @@ func (h *handlers) makePreview(ctx context.Context, b *bot.Bot, tok string, d dr
 	if err != nil {
 		h.logFailure(ctx, "preview sticker", err)
 	}
-	left := h.showRender(ctx, b, tok, d, func(cur draft) bool {
+	left := h.showRender(ctx, b, tok, d, func(cur draft) int {
 		if err != nil {
-			h.previewFailed(ctx, b, tok, cur, err)
-			return false
+			return h.previewFailed(ctx, b, tok, cur, err)
 		}
 		cur.stage, cur.transparent = stagePreview, p.Transparent
 		return h.sendPreview(ctx, b, tok, cur, stickerPreview(tok, p.PNG))
 	})
-	if left {
-		h.dropMessage(ctx, b, d.chat, d.msg)
-	}
+	h.dropMessage(ctx, b, d.chat, left)
 }
 
 // showRender shows a finished render, or why there is none, by show. The render
 // ran without the dialogue lock and counts only if the draft still waits for it:
-// a new image, a cancel, a mosaic or deleted data leave it nothing to show. It
-// reports whether d's message, the status, is left over, as show does; the
+// a new image, a cancel, a mosaic or deleted data leave it nothing to show but
+// its status, d's message. It returns the message left over, as show does; the
 // caller deletes it after the lock, which the user's next action may be waiting
 // for.
-func (h *handlers) showRender(ctx context.Context, b *bot.Bot, tok string, d draft, show func(draft) (left bool)) bool {
+func (h *handlers) showRender(ctx context.Context, b *bot.Bot, tok string, d draft, show func(draft) (left int)) int {
 	waitCtx, cancel := replyCtx(ctx)
 	defer cancel()
 	unlock, locked := h.st.lock(waitCtx, d.owner)
 	if !locked {
 		// Nobody else would end this stage: the user starts over with the picture.
 		if !h.st.endRender(tok, d.revision) {
-			return true
+			return d.msg
 		}
-		h.showDraft(ctx, b, &d, textFailed, nil)
-		return false
+		h.showResult(ctx, b, &d, textFailed, nil)
+		return 0
 	}
 	defer unlock()
 	cur, ok := h.st.peek(tok, d.owner)
 	if !ok || cur.revision != d.revision {
-		return true
+		return d.msg
 	}
 	return show(cur)
 }
 
 // previewFailed explains why there is no preview. Nothing was added; the emoji
 // buttons come back if another try may work.
-func (h *handlers) previewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) {
+func (h *handlers) previewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) (left int) {
 	p := h.explainTo(d.owner, err)
 	if !p.retry {
 		h.st.discardImage(d.owner)
-		h.showDraft(ctx, b, &d, p.text, nil)
-		return
+		return h.showDraft(ctx, b, &d, p.text, nil)
 	}
 	d.stage = stageEmoji
-	h.showDraft(ctx, b, &d, p.text, draftKeyboard(tok, d))
+	left = h.showDraft(ctx, b, &d, p.text, draftKeyboard(tok, d))
 	h.st.prompted(tok, d)
+	return left
 }
 
 // photoBudget is the photo's part of replyBudget. The rest is kept for the text
@@ -177,15 +174,15 @@ func stickerPreview(tok string, png []byte) preview {
 	}}
 }
 
-// sendPreview shows the photo and reports whether d's message is left over: the
-// status, or a photo that could not be replaced in place. It runs under the
+// sendPreview shows the photo and returns the message a new one stands in for:
+// the status, or a photo that could not be replaced in place. It runs under the
 // dialogue lock, for at most replyBudget with the text that may replace the
 // photo: so the photo never comes after the screen of a newer choice, and a tap
 // on its buttons waits until the draft knows it. A photo Telegram did not take,
 // or may not have taken, gives way to a text with the same choice. The buttons
 // of a photo that did arrive then act on the same draft, until the choice
 // changes.
-func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d draft, p preview) bool {
+func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d draft, p preview) (left int) {
 	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	out := h.out(b)
@@ -194,7 +191,7 @@ func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d dr
 	case tg.IsBlocked(err):
 		out.LogFailure(ctx, slog.LevelInfo, "send preview", err)
 		h.st.discardImage(d.owner)
-		return false
+		return 0
 	case err != nil:
 		out.LogFailure(ctx, slog.LevelWarn, "send preview", err)
 		shown = d
@@ -209,8 +206,12 @@ func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d dr
 			shown.photo, shown.msg = p.photo, d.msg
 		}
 	}
+	if shown.msg != d.msg {
+		h.st.askedNow(d.owner, prompt{image: tok}) // the question is a new message now
+		left, shown.left = cmp.Or(d.msg, d.left), 0
+	}
 	h.st.prompted(tok, shown)
-	return shown.msg != d.msg
+	return left
 }
 
 // showPhoto puts the photo of p in place of the one on d's message, or sends it
@@ -237,9 +238,10 @@ func (h *handlers) showPhoto(ctx context.Context, b *bot.Bot, d draft, p preview
 	return shown, err
 }
 
-// dropMessage deletes a message that a newer one stands for: the status of a
-// preview, which has no buttons, or a photo that could not become the next
-// screen. If it stays, what its buttons may still do is up to the draft.
+// dropMessage deletes a message the chat no longer needs: the status of a
+// preview, which has no buttons, a photo that could not become the next screen,
+// or a mosaic without its emoji. If it stays, what its buttons may still do is
+// up to the draft.
 func (h *handlers) dropMessage(ctx context.Context, b *bot.Bot, chat int64, msg int) {
 	if msg == 0 {
 		return
@@ -297,8 +299,9 @@ func (h *handlers) addImage(ctx context.Context, b *bot.Bot, q *models.CallbackQ
 		return
 	}
 	h.out(b).Answer(ctx, q.ID)
-	h.showDraft(ctx, b, &d, textWorking, nil)
+	left := h.showDraft(ctx, b, &d, textWorking, nil)
 	unlock()
+	h.dropMessage(ctx, b, d.chat, left)
 	h.addSticker(ctx, b, tok, d, emoji)
 }
 
