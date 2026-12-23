@@ -6,21 +6,30 @@ from struct import pack
 import zlib
 
 
-def named_bytes(name, data):
+def named_bytes(name: str, data: bytes) -> BytesIO:
     stream = BytesIO(data)
     stream.name = name
     return stream
 
 
-def pdf(name):
+def large_pdf(name: str) -> BytesIO:
+    """A PDF over the 20 MB that a bot may download: too large for the cloud, fine for Telegram."""
+    return pdf(name, padding=21 * 1024 * 1024)
+
+
+def pdf(name: str, padding: int = 0) -> BytesIO:
+    """One page with the name on it; padding bytes go into an object that no page uses."""
     content = f"BT /F1 14 Tf 20 100 Td ({name}) Tj ET".encode("ascii")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 150] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 150] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream",
     ]
+    if padding:
+        objects.append(f"<< /Length {padding} >>\nstream\n".encode() + bytes(padding) + b"\nendstream")
     data = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for i, obj in enumerate(objects, 1):
@@ -34,8 +43,9 @@ def pdf(name):
     return named_bytes(name + ".pdf", bytes(data))
 
 
-def png(name):
-    def chunk(kind, payload):
+def png(name: str) -> BytesIO:
+    """A small picture whose colours depend on the name."""
+    def chunk(kind: bytes, payload: bytes) -> bytes:
         return pack(">I", len(payload)) + kind + payload + pack(">I", zlib.crc32(kind + payload))
 
     size = 64

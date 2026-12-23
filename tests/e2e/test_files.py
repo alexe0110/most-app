@@ -1,0 +1,213 @@
+"""Most Files scenarios: whole paths of a user through Telegram, the dev bot and the cloud.
+
+Expectations come from docs/products/most-files.md. Run one at a time: make test-e2e BOT=files SCENARIO=f1.
+"""
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from config import require
+from screens_files import (ALREADY_SAVED, BACK, CHANGE_DATE, DELETE_REMINDER, GOOGLE, INBOX, INLINE_ON, NO_CLOUD, OTHER,
+                           SEND, SET_EXPIRY, SORT, TO_INBOX, TOO_LARGE, WORK, YANDEX, Cloud, Counts, category_count,
+                           counts, document_label, inline_result, is_all_loaded, is_card, is_edited, is_file_left,
+                           is_saved, is_stored)
+from steps_files import (change_category, delete_document, find, open_card, open_catalog, open_settings, pick_category,
+                         read_counts, rename, reopen_until_stored, save_images_one_by_one, save_one, send_group,
+                         send_inline_result, set_reminder)
+from synthetic import large_pdf, pdf, png
+from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, starts, text_of
+
+
+# 21 MB takes about three minutes at 1 Mbit/s.
+LARGE_UPLOAD_TIMEOUT = 600
+
+
+async def test_f1(chat: BotChat, run_name: str) -> None:
+    """One document from the first save to the deletion, without a cloud.
+
+    Save an image, get it back, rename it, move it to another category, set, change and remove a reminder,
+    find it in the catalog, by search and from another chat, delete it.
+    """
+    title, renamed = run_name, f"{run_name}-new"
+    image = png(title)
+
+    chat.stage("Исходные счётчики")
+    settings = await open_settings(chat, NO_CLOUD)
+    require(has_button(settings, INLINE_ON), "Включи «Из любого чата» в /settings dev-бота.")
+    before, at_work = counts(settings), category_count(await open_catalog(chat), WORK)
+
+    chat.stage("Сохранение")
+    sent = await save_one(chat, image, title)
+    card = await chat.wait(sent, lambda m: is_card(m, title, OTHER), "Карточка документа")
+
+    chat.stage("Прислать")
+    await chat.click(card, SEND)
+    received = await chat.wait(card, lambda m: m.document and text_of(m) == f"{title} · {OTHER}", "Файл от бота")
+    require(await chat.download(received) == image.getvalue(), "Бот прислал не те байты.")
+
+    chat.stage("Название и категория")
+    card = await rename(chat, card, title, renamed)
+    require(is_card(card, renamed, OTHER), "После переименования изменилась категория.")
+    card = await change_category(chat, card, renamed, WORK)
+
+    chat.stage("Срок")
+    today = datetime.now(ZoneInfo("Asia/Almaty")).date()
+    expires, later = today + timedelta(days=60), today + timedelta(days=90)
+    await chat.click(card, SET_EXPIRY)
+    card = await set_reminder(chat, card, renamed, expires, days=30)
+    await chat.click(card, f"⏰ до {expires:%d.%m.%Y}")
+    reminder = await chat.wait(card, lambda m: starts(m, f"«{renamed}» — срок до {expires:%d.%m.%Y}"), "Экран срока")
+    await chat.click(reminder, CHANGE_DATE)
+    card = await set_reminder(chat, reminder, renamed, later, days=7)
+    await chat.click(card, f"⏰ до {later:%d.%m.%Y}")
+    reminder = await chat.wait(card, lambda m: starts(m, f"«{renamed}» — срок до {later:%d.%m.%Y}"), "Экран срока")
+    await chat.click(reminder, DELETE_REMINDER)
+    await chat.wait(reminder, lambda m: is_card(m, renamed, WORK) and has_button(m, SET_EXPIRY), "Карточка без срока")
+
+    chat.stage("Каталог")
+    catalog = await open_catalog(chat)
+    require(category_count(catalog, WORK) == at_work + 1, "Счётчик категории вырос не на 1.")
+    await chat.click(catalog, f"{WORK} ({at_work + 1})")
+    page = await chat.wait(catalog, lambda m: starts(m, f"{WORK} · {at_work + 1} документ"), "Страница категории")
+    require(document_label(page, renamed), "Документа нет на первой странице категории.")
+    card = await open_card(chat, page, renamed)
+    await chat.click(card, BACK)
+    await chat.wait(card, lambda m: starts(m, f"{WORK} · ") and document_label(m, renamed), "Снова страница категории")
+
+    chat.stage("Поиск и inline")
+    await find(chat, renamed)
+    results = await chat.inline(renamed, lambda found: inline_result(found, renamed), "Документ в inline")
+    forwarded = await send_inline_result(chat, inline_result(results, renamed))
+    require(forwarded == image.getvalue(), "Inline отправил не те байты.")
+
+    chat.stage("Удаление")
+    await delete_document(chat, renamed)
+    await chat.inline(renamed, lambda found: not inline_result(found, renamed), "Документа нет в inline")
+    require(category_count(await open_catalog(chat), WORK) == at_work, "Счётчик категории не вернулся.")
+    require(await read_counts(chat, NO_CLOUD) == before, "Счётчик документов не вернулся.")
+
+
+async def test_f2(chat: BotChat, run_name: str) -> None:
+    """The same PDF sent twice is one document: the bot shows the card of the first one."""
+    chat.stage("Исходные счётчики")
+    before = await read_counts(chat, NO_CLOUD)
+
+    chat.stage("Сохранение")
+    sent = await save_one(chat, pdf(run_name), run_name)
+    await chat.wait(sent, lambda m: is_card(m, run_name, OTHER), "Карточка документа")
+
+    chat.stage("Дубликат")
+    again = await chat.resend(sent)
+    await chat.wait(again, lambda m: starts(m, ALREADY_SAVED), "Ответ про дубликат")
+    await chat.wait(again, lambda m: is_card(m, run_name, OTHER), "Карточка первого документа")
+    require((await read_counts(chat, NO_CLOUD)).total == before.total + 1, "Документов стало больше не на 1.")
+
+    chat.stage("Удаление")
+    await delete_document(chat, run_name)
+    require(await read_counts(chat, NO_CLOUD) == before, "Счётчик документов не вернулся.")
+
+
+async def test_f3(chat: BotChat, run_name: str) -> None:
+    """Several files at once, without a cloud, and a file put into «Входящие».
+
+    Only an album of images offers a choice; PDFs and a mixed album go straight to the category.
+    """
+    images, pdfs, mixed, inbox = (f"{run_name}-{part}" for part in ("img", "pdf", "mix", "inbox"))
+
+    chat.stage("Исходные счётчики")
+    before = await read_counts(chat, NO_CLOUD)
+    catalog = await open_catalog(chat)
+    other, unsorted = category_count(catalog, OTHER), category_count(catalog, INBOX)
+
+    chat.stage("Альбом картинок")
+    sent, titles = await save_images_one_by_one(chat, [png(f"{images}-{i}") for i in range(3)], images)
+    await chat.wait(sent, lambda m: f"Сохранил 3 документа в «{OTHER}»" in text_of(m), "Итог альбома картинок")
+
+    chat.stage("Два PDF")
+    sent, more = await send_group(chat, [pdf(f"{pdfs}-{i}") for i in range(2)], pdfs)
+    titles += more
+    await pick_category(chat, sent, "Выбери категорию для 2 файлов:")
+    await chat.wait(sent, lambda m: f"Сохранил 2 документа в «{OTHER}»" in text_of(m), "Итог двух PDF")
+
+    chat.stage("Смешанный альбом")
+    sent, more = await send_group(chat, [png(f"{mixed}-0"), png(f"{mixed}-1"), pdf(f"{mixed}-2")], mixed)
+    titles += more
+    await pick_category(chat, sent, "Выбери категорию для 3 файлов:")
+    await chat.wait(sent, lambda m: f"Сохранил 3 документа в «{OTHER}»" in text_of(m), "Итог смешанного альбома")
+
+    chat.stage("Входящие")
+    sent = await save_one(chat, png(inbox), inbox, TO_INBOX)
+    await chat.wait(sent, lambda m: is_card(m, inbox, "Входящие"), "Карточка во «Входящих»")
+    catalog = await open_catalog(chat)
+    require(category_count(catalog, OTHER) == other + 8, "Счётчик «Другое» вырос не на 8.")
+    require(category_count(catalog, INBOX) == unsorted + 1, "Счётчик «Входящие» вырос не на 1.")
+    await chat.click(catalog, f"{INBOX} ({unsorted + 1})")
+    page = await chat.wait(catalog, lambda m: document_label(m, inbox), "Страница «Входящие»")
+    card = await open_card(chat, page, inbox)
+    require(has_button(card, SORT), "В карточке из «Входящих» нет «Разложить».")
+    require((await read_counts(chat, NO_CLOUD)).total == before.total + 9, "Документов стало больше не на 9.")
+
+    chat.stage("Удаление")
+    for title in (*titles, inbox):
+        await delete_document(chat, title)
+    require(await read_counts(chat, NO_CLOUD) == before, "Счётчик документов не вернулся.")
+
+
+async def test_f4(chat: BotChat, run_name: str) -> None:
+    """Documents with copies on Google Drive: the copy follows an edit and goes to the trash with the document."""
+    await cloud_path(chat, run_name, GOOGLE)
+
+
+async def test_f5(chat: BotChat, run_name: str) -> None:
+    """Documents with copies on Yandex Disk: the bot never changes a copy it has made and says so."""
+    await cloud_path(chat, run_name, YANDEX)
+
+
+async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
+    """Save an image and an album, edit a document, save a file over the limit, delete everything."""
+    title, renamed, images, large = (f"{run_name}-{part}" for part in ("doc", "new", "img", "large"))
+    edited_file = cloud.edited_file.format(old=title, new=renamed)
+
+    chat.stage("Исходные счётчики")
+    before = await read_counts(chat, cloud.connected)
+
+    chat.stage("Один документ")
+    sent = await save_one(chat, png(title), title)
+    await chat.wait(sent, lambda m: is_card(m, title, OTHER) and is_stored(m, cloud, f"{title}.png", OTHER),
+                    "Карточка с копией в облаке", UPLOAD_TIMEOUT)
+
+    chat.stage("Альбом")
+    album, titles = await save_images_one_by_one(chat, [png(f"{images}-{i}") for i in range(3)], images)
+    await chat.wait(album, lambda m: is_all_loaded(m, titles), "Итог загрузки альбома", UPLOAD_TIMEOUT)
+    for name in titles:
+        chat.dump.check_by_hand(cloud.check.format(file=f"{name}.png", folder=OTHER))
+
+    chat.stage("Название и категория")
+    card = await rename(chat, await open_card(chat, await find(chat, title), title), title, renamed)
+    card = await change_category(chat, card, renamed, WORK)
+    chat.dump.check_by_hand(cloud.check.format(file=edited_file, folder=cloud.edited_folder))
+    await chat.wait(card, lambda m: is_edited(m, cloud), "Что с копией после правки")
+    await reopen_until_stored(chat, renamed, cloud, edited_file, cloud.edited_folder)
+
+    chat.stage("Файл больше 20 МБ")
+    await save_one(chat, large_pdf(large), large, timeout=LARGE_UPLOAD_TIMEOUT)
+    # Soon after the album the file may get into the status of the album, which is above it in the chat.
+    await chat.wait(album, lambda m: is_saved(m, large), "Большой файл сохранён")
+    chat.dump.check_by_hand(cloud.check_large.format(file=f"{large}.pdf"))
+    card = await open_card(chat, await find(chat, large), large)
+    require(TOO_LARGE in text_of(card), "Карточка не говорит, что файл больше 20 МБ только в Telegram.")
+    expected = Counts(before.total + 5, before.in_cloud + 4, before.telegram_only + 1)
+    require(await read_counts(chat, cloud.connected) == expected, "Не сошлись счётчики /settings.")
+
+    chat.stage("Копия после правки")
+    # Right after the edit the card may still be the old one, so an update that failed shows only now.
+    card = await open_card(chat, await find(chat, renamed), renamed)
+    require(is_stored(card, cloud, edited_file, cloud.edited_folder), "Копия в облаке не обновилась после правки.")
+
+    chat.stage("Удаление")
+    for name in (renamed, *titles):
+        await delete_document(chat, name, cloud.delete_note)
+    await delete_document(chat, large)
+    require(await read_counts(chat, cloud.connected) == before, "Счётчики /settings не вернулись.")
+    # A background job moves the files to the trash, so its error comes on its own, after the deletion.
+    await chat.check_never_said(card, is_file_left, "Без ошибок удаления в облаке")

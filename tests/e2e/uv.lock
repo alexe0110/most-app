@@ -21,7 +21,7 @@ wheels = [
 ]
 
 [[package]]
-name = "most-files-e2e"
+name = "most-e2e"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
