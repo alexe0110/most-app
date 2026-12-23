@@ -13,7 +13,7 @@ Open the file for the task, not the whole of `docs/`. Before writing code skim t
 | Files: receive a file, album, limits | `most-files/saving.md` | `files-saving.md` |
 | Files: card, rename, category, expiry, delete | `most-files/card.md` | `files-sync.md`, `files-reminders.md` |
 | Files: list, search, inline | `most-files/search.md` | — |
-| Files: converter, metadata | `most-files/converter.md` | — |
+| Files: converter, metadata | `most-files/converter.md` | `files-saving.md` (PDF from an album, PDF draft) |
 | Files: connect a cloud, accounts, old copies, backup status | `most-files/cloud.md` | `files-cloud.md`, `files-sync.md` |
 | Files: export, delete my data | `most-files/data.md` | `files-deletion.md` |
 | Files: start, categories, common rules | `most-files.md` | — |
