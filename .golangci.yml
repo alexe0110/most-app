@@ -175,10 +175,8 @@ linters:
           files:
             - "**/cmd/docsgen/**"
           deny:
-            - pkg: github.com/alexe0110/most-app/internal/docsbot
-              desc: "docsgen reads bots from source; an import ties the core scope to their build"
-            - pkg: github.com/alexe0110/most-app/internal/stickerbot
-              desc: "docsgen reads bots from source; an import ties the core scope to their build"
+            - pkg: github.com/alexe0110/most-app/internal
+              desc: "docsgen reads bots from source; an import would tie the core scope to their build"
 
 formatters:
   enable:
