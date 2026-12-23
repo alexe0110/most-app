@@ -26,7 +26,7 @@ func (q *Queries) CountOpenPaymentCases(ctx context.Context) (int64, error) {
 }
 
 const getPayment = `-- name: GetPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = $1
 `
@@ -47,12 +47,13 @@ func (q *Queries) GetPayment(ctx context.Context, chargeID string) (StickersPaym
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const getPaymentForUpdate = `-- name: GetPaymentForUpdate :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = $1
 for update
@@ -74,12 +75,13 @@ func (q *Queries) GetPaymentForUpdate(ctx context.Context, chargeID string) (Sti
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const getPayments = `-- name: GetPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where charge_id = any($1::text[])
 `
@@ -106,6 +108,7 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 			&i.PeriodStart,
 			&i.PeriodEnd,
 			&i.Issue,
+			&i.Units,
 		); err != nil {
 			return nil, err
 		}
@@ -118,7 +121,7 @@ func (q *Queries) GetPayments(ctx context.Context, chargeIds []string) ([]Sticke
 }
 
 const getUserPayment = `-- name: GetUserPayment :one
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where user_id = $1
   and charge_id = $2
@@ -146,13 +149,14 @@ func (q *Queries) GetUserPayment(ctx context.Context, arg GetUserPaymentParams) 
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const insertPayment = `-- name: InsertPayment :one
-insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
-values ($1, $2, $3, $4, $5, $6, $7)
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, units, issue)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
 on conflict (charge_id) do nothing
 returning id
 `
@@ -164,6 +168,7 @@ type InsertPaymentParams struct {
 	Payload  string
 	Amount   int64
 	Product  pgtype.Text
+	Units    pgtype.Int4
 	Issue    pgtype.Text
 }
 
@@ -177,6 +182,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (p
 		arg.Payload,
 		arg.Amount,
 		arg.Product,
+		arg.Units,
 		arg.Issue,
 	)
 	var id pgtype.UUID
@@ -188,7 +194,7 @@ const insertRefundMarker = `-- name: InsertRefundMarker :one
 insert into stickers.payments (tg_user_id, charge_id, payload, amount, refunded_at)
 values ($1, $2, '', 0, $3)
 on conflict (charge_id) do nothing
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 `
 
 type InsertRefundMarkerParams struct {
@@ -215,12 +221,13 @@ func (q *Queries) InsertRefundMarker(ctx context.Context, arg InsertRefundMarker
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }
 
 const listUserPayments = `-- name: ListUserPayments :many
-select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+select id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 from stickers.payments
 where user_id = $1
 order by created_at desc, charge_id
@@ -257,6 +264,7 @@ func (q *Queries) ListUserPayments(ctx context.Context, arg ListUserPaymentsPara
 			&i.PeriodStart,
 			&i.PeriodEnd,
 			&i.Issue,
+			&i.Units,
 		); err != nil {
 			return nil, err
 		}
@@ -274,7 +282,7 @@ set refunded_at = $1,
     period_end  = coalesce($2::timestamptz, period_end)
 where charge_id = $3
   and refunded_at is null
-returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue
+returning id, user_id, tg_user_id, charge_id, payload, amount, created_at, refunded_at, product, period_start, period_end, issue, units
 `
 
 type MarkPaymentRefundedParams struct {
@@ -300,6 +308,7 @@ func (q *Queries) MarkPaymentRefunded(ctx context.Context, arg MarkPaymentRefund
 		&i.PeriodStart,
 		&i.PeriodEnd,
 		&i.Issue,
+		&i.Units,
 	)
 	return i, err
 }

@@ -44,6 +44,7 @@ type env struct {
 	repo         *stickerbottest.FakeRepo
 	sets         *stickerbottest.FakeSets
 	pay          *stickerbottest.FakePayments
+	svc          *stickerbot.Service
 	timer        *albumTimer
 	files        *stickerbottest.Script // of the downloads
 	now          time.Time
@@ -73,14 +74,14 @@ func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.D
 	e.b = b
 	clock := func() time.Time { return e.now }
 	e.repo = stickerbottest.NewFakeRepo(clock)
-	e.repo.FeedbackTgUsers[userID] = userTg
+	e.repo.TgUsers[userID] = userTg
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
-	svc := stickerbot.NewService(stickerbot.Ports{
+	e.svc = stickerbot.NewService(stickerbot.Ports{
 		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
 	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic}, stickerbot.WithClock(clock))
 	deps := telegram.Deps{
-		Log: slog.New(slog.DiscardHandler), Svc: svc, Support: fallback, FeedbackChatID: supportChat, AlbumTimer: e.timer.after,
+		Log: slog.New(slog.DiscardHandler), Svc: e.svc, Support: fallback, FeedbackChatID: supportChat, AlbumTimer: e.timer.after,
 		AdminTgID: adminTg, MosaicMessage: true,
 	}
 	change(&deps)

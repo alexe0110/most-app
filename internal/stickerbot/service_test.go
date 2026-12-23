@@ -212,7 +212,7 @@ func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				if tc.mosaic {
-					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1})
+					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 					done <- err
 				} else {
 					_, err := svc.AddSticker(t.Context(), alice, "photo", smile)

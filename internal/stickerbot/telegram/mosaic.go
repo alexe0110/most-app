@@ -40,7 +40,8 @@ func (h *handlers) onMakeMosaic(ctx context.Context, b *bot.Bot, q *models.Callb
 	h.out(b).Answer(ctx, q.ID)
 	h.showDraft(ctx, b, &d, fmt.Sprintf(textMosaicWork, d.grid.Tiles()), nil)
 	unlock()
-	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, d.grid)
+	// The preview names free mosaics or nothing (Pro), never a purchased one.
+	res, err := h.Svc.MakeMosaic(ctx, u, d.fileID, d.grid, stickerbot.UseFree)
 	if err != nil {
 		h.logFailure(ctx, "make mosaic", err)
 		h.failDraft(ctx, b, tok, d, err)

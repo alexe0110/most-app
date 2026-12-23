@@ -13,7 +13,7 @@ from stickers.users
 where tg_user_id = $1;
 
 -- name: DeleteUser :exec
--- Packs and settings go with the user (on delete cascade); payments stay for
--- refunds, unlinked (on delete set null).
+-- Packs, settings, mosaic attempts, events and support links go with the user (on
+-- delete cascade); payments stay for refunds, unlinked (on delete set null).
 delete from stickers.users
 where id = @id;

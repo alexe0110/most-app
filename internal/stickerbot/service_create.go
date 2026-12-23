@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // settleTimeout bounds each step that settles an attempt once Telegram may
@@ -79,16 +81,21 @@ func (s *Service) continues(title, prev string) bool {
 // second collision means something else is wrong.
 const createAttempts = 3
 
-// createPack creates the Telegram set and stores its pack. np gives the
-// pack's user, grid and the pack it replaces; its name, kind, title and count
-// come from set. Once the set exists the pack is stored on a settling
-// context: the request may expire, the set must not be left behind for it.
+// createPack creates the Telegram set of a sticker pack and stores the pack. np
+// gives the pack's user and the pack it replaces; its name, kind, title and
+// count come from set.
 func (s *Service) createPack(ctx context.Context, set NewSet, np NewPack, continued bool) (Pack, error) {
-	name, err := s.createSet(ctx, set, continued)
-	if err != nil {
+	var err error
+	if set.Name, err = s.createSet(ctx, set, continued); err != nil {
 		return Pack{}, err
 	}
-	np.Name, np.Kind, np.Title, np.Count = name, set.Kind, set.Title, len(set.Stickers)
+	return s.storePack(ctx, set, np)
+}
+
+// storePack stores the pack of a set that exists in Telegram, on a settling
+// context: the request may expire, the set must not be left behind for it.
+func (s *Service) storePack(ctx context.Context, set NewSet, np NewPack) (Pack, error) {
+	np.Name, np.Kind, np.Title, np.Count = set.Name, set.Kind, set.Title, len(set.Stickers)
 	sctx, cancel := settleCtx(ctx)
 	defer cancel()
 	p, err := s.repo.CreatePack(sctx, np)
@@ -100,9 +107,12 @@ func (s *Service) createPack(ctx context.Context, set NewSet, np NewPack, contin
 
 // settleStore settles a pack whose store failed, the set existing in
 // Telegram. The store may have committed and lost its answer, so the pack is
-// looked up first: found, it is the result. Not found, the set is deleted; a
-// set that cannot be deleted is reported with ErrOrphanSet. If the lookup
-// fails too, the set is kept and reported with ErrSetUnconfirmed.
+// looked up first: found, it is the result. A mosaic whose attempt is still
+// recorded is left to RecoverMosaic with ErrMosaicPending: the store may yet
+// commit, and what the mosaic took is not lost either way. Otherwise a pack
+// not found means the set is deleted; a set that cannot be deleted is reported
+// with ErrOrphanSet. If the lookup fails too, the set is kept and reported with
+// ErrSetUnconfirmed.
 func (s *Service) settleStore(ctx context.Context, np NewPack, storeErr error) (Pack, error) {
 	ctx, cancel := settleCtx(ctx) // a fresh budget: the store may have used up its own
 	defer cancel()
@@ -111,6 +121,8 @@ func (s *Service) settleStore(ctx context.Context, np NewPack, storeErr error) (
 	case err == nil:
 		s.log.WarnContext(ctx, "pack stored despite an error", "set", np.Name, "err", storeErr)
 		return p, nil
+	case np.Use != "" && !errors.Is(storeErr, ErrUseGone):
+		return Pack{}, fmt.Errorf("store pack of set %s: %w: %w; look up: %w", np.Name, ErrMosaicPending, storeErr, err)
 	case !errors.Is(err, ErrNotFound):
 		return Pack{}, fmt.Errorf("store pack of set %s: %w: %w; look up: %w", np.Name, ErrSetUnconfirmed, storeErr, err)
 	}
@@ -122,30 +134,85 @@ func (s *Service) settleStore(ctx context.Context, np NewPack, storeErr error) (
 	return Pack{}, fmt.Errorf("store pack: %w", storeErr)
 }
 
-// createSet creates a Telegram set and returns its name. A name is kept for
-// the attempt and replaced only when Telegram says it is taken, so a set
-// whose creation lost its answer is found by that name.
+// createSet creates a Telegram set and returns its name, taking another one
+// when Telegram says the name is taken.
 func (s *Service) createSet(ctx context.Context, set NewSet, continued bool) (string, error) {
+	var err error
 	for range createAttempts {
-		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("create sticker set: %w", err) // nothing sent yet
-		}
 		set.Name = s.setName(set.Kind, continued)
-		err := s.sets.Create(ctx, set)
+		if err = s.createOnce(ctx, set); !errors.Is(err, ErrNameTaken) {
+			break
+		}
+	}
+	return set.Name, err
+}
+
+// createMosaic reserves what the mosaic takes, creates its set and stores the
+// pack. The attempt is recorded under the set's name before Telegram is asked,
+// so whatever happens after leads to one of three ends: the pack is stored and
+// the attempt committed with it; there is no set and the attempt is released;
+// ErrMosaicPending leaves both to RecoverMosaic.
+func (s *Service) createMosaic(ctx context.Context, set NewSet, use NewUse) (Pack, error) {
+	var err error
+	for range createAttempts {
+		set.Name = s.setName(set.Kind, false)
+		use.ID, use.Set, use.At = UseID(uuid.NewString()), set.Name, s.now()
+		if err = s.reserve(ctx, use); err != nil {
+			return Pack{}, err
+		}
+		err = s.createOnce(ctx, set)
 		switch {
 		case err == nil:
-			return set.Name, nil
-		case errors.Is(err, ErrNameTaken):
-			continue
-		case definitive(err):
-			return "", fmt.Errorf("create sticker set: %w", err)
+			return s.storePack(ctx, set, NewPack{User: use.User, Grid: use.Grid, Use: use.ID})
+		case errors.Is(err, ErrSetUnconfirmed):
+			return Pack{}, fmt.Errorf("%w: %w", ErrMosaicPending, err)
 		}
-		if err := s.settleCreate(ctx, set, err); err != nil {
-			return "", err
+		s.release(ctx, use.ID)
+		if !errors.Is(err, ErrNameTaken) {
+			break
 		}
-		return set.Name, nil
 	}
-	return "", fmt.Errorf("create sticker set: %w", ErrNameTaken)
+	return Pack{}, err
+}
+
+// reserve records an attempt. After a failure other than a refusal the record
+// may exist with its answer lost, so it is released.
+func (s *Service) reserve(ctx context.Context, use NewUse) error {
+	err := s.repo.ReserveUse(ctx, use)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, ErrMosaicLimit) && !errors.Is(err, ErrPaidNotShown) {
+		s.release(ctx, use.ID)
+	}
+	return fmt.Errorf("reserve mosaic: %w", err)
+}
+
+// release gives back what an attempt without a set took. A failure is only
+// logged: RecoverMosaic finds no set and releases it.
+func (s *Service) release(ctx context.Context, id UseID) {
+	ctx, cancel := settleCtx(ctx)
+	defer cancel()
+	if _, err := s.repo.ReleaseUse(ctx, id); err != nil {
+		s.log.WarnContext(ctx, "release mosaic attempt", "use_id", id, "err", err)
+	}
+}
+
+// createOnce asks Telegram once for the set under its name, so a set whose
+// creation lost its answer is found by that name. ErrSetUnconfirmed if it may
+// exist; after any other error it does not.
+func (s *Service) createOnce(ctx context.Context, set NewSet) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("create sticker set: %w", err) // nothing sent yet
+	}
+	err := s.sets.Create(ctx, set)
+	switch {
+	case err == nil:
+		return nil
+	case definitive(err):
+		return fmt.Errorf("create sticker set: %w", err)
+	}
+	return s.settleCreate(ctx, set, err)
 }
 
 // settleCreate reads back a set whose creation got no clear answer. Only a

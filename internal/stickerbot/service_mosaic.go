@@ -40,7 +40,8 @@ type MosaicPreview struct {
 // quota is only reported: a user without free mosaics may look at any grid too.
 // It takes no user lock, since it touches no pack.
 func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (MosaicPreview, error) {
-	left, err := s.freeLeft(ctx, u)
+	now := s.now()
+	allowance, err := s.allowance(ctx, u, now)
 	if err != nil {
 		return MosaicPreview{}, err
 	}
@@ -71,7 +72,7 @@ func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (Mo
 	}
 	return MosaicPreview{
 		PNG: png, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
-		CropLoss: CropLoss(c.Width, c.Height, c.Grid), FreeLeft: left,
+		CropLoss: CropLoss(c.Width, c.Height, c.Grid), FreeLeft: allowance.freeLeft(now),
 	}, nil
 }
 
@@ -93,8 +94,10 @@ func (s *Service) CheckImage(ctx context.Context, u User, fileID string) error {
 	return nil
 }
 
-// MakeMosaic cuts the image into a grid of custom emoji and creates a set of them.
-func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid) (Mosaic, error) {
+// MakeMosaic cuts the image into a grid of custom emoji and creates a set of
+// them. shown is what the user was told the mosaic takes. ErrMosaicPending if
+// the outcome is unknown: RecoverMosaic settles it later.
+func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid, shown UseSource) (Mosaic, error) {
 	if !g.Valid() {
 		return Mosaic{}, ErrBadGrid
 	}
@@ -109,12 +112,15 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	}
 	defer unlock()
 
-	left, err := s.freeLeft(ctx, u)
+	// Only to refuse early: what the mosaic takes is decided when it is reserved,
+	// right before its set is created.
+	now := s.now()
+	allowance, err := s.allowance(ctx, u, now)
 	if err != nil {
 		return Mosaic{}, err
 	}
-	if left == 0 {
-		return Mosaic{}, ErrMosaicLimit
+	if _, _, err := allowance.Choose(now, shown); err != nil {
+		return Mosaic{}, err
 	}
 	ctx, release, err := reservation.Acquire(ctx)
 	if err != nil {
@@ -134,10 +140,10 @@ func (s *Service) MakeMosaic(ctx context.Context, u User, fileID string, g Grid)
 	for i, t := range tiles {
 		stickers[i] = InputSticker{PNG: t, Emoji: []string{MosaicEmoji}}
 	}
-	title := s.packTitle(s.titles.Mosaic, left < 0)
-	p, err := s.createPack(ctx,
+	title := s.packTitle(s.titles.Mosaic, allowance.pro(now))
+	p, err := s.createMosaic(ctx,
 		NewSet{User: u.TgID, Kind: KindMosaic, Title: title, Stickers: stickers},
-		NewPack{User: u.ID, Grid: g}, false)
+		NewUse{User: u.ID, Shown: shown, Title: title, Grid: g})
 	if err != nil {
 		return Mosaic{}, err
 	}
@@ -164,38 +170,32 @@ func (s *Service) emojiIDs(ctx context.Context, name string, n int) []string {
 	return ids
 }
 
-// freeLeft is how many free mosaics the user has left, -1 with Pro.
-func (s *Service) freeLeft(ctx context.Context, u User) (int, error) {
-	set, err := s.repo.Settings(ctx, u.ID)
+func (s *Service) allowance(ctx context.Context, u User, now time.Time) (Allowance, error) {
+	a, err := s.repo.Allowance(ctx, u.ID, now)
 	if err != nil {
-		return 0, fmt.Errorf("settings: %w", err)
+		return Allowance{}, fmt.Errorf("mosaic allowance: %w", err)
 	}
-	now := s.now()
-	if set.Pro(now) {
-		return -1, nil
-	}
-	used, err := s.repo.MosaicsSince(ctx, u.ID, now.Add(-FreeWindow))
-	if err != nil {
-		return 0, fmt.Errorf("count mosaics: %w", err)
-	}
-	return max(0, FreeMosaics-used), nil
+	return a, nil
 }
 
-// ProStatus is what /pro shows.
+// ProStatus is the user's plan.
 type ProStatus struct {
 	Until    time.Time // zero without Pro
 	FreeLeft int       // -1 with Pro
+	PaidLeft int       // mosaics left of the purchases, Pro or not
+	Pending  int       // mosaics whose outcome is unknown yet
 }
 
 // Status reports the user's plan.
 func (s *Service) Status(ctx context.Context, u User) (ProStatus, error) {
-	set, err := s.repo.Settings(ctx, u.ID)
+	now := s.now()
+	a, err := s.allowance(ctx, u, now)
 	if err != nil {
-		return ProStatus{}, fmt.Errorf("settings: %w", err)
+		return ProStatus{}, err
 	}
-	if set.Pro(s.now()) {
-		return ProStatus{Until: set.ProUntil, FreeLeft: -1}, nil
+	st := ProStatus{FreeLeft: a.freeLeft(now), PaidLeft: a.paidLeft(), Pending: a.Pending}
+	if a.pro(now) {
+		st.Until = a.ProUntil
 	}
-	left, err := s.freeLeft(ctx, u)
-	return ProStatus{FreeLeft: left}, err
+	return st, nil
 }

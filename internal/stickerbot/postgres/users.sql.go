@@ -16,8 +16,8 @@ delete from stickers.users
 where id = $1
 `
 
-// Packs and settings go with the user (on delete cascade); payments stay for
-// refunds, unlinked (on delete set null).
+// Packs, settings, mosaic attempts, events and support links go with the user (on
+// delete cascade); payments stay for refunds, unlinked (on delete set null).
 func (q *Queries) DeleteUser(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteUser, id)
 	return err

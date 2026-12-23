@@ -267,7 +267,7 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 		return
 	}
 	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
-		if errors.Is(err, stickerbot.ErrMosaicLimit) {
+		if mosaicRefused(err) {
 			return p.text, mosaicLimitKeyboard(tok, d)
 		}
 		return p.text, draftKeyboard(tok, d)

@@ -279,7 +279,7 @@ func TestLateMosaicPreviewDoesNotOverwriteSticker(t *testing.T) {
 	e.photo("ph1", "")
 	ask := e.api.last(t, "sendMessage")
 	mosaic, emoji := ask.button(t, "st:m:"), ask.button(t, "st:e:")
-	gate := e.repo.Block("MosaicsSince")
+	gate := e.repo.Block("Allowance")
 	defer gate.Release()
 	returned := make(chan error, 1)
 	go func() {

@@ -23,27 +23,6 @@ func (q *Queries) ClearCurrentPack(ctx context.Context, userID pgtype.UUID) erro
 	return err
 }
 
-const countMosaicsSince = `-- name: CountMosaicsSince :one
-select count(*)
-from stickers.packs
-where user_id = $1
-  and kind = 'mosaic'
-  and created_at >= $2
-`
-
-type CountMosaicsSinceParams struct {
-	UserID pgtype.UUID
-	Since  pgtype.Timestamptz
-}
-
-// Deleted mosaics count too: the limit is on mosaics made.
-func (q *Queries) CountMosaicsSince(ctx context.Context, arg CountMosaicsSinceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countMosaicsSince, arg.UserID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countPacksOfKind = `-- name: CountPacksOfKind :one
 select count(*)
 from stickers.packs

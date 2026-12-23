@@ -20,8 +20,9 @@ type Repo interface {
 	Pack(ctx context.Context, user UserID, id PackID) (Pack, error)
 	PackByName(ctx context.Context, user UserID, name string) (Pack, error)
 	// CreatePack stores a pack. A sticker pack replaces the current one and
-	// clears the pending title, and the pack in Replaces is forgotten, in one
-	// transaction.
+	// clears the pending title, the pack in Replaces is forgotten and the
+	// attempt in Use is committed, in one transaction. ErrUseGone, with nothing
+	// stored, if there is no such unsettled attempt.
 	CreatePack(ctx context.Context, p NewPack) (Pack, error)
 	SetPackCount(ctx context.Context, user UserID, id PackID, count int) error
 	// SetPackTitle stores the title of a live pack; ErrNotFound if there is no
@@ -34,17 +35,32 @@ type Repo interface {
 	// title, in one transaction; ErrNotFound if there is no such pack.
 	SetCurrentPack(ctx context.Context, user UserID, id PackID) error
 	DeletePack(ctx context.Context, user UserID, id PackID) error
-	// MosaicsSince counts the mosaics made since t, deleted ones included.
-	MosaicsSince(ctx context.Context, user UserID, t time.Time) (int, error)
+	// Allowance is what the user can make mosaics with at the given time.
+	Allowance(ctx context.Context, user UserID, at time.Time) (Allowance, error)
+	// ReserveUse decides what a mosaic takes (Allowance.Choose) and records the
+	// attempt with it, in one transaction under the user's lock: two attempts
+	// never take the same unit. ErrMosaicLimit and ErrPaidNotShown record
+	// nothing.
+	ReserveUse(ctx context.Context, u NewUse) error
+	// ReleaseUse gives back what an unsettled attempt took. false: it was
+	// settled before or never recorded, and nothing changed.
+	ReleaseUse(ctx context.Context, id UseID) (bool, error)
+	// StaleUses lists the unsettled attempts of all users made before t, oldest
+	// first, at most limit.
+	StaleUses(ctx context.Context, t time.Time, limit int) ([]StaleUse, error)
+	// DeleteEventsBefore deletes the product events of all users made before t.
+	DeleteEventsBefore(ctx context.Context, t time.Time) error
 	Settings(ctx context.Context, user UserID) (Settings, error)
 	// SetNextTitle stores the title of the next new pack; "" clears it.
 	SetNextTitle(ctx context.Context, user UserID, title string) error
 	// AddPayment records a charge once and, when period > 0 and the charge is
 	// linked to a user, extends their Pro by period from the later of at and
 	// its current end and stores that interval as the charge's grant, in one
-	// transaction. A charge recorded before changes nothing: Added is false,
-	// Payment is the recorded one, ProUntil is its user's only if it has a
-	// grant; ErrAlreadyRefunded if it was refunded, a refund marker included.
+	// transaction. A charge with Units needs no more: its record is what the
+	// user spends mosaics from. A charge recorded before changes nothing: Added
+	// is false, Payment is the recorded one, ProUntil is its user's only if it
+	// has a grant; ErrAlreadyRefunded if it was refunded, a refund marker
+	// included.
 	AddPayment(ctx context.Context, p Payment, period time.Duration, at time.Time) (Settlement, error)
 	// Payment finds a payment by its Telegram charge id; ErrNotFound if none.
 	Payment(ctx context.Context, chargeID string) (Payment, error)
@@ -53,8 +69,9 @@ type Repo interface {
 	// RefundPayment records a confirmed refund at at, once. An absent charge
 	// gets a marker that blocks a late payment. A recorded one loses the
 	// unused rest of its grant (Retract), and the payer's later grants and Pro
-	// end move back by as much, in one transaction. ErrAlreadyRefunded if it
-	// was refunded before.
+	// end move back by as much, in one transaction; mosaics it bought and not
+	// reserved yet are gone with it. ErrAlreadyRefunded if it was refunded
+	// before.
 	RefundPayment(ctx context.Context, chargeID string, payer int64, at time.Time) (Refund, error)
 	// OpenPaymentCases counts the charges that wait for support: recorded
 	// with an issue and not refunded.
@@ -66,8 +83,9 @@ type Repo interface {
 	// Receipt finds one of the user's own payments by its charge id;
 	// ErrNotFound if the charge is not linked to them.
 	Receipt(ctx context.Context, user UserID, chargeID string) (Receipt, error)
-	// DeleteUserData deletes the user with their packs and settings and unlinks
-	// their payments, atomically. A later update creates the user afresh.
+	// DeleteUserData deletes the user with their packs, settings, attempts to
+	// make mosaics and events and unlinks their payments, atomically. A later
+	// update creates the user afresh.
 	DeleteUserData(ctx context.Context, user UserID) error
 }
 
@@ -75,8 +93,8 @@ type Repo interface {
 // users who wrote them; the text and files stay in Telegram.
 type Feedback interface {
 	// RecordFeedback stores the messages of one request and deletes the links,
-	// anyone's, created before expired, in one transaction: the bot has no
-	// purge job, so new requests carry the retention.
+	// anyone's, created before expired, in one transaction: new requests carry
+	// the retention.
 	RecordFeedback(ctx context.Context, r FeedbackRecord, expired time.Time) error
 	// CountFeedbackSince counts the user's requests (not messages) made since the given time.
 	CountFeedbackSince(ctx context.Context, user UserID, since time.Time) (int, error)

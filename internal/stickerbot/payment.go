@@ -23,7 +23,8 @@ const (
 // invoice stale and /pro issues a new one.
 const OfferTTL = 24 * time.Hour
 
-// Free plan: mosaics made within FreeWindow, deleted ones included.
+// Free plan: mosaics made within FreeWindow, deleted ones included, the ones
+// Pro or a purchase paid for not.
 const (
 	FreeMosaics = 3
 	FreeWindow  = 30 * 24 * time.Hour
@@ -149,8 +150,11 @@ type Payment struct {
 	Amount   int // as charged
 	// Product is the offer the charge settled for; empty if it matched none
 	// or was recorded before offers were stored.
-	Product    string
-	Grant      Grant        // zero if the charge granted no Pro
+	Product string
+	Grant   Grant // zero if the charge granted no Pro
+	// Units is how many mosaics the charge bought; 0 if none. A charge buys
+	// mosaics or a Pro period, never both.
+	Units      int
 	Issue      PaymentIssue // "" unless the charge waits for support
 	RefundedAt time.Time
 }

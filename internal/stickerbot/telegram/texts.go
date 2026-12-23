@@ -81,7 +81,15 @@ const (
 	// textMosaicByHand follows textMosaicDone unless the assembled mosaic came as a message.
 	textMosaicByHand = "\n\nЧтобы собрать картинку, отправь эмодзи из пака одним сообщением, по порядку. " +
 		"Рядов: %d, эмодзи в каждом: %d, новый ряд — с новой строки. Нужен Telegram Premium." // rows, columns
-	textMosaicTooThin = "Картинка слишком вытянутая для мозаики. Пришли другую."
+	// textMosaicPending: the bot settles it by itself and answers with
+	// textMosaicRecovered or textMosaicNotMade. The answer may not get through,
+	// hence /packs.
+	textMosaicPending = "⏳ Не получил ясного ответа и пока не знаю, создалась ли мозаика. " +
+		"Проверю сам, обычно в течение получаса, и напишу. Если она создалась, то появится и в /packs. " +
+		"Заново делать не нужно: дважды за эту мозаику ничего не спишется."
+	textMosaicRecovered = "✅ Проверил: мозаика %s создалась. Открой пак и добавь его себе."                                                   // grid
+	textMosaicNotMade   = "Проверил: мозаики %s в Telegram нет, и за неё ничего не списано. Чтобы сделать её снова, пришли картинку ещё раз." // grid
+	textMosaicTooThin   = "Картинка слишком вытянутая для мозаики. Пришли другую."
 
 	textNoPacks     = "Паков пока нет. Пришли картинку — сделаю первый стикер."
 	textNoStickers  = "Стикер-паков пока нет. Пришли картинку — сделаю первый стикер."

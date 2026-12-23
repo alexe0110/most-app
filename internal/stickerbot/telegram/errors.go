@@ -28,9 +28,11 @@ type problem struct {
 func explain(err error) problem {
 	var rl *stickerbot.RateLimitedError
 	switch {
-	// The unconfirmed errors go first: they also wrap the call's own failure.
-	// Repeating could make the sticker or the set twice, or delete two stickers,
-	// so no retry buttons.
+	// The unconfirmed errors go first: they also wrap the call's own failure, and
+	// a pending mosaic wraps ErrSetUnconfirmed. Repeating could make the sticker
+	// or the set twice, or delete two stickers, so no retry buttons.
+	case errors.Is(err, stickerbot.ErrMosaicPending):
+		return problem{textMosaicPending, false}
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
 		return problem{textUnconfirmed, false}
 	case errors.Is(err, stickerbot.ErrSetUnconfirmed):
@@ -64,7 +66,7 @@ func explain(err error) problem {
 		return problem{textBadEmojiTg, true}
 	case errors.Is(err, stickerbot.ErrBadGrid):
 		return problem{textMosaicTooThin, false}
-	case errors.Is(err, stickerbot.ErrMosaicLimit):
+	case mosaicRefused(err):
 		// It works again after a purchase: the draft waits for that.
 		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), true}
 	case errors.Is(err, stickerbot.ErrStickerCopies):
@@ -75,6 +77,13 @@ func explain(err error) problem {
 		return problem{textPackGone, false}
 	}
 	return problem{textFailed, true}
+}
+
+// mosaicRefused reports that the user has no free mosaic for the one they asked
+// for. No screen offers to spend a purchased one, so ErrPaidNotShown reads the
+// same to them.
+func mosaicRefused(err error) bool {
+	return errors.Is(err, stickerbot.ErrMosaicLimit) || errors.Is(err, stickerbot.ErrPaidNotShown)
 }
 
 // explainTo is explain for the user's own work on an image. The media budget
@@ -94,13 +103,15 @@ func known(err error) bool { return explain(err).text != textFailed }
 
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,
-// whatever the cause) at Error, an unconfirmed add or delete of a sticker, a
-// refused title and a cover that was refused or left unconfirmed at Warn, the
-// rest at Info.
+// whatever the cause) at Error, a mosaic left to MosaicRecovery, an unconfirmed
+// add or delete of a sticker, a refused title and a cover that was refused or
+// left unconfirmed at Warn, the rest at Info.
 // Content and file ids are never logged.
 func (h *handlers) logFailure(ctx context.Context, what string, err error) {
 	level := slog.LevelInfo
 	switch {
+	case errors.Is(err, stickerbot.ErrMosaicPending): // first: it wraps ErrSetUnconfirmed
+		level = slog.LevelWarn
 	case errors.Is(err, stickerbot.ErrOrphanSet), errors.Is(err, stickerbot.ErrSetUnconfirmed),
 		!known(err) && !errors.Is(err, context.Canceled):
 		level = slog.LevelError

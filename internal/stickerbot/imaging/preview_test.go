@@ -126,7 +126,7 @@ func TestPreviewMatchesTheMosaic(t *testing.T) {
 
 			p, err := svc.PreviewMosaic(t.Context(), u, stickerbot.MosaicChoice{FileID: "f", Grid: tt.grid})
 			require.NoError(t, err)
-			_, err = svc.MakeMosaic(t.Context(), u, "f", p.Grid)
+			_, err = svc.MakeMosaic(t.Context(), u, "f", p.Grid, stickerbot.UseFree)
 			require.NoError(t, err)
 
 			require.Equal(t, tt.loss, p.CropLoss)

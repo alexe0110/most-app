@@ -350,7 +350,8 @@ func TestMosaicPreview_makingFailsAndIsRetried(t *testing.T) {
 	require.Len(t, e.sets.Names(), 1)
 }
 
-// The set may exist after all, so there is no button that would make another.
+// The set may exist after all, so there is no button that would make another: the
+// bot settles it by itself.
 func TestMosaicPreview_unconfirmedOffersNoRetry(t *testing.T) {
 	e := defaultEnv(t)
 	preview := e.mosaicOf("ph1")
@@ -359,6 +360,7 @@ func TestMosaicPreview_unconfirmedOffersNoRetry(t *testing.T) {
 
 	e.press(preview.named(t, makeIt))
 
+	require.Contains(t, e.api.lastText(t).form["text"], "Проверю сам")
 	require.Empty(t, e.api.lastText(t).data(t))
 	e.press(preview.named(t, makeIt))
 	require.Contains(t, e.lastToast(), "недоступно")

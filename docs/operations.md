@@ -305,14 +305,22 @@ commit;
 
 Как они появляются — [flows.md](flows.md#стикеры-telegram-и-база).
 
-- **Найти.** Лог Error `add sticker` или `make mosaic` с `sticker set left without a pack`: база не приняла пак, а набор удалить не удалось. Лог Error с `outcome of creating a sticker set is unknown`: неизвестно, создан ли набор (`create sticker set <имя>`) или записан ли его пак (`store pack of set <имя>`). Имя набора — в ошибке. Неясное добавление стикера (Warn, `add sticker to <имя>`) ничего не требует: следующее изменение пака перечитает набор, лишний стикер пользователь удалит сам. После падения процесса лога нет, сирота видна только владельцу в @Stickers.
+- **Мозаики бот разбирает сам** ([учёт мозаики](flows.md#учёт-мозаики)). Warn `make mosaic` с `outcome of making a mosaic is unknown` ничего не требует: через 15–20 минут в логе будет Info `mosaic recovered` (`made` — нашёлся ли набор). Warn `recover mosaic` с тем же `use_id` в каждом проходе — набор не читается или база не принимает пак: причина в `err`. Незакрытые попытки:
+
+  ```sql
+  SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status = 'reserved' ORDER BY created_at;
+  ```
+
+  Набор такой попытки не удалять.
+- **Найти.** Лог Error `add sticker` с `sticker set left without a pack`: база не приняла пак, а набор удалить не удалось (`make mosaic` — только если пользователь тем временем удалил свои данные). Лог Error с `outcome of creating a sticker set is unknown`: неизвестно, создан ли набор (`create sticker set <имя>`) или записан ли его пак (`store pack of set <имя>`). Имя набора — в ошибке. Неясное добавление стикера (Warn, `add sticker to <имя>`) ничего не требует: следующее изменение пака перечитает набор, лишний стикер пользователь удалит сам. После падения процесса лога нет, сирота видна только владельцу в @Stickers.
 - **Проверить.** Убирать можно только набор из такого лога, и только если у него нет строки:
 
   ```sql
   SELECT id, user_id, deleted_at FROM stickers.packs WHERE name = '<имя>';
+  SELECT id, user_id, status FROM stickers.mosaic_uses WHERE set_name = '<имя>' AND status = 'reserved';
   ```
 
-  Есть строка — набор принадлежит паку, не трогать. Набора нет (`getStickerSet` — «not found») после неясного создания — проверь ещё раз позже: запрос мог дойти до Telegram с опозданием. Набор без строки, о котором нет такого лога, не трогать тоже: после «Удалить мои данные» паки остаются у пользователя в Telegram без строк.
+  Есть строка — набор принадлежит паку или бот ещё разбирается с ним, не трогать. Набора нет (`getStickerSet` — «not found») после неясного создания — проверь ещё раз позже: запрос мог дойти до Telegram с опозданием. Набор без строки, о котором нет такого лога, не трогать тоже: после «Удалить мои данные» паки остаются у пользователя в Telegram без строк.
 - **Убрать.** Вызов Bot API `deleteStickerSet` с токеном бота Most Stickers (`TELEGRAM_TOKEN` его сервиса, [env.md](generated/env.md)): `curl -s "https://api.telegram.org/bot$TELEGRAM_TOKEN/deleteStickerSet" -d name=<имя>`. Ответ «not found» — набора уже нет.
 
 ### Поддержка Most Stickers

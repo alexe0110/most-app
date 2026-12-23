@@ -24,7 +24,8 @@ on conflict (user_id) do update
 returning pro_until::timestamptz;
 
 -- name: LockSettings :one
--- Locks the user's settings row; a refund takes it before the payment rows.
+-- Locks the user's settings row; a refund takes it after the user's row and
+-- before the payment rows.
 select pro_until
 from stickers.settings
 where user_id = @user_id

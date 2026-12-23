@@ -87,11 +87,3 @@ set deleted_at = now(),
 where user_id = @user_id
   and id = @id
   and deleted_at is null;
-
--- name: CountMosaicsSince :one
--- Deleted mosaics count too: the limit is on mosaics made.
-select count(*)
-from stickers.packs
-where user_id = @user_id
-  and kind = 'mosaic'
-  and created_at >= @since;

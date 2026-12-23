@@ -241,6 +241,7 @@ func TestExplain(t *testing.T) {
 		explain(fmt.Errorf("x: %w", &stickerbot.RateLimitedError{RetryAfter: 2500e6})).text)
 	require.True(t, explain(stickerbot.ErrBadEmoji).retry)
 	require.True(t, explain(stickerbot.ErrMosaicLimit).retry, "after a purchase")
+	require.Equal(t, explain(stickerbot.ErrMosaicLimit), explain(stickerbot.ErrPaidNotShown), "no screen offers a purchased mosaic")
 	require.False(t, explain(stickerbot.ErrUnsupportedImage).retry)
 	require.True(t, explain(fmt.Errorf("boom")).retry)
 	require.False(t, known(fmt.Errorf("boom")))
@@ -254,4 +255,5 @@ func TestExplain(t *testing.T) {
 	require.False(t, explain(stickerbot.ErrTitleRejected).retry)
 	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
 	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
+	require.Equal(t, problem{textMosaicPending, false}, explain(fmt.Errorf("%w: %w", stickerbot.ErrMosaicPending, setUnconfirmed)))
 }

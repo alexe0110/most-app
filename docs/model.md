@@ -26,19 +26,23 @@
 
 ### Most Stickers (`stickers`)
 
-«Удалить мои данные» удаляет строку `stickers.users` насовсем: `packs`, `settings` и `feedback_messages` уходят с ней (`on delete cascade`), `payments` остаются без пользователя (`on delete set null`) — для возврата звёзд нужны charge id и `tg_user_id`. Вернувшийся пользователь получает новый id, без паков, Pro и прежних платежей в `/paysupport`.
+«Удалить мои данные» удаляет строку `stickers.users` насовсем: `packs`, `settings`, `mosaic_uses`, `events` и `feedback_messages` уходят с ней (`on delete cascade`), `payments` остаются без пользователя (`on delete set null`) — для возврата звёзд нужны charge id и `tg_user_id`. Вернувшийся пользователь получает новый id, без паков, Pro и прежних платежей в `/paysupport`.
 
 | Таблица | Смысл |
 |---|---|
 | `stickers.users` | Пользователь Most Stickers: `tg_user_id`, `lang`; без мягкого удаления |
-| `stickers.packs` | Пак пользователя: `kind` (`stickers` или `mosaic`), имя и название в Telegram, число стикеров, сетка мозаики, текущий ли; `deleted_at` — удалён (строка остаётся для лимита мозаик) |
+| `stickers.packs` | Пак пользователя: `kind` (`stickers` или `mosaic`), имя и название в Telegram, число стикеров, сетка мозаики, текущий ли; `deleted_at` — удалён, строка остаётся |
+| `stickers.mosaic_uses` | Попытка сделать мозаику и чем она оплачена: `source` (`pro`, `free`, `paid`), у `paid` — `payment_id`; `status`: `reserved` (итог неизвестен), `committed` (пак записан, `pack_id`), `released` (набора нет, ничего не потрачено); имя набора-кандидата, сетка. `created_at` ставит бот по своим часам. Id попытки — id операции, его создаёт домен |
+| `stickers.events` | Продуктовые события по [контракту](metrics.md#контракт-событий-stickers-и-tools); пока их никто не пишет |
 | `stickers.settings` | `pro_until`, `next_title` (название для следующего пака); нет строки — нет Pro и названия |
 | `stickers.feedback_messages` | Связь «сообщение в чате поддержки → пользователь», как `feedback_messages` у Most Files: `feedback_id` объединяет шапку и копии одного обращения. Текст не хранится. Ответ команды на обращение удалённого пользователя его не находит |
-| `stickers.payments` | Платежи Stars: charge id, `tg_user_id`, сумма как списана, `refunded_at`; предложение `product`, по которому платёж рассчитан; период Pro, который он выдал (`period_start`–`period_end`); `issue` — почему платёж ничего не выдал и ждёт поддержки: `unknown_offer` (не совпал ни с одним предложением), `payer_mismatch` (счёт выставлен другому пользователю), `no_profile` (у плательщика нет профиля). У строк до появления этих колонок они пустые |
+| `stickers.payments` | Платежи Stars: charge id, `tg_user_id`, сумма как списана, `refunded_at`; предложение `product`, по которому платёж рассчитан; период Pro, который он выдал (`period_start`–`period_end`), или число купленных мозаик (`units`), но не то и другое; `issue` — почему платёж ничего не выдал и ждёт поддержки: `unknown_offer` (не совпал ни с одним предложением), `payer_mismatch` (счёт выставлен другому пользователю), `no_profile` (у плательщика нет профиля). У строк до появления этих колонок они пустые |
 
 Если Telegram подтвердил возврат и оплаченный счёт ещё не записан, в `stickers.payments` остаётся отметка о возврате с ключом платежа и идентификатором плательщика. У неё нет ссылки на пользователя, сумма равна нулю, а payload пустой. Поздний апдейт об оплате по этому ключу не начислит Pro.
 
 `settings.pro_until` выводится из `payments` в той же транзакции. Покупка выдаёт период `[max(сейчас, pro_until), +срок предложения)`. Возврат обрезает `period_end` своего платежа до момента возврата (у ещё не начавшегося периода — до `period_start`). Неотозванные периоды того же пользователя, начинающиеся не раньше прежнего `period_end`, и `pro_until` сдвигаются назад на срезанный остаток. Строки без периода (до появления колонок, обращения, отметки о возврате) Pro не меняют — [правила](products/most-stickers.md#решения). Открытое обращение — строка с `issue` и без `refunded_at`; возврат его закрывает. Индекс `payments_user_id_idx` нужен для сдвига периодов пользователя и для `on delete set null`.
+
+Покупка мозаик — сама строка платежа с `units`, она не меняется. Остаток считается: `units` минус её попытки `reserved` и `committed`; у возвращённого платежа остатка нет. Бесплатные мозаики за 30 дней — попытки `free`, кроме `released`, плюс паки мозаик за это время без попытки (сделаны до появления таблицы или старой версией во время выката: чем они оплачены, неизвестно). Удалённые паки считаются. Мозаики по Pro и купленные бесплатный счёт не трогают. Правило выбора — `stickerbot.Allowance.Choose`, порядок операции и блокировок — [flows.md](flows.md#учёт-мозаики). `units` пока никто не пишет: предложений с мозаиками нет.
 
 ## Статусы документа
 
@@ -140,7 +144,8 @@ stateDiagram-v2
 | Документы без категории | 24 ч с создания | `purge_pending` |
 | Закрытые статус-сообщения | 24 ч после закрытия; с доступными для повтора `failed`-документами остаются: их «Повторить» ищет строку | `purge_pending` |
 | `events`, `feedback_messages` | 180 дней | `purge_users` |
-| `stickers.feedback_messages` | 180 дней (`stickerbot.FeedbackRetention`) | каждое новое обращение в Most Stickers, в той же транзакции (`Feedback.RecordFeedback`): своей периодической задачи у бота нет, поэтому без новых обращений старые связи ждут следующего |
+| `stickers.feedback_messages` | 180 дней (`stickerbot.FeedbackRetention`) | каждое новое обращение в Most Stickers, в той же транзакции (`Feedback.RecordFeedback`): без новых обращений старые связи ждут следующего |
+| `stickers.events` | 180 дней (`stickerbot.EventRetention`) | [восстановление мозаик](flows.md#учёт-мозаики), каждым проходом (`PurgeEvents`) |
 | Мягко удалённые пользователи | до ближайшего `purge_users` | `purge_users`, данные — каскадом |
 | `oauth_states` | 10 мин (`expires_at`); verifier заменяется при захвате, запись удаляется при завершении/отказе, отмене согласия, отключении провайдера или удалении пользователя | callback (`ClaimState`, `Finalize`, `DiscardClaim`), `purge_oauth_states` |
 | `document_reminders` | пока жив документ; пришедшее напоминание остаётся как срок документа | удаление документа (каскад), «Удалить напоминание», `DeleteUserData` |
@@ -148,9 +153,10 @@ stateDiagram-v2
 
 ## Инварианты
 
-- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`, `DeleteExpiredFeedback` у Most Stickers) и поиск автора обратной связи по сообщению в чате. Платежи для `/paysupport` ищутся по `user_id`, не по `tg_user_id`.
+- Запросы к данным пользователя фильтруют по `user_id`; без него — только глобальные очистки и подметальщик (`StuckUploads`, `StuckSyncs`, `DeleteStalePending`, `DeleteClosedStatusMessages`; у Most Stickers `DeleteExpiredFeedback`, `DeleteEventsBefore` и `ListStaleUses`) и поиск автора обратной связи по сообщению в чате. Платежи для `/paysupport` ищутся по `user_id`, не по `tg_user_id`.
 - `(user_id, tg_file_unique_id)` уникален в `documents`; `(user_id, bot, provider)` — в `integrations`.
 - `remote_id is null` ⇔ `backup_provider is null` (CHECK).
+- В `stickers.mosaic_uses` (CHECK): `payment_id` задан ⇔ `source = 'paid'`; `pack_id` задан ⇔ `status = 'committed'`; `settled_at` пуст ⇔ `status = 'reserved'`. Имя набора и пак уникальны: один пак — одна попытка.
 - `backup_account` что-то значит, только пока задан `remote_id`; CHECK нет, чтобы старая версия могла стереть `remote_id` одна. Каждый новый запрос, который стирает `remote_id`, стирает и `backup_account`; читатели без `remote_id` его не учитывают.
 - `backup_provider`, `docs_settings.storage_provider` — только `google` или `yandex` (CHECK); значения совпадают с `docsbot.ProviderGoogle`/`ProviderYandex`.
 - Нет строки `docs_settings` — inline-режим выключен (`GetInlineEnabled`). Значение колонки `inline_enabled` по умолчанию — `true`, оно осталось от прежнего правила, поэтому каждая вставка в `docs_settings` пишет `inline_enabled` явно: `SetInlineEnabled` — выбор пользователя, `SetStorageProvider` — `false` у новой строки, существующую не трогает; первый `/start` (`RecordStart`, в той же транзакции) пишет `false`, если строки нет, — чтобы откат кода не включил inline новым профилям. Живым пользователям без строки миграция 0020 записала `true` — их прежнее состояние.

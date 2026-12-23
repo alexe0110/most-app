@@ -26,7 +26,7 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
 	require.NoError(t, err)
-	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1})
+	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
 
 	page, err := e.svc.PackPage(ctx, alice, stickerbot.KindStickers, 1)
@@ -345,7 +345,7 @@ func TestDeleteData(t *testing.T) {
 	bob := stickerbot.User{ID: "user-2", TgID: 202}
 	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
 	require.NoError(t, err)
-	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1})
+	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
 	_, err = e.svc.AddSticker(ctx, bob, "c", smile)
 	require.NoError(t, err)

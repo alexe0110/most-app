@@ -3,8 +3,8 @@ package stickerbot_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -94,7 +94,7 @@ func TestPreviewMosaic(t *testing.T) {
 func (e *env) makeMosaics(t *testing.T, n int) {
 	t.Helper()
 	for range n {
-		_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1})
+		_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 		require.NoError(t, err)
 	}
 }
@@ -116,7 +116,7 @@ func TestMakeMosaic(t *testing.T) {
 	ctx := context.Background()
 
 	g := stickerbot.Grid{Cols: 5, Rows: 4}
-	m, err := e.svc.MakeMosaic(ctx, alice, "photo", g)
+	m, err := e.svc.MakeMosaic(ctx, alice, "photo", g, stickerbot.UseFree)
 	require.NoError(t, err)
 	require.Equal(t, stickerbot.KindMosaic, m.Pack.Kind)
 	require.Equal(t, g, m.Pack.Grid)
@@ -134,31 +134,6 @@ func TestMakeMosaic(t *testing.T) {
 	require.ErrorIs(t, err, stickerbot.ErrNotFound)
 }
 
-func TestMosaicFreeQuota(t *testing.T) {
-	t.Parallel()
-	e := defaultEnv()
-	ctx := context.Background()
-	g := stickerbot.Grid{Cols: 3, Rows: 2}
-	for range stickerbot.FreeMosaics {
-		m, err := e.svc.MakeMosaic(ctx, alice, "p", g)
-		require.NoError(t, err)
-		// Deleting a mosaic does not give the free one back.
-		_, err = e.svc.DeletePack(ctx, alice, m.Pack.ID)
-		require.NoError(t, err)
-	}
-	_, err := e.svc.MakeMosaic(ctx, alice, "p", g)
-	require.ErrorIs(t, err, stickerbot.ErrMosaicLimit)
-
-	st, err := e.svc.Status(ctx, alice)
-	require.NoError(t, err)
-	require.Zero(t, st.FreeLeft)
-
-	// The window slides: a month later they are free again.
-	e.advance(stickerbot.FreeWindow + time.Minute)
-	_, err = e.svc.MakeMosaic(ctx, alice, "p", g)
-	require.NoError(t, err)
-}
-
 func TestMosaicPro(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
@@ -167,7 +142,7 @@ func TestMosaicPro(t *testing.T) {
 	require.NoError(t, err)
 	g := stickerbot.Grid{Cols: 2, Rows: 2}
 	for range stickerbot.FreeMosaics + 2 {
-		m, err := e.svc.MakeMosaic(ctx, alice, "p", g)
+		m, err := e.svc.MakeMosaic(ctx, alice, "p", g, stickerbot.UseFree)
 		require.NoError(t, err)
 		require.Equal(t, "Мозаика", m.Pack.Title)
 	}
@@ -176,7 +151,7 @@ func TestMosaicPro(t *testing.T) {
 func TestMosaicBadInput(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
-	_, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 11, Rows: 1})
+	_, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 11, Rows: 1}, stickerbot.UseFree)
 	require.ErrorIs(t, err, stickerbot.ErrBadGrid)
 }
 
@@ -184,29 +159,51 @@ func TestMosaicWithoutEmojiIDs(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	e.sets.Fail("Get", context.DeadlineExceeded)
-	m, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1})
+	m, err := e.svc.MakeMosaic(context.Background(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err, "the set exists; only the message can't be assembled")
 	require.Nil(t, m.EmojiIDs)
 }
 
+// Whatever Telegram and the database answer, a set is left without a pack only
+// while the attempt that made it is recorded, and a mosaic not made costs nothing.
 func TestMakeMosaicSettlesTheSet(t *testing.T) {
 	t.Parallel()
 	g := stickerbot.Grid{Cols: 2, Rows: 1}
+	boom := errors.New("boom")
+	const reserved, committed, released = stickerbottest.UseReserved, stickerbottest.UseCommitted, stickerbottest.UseReleased
 	tests := []struct {
-		name  string
-		setup func(e *env)
-		want  error
-		sets  []int // tiles in each set in Telegram
+		name    string
+		setup   func(e *env)
+		want    error
+		creates int
+		sets    []int                      // tiles in each set in Telegram
+		uses    []stickerbottest.UseStatus // of the attempts, oldest first
+		left    int                        // free mosaics
 	}{
 		{
-			name:  "telegram created but the answer was lost",
-			setup: func(e *env) { e.sets.Lose("Create", context.DeadlineExceeded) },
-			sets:  []int{2},
+			name:    "telegram created but the answer was lost",
+			setup:   func(e *env) { e.sets.Lose("Create", context.DeadlineExceeded) },
+			creates: 1, sets: []int{2}, uses: []stickerbottest.UseStatus{committed}, left: 2,
+		},
+		{
+			name:    "mosaic stored but the answer was lost",
+			setup:   func(e *env) { e.repo.Lose("CreatePack", context.DeadlineExceeded) },
+			creates: 1, sets: []int{2}, uses: []stickerbottest.UseStatus{committed}, left: 2,
 		},
 		{
 			name:  "mosaic not stored after telegram created",
 			setup: func(e *env) { e.repo.Fail("CreatePack", context.DeadlineExceeded) },
-			want:  context.DeadlineExceeded,
+			want:  stickerbot.ErrMosaicPending, creates: 1,
+			sets: []int{2}, uses: []stickerbottest.UseStatus{reserved}, left: 2,
+		},
+		{
+			name: "the database is down after telegram created",
+			setup: func(e *env) {
+				e.repo.Fail("CreatePack", boom)
+				e.repo.Fail("PackByName", boom)
+			},
+			want: stickerbot.ErrMosaicPending, creates: 1,
+			sets: []int{2}, uses: []stickerbottest.UseStatus{reserved}, left: 2,
 		},
 		{
 			name: "telegram created, the answer was lost and the set cannot be read",
@@ -214,17 +211,47 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 				e.sets.Lose("Create", context.DeadlineExceeded)
 				e.sets.Fail("Get", errors.New("telegram is down"))
 			},
-			want: stickerbot.ErrSetUnconfirmed,
-			sets: []int{2},
+			want: stickerbot.ErrMosaicPending, creates: 1,
+			sets: []int{2}, uses: []stickerbottest.UseStatus{reserved}, left: 2,
 		},
 		{
-			name: "mosaic not stored and the cleanup fails",
+			name:  "no answer and no set yet: the request may still land",
+			setup: func(e *env) { e.sets.Fail("Create", context.DeadlineExceeded) },
+			want:  stickerbot.ErrMosaicPending, creates: 1, uses: []stickerbottest.UseStatus{reserved}, left: 2,
+		},
+		{
+			name:  "telegram refused",
+			setup: func(e *env) { e.sets.Fail("Create", stickerbot.ErrRejected) },
+			want:  stickerbot.ErrRejected, creates: 1, uses: []stickerbottest.UseStatus{released}, left: 3,
+		},
+		{
+			name: "telegram refused and the release failed: left to the recovery",
 			setup: func(e *env) {
-				e.repo.Fail("CreatePack", errors.New("db down"))
-				e.sets.Fail("DeleteSet", errors.New("cleanup failed"))
+				e.sets.Fail("Create", stickerbot.ErrRejected)
+				e.repo.Fail("ReleaseUse", boom)
 			},
-			want: stickerbot.ErrOrphanSet,
-			sets: []int{2},
+			want: stickerbot.ErrRejected, creates: 1, uses: []stickerbottest.UseStatus{reserved}, left: 2,
+		},
+		{
+			name:    "a taken name costs nothing",
+			setup:   func(e *env) { e.sets.TakeNext = 1 },
+			creates: 2, sets: []int{2}, uses: []stickerbottest.UseStatus{released, committed}, left: 2,
+		},
+		{
+			name:  "every name taken",
+			setup: func(e *env) { e.sets.TakeNext = 3 },
+			want:  stickerbot.ErrNameTaken, creates: 3,
+			uses: []stickerbottest.UseStatus{released, released, released}, left: 3,
+		},
+		{
+			name:  "reserved but the answer was lost: telegram is not asked",
+			setup: func(e *env) { e.repo.Lose("ReserveUse", context.DeadlineExceeded) },
+			want:  context.DeadlineExceeded, uses: []stickerbottest.UseStatus{released}, left: 3,
+		},
+		{
+			name:  "not reserved",
+			setup: func(e *env) { e.repo.Fail("ReserveUse", boom) },
+			want:  boom, left: 3,
 		},
 	}
 	for _, tt := range tests {
@@ -233,20 +260,104 @@ func TestMakeMosaicSettlesTheSet(t *testing.T) {
 			e := defaultEnv()
 			tt.setup(e)
 
-			m, err := e.svc.MakeMosaic(context.Background(), alice, "p", g)
+			m, err := e.svc.MakeMosaic(t.Context(), alice, "p", g, stickerbot.UseFree)
 
 			require.ErrorIs(t, err, tt.want)
+			require.Equal(t, tt.creates, e.sets.Count("Create"))
 			require.Equal(t, tt.sets, e.sets.Sizes())
-			require.Equal(t, 1, e.sets.Count("Create"))
-			if tt.want == nil {
-				require.Len(t, m.EmojiIDs, g.Tiles())
-				require.Len(t, e.repo.Live(alice.ID), 1)
+			require.Zero(t, e.sets.Count("DeleteSet"))
+			require.Equal(t, tt.uses, e.useStatuses())
+			st, statusErr := e.svc.Status(t.Context(), alice)
+			require.NoError(t, statusErr)
+			require.Equal(t, tt.left, st.FreeLeft)
+			require.Equal(t, slices.Contains(tt.uses, reserved), st.Pending == 1)
+			if tt.want != nil {
+				require.Empty(t, e.repo.Live(alice.ID))
 				return
 			}
-			// Nothing is stored, so the free mosaic is not used up.
-			st, err := e.svc.Status(context.Background(), alice)
-			require.NoError(t, err)
-			require.Equal(t, stickerbot.FreeMosaics, st.FreeLeft)
+			require.Len(t, m.EmojiIDs, g.Tiles())
+			require.Equal(t, []stickerbot.Pack{m.Pack}, e.repo.Live(alice.ID))
+			uses := e.repo.Uses(alice.ID)
+			require.Equal(t, m.Pack.ID, uses[len(uses)-1].Pack)
+		})
+	}
+}
+
+// useStatuses lists how alice's attempts stand, oldest first; nil if none.
+func (e *env) useStatuses() []stickerbottest.UseStatus {
+	var out []stickerbottest.UseStatus
+	for _, u := range e.repo.Uses(alice.ID) {
+		out = append(out, u.Status)
+	}
+	return out
+}
+
+// expiringRepo expires the request once the mosaic is reserved.
+type expiringRepo struct {
+	*stickerbottest.FakeRepo
+	expire context.CancelFunc
+}
+
+func (r expiringRepo) ReserveUse(ctx context.Context, u stickerbot.NewUse) error {
+	defer r.expire()
+	return r.FakeRepo.ReserveUse(ctx, u)
+}
+
+// A request that expires before Telegram is asked gives back what it reserved.
+func TestMakeMosaicNotSent(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv()
+	ctx, cancel := context.WithCancel(t.Context())
+	svc := stickerbot.NewService(stickerbot.Ports{
+		Repo: expiringRepo{e.repo, cancel}, Files: stickerbottest.FakeFiles{Script: e.files},
+		Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Sets: e.sets,
+	}, bot, stickerbot.Titles{Mosaic: "Мозаика"}, stickerbot.WithClock(e.clock))
+
+	_, err := svc.MakeMosaic(ctx, alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, e.sets.Count("Create"))
+	require.Equal(t, []stickerbottest.UseStatus{stickerbottest.UseReleased}, e.useStatuses())
+}
+
+// Another process deleted the user's data while Telegram made the set: nobody
+// is left to recover it for, so it is deleted.
+func TestMakeMosaicOfDeletedUser(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup func(e *env)
+		want  error
+		sets  []int
+	}{
+		{name: "the set is deleted", want: stickerbot.ErrUseGone},
+		{
+			name:  "the set cannot be deleted",
+			setup: func(e *env) { e.sets.Fail("DeleteSet", errors.New("telegram is down")) },
+			want:  stickerbot.ErrOrphanSet, sets: []int{2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := defaultEnv()
+			if tt.setup != nil {
+				tt.setup(e)
+			}
+			gate := e.sets.Block("Create")
+			t.Cleanup(gate.Release)
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.svc.MakeMosaic(t.Context(), alice, "p", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
+				done <- err
+			}()
+			gate.RequireEntered(t)
+			require.NoError(t, e.repo.DeleteUserData(t.Context(), alice.ID))
+			gate.Release()
+
+			require.ErrorIs(t, stickerbottest.RequireReturn(t, done), tt.want)
+			require.Equal(t, tt.sets, e.sets.Sizes())
+			require.Empty(t, e.repo.PackNames())
 		})
 	}
 }

@@ -66,6 +66,7 @@ func insertPaymentParams(p stickerbot.Payment) (InsertPaymentParams, error) {
 	return InsertPaymentParams{
 		UserID: uid, TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
 		Amount: int64(p.Amount), Product: text(p.Product), Issue: text(string(p.Issue)),
+		Units: pgtype.Int4{Int32: int32(p.Units), Valid: p.Units > 0}, //nolint:gosec // units of an offer, a few
 	}, nil
 }
 
@@ -167,7 +168,7 @@ func paymentFromRow(p StickersPayment) stickerbot.Payment {
 	out := stickerbot.Payment{
 		TgUserID: p.TgUserID, ChargeID: p.ChargeID, Payload: p.Payload,
 		Currency: stars.Currency, Amount: int(p.Amount),
-		Product: p.Product.String, Issue: stickerbot.PaymentIssue(p.Issue.String),
+		Product: p.Product.String, Units: int(p.Units.Int32), Issue: stickerbot.PaymentIssue(p.Issue.String),
 		RefundedAt: p.RefundedAt.Time,
 	}
 	if p.UserID.Valid {
@@ -203,19 +204,21 @@ func (r *Repo) RefundPayment(ctx context.Context, chargeID string, payer int64, 
 	return out, nil
 }
 
-// refundRecorded refunds a charge recorded before. It locks the payer's
-// settings row before the payment row: two refunds of one user queue on
-// settings and never wait for each other's payment rows, and a concurrent
-// grant holds only its own uncommitted payment row while it waits for
-// settings, a row the shift does not see.
+// refundRecorded refunds a charge recorded before. It locks the payer's row,
+// then their settings and the payment row. The first queues it with the user's
+// other refunds and with ReserveUse, so a unit is not taken from a purchase
+// being refunded. A concurrent grant holds only its own uncommitted payment row
+// while it waits for settings, a row the shift does not see.
 func refundRecorded(ctx context.Context, q *Queries, chargeID string, at time.Time) (stickerbot.Refund, error) {
 	seen, err := q.GetPayment(ctx, chargeID)
 	if err != nil {
 		return stickerbot.Refund{}, fmt.Errorf("get payment: %w", err)
 	}
 	if seen.UserID.Valid {
-		_, err := q.LockSettings(ctx, seen.UserID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockUser(ctx, seen.UserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return stickerbot.Refund{}, fmt.Errorf("lock user: %w", err)
+		}
+		if _, err := q.LockSettings(ctx, seen.UserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return stickerbot.Refund{}, fmt.Errorf("lock settings: %w", err)
 		}
 	}

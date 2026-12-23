@@ -88,6 +88,9 @@ type NewPack struct {
 	// Replaces is the user's pack whose set is gone, "" if none: it is
 	// forgotten with the new pack stored, so a failure keeps both as they were.
 	Replaces PackID
+	// Use is the attempt that made a mosaic, "" for a sticker pack: it is
+	// committed with the pack stored.
+	Use UseID
 }
 
 // Settings are the user's settings in the bot; the zero value is a user without

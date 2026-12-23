@@ -1,8 +1,8 @@
 -- name: InsertPayment :one
 -- A charge id seen before inserts nothing (no rows): Telegram may deliver the
 -- same successful_payment twice.
-insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, issue)
-values (sqlc.narg(user_id), @tg_user_id, @charge_id, @payload, @amount, sqlc.narg(product), sqlc.narg(issue))
+insert into stickers.payments (user_id, tg_user_id, charge_id, payload, amount, product, units, issue)
+values (sqlc.narg(user_id), @tg_user_id, @charge_id, @payload, @amount, sqlc.narg(product), sqlc.narg(units), sqlc.narg(issue))
 on conflict (charge_id) do nothing
 returning id;
 
