@@ -2,9 +2,28 @@
 
 Most is a series of Telegram bots built on a shared Go core. The first bot, Most Files (`docsbot`), keeps documents in Telegram and, once the user connects a cloud, copies them to the user's own Google Drive or Yandex Disk.
 
-Docs (read only what the task needs, not everything): `README.md`; in `docs/`: `products/most-files.md` (Most Files: entry, scenarios in `products/most-files/`), `products/most-stickers.md` (Most Stickers), `architecture.md`, `flows/` (background flows; `flows/README.md` says which file), `model.md`, `code_conventions.md` (read before writing code; skim the relevant sections), `texts.md` (user-facing texts), `operations.md`, `security.md` (privacy, what is stored), `learning.md` (Python → Go cheat sheet), `generated/` (`make docs`, never edit by hand). Tasks: GitHub Issues (milestone MVP).
+Tasks: GitHub Issues (milestone MVP). An unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
 
-An unfixed vulnerability goes to a GitHub Security Advisory, not the repo.
+## Docs
+
+Open the file for the task, not the whole of `docs/`. Before writing code skim the relevant sections of `docs/code_conventions.md`; before changing user-facing text read `docs/texts.md`.
+
+| Task | What the user sees (`docs/products/`) | How it works (`docs/flows/`) |
+|---|---|---|
+| Files: receive a file, album, limits | `most-files/saving.md` | `files-saving.md` |
+| Files: card, rename, category, expiry, delete | `most-files/card.md` | `files-sync.md`, `files-reminders.md` |
+| Files: list, search, inline | `most-files/search.md` | — |
+| Files: converter, metadata | `most-files/converter.md` | — |
+| Files: connect a cloud, accounts, old copies, backup status | `most-files/cloud.md` | `files-cloud.md`, `files-sync.md` |
+| Files: export, delete my data | `most-files/data.md` | `files-deletion.md` |
+| Files: start, categories, common rules | `most-files.md` | — |
+| Stickers: stickers, packs, album | `most-stickers.md`, by section | `stickers-packs.md` |
+| Stickers: mosaic | `most-stickers.md#мозаика` | `stickers-mosaic.md` |
+| Stars: Pro, payments, refunds | `most-stickers.md#pro-и-оплата` | `stars.md` |
+| Feedback of both bots | `most-files/data.md`, `most-stickers.md#поддержка` | `feedback.md` |
+| River queue, retries | — | `queue.md` |
+
+In `docs/`: `architecture.md` (layers, state in memory, update intake), `model.md` (tables, statuses, retention), `security.md` (what is stored, access, logs), `operations.md` (deploy, migrations, incidents), `metrics.md` (events, reports), `generated/` (`make docs`, never edit by hand).
 
 ## Architecture
 

@@ -51,8 +51,8 @@ commands or agent tooling. Follow the shared rules even for standalone tasks.
 - Scope is a set, not a single bot. Include all affected bots, consumers,
   migrations, shared contracts and configuration; widen it when evidence
   reveals a dependency. Do not scan unrelated bots or entire directories.
-- Read canonical product docs by relevant section only, plus relevant shared
-  docs when needed. Legacy product paths are navigation, not content sources.
+- Pick docs by task from the table in [CLAUDE.md](CLAUDE.md#docs) and open that
+  file directly; add shared docs only when needed.
   Search before opening files and inspect only relevant ranges. Pass scoped
   file paths, acceptance criteria and findings to agents, not full dumps.
 - Keep successful command output compact; avoid broad searches with large
