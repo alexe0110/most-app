@@ -65,7 +65,8 @@ func explain(err error) problem {
 	case errors.Is(err, stickerbot.ErrBadGrid):
 		return problem{textMosaicTooThin, false}
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
-		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), false}
+		// It works again after a purchase: the draft waits for that.
+		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics), true}
 	case errors.Is(err, stickerbot.ErrStickerCopies):
 		return problem{textCopies, false}
 	case errors.Is(err, stickerbot.ErrStickerGone):
@@ -162,19 +163,35 @@ func (h *handlers) edit(ctx context.Context, b *bot.Bot, chat int64, msg int, te
 }
 
 // showDraft is show for the message of a draft, with a screen that is the same
-// under the preview's photo and without it. A nil kb leaves no buttons.
+// under a photo and without it. A nil kb leaves no buttons.
 func (h *handlers) showDraft(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) {
 	h.showDraftAs(ctx, b, d, func(draft) (string, *models.InlineKeyboardMarkup) { return text, kb })
 }
 
-// showDraftAs shows a draft's screen on its message. For the preview's photo it
-// edits the caption. If that fails the draft moves to a new message, always a
-// text, so the screen is built again for a draft without the photo.
+// showSticker is showDraft for a screen about the sticker. The picture of a
+// mosaic must not stay above it, so the screen then goes into a new message.
+// left is the photo's message, for the caller to delete after the dialogue
+// lock; 0 if there is none or if nothing was shown: the photo's buttons still
+// lead on.
+func (h *handlers) showSticker(ctx context.Context, b *bot.Bot, d *draft, text string, kb *models.InlineKeyboardMarkup) (left int) {
+	if d.photo == mosaicPhoto {
+		left, d.msg, d.photo = d.msg, 0, noPhoto
+	}
+	h.showDraft(ctx, b, d, text, kb)
+	if d.msg == 0 {
+		return 0
+	}
+	return left
+}
+
+// showDraftAs shows a draft's screen on its message. For a photo it edits the
+// caption. If that fails the draft moves to a new message, always a text, so the
+// screen is built again for a draft without the photo.
 func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen func(draft) (string, *models.InlineKeyboardMarkup)) {
 	ctx, cancel := replyCtx(ctx)
 	defer cancel()
 	text, kb := screen(*d)
-	if !d.photo {
+	if d.photo == noPhoto {
 		d.msg = h.showBy(ctx, b, d.chat, d.msg, text, tg.WithKeyboard(kb))
 		return
 	}
@@ -182,7 +199,7 @@ func (h *handlers) showDraftAs(ctx context.Context, b *bot.Bot, d *draft, screen
 		return
 	}
 	moved := *d
-	moved.photo = false
+	moved.photo = noPhoto
 	text, kb = screen(moved)
 	if moved.msg = h.out(b).Send(ctx, d.chat, text, tg.WithKeyboard(kb)); moved.msg != 0 {
 		*d = moved

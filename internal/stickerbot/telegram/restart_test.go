@@ -18,7 +18,7 @@ func TestRestart_oldButtons(t *testing.T) {
 	const tok = "0123456789abcdef"
 	for _, data := range []string{
 		"st:e:" + tok + ":0", "st:m:" + tok, "st:g:" + tok + ":4x3", "st:b:" + tok,
-		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:x:" + tok,
+		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:mm:" + tok + ":1", "st:x:" + tok,
 	} {
 		e.press(data)
 		require.Contains(t, e.lastToast(), "устарела", data)
@@ -62,6 +62,24 @@ func TestRestart_preview(t *testing.T) {
 	e.text("🔥")
 	e.confirm()
 	require.Equal(t, []int{1}, e.sets.Sizes())
+}
+
+// So does a mosaic with its grids: nothing is made of a picture chosen before
+// the restart.
+func TestRestart_mosaicPreview(t *testing.T) {
+	e := defaultEnv(t)
+	preview := e.mosaicOf("ph1")
+	e.resetDialogs()
+
+	for _, data := range preview.data(t) {
+		e.press(data)
+		require.Equal(t, "Эта картинка устарела — пришли её ещё раз.", e.lastToast(), data)
+	}
+	require.Equal(t, preview, e.api.lastText(t), "the message is left as it is")
+	e.requireNothingMade()
+
+	e.mosaic("ph1")
+	require.Equal(t, []int{20}, e.sets.Sizes())
 }
 
 // Albums live in memory. After a restart one whose parts were still coming is
@@ -208,7 +226,7 @@ func TestStrangerCannotUseDraft(t *testing.T) {
 func TestMalformedData(t *testing.T) {
 	e := defaultEnv(t)
 	malformed := []string{
-		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:zz",
+		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:g:tok:11x1", "st:mm:tok", "st:mm:tok:x", "st:zz",
 		"st:list:", "st:list:x1", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
 	}
 	for _, data := range malformed {

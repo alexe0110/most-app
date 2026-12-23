@@ -3,6 +3,8 @@ package telegram_test
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,35 +13,42 @@ import (
 
 	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
+	"github.com/alexe0110/most-app/internal/stickerbot/telegram"
 )
 
-// mosaic sends a photo, opens the mosaic and picks the smallest grid.
-func (e *env) mosaic(fileID string) {
+// packShown is the newest message the user sees with the link of a mosaic.
+func (e *env) packShown() call {
 	e.t.Helper()
-	e.photo(fileID, "")
-	e.press(e.api.last(e.t, "sendMessage").button(e.t, "st:m:"))
-	e.press(e.api.last(e.t, "editMessageText").button(e.t, "st:g:"))
+	e.api.mu.Lock()
+	defer e.api.mu.Unlock()
+	for _, c := range slices.Backward(e.api.calls) {
+		if !c.failed && strings.Contains(c.form["reply_markup"], "https://t.me/addemoji/") {
+			return c
+		}
+	}
+	require.Fail(e.t, "no link to a mosaic")
+	return call{}
 }
 
 func TestMosaic(t *testing.T) {
 	e := defaultEnv(t)
-	e.photo("ph1", "")
-	e.press(e.api.last(t, "sendMessage").button(t, "st:m:"))
-	offer := e.api.last(t, "editMessageText")
+	offer := e.mosaicOf("ph1")
 	require.Contains(t, offer.form["text"], "Бесплатных мозаик осталось: 3 из 3")
 	tok := strings.TrimPrefix(offer.button(t, "st:g:"), "st:g:")[:16]
 
 	// Back to emoji and forth again: the draft is kept.
 	e.press("st:b:" + tok)
-	require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Какой эмодзи")
+	require.Contains(t, e.api.lastText(t).form["text"], "Какой эмодзи")
 	e.press("st:m:" + tok)
 	e.press("st:g:" + tok + ":4x3")
+	e.requireNothingMade()
+	e.press(e.api.lastText(t).named(t, makeIt))
 
 	packs := e.repo.Live(userID)
 	require.Len(t, packs, 1)
 	require.Equal(t, stickerbot.KindMosaic, packs[0].Kind)
 	require.Len(t, e.sets.Set(packs[0].Name).Stickers, 12)
-	require.Contains(t, e.api.last(t, "editMessageText").form["text"], "Мозаика 4×3 готова")
+	require.Equal(t, "✅ Мозаика 4×3 готова. Открой пак и добавь его себе.", e.packShown().form["text"])
 
 	msg := e.api.last(t, "sendMessage")
 	require.Equal(t, 3, strings.Count(msg.form["text"], "\n")+1, "three rows")
@@ -48,7 +57,7 @@ func TestMosaic(t *testing.T) {
 	require.Len(t, ents, 12)
 	require.Equal(t, 9, ents[4].Offset, "second row starts after 4 tiles of 2 units and a newline")
 
-	// The picked size is used up with the draft.
+	// The grid buttons are used up with the draft.
 	e.press("st:g:" + tok + ":4x3")
 	require.Contains(t, e.lastToast(), "недоступно")
 }
@@ -58,22 +67,111 @@ func TestMosaicFreeLimitOffersPro(t *testing.T) {
 	for i := range stickerbot.FreeMosaics {
 		e.mosaic("ph" + string(rune('a'+i)))
 	}
-	e.photo("ph9", "")
-	e.press(e.api.last(t, "sendMessage").button(t, "st:m:"))
-	limit := e.api.last(t, "editMessageText")
+	preview := e.mosaicOf("ph9")
+	require.Contains(t, preview.form["text"], "Бесплатных мозаик осталось: 0 из 3", "looking is free")
+	e.press(preview.named(t, "3×2 · 6"))
+	e.press(e.api.lastText(t).named(t, makeIt))
+	limit := e.api.lastText(t)
 	require.Contains(t, limit.form["text"], "Бесплатные мозаики закончились")
 	require.Contains(t, limit.data(t), "st:buy")
-	e.press(limit.button(t, "st:b:"))
-	e.press(e.api.last(t, "editMessageText").button(t, "st:e:"))
+	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics)
+
+	// The draft waits: for the purchase or for a sticker.
+	e.press(limit.named(t, backIt))
+	again := e.api.lastText(t)
+	require.Contains(t, again.form["text"], "Сделать мозаику 3×2")
+	e.press(again.named(t, backIt))
+	e.press(e.api.lastText(t).button(t, "st:e:"))
 	e.confirm()
 	require.Contains(t, e.api.lastText(t).form["text"], "Создал пак", "stickers stay free")
 }
 
+// Pro bought on the way: the mosaic refused before is made from its preview.
+func TestMosaicAfterThePurchase(t *testing.T) {
+	e := defaultEnv(t)
+	for range stickerbot.FreeMosaics {
+		e.mosaic("ph1")
+	}
+	e.mosaic("ph2")
+	limit := e.api.lastText(t)
+	require.Contains(t, limit.form["text"], "Бесплатные мозаики закончились")
+
+	e.paid("ch1")
+	e.press(limit.named(t, backIt))
+	require.NotContains(t, e.api.lastText(t).form["text"], "Бесплатных мозаик")
+	e.press(e.api.lastText(t).named(t, makeIt))
+
+	require.Len(t, e.repo.Live(userID), stickerbot.FreeMosaics+1)
+}
+
+// From /start to the link: the pack is given first and always. Only the assembled picture depends on
+// what Telegram allows the bot: without it the pack comes with how to use it.
+func TestMosaicResult(t *testing.T) {
+	const byHand = "✅ Мозаика 5×4 готова. Открой пак и добавь его себе.\n\n" +
+		"Чтобы собрать картинку, отправь эмодзи из пака одним сообщением, по порядку. " +
+		"Рядов: 4, эмодзи в каждом: 5, новый ряд — с новой строки. Нужен Telegram Premium."
+	const done = "✅ Мозаика 5×4 готова. Открой пак и добавь его себе."
+	tests := []struct {
+		name    string
+		off     bool // STICKER_MOSAIC_MESSAGE=false
+		ans     answer
+		lostIDs bool     // the set exists, but its emoji are not known
+		undone  bool     // deleting the message fails
+		packs   []string // texts of the pack's message, in order
+		sent    int      // attempts to send the picture
+		deleted int      // attempts to delete it
+	}{
+		{name: "assembled", packs: []string{done}, sent: 1},
+		{name: "the message is off", off: true, packs: []string{byHand}},
+		{name: "emoji ids unknown", lostIDs: true, packs: []string{byHand}},
+		{name: "refused", ans: answer{code: http.StatusBadRequest, desc: "Bad Request: DOCUMENT_INVALID"}, packs: []string{done, byHand}, sent: 1},
+		{name: "flood limit", ans: tooManyRequests(30), packs: []string{done, byHand}, sent: 1},
+		{name: "answer lost", ans: lostAnswer(), packs: []string{done, byHand}, sent: 1},
+		{name: "emoji dropped", ans: answer{plain: true}, packs: []string{done, byHand}, sent: 1, deleted: 1},
+		{name: "emoji dropped, not deleted", ans: answer{plain: true}, undone: true, packs: []string{done, byHand}, sent: 1, deleted: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnvWith(t, fakeConverter(800, 600), func(d *telegram.Deps) { d.MosaicMessage = !tt.off })
+			e.text("/start")
+			preview := e.mosaicOf("ph1")
+			sent, deleted, edits := len(e.api.all("sendMessage")), len(e.api.all("deleteMessage")), len(e.api.all("editMessageCaption"))
+			e.api.script("sendMessage", tt.ans)
+			if tt.undone {
+				e.api.script("deleteMessage", serverError())
+			}
+			if tt.lostIDs {
+				e.sets.Fail("Get", errors.New("telegram is down"))
+			}
+
+			e.press(preview.named(t, makeIt))
+
+			var packs []string
+			for _, c := range e.api.all("editMessageCaption")[edits+1:] { // after the status
+				require.Equal(t, preview.msg, c.msg)
+				require.Len(t, c.labels(t), 1)
+				require.Contains(t, c.data(t)[0], "https://t.me/addemoji/")
+				packs = append(packs, c.form["text"])
+			}
+			require.Equal(t, tt.packs, packs)
+			require.Len(t, e.api.all("sendMessage"), sent+tt.sent, "one attempt")
+			require.Len(t, e.api.all("deleteMessage"), deleted+tt.deleted)
+			if tt.sent > 0 {
+				require.Less(t, e.api.index(t, "editMessageCaption", edits+1), e.api.index(t, "sendMessage", sent), "the link comes first")
+			}
+			if tt.deleted > 0 {
+				require.Equal(t, e.api.last(t, "sendMessage").msg, e.api.last(t, "deleteMessage").msg)
+			}
+			require.Equal(t, 1, e.sets.Count("Create"), "never another set")
+			require.Len(t, e.repo.Live(userID), 1)
+			require.Contains(t, e.mosaicOf("ph2").form["text"], "Бесплатных мозаик осталось: 2 из 3", "spent once")
+		})
+	}
+}
+
 func TestMosaicWithoutGrid(t *testing.T) {
 	e := newEnv(t, fakeConverter(0, 0))
-	e.photo("ph1", "")
-	e.press(e.api.last(t, "sendMessage").button(t, "st:m:"))
-	thin := e.api.last(t, "editMessageText")
+	thin := e.mosaicOf("ph1")
 	require.Contains(t, thin.form["text"], "слишком вытянутая")
 	require.NotEmpty(t, thin.button(t, "st:b:"), "a sticker is still possible")
 }
@@ -176,7 +274,7 @@ func TestTitleCancelFailureCanBeRetried(t *testing.T) {
 	require.Equal(t, "Мои стикеры @"+botName, e.repo.Live(userID)[0].Title)
 }
 
-func TestLateGridOfferDoesNotOverwriteSticker(t *testing.T) {
+func TestLateMosaicPreviewDoesNotOverwriteSticker(t *testing.T) {
 	e := defaultEnv(t)
 	e.photo("ph1", "")
 	ask := e.api.last(t, "sendMessage")

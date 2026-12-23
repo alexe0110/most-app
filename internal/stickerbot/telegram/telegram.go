@@ -32,8 +32,9 @@ type Deps struct {
 	AlbumTimer feedback.AfterFunc
 	// AdminTgID may use /refund; zero turns the command off.
 	AdminTgID int64
-	// MosaicMessage sends a finished mosaic as a message of custom emoji. Bots
-	// may use custom emoji only when the bot's owner has Telegram Premium.
+	// MosaicMessage also sends a finished mosaic as a message of custom emoji.
+	// Bots may use custom emoji only while the bot's owner has Telegram Premium;
+	// without it the user is told how to put the message together.
 	MosaicMessage bool
 }
 
@@ -196,6 +197,7 @@ type route struct {
 func (h *handlers) routes() []route {
 	return []route{
 		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
+		{cbMakeMosaic, h.onMakeMosaic},
 		{cbRetryView, h.onRetryPreview}, {cbAdd, h.onAdd}, {cbImageCancel, h.onImageCancel},
 		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},

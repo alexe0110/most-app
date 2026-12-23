@@ -22,10 +22,10 @@ const (
 	receiptTTL = 10 * time.Minute
 )
 
-// draft is a file waiting for the user's choice: an image (emoji, mosaic, add
-// after the preview), a foreign sticker (add to my pack) or a sticker of the
-// user's pack (delete, make it the cover, undo its addition).
-// It holds file ids and choices only, never the file.
+// draft is a file waiting for the user's choice: an image (emoji, a mosaic and
+// its grid, add or make after the preview), a foreign sticker (add to my pack)
+// or a sticker of the user's pack (delete, make it the cover, undo its
+// addition). It holds file ids and choices only, never the file.
 type draft struct {
 	owner       int64  // Telegram id of the user who may press its buttons
 	fileID      string // the image or the sticker; unused by a delete, which reads a fresh one
@@ -37,29 +37,51 @@ type draft struct {
 	cover       bool   // the sticker may become the cover of setName
 	undo        bool   // the bot has just added the sticker: its button takes that back
 	chat        int64  // where the result goes
-	revision    uint64 // invalidates a grid offer or a preview in flight, and old «Add» buttons, when the choice changes
+	revision    uint64 // invalidates a preview in flight, and old buttons that add or make something, when the choice changes
 	msg         int    // the message the result replaces; 0 sends a new one
-	photo       bool   // msg is the preview's photo: its text is a caption
-	transparent bool   // the sticker has transparent pixels, which the photo shows white
+	photo       photoKind
+	transparent bool // the sticker has transparent pixels, which the photo shows white
+	// The mosaic of an image: the grid shown or being drawn (zero: the service
+	// picks it) and, after the first preview, the grids to choose from and the
+	// image's size.
+	grid          stickerbot.Grid
+	grids         []stickerbot.Grid
+	width, height int
 }
+
+// photoKind is the picture on a draft's message. With one the message's text is
+// a caption, and it cannot become a text message.
+type photoKind int
+
+const (
+	noPhoto photoKind = iota
+	stickerPhoto
+	mosaicPhoto // never above a screen about the sticker: see showSticker
+)
 
 // stage is what an image waits for. It tells which buttons come back after a
 // failure and what a newly chosen emoji does.
 type stage int
 
 const (
-	stageEmoji   stage = iota // the user's choice of an emoji or a mosaic
-	stageCaption              // nothing: the emoji came in the caption, no preview
-	stageRender               // the preview being made
-	stagePreview              // the user's «Add»
+	stageEmoji        stage = iota // the user's choice of an emoji or a mosaic
+	stageCaption                   // nothing: the emoji came in the caption, no preview
+	stageRender                    // the preview being made
+	stagePreview                   // the user's «Add»
+	stageMosaicRender              // the mosaic's preview being made
+	stageMosaic                    // the user's «Make the mosaic», or another grid
 )
+
+// rendering reports whether a preview is being made; its message is the
+// render's own until it is done.
+func (s stage) rendering() bool { return s == stageRender || s == stageMosaicRender }
 
 // change starts another step of an image: whatever is in flight for the
 // earlier one no longer counts. The message of a preview being made stays with
 // that preview, which deletes it, so the next screen is a new message.
 func (d *draft) change() {
-	if d.stage == stageRender {
-		d.stage, d.msg = stageEmoji, 0
+	if d.stage.rendering() {
+		d.stage, d.msg, d.photo = stageEmoji, 0, noPhoto
 	}
 	d.revision++
 }

@@ -104,6 +104,9 @@ type Converter interface {
 	// Tiles crops the image to the grid's proportions and cuts it into
 	// 100×100 PNG tiles, row by row.
 	Tiles(ctx context.Context, data []byte, g Grid) ([][]byte, error)
+	// TilesPreview draws the same tiles as one PNG, to show before they are
+	// made: the crop of Tiles, on white, with lines between the tiles.
+	TilesPreview(ctx context.Context, data []byte, g Grid) ([]byte, error)
 	// Cover makes a sticker set's cover: the whole picture in the middle of a
 	// transparent PNG of CoverSide pixels a side, at most MaxCoverBytes.
 	Cover(ctx context.Context, data []byte) ([]byte, error)

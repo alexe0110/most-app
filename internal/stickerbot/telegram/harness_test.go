@@ -45,6 +45,7 @@ type env struct {
 	sets         *stickerbottest.FakeSets
 	pay          *stickerbottest.FakePayments
 	timer        *albumTimer
+	files        *stickerbottest.Script // of the downloads
 	now          time.Time
 }
 
@@ -57,8 +58,13 @@ func newEnv(t *testing.T, conv stickerbot.Converter) *env {
 
 // newEnvChat is newEnv with the given support chat; zero: none configured.
 func newEnvChat(t *testing.T, conv stickerbot.Converter, chat int64) *env {
+	return newEnvWith(t, conv, func(d *telegram.Deps) { d.FeedbackChatID = chat })
+}
+
+// newEnvWith is newEnv with changed Deps.
+func newEnvWith(t *testing.T, conv stickerbot.Converter, change func(*telegram.Deps)) *env {
 	t.Helper()
-	e := &env{t: t, api: &api{}, timer: &albumTimer{}, now: starstest.Now()}
+	e := &env{t: t, api: &api{}, timer: &albumTimer{}, files: &stickerbottest.Script{}, now: starstest.Now()}
 	ts := httptest.NewServer(e.api)
 	t.Cleanup(ts.Close)
 	t.Cleanup(e.api.releaseAll) // runs first: a held call would keep Close waiting
@@ -71,12 +77,14 @@ func newEnvChat(t *testing.T, conv stickerbot.Converter, chat int64) *env {
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
 	svc := stickerbot.NewService(stickerbot.Ports{
-		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
+		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
 	}, botName, stickerbot.Titles{Stickers: telegram.TitleStickers, Mosaic: telegram.TitleMosaic}, stickerbot.WithClock(clock))
-	e.resetDialogs = telegram.Register(b, telegram.Deps{
-		Log: slog.New(slog.DiscardHandler), Svc: svc, Support: fallback, FeedbackChatID: chat, AlbumTimer: e.timer.after,
+	deps := telegram.Deps{
+		Log: slog.New(slog.DiscardHandler), Svc: svc, Support: fallback, FeedbackChatID: supportChat, AlbumTimer: e.timer.after,
 		AdminTgID: adminTg, MosaicMessage: true,
-	})
+	}
+	change(&deps)
+	e.resetDialogs = telegram.Register(b, deps)
 	return e
 }
 

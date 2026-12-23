@@ -120,6 +120,10 @@ func (f *faultyImages) Tiles(ctx context.Context, data []byte, g stickerbot.Grid
 	return stickerbottest.FakeConverter{}.Tiles(ctx, data, g)
 }
 
+func (f *faultyImages) TilesPreview(ctx context.Context, data []byte, g stickerbot.Grid) ([]byte, error) {
+	return stickerbottest.FakeConverter{}.TilesPreview(ctx, data, g)
+}
+
 func (f *faultyImages) Cover(ctx context.Context, data []byte) ([]byte, error) {
 	return stickerbottest.FakeConverter{}.Cover(ctx, data)
 }
@@ -201,7 +205,7 @@ func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
 			}, bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"})
 			require.NoError(t, svc.CheckImage(t.Context(), alice, "photo"))
 			// The same user immediately picks an action, without another slot held.
-			_, err := svc.OfferMosaic(t.Context(), alice, "photo")
+			_, err := svc.PreviewMosaic(t.Context(), alice, stickerbot.MosaicChoice{FileID: "photo"})
 			require.NoError(t, err)
 			gate := sets.Block(tc.method)
 			t.Cleanup(gate.Release)

@@ -170,11 +170,11 @@ func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
 	tests := []struct {
 		name  string
 		data  func(tok string) string
-		shown string // emoji of the preview the render in flight ends with, "" if it no longer counts
+		shown []string // a part of the caption of each photo sent; none is the first render's if it no longer counts
 	}{
-		{"another emoji", func(tok string) string { return cbEmoji + tok + ":1" }, stickerEmoji()[1]},
-		{"mosaic", func(tok string) string { return cbMosaic + tok }, ""},
-		{"back to the emoji", func(tok string) string { return cbBackEmoji + tok }, ""},
+		{"another emoji", func(tok string) string { return cbEmoji + tok + ":1" }, []string{stickerEmoji()[1]}},
+		{"mosaic", func(tok string) string { return cbMosaic + tok }, []string{"Сделать мозаику 5×4"}},
+		{"back to the emoji", func(tok string) string { return cbBackEmoji + tok }, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -195,15 +195,12 @@ func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
 				time.Sleep(replyBudget + time.Second)
 				synctest.Wait()
 
-				if tt.shown == "" {
-					require.NotContains(t, m.api.methods(), "sendPhoto")
-					require.Contains(t, m.api.methods(), "deleteMessage", "the status of the dropped preview")
-				} else {
-					calls := m.api.sent()
-					photo := slices.IndexFunc(calls, func(c memoryCall) bool { return c.method == "sendPhoto" })
-					require.Positive(t, photo)
-					require.Contains(t, calls[photo].text, tt.shown)
+				photos := slices.DeleteFunc(m.api.sent(), func(c memoryCall) bool { return c.method != "sendPhoto" })
+				require.Len(t, photos, len(tt.shown), "%v", m.api.methods())
+				for i, photo := range photos {
+					require.Contains(t, photo.text, tt.shown[i])
 				}
+				require.Contains(t, m.api.methods(), "deleteMessage", "the status of the first render")
 				m.h.onText(ctx, m.b, typedEmoji("👻"))
 				require.True(t, slices.ContainsFunc(m.api.sent(), func(c memoryCall) bool {
 					return (c.method == "sendPhoto" || c.method == "editMessageCaption") && strings.Contains(c.text, "👻")

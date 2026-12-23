@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 // call is one request the bot made to the fake Bot API.
 type call struct {
 	method string
+	msg    int               // the message sent or changed, 0 for other calls
 	form   map[string]string // "text" of a photo is its caption
 	photo  string            // the uploaded photo
 	// failed means Telegram rejected the call: the user never saw it.
@@ -73,6 +75,7 @@ type answer struct {
 	// after success. The call counts as delivered.
 	applied bool
 	drop    bool // the connection breaks instead of an answer; code is not used
+	plain   bool // Telegram takes the message and drops its entities; code is not used
 }
 
 // The answers below are shaped after the Bot API docs (Making requests and
@@ -192,8 +195,14 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if caption, ok := form["caption"]; ok {
 		form["text"] = caption
 	}
+	file := "photo"
+	if method == "editMessageMedia" {
+		var media struct{ Media, Caption string }
+		_ = json.Unmarshal([]byte(form["media"]), &media) // bad media is recorded as an empty photo
+		form["text"], file = media.Caption, strings.TrimPrefix(media.Media, "attach://")
+	}
 	var photo []byte
-	if f, _, err := r.FormFile("photo"); err == nil { // most calls upload none
+	if f, _, err := r.FormFile(file); err == nil { // most calls upload none
 		photo, _ = io.ReadAll(f) // an in-memory part always reads
 	}
 	var copied []int
@@ -203,9 +212,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	i := len(a.calls)
 	gate := a.gates[method]
-	a.calls = append(a.calls, call{method: method, form: form, photo: string(photo), held: gate != nil})
 	a.msgID++
 	id := a.msgID
+	msg, _ := strconv.Atoi(form["message_id"]) // none in a send, which makes a new one
+	if strings.HasPrefix(method, "send") {
+		msg = id
+	}
+	a.calls = append(a.calls, call{method: method, msg: msg, form: form, photo: string(photo), held: gate != nil})
 	ids := make([]map[string]int, len(copied))
 	for k := range copied {
 		ids[k] = map[string]int{"message_id": a.msgID}
@@ -230,7 +243,11 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body := `{"ok":true,"result":true}`
 	switch method {
 	case "sendMessage", "sendSticker", "sendPhoto":
-		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d}}}`, id, userTg)
+		entities := form["entities"]
+		if entities == "" || ans.plain {
+			entities = "[]"
+		}
+		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":%d},"entities":%s}}`, id, userTg, entities)
 	case "copyMessage":
 		body = fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id)
 	case "copyMessages":
@@ -277,6 +294,24 @@ func (a *api) all(method string) []call {
 	return out
 }
 
+// index is the place of the n-th call of a method, from 0, among all calls.
+func (a *api) index(t *testing.T, method string, n int) int {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, c := range a.calls {
+		if c.method != method {
+			continue
+		}
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	require.Failf(t, "no such call", "%s, %d short", method, n+1)
+	return 0
+}
+
 // last returns the newest call of a method, failed or not.
 func (a *api) last(t *testing.T, method string) call {
 	t.Helper()
@@ -294,7 +329,7 @@ func (a *api) lastText(t *testing.T) call {
 	for i := len(a.calls) - 1; i >= 0; i-- {
 		c := a.calls[i]
 		switch c.method {
-		case "sendMessage", "editMessageText", "sendPhoto", "editMessageCaption":
+		case "sendMessage", "editMessageText", "sendPhoto", "editMessageCaption", "editMessageMedia":
 			if !c.failed && !c.held {
 				return c
 			}

@@ -191,16 +191,17 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		out.Send(ctx, m.Chat.ID, textNotEmoji)
 	default:
 		d.emoji = strings.Join(emoji, " ")
-		if d.stage != stageRender && !d.photo && d.msg != 0 {
+		if !d.stage.rendering() && d.photo == noPhoto && d.msg != 0 {
 			// The status goes below the user's message, not above it.
 			out.ClearKeyboard(ctx, d.chat, d.msg)
 			d.msg = 0
 		}
-		render, ok := h.emojiChosen(ctx, b, tok, &d)
+		render, left, ok := h.emojiChosen(ctx, b, tok, &d)
 		unlock()
 		if !ok {
 			out.Send(ctx, m.Chat.ID, textNoDraft)
 		}
+		h.dropMessage(ctx, b, d.chat, left)
 		if render {
 			h.makePreview(ctx, b, tok, d)
 		}
@@ -265,7 +266,12 @@ func (h *handlers) failDraft(ctx context.Context, b *bot.Bot, tok string, d draf
 		h.showDraft(ctx, b, &d, p.text, nil)
 		return
 	}
-	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) { return p.text, draftKeyboard(tok, d) })
+	h.showDraftAs(ctx, b, &d, func(d draft) (string, *models.InlineKeyboardMarkup) {
+		if errors.Is(err, stickerbot.ErrMosaicLimit) {
+			return p.text, mosaicLimitKeyboard(tok, d)
+		}
+		return p.text, draftKeyboard(tok, d)
+	})
 	h.st.putBack(tok, d)
 }
 
@@ -275,6 +281,8 @@ func draftKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	switch {
 	case d.image && d.stage == stagePreview:
 		return previewKeyboard(tok, d)
+	case d.image && d.stage == stageMosaic:
+		return mosaicKeyboard(tok, d)
 	case d.image:
 		again := cbRetryView
 		if d.stage == stageCaption {

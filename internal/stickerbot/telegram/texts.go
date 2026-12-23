@@ -65,12 +65,22 @@ const (
 	// textDeleteUnconfirmed is for one of several same stickers: deleting again could take a second one.
 	textDeleteUnconfirmed = "⚠️ Telegram не дал ясного ответа, и я не знаю, удалился ли стикер. Таких в паке было несколько: открой пак и посмотри, сколько осталось, прежде чем удалять ещё раз."
 
-	textMosaicAsk   = "Какого размера мозаика? Чем больше эмодзи, тем подробнее картинка."
-	textMosaicLeft  = "\n\nБесплатных мозаик осталось: %d из %d за 30 дней."                    // left, total
-	textMosaicLimit = "Бесплатные мозаики закончились: %d за 30 дней. С Pro — без ограничений." // total
-	textMosaicWork  = "⏳ Режу картинку на %d эмодзи…"                                           // tiles
-	textMosaicDone  = "✅ Мозаика %s готова. Добавь набор — и картинка соберётся из эмодзи в любом чате. " +
-		"Отправлять кастомные эмодзи можно с Telegram Premium." // grid
+	textMosaicPreviewWork = "⏳ Готовлю превью мозаики…"
+	// The preview: the question, then what applies of the rest, then textMosaicPremium.
+	textMosaicPreview = "Сделать мозаику %s из %d эмодзи?" // grid, tiles
+	textMosaicLines   = "\nЛинии — только на превью, в самих эмодзи их нет."
+	textMosaicCrop    = "\n\nКартинка не помещается в эту сетку целиком: по краям пропадёт около %d\u00a0%%." // percent
+	textMosaicPremium = "\n\nОтправлять такие эмодзи можно только с Telegram Premium. Это подписка самого Telegram, Most Stickers Pro её не заменяет."
+	// textMosaicRefused and textMosaicUnsure come before the text of the preview.
+	textMosaicRefused = "⚠️ Telegram не принял превью. Мозаику я ещё не делал: можно повторить или сделать её без превью.\n\n"
+	textMosaicUnsure  = "⚠️ Telegram не дал ясного ответа, и я не знаю, дошло ли превью. Мозаику я ещё не делал: можно повторить или сделать её без превью.\n\n"
+	textMosaicLeft    = "\n\nБесплатных мозаик осталось: %d из %d за 30 дней."                    // left, total
+	textMosaicLimit   = "Бесплатные мозаики закончились: %d за 30 дней. С Pro — без ограничений." // total
+	textMosaicWork    = "⏳ Режу картинку на %d эмодзи…"                                           // tiles
+	textMosaicDone    = "✅ Мозаика %s готова. Открой пак и добавь его себе."                      // grid
+	// textMosaicByHand follows textMosaicDone unless the assembled mosaic came as a message.
+	textMosaicByHand = "\n\nЧтобы собрать картинку, отправь эмодзи из пака одним сообщением, по порядку. " +
+		"Рядов: %d, эмодзи в каждом: %d, новый ряд — с новой строки. Нужен Telegram Premium." // rows, columns
 	textMosaicTooThin = "Картинка слишком вытянутая для мозаики. Пришли другую."
 
 	textNoPacks     = "Паков пока нет. Пришли картинку — сделаю первый стикер."
@@ -274,6 +284,7 @@ const (
 // Buttons: one per row up to 25 characters, two up to 15 (docs/texts.md).
 const (
 	btnMosaic     = "🧩 Мозаика из эмодзи"
+	btnMakeMosaic = "Сделать мозаику"
 	btnAdd        = "➕ Добавить"
 	btnEmoji      = "✏️ Изменить эмодзи"
 	btnUndo       = "↩️ Отменить добавление"

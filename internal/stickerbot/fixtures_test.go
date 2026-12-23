@@ -26,17 +26,19 @@ type env struct {
 	repo *stickerbottest.FakeRepo
 	sets *stickerbottest.FakeSets
 	pay  *stickerbottest.FakePayments
-	mu   sync.Mutex
-	now  time.Time
+	// files scripts the downloads.
+	files *stickerbottest.Script
+	mu    sync.Mutex
+	now   time.Time
 }
 
 func newEnv(conv stickerbot.Converter) *env {
-	e := &env{now: clockStart}
+	e := &env{now: clockStart, files: &stickerbottest.Script{}}
 	e.repo = stickerbottest.NewFakeRepo(e.clock)
 	e.sets = stickerbottest.NewFakeSets()
 	e.pay = &stickerbottest.FakePayments{}
 	e.svc = stickerbot.NewService(stickerbot.Ports{
-		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
+		Repo: e.repo, Files: stickerbottest.FakeFiles{Script: e.files}, Converter: conv, Sets: e.sets, Payments: e.pay, Feedback: e.repo,
 	}, "@"+bot, stickerbot.Titles{Stickers: "Мои стикеры", Mosaic: "Мозаика"}, stickerbot.WithClock(e.clock))
 	return e
 }

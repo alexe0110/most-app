@@ -151,3 +151,67 @@ func TestPreview_simultaneousTapsActOnce(t *testing.T) {
 		})
 	}
 }
+
+// The mosaic is being drawn when the user does something else. The late picture
+// must not cover the newer screen, and nothing may be made.
+func TestMosaicPreview_lateRender(t *testing.T) {
+	tests := []struct {
+		name      string
+		meanwhile func(e *env, ask call)
+		photos    int
+		shown     string
+	}{
+		{"nothing else", func(*env, call) {}, 1, "Сделать мозаику 5×4"},
+		{"a second tap", func(e *env, ask call) { e.press(ask.button(e.t, "st:m:")) }, 1, "Сделать мозаику 5×4"},
+		{"another grid", func(e *env, ask call) { e.press("st:g:" + tokenOf(e.t, ask) + ":3x2") }, 0, "много картинок в обработке"},
+		{"back", func(e *env, ask call) { e.press("st:b:" + tokenOf(e.t, ask)) }, 0, "Какой эмодзи"},
+		{"emoji typed", func(e *env, _ call) { e.text("🔥") }, 0, "много картинок в обработке"},
+		{"cancel", func(e *env, ask call) { e.press("st:x:" + tokenOf(e.t, ask)) }, 0, "стикер не добавляю"},
+		{"a new image", func(e *env, _ call) { e.photo("ph2", "") }, 0, "Какой эмодзи"},
+		{"deleted data", func(e *env, _ call) { e.press("st:wy") }, 0, "Удалил твои данные"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, script := slowRender(t)
+			e.photo("ph1", "")
+			ask := e.api.lastText(t)
+			gate := script.Block("TilesPreview")
+			returned := make(chan error, 1)
+			go func() {
+				e.press(ask.button(t, "st:m:"))
+				returned <- nil
+			}()
+			gate.RequireEntered(t)
+			require.Contains(t, e.api.lastText(t).form["text"], "Готовлю превью мозаики")
+
+			tt.meanwhile(e, ask)
+			gate.Release()
+			require.NoError(t, stickerbottest.RequireReturn(t, returned))
+
+			require.Contains(t, e.api.lastText(t).form["text"], tt.shown)
+			require.Len(t, e.api.all("sendPhoto"), tt.photos)
+			require.Len(t, e.api.all("deleteMessage"), 1, "the status does not stay behind")
+			require.Equal(t, 1, script.Count("TilesPreview"), "the user's one render")
+			e.requireNothingMade()
+		})
+	}
+}
+
+func TestMosaicPreview_doubleTapMakesOne(t *testing.T) {
+	e := defaultEnv(t)
+	data := e.mosaicOf("ph1").named(t, makeIt)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			<-start
+			e.press(data)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	require.Equal(t, 1, e.sets.Count("Create"))
+	require.Len(t, e.repo.Live(userID), 1)
+	require.Contains(t, e.packShown().form["text"], "Мозаика 5×4 готова")
+}

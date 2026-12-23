@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
@@ -35,8 +36,9 @@ func TestKeyboardsFit(t *testing.T) {
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short, tok),
 		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data
 		draftKeyboard(tok, draft{image: true}), draftKeyboard(tok, draft{image: true, stage: stageCaption}), draftKeyboard(tok, draft{undo: true}),
-		gridKeyboard(tok, stickerbot.Grids(800, 600)),
-		gridKeyboard(tok, stickerbot.Grids(100, 2000)),
+		mosaicKeyboard(tok, draft{revision: math.MaxUint64, grid: stickerbot.Grid{Cols: 5, Rows: 4}, grids: stickerbot.Grids(800, 600)}), // the longest data
+		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 1, Rows: 8}, grids: stickerbot.Grids(100, 2000)}),
+		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 2, Rows: 4}, grids: []stickerbot.Grid{{Cols: 10, Rows: 5}, {Cols: 5, Rows: 10}, {Cols: 10, Rows: 4}}}), // the widest grids
 		packsKeyboard(stickerbot.PackPage{
 			Kind: stickerbot.KindStickers, Number: math.MaxInt - 1, Prev: true, Next: true, Current: &packs[0], Packs: packs[1:], OtherKind: true,
 		}, short),
@@ -46,7 +48,8 @@ func TestKeyboardsFit(t *testing.T) {
 		packKeyboard(packs[0], from), packKeyboard(packs[1], from),
 		packKeyboard(stickerbot.Pack{ID: id, Kind: stickerbot.KindStickers}, from),
 		confirmRemoveKeyboard(id, from), toListKeyboard(from),
-		mosaicFailKeyboard(tok, stickerbot.ErrMosaicLimit),
+		mosaicFailKeyboard(tok, draft{}, true), mosaicFailKeyboard(tok, draft{grid: stickerbot.Grid{Cols: 10, Rows: 5}}, true),
+		mosaicFailKeyboard(tok, draft{}, false), mosaicLimitKeyboard(tok, draft{grid: stickerbot.Grid{Cols: 10, Rows: 5}}),
 		oneButton(fmt.Sprintf(btnBuy, stickerbot.ProPrice), cbBuy),
 		oneButton(fmt.Sprintf(btnExtend, stickerbot.ProPrice), cbBuy),
 		oneButton(btnAddToMine, cbCopy+tok), oneButton(btnDelete, cbDelSticker+tok),
@@ -142,19 +145,19 @@ func TestParseCallbackData(t *testing.T) {
 		_, _, ok := parseEmojiData(bad)
 		require.False(t, ok, bad)
 	}
-	tok, revision, ok := parseAddData("abc:12")
+	tok, revision, ok := parseRevisionData(revisionData("abc", draft{revision: 12}))
 	require.True(t, ok)
 	require.Equal(t, "abc", tok)
 	require.Equal(t, uint64(12), revision)
 	for _, bad := range []string{"abc", "abc:", "abc:-1", "abc:x"} {
-		_, _, ok := parseAddData(bad)
+		_, _, ok := parseRevisionData(bad)
 		require.False(t, ok, bad)
 	}
 	tok, g, ok := parseGridData("abc:10x5")
 	require.True(t, ok)
 	require.Equal(t, "abc", tok)
 	require.Equal(t, stickerbot.Grid{Cols: 10, Rows: 5}, g)
-	for _, bad := range []string{"abc", "abc:10", "abc:ax5", "abc:5xb"} {
+	for _, bad := range []string{"abc", "abc:10", "abc:ax5", "abc:5xb", "abc:11x1", "abc:0x0", "abc:-2x-2", "abc:1x1"} {
 		_, _, ok := parseGridData(bad)
 		require.False(t, ok, bad)
 	}
@@ -203,12 +206,41 @@ func TestMosaicMessage(t *testing.T) {
 	}
 	require.Equal(t, []int{0, 2, 5, 7}, offsets)
 	require.Equal(t, "d", ents[3].CustomEmojiID)
+	units := utf16.Encode([]rune(text))
+	for _, e := range ents { // as Telegram reads the offsets
+		require.Equal(t, stickerbot.MosaicEmoji, string(utf16.Decode(units[e.Offset:e.Offset+e.Length])))
+	}
+}
+
+func TestHasEmoji(t *testing.T) {
+	custom := func(offset int, id string) models.MessageEntity {
+		return models.MessageEntity{Type: models.MessageEntityTypeCustomEmoji, Offset: offset, Length: 2, CustomEmojiID: id}
+	}
+	tests := []struct {
+		name string
+		kept []models.MessageEntity
+		want bool
+	}{
+		{"all", []models.MessageEntity{custom(0, "a"), custom(2, "b")}, true},
+		{"all, listed out of order", []models.MessageEntity{custom(2, "b"), custom(0, "a")}, true},
+		{"all and one of another kind", []models.MessageEntity{{Type: models.MessageEntityTypeBold}, custom(0, "a"), custom(2, "b")}, true},
+		{"none", nil, false},
+		{"one dropped", []models.MessageEntity{custom(0, "a")}, false},
+		{"another id", []models.MessageEntity{custom(0, "a"), custom(2, "x")}, false},
+		{"swapped", []models.MessageEntity{custom(0, "b"), custom(2, "a")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, hasEmoji(tt.kept, []string{"a", "b"}))
+		})
+	}
 }
 
 func TestExplain(t *testing.T) {
 	require.Equal(t, "Telegram просит подождать 3 с. Попробуй чуть позже.",
 		explain(fmt.Errorf("x: %w", &stickerbot.RateLimitedError{RetryAfter: 2500e6})).text)
 	require.True(t, explain(stickerbot.ErrBadEmoji).retry)
+	require.True(t, explain(stickerbot.ErrMosaicLimit).retry, "after a purchase")
 	require.False(t, explain(stickerbot.ErrUnsupportedImage).retry)
 	require.True(t, explain(fmt.Errorf("boom")).retry)
 	require.False(t, known(fmt.Errorf("boom")))

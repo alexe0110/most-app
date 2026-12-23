@@ -16,56 +16,81 @@ type Mosaic struct {
 	EmojiIDs []string
 }
 
-// MosaicOffer is what the user picks a mosaic size from.
-type MosaicOffer struct {
-	Grids []Grid
+// MosaicChoice is the mosaic to preview.
+type MosaicChoice struct {
+	FileID string
+	Grid   Grid // zero: the service picks one of the offered
+	// Width and Height are the picture's, known from its earlier preview; zero:
+	// the service reads them.
+	Width, Height int
+}
+
+// MosaicPreview is a mosaic to look at before making it.
+type MosaicPreview struct {
+	PNG           []byte // the tiles together, with the lines between them
+	Grid          Grid
+	Grids         []Grid // the grids to choose from, smallest first
+	Width, Height int    // of the picture
+	CropLoss      int    // percent of the picture that Grid leaves out
 	// FreeLeft is how many free mosaics remain; -1 with Pro.
 	FreeLeft int
 }
 
-// OfferMosaic reads the image's size and offers grids, after checking the
-// free quota, so the user learns about the limit before picking a size.
-func (s *Service) OfferMosaic(ctx context.Context, u User, fileID string) (MosaicOffer, error) {
+// PreviewMosaic draws the mosaic MakeMosaic would make and changes nothing. The
+// quota is only reported: a user without free mosaics may look at any grid too.
+// It takes no user lock, since it touches no pack.
+func (s *Service) PreviewMosaic(ctx context.Context, u User, c MosaicChoice) (MosaicPreview, error) {
 	left, err := s.freeLeft(ctx, u)
 	if err != nil {
-		return MosaicOffer{}, err
+		return MosaicPreview{}, err
 	}
-	if left == 0 {
-		return MosaicOffer{}, ErrMosaicLimit
-	}
-	w, h, err := s.imageSize(ctx, u, fileID)
+	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
-		return MosaicOffer{}, err
+		return MosaicPreview{}, err
 	}
-	grids := Grids(w, h)
-	if len(grids) == 0 {
-		return MosaicOffer{}, ErrBadGrid
+	defer release()
+	data, err := s.files.Download(ctx, c.FileID)
+	if err != nil {
+		return MosaicPreview{}, err
 	}
-	return MosaicOffer{Grids: grids, FreeLeft: left}, nil
+	if c.Width <= 0 || c.Height <= 0 {
+		if c.Width, c.Height, err = s.conv.Size(ctx, data); err != nil {
+			return MosaicPreview{}, fmt.Errorf("image size: %w", err)
+		}
+	}
+	grids := Grids(c.Width, c.Height)
+	if c.Grid == (Grid{}) && len(grids) > 0 {
+		c.Grid = defaultGrid(grids)
+	}
+	if !c.Grid.Valid() {
+		return MosaicPreview{}, ErrBadGrid
+	}
+	png, err := s.conv.TilesPreview(ctx, data, c.Grid)
+	if err != nil {
+		return MosaicPreview{}, fmt.Errorf("draw mosaic: %w", err)
+	}
+	return MosaicPreview{
+		PNG: png, Grid: c.Grid, Grids: grids, Width: c.Width, Height: c.Height,
+		CropLoss: CropLoss(c.Width, c.Height, c.Grid), FreeLeft: left,
+	}, nil
 }
 
 // CheckImage checks a document with an unrecognized MIME label before asking
 // for an emoji. The slot is released before the user is asked to decide.
 func (s *Service) CheckImage(ctx context.Context, u User, fileID string) error {
-	_, _, err := s.imageSize(ctx, u, fileID)
-	return err
-}
-
-func (s *Service) imageSize(ctx context.Context, u User, fileID string) (int, int, error) {
 	ctx, release, err := s.media.Acquire(ctx, string(u.ID), admission.Single)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
 	defer release()
 	data, err := s.files.Download(ctx, fileID)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
-	w, h, err := s.conv.Size(ctx, data)
-	if err != nil {
-		return 0, 0, fmt.Errorf("image size: %w", err)
+	if _, _, err := s.conv.Size(ctx, data); err != nil {
+		return fmt.Errorf("image size: %w", err)
 	}
-	return w, h, nil
+	return nil
 }
 
 // MakeMosaic cuts the image into a grid of custom emoji and creates a set of them.
