@@ -1,11 +1,12 @@
 # Base images are pinned by digest, so a rebuild of the same commit gets the same
 # toolchain and runtime; Dependabot (.github/dependabot.yml) proposes the updates.
 FROM golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
-# BOT is the command to build: docsbot (Most Files) or stickerbot (Most Stickers).
+# BOT is the command to build: docsbot (Most Files), stickerbot (Most Stickers) or
+# toolsbot (Most Tools).
 # No default on purpose: a service that forgot its BOT would silently build
 # another bot and run it with its own token.
 ARG BOT
-RUN test -n "$BOT" || { echo "set the build arg BOT: docsbot or stickerbot" >&2; exit 1; }
+RUN test -n "$BOT" || { echo "set the build arg BOT: docsbot, stickerbot or toolsbot" >&2; exit 1; }
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
