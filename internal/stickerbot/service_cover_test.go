@@ -220,7 +220,7 @@ func TestStickerCoverUsesTheMediaBudget(t *testing.T) {
 	defer gate.Release()
 	added := make(chan error, 1)
 	go func() {
-		_, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
+		_, err := e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 		added <- err
 	}()
 	gate.RequireEntered(t)

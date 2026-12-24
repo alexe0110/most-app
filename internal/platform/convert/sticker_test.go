@@ -162,7 +162,7 @@ func TestStickerPNGRejects(t *testing.T) {
 	}
 }
 
-func TestPNGOnWhite(t *testing.T) {
+func TestFlattenPNG(t *testing.T) {
 	t.Parallel()
 	glass := image.NewNRGBA(image.Rect(0, 0, 40, 20))
 	draw.Draw(glass, image.Rect(0, 0, 20, 20), image.NewUniform(color.NRGBA{R: 255, A: 128}), image.Point{}, draw.Src)
@@ -188,32 +188,42 @@ func TestPNGOnWhite(t *testing.T) {
 			sticker, err := StickerPNG(t.Context(), encodeTest(t, tt.img, tt.jpeg), plainSticker)
 			require.NoError(t, err)
 
-			out, err := PNGOnWhite(t.Context(), sticker)
-
-			require.NoError(t, err)
-			require.Equal(t, tt.transparent, out.Transparent)
-			require.Equal(t, tt.cutOut, out.CutOut)
 			src, err := png.Decode(bytes.NewReader(sticker))
 			require.NoError(t, err)
-			got, err := png.Decode(bytes.NewReader(out.PNG))
-			require.NoError(t, err)
-			require.Equal(t, src.Bounds(), got.Bounds())
-			for y := range src.Bounds().Dy() {
-				for x := range src.Bounds().Dx() {
-					r, g, b, a := src.At(x, y).RGBA()
-					white := 0xffff - a // what shows through a premultiplied color
-					gr, gg, gb, ga := got.At(x, y).RGBA()
-					off := max(gr, r+white) - min(gr, r+white)
-					off = max(off, max(gg, g+white)-min(gg, g+white), max(gb, b+white)-min(gb, b+white))
-					if ga != 0xffff || off > 0x101 { // one of 256 levels
-						t.Fatalf("%d,%d: %v on white is not %v", x, y, src.At(x, y), got.At(x, y))
-					}
-				}
+			for _, back := range []color.NRGBA{white, {R: 10, G: 120, B: 230, A: 255}} {
+				out, err := FlattenPNG(t.Context(), sticker, back)
+
+				require.NoError(t, err)
+				require.Equal(t, tt.transparent, out.Transparent)
+				require.Equal(t, tt.cutOut, out.CutOut)
+				got, err := png.Decode(bytes.NewReader(out.PNG))
+				require.NoError(t, err)
+				requireOn(t, src, back, got)
 			}
 		})
 	}
-	_, err := PNGOnWhite(t.Context(), []byte("not an image"))
+	_, err := FlattenPNG(t.Context(), []byte("not an image"), white)
 	require.ErrorIs(t, err, ErrUnsupportedFormat)
+}
+
+// requireOn checks that got is src on a background, to one of 256 levels.
+func requireOn(t *testing.T, src image.Image, back color.NRGBA, got image.Image) {
+	t.Helper()
+	require.Equal(t, src.Bounds(), got.Bounds())
+	for y := range src.Bounds().Dy() {
+		for x := range src.Bounds().Dx() {
+			r, g, b, a := src.At(x, y).RGBA()
+			gr, gg, gb, ga := got.At(x, y).RGBA()
+			off := uint32(0)
+			for _, ch := range [][3]uint32{{r, uint32(back.R), gr}, {g, uint32(back.G), gg}, {b, uint32(back.B), gb}} {
+				want := ch[0] + (0xffff-a)*ch[1]/0xff // what shows through a premultiplied color
+				off = max(off, max(want, ch[2])-min(want, ch[2]))
+			}
+			if ga != 0xffff || off > 0x101 {
+				t.Fatalf("%d,%d: %v on %v is not %v", x, y, src.At(x, y), back, got.At(x, y))
+			}
+		}
+	}
 }
 
 func TestThumbnailPNG(t *testing.T) {
@@ -435,9 +445,9 @@ func TestTilesPreviewPNG(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, image.Rect(0, 0, tt.cols*size, tt.rows*size), got.Bounds())
 			for i, tile := range tiles {
-				white, err := PNGOnWhite(t.Context(), tile)
+				flat, err := FlattenPNG(t.Context(), tile, white)
 				require.NoError(t, err)
-				want, err := png.Decode(bytes.NewReader(white.PNG))
+				want, err := png.Decode(bytes.NewReader(flat.PNG))
 				require.NoError(t, err)
 				at := image.Pt(i%tt.cols*size, i/tt.cols*size)
 				for y := 1; y < size-1; y++ {

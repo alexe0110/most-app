@@ -37,6 +37,9 @@ func TestKeyboardsFit(t *testing.T) {
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}}, short, tok),
 		batchKeyboard([]stickerbot.BatchPack{{Pack: packs[0]}, {Pack: packs[1]}}, short, tok),
 		previewKeyboard(tok, draft{revision: math.MaxUint64}), // the longest «Add» data
+		styleKeyboard(tok, draft{cutOut: true}), textKeyboard(tok),
+		styleKeyboard(tok, draft{cutOut: true, style: stickerbot.Style{Outline: stickerbot.OutlineThin, Text: "Мяу"}}),
+		styleKeyboard(tok, draft{cutOut: true, style: stickerbot.Style{Outline: stickerbot.OutlineThick, Text: "Мяу", Lettering: stickerbot.LetteringPlate}}),
 		draftKeyboard(tok, draft{image: true}), draftKeyboard(tok, draft{image: true, stage: stageCaption}), draftKeyboard(tok, draft{undo: true}),
 		mosaicKeyboard(tok, draft{revision: math.MaxUint64, grid: stickerbot.Grid{Cols: 5, Rows: 4}, grids: stickerbot.Grids(800, 600), takes: stickerbot.UsePaid}, nil), // the longest data
 		mosaicKeyboard(tok, draft{photo: mosaicPhoto, grid: stickerbot.Grid{Cols: 1, Rows: 8}, grids: stickerbot.Grids(100, 2000), takes: stickerbot.UseFree}, nil),
@@ -258,6 +261,8 @@ func TestExplain(t *testing.T) {
 	require.True(t, explain(stickerbot.ErrCoverRejected).retry)
 	require.False(t, explain(stickerbot.ErrSetChanged).retry)
 	require.False(t, explain(stickerbot.ErrTitleRejected).retry)
+	require.Equal(t, problem{textTextNoRoom, false}, explain(fmt.Errorf("x: %w", stickerbot.ErrTextDoesNotFit)))
+	require.True(t, known(&stickerbot.MissingGlyphsError{Runes: []rune("🔥")}))
 	setUnconfirmed := fmt.Errorf("%w: %w", stickerbot.ErrSetUnconfirmed, context.DeadlineExceeded)
 	require.Equal(t, problem{textSetUnconfirmed, false}, explain(setUnconfirmed))
 	require.Equal(t, problem{textMosaicPending, false}, explain(fmt.Errorf("%w: %w", stickerbot.ErrMosaicPending, setUnconfirmed)))

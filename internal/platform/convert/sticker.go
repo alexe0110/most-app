@@ -78,29 +78,30 @@ func stickerPicture(ctx context.Context, src image.Image, spec StickerSpec) (*im
 	return resize(src, b, w, h), ctx.Err()
 }
 
-// OnWhite is a picture put on white and what of it was see-through before.
-type OnWhite struct {
+// Flattened is a picture put on a background and what of it was see-through
+// before.
+type Flattened struct {
 	PNG         []byte
 	Transparent bool // it had pixels that are not opaque
 	CutOut      bool // it had both solid and clear pixels, an edge for an outline
 }
 
-// PNGOnWhite puts a PNG on a white background, for a place that shows no
-// transparency.
-func PNGOnWhite(ctx context.Context, img []byte) (OnWhite, error) {
-	var seen OnWhite // of the render's goroutine until it returned nil
+// FlattenPNG puts a PNG on a background of an opaque color, for a place that shows
+// no transparency.
+func FlattenPNG(ctx context.Context, img []byte, back color.Color) (Flattened, error) {
+	var seen Flattened // of the render's goroutine until it returned nil
 	out, err := runBytes(ctx, func(context.Context) ([]byte, error) {
 		src, err := decodeUpright(img)
 		if err != nil {
 			return nil, err
 		}
-		flat := flattenOnWhite(src)
+		flat := flatten(src, back)
 		seen.Transparent = flat != src
 		seen.CutOut = seen.Transparent && hasCutOut(alphaOf(src))
 		return encodePNG(flat)
 	})
 	if err != nil {
-		return OnWhite{}, err
+		return Flattened{}, err
 	}
 	seen.PNG = out
 	return seen, nil
@@ -173,7 +174,7 @@ func TilesPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) (
 // TilesPreviewPNG draws the tiles that TilesPNG would cut, put back together on
 // white (a photo shows no transparency) with lines where they meet, as a PNG of
 // cols*size×rows*size pixels and at most maxBytes. It reports whether the tiles
-// have transparent pixels, like PNGOnWhite.
+// have transparent pixels, like FlattenPNG.
 func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes int) ([]byte, bool, error) {
 	if !validTiles(cols, rows, size, maxBytes) {
 		return nil, false, ErrInvalidTarget
@@ -189,7 +190,7 @@ func TilesPreviewPNG(ctx context.Context, img []byte, cols, rows, size, maxBytes
 		}
 		b := full.Bounds()
 		sheet := image.NewRGBA(b)
-		flat := flattenOnWhite(full)
+		flat := flatten(full, color.White)
 		transparent = flat != image.Image(full)
 		draw.Draw(sheet, b, flat, b.Min, draw.Src)
 		drawGrid(sheet, size)

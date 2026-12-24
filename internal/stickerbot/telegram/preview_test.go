@@ -17,6 +17,7 @@ import (
 const (
 	addIt    = "➕ Добавить"
 	emojiIt  = "✏️ Изменить эмодзи"
+	styleIt  = "🎨 Оформить"
 	cancelIt = "Отмена"
 	retryIt  = "Повторить"
 )
@@ -70,7 +71,7 @@ func TestPreview(t *testing.T) {
 	preview := e.api.last(t, "sendPhoto")
 	require.Equal(t, "white:png:ph1", preview.photo)
 	require.Equal(t, "Добавить этот стикер в пак?\nЭмодзи: 😀", preview.form["text"])
-	require.Equal(t, []string{addIt, emojiIt, cancelIt}, preview.labels(t))
+	require.Equal(t, []string{addIt, emojiIt, styleIt, cancelIt}, preview.labels(t))
 	require.Equal(t, []string(nil), e.sets.Calls(), "a preview does not touch Telegram's sets")
 	require.Empty(t, e.repo.Live(userID))
 
@@ -237,7 +238,7 @@ func TestPreview_photoNotSent(t *testing.T) {
 
 			require.Contains(t, failed.form["text"], tt.want)
 			require.Contains(t, failed.form["text"], "Эмодзи: 🔥")
-			require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, failed.labels(t))
+			require.Equal(t, []string{retryIt, addIt, emojiIt, styleIt, cancelIt}, failed.labels(t))
 			require.Empty(t, e.sets.Calls(), "nothing was added")
 			e.press(failed.named(t, retryIt))
 			again := e.api.lastText(t)

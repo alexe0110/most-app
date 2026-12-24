@@ -20,6 +20,7 @@ func TestRestart_oldButtons(t *testing.T) {
 	for _, data := range []string{
 		"st:e:" + tok + ":0", "st:m:" + tok, "st:g:" + tok + ":4x3", "st:b:" + tok,
 		"st:re:" + tok, "st:rv:" + tok, "st:add:" + tok + ":1", "st:mm:" + tok + ":1", "st:x:" + tok,
+		"st:s:" + tok + ":o", "st:s:" + tok + ":t", "st:s:" + tok + ":2", "st:s:" + tok + ":b",
 	} {
 		e.press(data)
 		require.Equal(t, "Эта картинка устарела — пришли её ещё раз", e.lastToast(), data)
@@ -63,6 +64,25 @@ func TestRestart_preview(t *testing.T) {
 	e.text("🔥")
 	e.confirm()
 	require.Equal(t, []int{1}, e.sets.Sizes())
+}
+
+// The look of the sticker waits in memory too, and so does the question about its
+// text.
+func TestRestart_style(t *testing.T) {
+	e := newStyleEnv(t)
+	e.previewOf("ph1", "🔥")
+	screen := e.choose(styleIt, thinIt, styleIt)
+	ask := e.choose(addTextIt)
+	e.resetDialogs()
+
+	for _, data := range append(screen.data(t), ask.data(t)...) {
+		e.press(data)
+		require.Contains(t, e.lastToast(), "устарела", data)
+	}
+	e.text("Мяу")
+	require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку")
+	require.Equal(t, []string{"png:ph1", "png:ph1+thin"}, e.conv.made)
+	require.Empty(t, e.sets.Names())
 }
 
 // So does a mosaic with its grids: nothing is made of a picture chosen before
@@ -301,6 +321,7 @@ func TestMalformedData(t *testing.T) {
 		"st:e:x", "st:e:tok:99", "st:add:tok", "st:add:tok:-1", "st:g:tok:ax3", "st:g:tok:11x1", "st:mm:tok", "st:mm:tok:x", "st:zz",
 		"st:list:", "st:list:x1", "st:g:tok:99999999999999999999x1", "st:g:tok:2x1:n:n", "st:g::n",
 		"st:mm:tok:99999999999999999999", "st:list:s", "st:list:s0", "st:list:m-1", "st:list:s01", "st:list:s1:2", "st:lists1",
+		"st:s:", "st:s:tok", "st:s:tok:zz", "st:s::o",
 	}
 	for _, data := range malformed {
 		e.press(data)

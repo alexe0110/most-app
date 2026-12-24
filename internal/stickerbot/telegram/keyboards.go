@@ -24,6 +24,7 @@ const (
 	cbGrid        = "st:g:"   // <tok>:<cols>x<rows>, then gridBelow or nothing
 	cbMakeMosaic  = "st:mm:"  // <tok>:<revision>, like cbAdd
 	cbBackEmoji   = "st:b:"   // <tok>
+	cbStyle       = "st:s:"   // <tok>:<action>, see style.go
 	cbCopy        = "st:cp:"  // <tok>
 	cbDelSticker  = "st:del:" // <tok>
 	cbPack        = "st:p:"   // <pack id><list page>
@@ -105,6 +106,7 @@ func previewKeyboard(tok string, d draft) *models.InlineKeyboardMarkup {
 	return keyboard(append(rows,
 		[]models.InlineKeyboardButton{button(btnAdd, cbAdd+revisionData(tok, d))},
 		[]models.InlineKeyboardButton{button(btnEmoji, cbBackEmoji+tok)},
+		[]models.InlineKeyboardButton{button(btnStyle, styleData(tok, styleOpen))},
 		[]models.InlineKeyboardButton{button(btnCancel, cbImageCancel+tok)},
 	)...)
 }

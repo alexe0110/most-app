@@ -12,6 +12,6 @@ func TestLockRespectsContext(t *testing.T) {
 	e := defaultEnv()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	_, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.ErrorIs(t, err, context.Canceled)
 }

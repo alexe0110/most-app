@@ -144,8 +144,9 @@ func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, p picture, tok s
 	h.st.prompted(tok, d)
 }
 
-// onText handles plain text: a pack title the bot asked for, or emoji for the
-// newest picture or album.
+// onText handles plain text: a pack title or a text for the sticker the bot asked
+// for, or emoji for the newest picture or album. The title goes first, whatever
+// else waits. Emoji are never a text for the sticker while an album waits for them.
 func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	out := h.out(b)
@@ -171,43 +172,46 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		unlock()
 		return
 	}
-	emoji, parseErr := stickerbot.ParseEmoji(m.Text)
-	if a, ok := h.st.typedAlbum(m.From.ID); ok {
-		if parseErr != nil {
-			out.Send(ctx, m.Chat.ID, textNotEmoji)
-		} else {
-			a.below = true
-			h.runLater(h.startAlbum(workOf(ctx), b, a, emoji))
-		}
-		unlock()
-		return
-	}
 	tok, _ := h.st.last.Get(m.From.ID) // without one there is no draft either
 	d, active := h.st.peek(tok, m.From.ID)
+	a, album := h.st.typedAlbum(m.From.ID)
+	emoji, parseErr := stickerbot.ParseEmoji(m.Text)
+	then := func() {}
 	switch {
-	case !active:
+	case active && d.stage == stageText && (!album || !stickerbot.IsEmojiText(m.Text)):
+		then = h.textTyped(ctx, b, tok, d, m.Text)
+	case !album && !active:
 		out.Send(ctx, m.Chat.ID, textNoDraft)
 	case parseErr != nil:
 		out.Send(ctx, m.Chat.ID, textNotEmoji)
+	case album:
+		a.below = true
+		h.runLater(h.startAlbum(workOf(ctx), b, a, emoji))
 	default:
 		d.emoji = strings.Join(emoji, " ")
-		if !d.stage.rendering() && d.photo == noPhoto && d.msg != 0 {
-			// The status goes below the user's message, not above it.
-			out.ClearKeyboard(ctx, d.chat, d.msg)
-			d.msg = 0
-		}
-		render, left, ok := h.emojiChosen(ctx, b, tok, &d)
-		unlock()
+		then = h.emojiTyped(ctx, b, tok, d)
+	}
+	unlock()
+	then()
+}
+
+// emojiTyped leads the newest picture to the preview with the emoji typed for it,
+// d.emoji, under the dialogue lock. It returns the rest of the work, to run
+// without the lock.
+func (h *handlers) emojiTyped(ctx context.Context, b *bot.Bot, tok string, d draft) (then func()) {
+	if !d.stage.rendering() && !d.previewed() { // a preview stays, only its caption changes
+		h.goBelow(ctx, b, &d)
+	}
+	render, left, ok := h.emojiChosen(ctx, b, tok, &d)
+	return func() {
 		if !ok {
-			out.Send(ctx, m.Chat.ID, textNoDraft)
+			h.out(b).Send(ctx, d.chat, textNoDraft)
 		}
 		h.dropMessage(ctx, b, d.chat, left)
 		if render {
 			h.makePreview(ctx, b, tok, d)
 		}
-		return
 	}
-	unlock()
 }
 
 // addSticker runs AddSticker for a draft whose status message (d.msg) already
@@ -221,7 +225,7 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 	if !ok {
 		return
 	}
-	res, err := h.Svc.AddSticker(ctx, u, d.fileID, emoji)
+	res, err := h.Svc.AddSticker(ctx, u, d.picture(), emoji)
 	if err != nil {
 		h.logFailure(ctx, "add sticker", err)
 		if d.image {

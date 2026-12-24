@@ -40,7 +40,7 @@ func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
 	}{
 		{"the first pack is new", nil, map[string]int{"Мои стикеры" + suffix + " (new)": 4}},
 		{"a full pack goes on in the next one", func(t *testing.T, e batchEnv) {
-			added, err := e.svc.AddSticker(t.Context(), alice, "old", smile)
+			added, err := e.svc.AddSticker(t.Context(), alice, pic("old"), smile)
 			require.NoError(t, err)
 			e.sets.Fill(added.Pack.Name, stickerbot.MaxPackStickers-3)
 		}, map[string]int{"Мои стикеры" + suffix: 2, "Мои стикеры 2" + suffix + " (new)": 2}},
@@ -48,10 +48,10 @@ func TestAddBatchFollowsTheCurrentPack(t *testing.T) {
 			e.before("f4", func() { require.NoError(t, e.repo.SetNextTitle(t.Context(), alice.ID, "Коты")) })
 		}, map[string]int{"Мои стикеры" + suffix + " (new)": 3, "Коты" + suffix + " (new)": 1}},
 		{"another pack chosen during the batch", func(t *testing.T, e batchEnv) {
-			first, err := e.svc.AddSticker(t.Context(), alice, "old", smile)
+			first, err := e.svc.AddSticker(t.Context(), alice, pic("old"), smile)
 			require.NoError(t, err)
 			require.NoError(t, e.repo.SetNextTitle(t.Context(), alice.ID, "Коты"))
-			_, err = e.svc.AddSticker(t.Context(), alice, "cat", smile)
+			_, err = e.svc.AddSticker(t.Context(), alice, pic("cat"), smile)
 			require.NoError(t, err)
 			e.before("f3", func() { require.NoError(t, e.repo.SetCurrentPack(t.Context(), alice.ID, first.Pack.ID)) })
 		}, map[string]int{"Коты" + suffix: 2, "Мои стикеры" + suffix: 2}},

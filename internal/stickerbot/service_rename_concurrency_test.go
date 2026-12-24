@@ -105,7 +105,7 @@ func TestRenameAlongsideAnotherChange(t *testing.T) {
 		{
 			name: "add a sticker",
 			other: func(e *env, _ stickerbot.Pack) error {
-				_, err := e.svc.AddSticker(context.Background(), alice, "b", smile)
+				_, err := e.svc.AddSticker(context.Background(), alice, pic("b"), smile)
 				return err
 			},
 			check: func(t *testing.T, e *env, _ stickerbot.Pack) {

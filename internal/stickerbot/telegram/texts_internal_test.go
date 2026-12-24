@@ -75,6 +75,7 @@ func TestTexts_limits(t *testing.T) {
 		{"an album's rest", skipText(albumSkips{extra: 1}), []string{
 			strconv.Itoa(maxAlbumImages) + "\u00a0картин", fmt.Sprintf("%d\u00a0МБ", maxAlbumBytes>>20),
 		}},
+		{"a long text for a sticker", explain(stickerbot.ErrTextTooLong).text, []string{strconv.Itoa(stickerbot.MaxStickerText) + "\u00a0символ"}},
 		{"no free mosaics", explain(stickerbot.ErrMosaicLimit).text, []string{fmt.Sprintf(" %d за %s", stickerbot.FreeMosaics, days(stickerbot.FreeWindow))}},
 	}
 	for _, tt := range tests {

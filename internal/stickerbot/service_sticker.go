@@ -19,10 +19,10 @@ type Added struct {
 	Sticker SetSticker
 }
 
-// AddSticker turns a Telegram file (a photo, an image document or a static
-// sticker) into a sticker in the user's current pack, starting a new pack when
-// there is none, the user asked for one with a title, or the pack is full or gone.
-func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji []string) (Added, error) {
+// AddSticker turns a picture (a photo, an image document or a static sticker)
+// into a sticker in the user's current pack, starting a new pack when there is
+// none, the user asked for one with a title, or the pack is full or gone.
+func (s *Service) AddSticker(ctx context.Context, u User, pic Picture, emoji []string) (Added, error) {
 	if len(emoji) == 0 || len(emoji) > MaxEmoji {
 		return Added{}, ErrBadEmoji
 	}
@@ -43,7 +43,7 @@ func (s *Service) AddSticker(ctx context.Context, u User, fileID string, emoji [
 	}
 	defer release()
 
-	img, err := s.renderSticker(ctx, fileID)
+	img, err := s.renderSticker(ctx, pic)
 	if err != nil {
 		return Added{}, err
 	}

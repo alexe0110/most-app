@@ -15,9 +15,9 @@ func TestDeleteSticker(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	a, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
-	b, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	b, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 
 	stranger := stickerbot.User{ID: "user-2", TgID: 202}
@@ -135,7 +135,7 @@ func TestDeleteStickerSettlesTelegram(t *testing.T) {
 			e := defaultEnv()
 			ctx := context.Background()
 			e.addStickers(t, 1)
-			b, err := e.svc.AddSticker(ctx, alice, "b", smile)
+			b, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 			require.NoError(t, err)
 			tt.setup(e, b)
 
@@ -163,7 +163,7 @@ func copyOf(e *env, b stickerbot.Added) {
 func TestDeleteLastStickerSettlesAnExpiredRequest(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
-	a, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+	a, err := e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 	require.NoError(t, err)
 	e.sets.Lose("DeleteSticker", context.Canceled)
 	ctx, cancel := context.WithCancel(t.Context())

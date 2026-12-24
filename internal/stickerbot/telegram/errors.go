@@ -42,6 +42,7 @@ func known(err error) bool {
 // budget; ok is false for any other error.
 func classify(err error) (p problem, ok bool) {
 	var rl *stickerbot.RateLimitedError
+	var missing *stickerbot.MissingGlyphsError
 	switch {
 	// The unconfirmed errors go first: they also wrap the call's own failure, and
 	// a pending mosaic wraps ErrSetUnconfirmed. Repeating could make the sticker
@@ -81,6 +82,12 @@ func classify(err error) (p problem, ok bool) {
 		return problem{fmt.Sprintf(textHugeImage, pixelLimit()), false}, true
 	case errors.Is(err, stickerbot.ErrBadEmoji):
 		return problem{textBadEmojiTg, true}, true
+	case errors.Is(err, stickerbot.ErrTextTooLong):
+		return problem{fmt.Sprintf(textTextTooLong, textLimit()), false}, true
+	case errors.As(err, &missing):
+		return problem{missingText(missing.Runes), false}, true
+	case errors.Is(err, stickerbot.ErrTextDoesNotFit):
+		return problem{textTextNoRoom, false}, true
 	// The preview is shown again for these two; the text is for when it cannot be.
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
 		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}, true

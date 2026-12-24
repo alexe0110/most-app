@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"image/png"
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
@@ -17,6 +18,13 @@ const (
 	maxFileSize = 512 * 1024
 )
 
+// Widths of the outline on the finished sticker, in pixels. On a phone a sticker is
+// about 200 points wide, so these are about 3 and 6 points there.
+const (
+	thinOutline  = 8
+	thickOutline = 16
+)
+
 // maxPreviewSize fits any mosaic in full color: 50 tiles are 500 000 pixels of
 // three bytes. It is far below the 10 MB Telegram takes as a photo.
 const maxPreviewSize = 2 << 20
@@ -27,21 +35,50 @@ type Converter struct{}
 var _ stickerbot.Converter = Converter{}
 
 // Sticker makes a static sticker PNG.
-func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
-	out, err := convert.StickerPNG(ctx, data, convert.StickerSpec{Side: stickerSide, MaxBytes: maxFileSize})
+func (Converter) Sticker(ctx context.Context, data []byte, style stickerbot.Style) ([]byte, error) {
+	out, err := convert.StickerPNG(ctx, data, specOf(style))
 	if err != nil {
 		return nil, mapErr("make sticker", err)
 	}
 	return out, nil
 }
 
-// OnWhite puts a finished sticker on white.
-func (Converter) OnWhite(ctx context.Context, sticker []byte) ([]byte, bool, error) {
-	out, err := convert.PNGOnWhite(ctx, sticker)
-	if err != nil {
-		return nil, false, mapErr("put sticker on white", err)
+func specOf(style stickerbot.Style) convert.StickerSpec {
+	spec := convert.StickerSpec{Side: stickerSide, MaxBytes: maxFileSize, Text: style.Text}
+	switch style.Outline {
+	case stickerbot.OutlineThin:
+		spec.Outline = thinOutline
+	case stickerbot.OutlineThick:
+		spec.Outline = thickOutline
 	}
-	return out.PNG, out.Transparent, nil
+	if style.Lettering == stickerbot.LetteringPlate {
+		spec.Lettering = convert.LetteringPlate
+	}
+	return spec
+}
+
+// Flatten puts a finished sticker on the background of its preview.
+func (Converter) Flatten(ctx context.Context, sticker []byte, style stickerbot.Style) (stickerbot.Preview, error) {
+	back := color.Color(color.White)
+	if style.Tinted() {
+		// A calm gray-blue of middle lightness: white, black and bright colors all
+		// stand out on it. The caption of the preview names it.
+		back = color.NRGBA{R: 0x7c, G: 0x90, B: 0xa8, A: 0xff}
+	}
+	out, err := convert.FlattenPNG(ctx, sticker, back)
+	if err != nil {
+		return stickerbot.Preview{}, mapErr("flatten sticker", err)
+	}
+	return stickerbot.Preview{PNG: out.PNG, Transparent: out.Transparent, CutOut: out.CutOut}, nil
+}
+
+// MissingGlyphs lists the characters the font of the stickers lacks.
+func (Converter) MissingGlyphs(text string) ([]rune, error) {
+	missing, err := convert.MissingGlyphs(text)
+	if err != nil {
+		return nil, mapErr("find glyphs", err)
+	}
+	return missing, nil
 }
 
 // Size reads the image's dimensions from its header, as shown: a photo turned
@@ -103,6 +140,8 @@ func mapErr(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, stickerbot.ErrImageTooLarge)
 	case errors.Is(err, convert.ErrFileTooLarge):
 		return fmt.Errorf("%s: %w", op, stickerbot.ErrFileTooLarge)
+	case errors.Is(err, convert.ErrTextDoesNotFit):
+		return fmt.Errorf("%s: %w", op, stickerbot.ErrTextDoesNotFit)
 	default:
 		return fmt.Errorf("%s: %w", op, err)
 	}

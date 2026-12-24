@@ -22,10 +22,11 @@ const (
 	receiptTTL = 10 * time.Minute
 )
 
-// draft is a file waiting for the user's choice: an image (emoji, a mosaic and
-// its grid, add or make after the preview), a foreign sticker (add to my pack)
+// draft is a file waiting for the user's choice: an image (emoji, its look, a mosaic
+// and its grid, add or make after the preview), a foreign sticker (add to my pack)
 // or a sticker of the user's pack (delete, make it the cover, undo its
-// addition). It holds file ids and choices only, never the file.
+// addition). It holds file ids and choices only, never the file. The text for a
+// sticker is the user's own words: it is never logged.
 type draft struct {
 	owner       int64  // Telegram id of the user who may press its buttons
 	fileID      string // the image or the sticker; unused by a delete, which reads a fresh one
@@ -42,7 +43,11 @@ type draft struct {
 	left        int    // the photo the draft moved off, until a new message stands in for it; msg is 0 meanwhile
 	lowest      bool   // msg is a new message, below every question asked before it: prompted takes note
 	photo       photoKind
-	transparent bool // the sticker has transparent pixels, which the photo shows white
+	transparent bool // the sticker has transparent pixels, which the photo shows in the color of its background
+	// The look of an image's sticker. A mosaic of the image has none of it.
+	style  stickerbot.Style // the user's choice
+	drawn  stickerbot.Style // of the last preview shown, so of the photo on msg if that is stickerPhoto
+	cutOut bool             // the image as it is has an edge an outline can follow
 	// The mosaic of an image: the grid shown or being drawn (zero: the service
 	// picks it) and, after the first preview, the grids to choose from and the
 	// image's size.
@@ -61,6 +66,7 @@ const (
 	noPhoto photoKind = iota
 	stickerPhoto
 	mosaicPhoto // never above a screen about the sticker: see showSticker
+	unsurePhoto // the last sticker's or the one before it: Telegram did not say
 )
 
 // stage is what an image waits for. It tells which buttons come back after a
@@ -72,6 +78,8 @@ const (
 	stageCaption                   // nothing: the emoji came in the caption, no preview
 	stageRender                    // the preview being made
 	stagePreview                   // the user's «Add»
+	stageStyle                     // the choice of the sticker's look
+	stageText                      // the text for the sticker, typed
 	stageMosaicRender              // the mosaic's preview being made
 	stageMosaic                    // the user's «Make the mosaic», or another grid
 )
@@ -89,6 +97,15 @@ func (d *draft) change() {
 	}
 	d.revision++
 }
+
+// picture is what the draft's sticker is made of.
+func (d draft) picture() stickerbot.Picture {
+	return stickerbot.Picture{FileID: d.fileID, Style: d.style}
+}
+
+// previewed reports whether the photo on the draft's message is the sticker as it
+// would be added.
+func (d draft) previewed() bool { return d.photo == stickerPhoto && d.drawn == d.style }
 
 // leavePhoto moves the draft off its photo: the next screen is a new message.
 func (d *draft) leavePhoto() { d.left, d.msg, d.photo = d.msg, 0, noPhoto }

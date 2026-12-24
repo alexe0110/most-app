@@ -20,7 +20,7 @@ func TestAddStickerStartsFirstPack(t *testing.T) {
 	e := defaultEnv()
 	ctx := context.Background()
 
-	got, err := e.svc.AddSticker(ctx, alice, "photo-1", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("photo-1"), smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 	require.Equal(t, "Мои стикеры @"+bot, got.Pack.Title)
@@ -29,7 +29,7 @@ func TestAddStickerStartsFirstPack(t *testing.T) {
 	require.NotEmpty(t, got.Sticker.FileID)
 	require.Len(t, e.sets.Set(got.Pack.Name).Stickers, 1)
 
-	got2, err := e.svc.AddSticker(ctx, alice, "photo-2", []string{"🔥", "😀"})
+	got2, err := e.svc.AddSticker(ctx, alice, pic("photo-2"), []string{"🔥", "😀"})
 	require.NoError(t, err)
 	require.False(t, got2.NewPack)
 	require.Equal(t, got.Pack.ID, got2.Pack.ID)
@@ -41,18 +41,18 @@ func TestAddStickerFullPackContinuesNumbered(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	e.sets.Fill(first.Pack.Name, stickerbot.MaxPackStickers-1)
 
-	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	second, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	require.True(t, second.NewPack)
 	require.Equal(t, "Мои стикеры 2 @"+bot, second.Pack.Title)
 	require.NotEqual(t, first.Pack.Name, second.Pack.Name)
 
 	e.sets.Fill(second.Pack.Name, stickerbot.MaxPackStickers-1)
-	third, err := e.svc.AddSticker(ctx, alice, "c", smile)
+	third, err := e.svc.AddSticker(ctx, alice, pic("c"), smile)
 	require.NoError(t, err)
 	require.Equal(t, "Мои стикеры 3 @"+bot, third.Pack.Title)
 
@@ -68,15 +68,15 @@ func TestAddStickerContinuesUserTitleLiterally(t *testing.T) {
 			ctx := t.Context()
 			_, err := e.svc.StartNewPack(ctx, alice, title)
 			require.NoError(t, err)
-			first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+			first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 			require.NoError(t, err)
 			require.Equal(t, title+" @"+bot, first.Pack.Title)
 			e.sets.Fill(first.Pack.Name, stickerbot.MaxPackStickers-1)
-			second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+			second, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 			require.NoError(t, err)
 			require.Equal(t, title+" 2 @"+bot, second.Pack.Title)
 			e.sets.Fill(second.Pack.Name, stickerbot.MaxPackStickers-1)
-			third, err := e.svc.AddSticker(ctx, alice, "c", smile)
+			third, err := e.svc.AddSticker(ctx, alice, pic("c"), smile)
 			require.NoError(t, err)
 			require.Equal(t, title+" 3 @"+bot, third.Pack.Title)
 		})
@@ -88,20 +88,20 @@ func TestContinuationSurvivesRestartAndRecreation(t *testing.T) {
 	ctx := t.Context()
 	_, err := e.svc.StartNewPack(ctx, alice, "Агент 007")
 	require.NoError(t, err)
-	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	e.sets.Fill(first.Pack.Name, stickerbot.MaxPackStickers-1)
-	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	second, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	restarted := stickerbot.NewService(stickerbot.Ports{
 		Repo: e.repo, Files: stickerbottest.FakeFiles{}, Converter: stickerbottest.FakeConverter{W: 800, H: 600}, Sets: e.sets,
 	}, bot, stickerbot.Titles{Stickers: "Мои стикеры"})
 	require.NoError(t, e.sets.DeleteSet(ctx, second.Pack.Name))
-	recreated, err := restarted.AddSticker(ctx, alice, "c", smile)
+	recreated, err := restarted.AddSticker(ctx, alice, pic("c"), smile)
 	require.NoError(t, err)
 	require.Equal(t, "Агент 007 2 @"+bot, recreated.Pack.Title)
 	e.sets.Fill(recreated.Pack.Name, stickerbot.MaxPackStickers-1)
-	third, err := restarted.AddSticker(ctx, alice, "d", smile)
+	third, err := restarted.AddSticker(ctx, alice, pic("d"), smile)
 	require.NoError(t, err)
 	require.Equal(t, "Агент 007 3 @"+bot, third.Pack.Title)
 }
@@ -110,11 +110,11 @@ func TestAddStickerDeletedSetIsRecreated(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	require.NoError(t, e.sets.DeleteSet(ctx, first.Pack.Name)) // deleted in @Stickers
 
-	got, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 	require.Equal(t, first.Pack.Title, got.Pack.Title)
@@ -128,18 +128,18 @@ func TestAddStickerUsesPendingTitle(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	_, err = e.svc.StartNewPack(ctx, alice, "Коты")
 	require.NoError(t, err)
 
-	got, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 	require.Equal(t, "Коты @"+bot, got.Pack.Title)
 
 	// The title is used once: the next sticker goes to the same pack.
-	next, err := e.svc.AddSticker(ctx, alice, "c", smile)
+	next, err := e.svc.AddSticker(ctx, alice, pic("c"), smile)
 	require.NoError(t, err)
 	require.Equal(t, got.Pack.ID, next.Pack.ID)
 	require.NotEqual(t, first.Pack.ID, next.Pack.ID)
@@ -155,7 +155,7 @@ func TestAddStickerProTitleHasNoSuffix(t *testing.T) {
 	_, err = e.svc.StartNewPack(ctx, alice, long)
 	require.NoError(t, err)
 
-	got, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	require.Equal(t, long, got.Pack.Title)
 }
@@ -166,13 +166,13 @@ func TestAddStickerFreeLongTitleIsCut(t *testing.T) {
 	ctx := context.Background()
 	_, err := e.svc.StartNewPack(ctx, alice, strings.Repeat("я", stickerbot.MaxTitleLen))
 	require.NoError(t, err)
-	got, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	require.Len(t, []rune(got.Pack.Title), stickerbot.MaxTitleLen)
 	require.True(t, strings.HasSuffix(got.Pack.Title, " @"+bot))
 
 	e.sets.Fill(got.Pack.Name, stickerbot.MaxPackStickers-1)
-	next, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	next, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	require.Len(t, []rune(next.Pack.Title), stickerbot.MaxTitleLen)
 	require.True(t, strings.HasSuffix(next.Pack.Title, "я 2 @"+bot), "the counter survives the cut: %q", next.Pack.Title)
@@ -256,7 +256,7 @@ func TestAddStickerFailures(t *testing.T) {
 			e.addStickers(t, tt.added)
 			tt.setup(e)
 
-			_, err := e.svc.AddSticker(context.Background(), alice, "a", tt.emoji)
+			_, err := e.svc.AddSticker(context.Background(), alice, pic("a"), tt.emoji)
 
 			require.ErrorIs(t, err, tt.want)
 			requireOutcome(t, e, tt.after)
@@ -312,7 +312,7 @@ func TestAddStickerNamesTheAddedOne(t *testing.T) {
 			errs := make(chan error, 1)
 			go func() {
 				var err error
-				got, err = e.svc.AddSticker(context.Background(), alice, "a", smile)
+				got, err = e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 				errs <- err
 			}()
 			gate.RequireEntered(t)
@@ -342,7 +342,7 @@ func TestAddStickerExpiresBeforeTheAdd(t *testing.T) {
 	defer cancel()
 	errs := make(chan error, 1)
 	go func() {
-		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		_, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 		errs <- err
 	}()
 	gate.RequireEntered(t)
@@ -359,7 +359,7 @@ func TestAddStickerExpiresBeforeTheAdd(t *testing.T) {
 func (e *env) addStickers(t *testing.T, n int) {
 	t.Helper()
 	for range n {
-		_, err := e.svc.AddSticker(context.Background(), alice, "before", smile)
+		_, err := e.svc.AddSticker(context.Background(), alice, pic("before"), smile)
 		require.NoError(t, err)
 	}
 }
@@ -389,13 +389,13 @@ func TestConcurrentStickersShareOnePack(t *testing.T) {
 	e := defaultEnv()
 	errs := make(chan error, 8)
 	parallel(8, func(int) {
-		_, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
+		_, err := e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 		errs <- err
 	})
 	close(errs)
 	for err := range errs {
 		if errors.Is(err, admission.ErrUserBusy) {
-			_, err = e.svc.AddSticker(t.Context(), alice, "a", smile)
+			_, err = e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 		}
 		require.NoError(t, err)
 	}

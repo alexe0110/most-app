@@ -3,6 +3,7 @@ package telegram
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -64,17 +65,24 @@ func (h *handlers) answerSoon(ctx context.Context, b *bot.Bot, q *models.Callbac
 }
 
 // emojiChosen moves an image with a new d.emoji on, under the dialogue lock.
-// The picture does not depend on the emoji: a preview on the screen gets a new
-// caption, and one being made will show the emoji the draft has by then. Only
-// without either render is true: the caller unlocks and calls makePreview. left
-// is the photo the choice leaves behind, for the caller to delete then. ok is
-// false if the preview being made has just been given up, and the draft with it.
+// The picture does not depend on the emoji: a preview being made will show the
+// one the draft has by then, otherwise it is as in toPreview. ok is false if the
+// preview being made has just been given up, and the draft with it.
 func (h *handlers) emojiChosen(ctx context.Context, b *bot.Bot, tok string, d *draft) (render bool, left int, ok bool) {
 	if d.stage == stageRender {
 		return false, 0, h.st.setChoice(tok, *d)
 	}
+	render, left = h.toPreview(ctx, b, tok, d)
+	return render, left, true
+}
+
+// toPreview leads an image to the preview of its emoji and look, under the
+// dialogue lock. A photo with this very look only gets a new caption. Without one
+// render is true: the caller unlocks and calls makePreview. left is the photo
+// left behind, for the caller to delete then.
+func (h *handlers) toPreview(ctx context.Context, b *bot.Bot, tok string, d *draft) (render bool, left int) {
 	d.change()
-	if d.photo == stickerPhoto {
+	if d.previewed() {
 		d.stage = stagePreview
 		left, _ = h.showDraftAs(ctx, b, d, func(d draft) (string, *models.InlineKeyboardMarkup) {
 			return previewCaption(d), previewKeyboard(tok, d)
@@ -84,7 +92,7 @@ func (h *handlers) emojiChosen(ctx context.Context, b *bot.Bot, tok string, d *d
 		d.stage, render = stageRender, true
 	}
 	h.st.prompted(tok, *d)
-	return render, left, true
+	return render, left
 }
 
 // makePreview renders the sticker and shows it in place of d's message.
@@ -93,7 +101,7 @@ func (h *handlers) makePreview(ctx context.Context, b *bot.Bot, tok string, d dr
 	if !ok {
 		return
 	}
-	p, err := h.Svc.PreviewSticker(ctx, u, d.fileID)
+	p, err := h.Svc.PreviewSticker(ctx, u, d.picture())
 	if err != nil {
 		h.logFailure(ctx, "preview sticker", err)
 	}
@@ -102,6 +110,9 @@ func (h *handlers) makePreview(ctx context.Context, b *bot.Bot, tok string, d dr
 			return h.previewFailed(ctx, b, tok, cur, err)
 		}
 		cur.stage, cur.transparent = stagePreview, p.Transparent
+		if cur.style == (stickerbot.Style{}) { // the first preview always; a decorated one may have no edge left
+			cur.cutOut = p.CutOut
+		}
 		return h.sendPreview(ctx, b, tok, cur, stickerPreview(tok, p.PNG))
 	})
 	h.dropMessage(ctx, b, d.chat, left)
@@ -134,15 +145,23 @@ func (h *handlers) showRender(ctx context.Context, b *bot.Bot, tok string, d dra
 }
 
 // previewFailed explains why there is no preview. Nothing was added; the emoji
-// buttons come back if another try may work.
+// buttons come back if another try may work. Without room for the text the bot
+// waits for another one, and the look is again that of the last preview.
 func (h *handlers) previewFailed(ctx context.Context, b *bot.Bot, tok string, d draft, err error) (left int) {
 	p := h.explainTo(d.owner, err)
-	if !p.retry {
+	var kb *models.InlineKeyboardMarkup
+	switch {
+	case errors.Is(err, stickerbot.ErrTextDoesNotFit):
+		d.stage, d.style = stageText, d.drawn
+		kb = textKeyboard(tok)
+	case p.retry:
+		d.stage = stageEmoji
+		kb = draftKeyboard(tok, d)
+	default:
 		h.st.discardImage(d.owner)
 		return h.showDraft(ctx, b, &d, p.text, nil)
 	}
-	d.stage = stageEmoji
-	left = h.showDraft(ctx, b, &d, p.text, draftKeyboard(tok, d))
+	left = h.showDraft(ctx, b, &d, p.text, kb)
 	h.st.prompted(tok, d)
 	return left
 }
@@ -204,7 +223,13 @@ func (h *handlers) sendPreview(ctx context.Context, b *bot.Bot, tok string, d dr
 			// Nothing was shown: the draft keeps its message, which may have got
 			// the new photo after all.
 			shown.photo, shown.msg = p.photo, d.msg
+			if p.photo == stickerPhoto { // which look it has matters
+				shown.photo = unsurePhoto
+			}
 		}
+	}
+	if p.photo == stickerPhoto && shown.photo != unsurePhoto {
+		shown.drawn = d.style
 	}
 	if shown.msg != d.msg {
 		shown.lowest = true
@@ -254,14 +279,17 @@ func (h *handlers) dropMessage(ctx context.Context, b *bot.Bot, chat int64, msg 
 	}
 }
 
-// previewCaption asks about the sticker. The white places are named only under
-// the photo that shows them.
+// previewCaption asks about the sticker. The places in the color of the
+// background are named only under the photo that shows them.
 func previewCaption(d draft) string {
 	text := fmt.Sprintf(textPreview, d.emoji)
-	if d.photo == stickerPhoto && d.transparent {
-		text += textPreviewWhite
+	switch {
+	case d.photo != stickerPhoto || !d.transparent:
+		return text
+	case d.style.Tinted():
+		return text + textPreviewTinted
 	}
-	return text
+	return text + textPreviewWhite
 }
 
 // onAdd adds the previewed sticker. Its button names the choice it was drawn

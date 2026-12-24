@@ -31,6 +31,7 @@ const (
 		"Отправлять такие эмодзи можно только с Telegram Premium."
 	textHelp = "Что я умею:\n" +
 		"• Стикер из картинки — пришли фото, PNG, JPG или WEBP. Можно альбомом: эмодзи будет один на всех.\n" +
+		"• 🎨 Оформление — текст на стикере, а если фон прозрачный, то и белая обводка. Кнопка — под превью.\n" +
 		"• Чужой стикер — в твой пак: перешли его мне.\n" +
 		"• 🧩 Мозаика — картинка из кастомных эмодзи (их видят все, отправлять можно только с Telegram Premium).\n" +
 		"• /packs — твои паки: открыть, выбрать текущий, переименовать, сменить обложку, удалить.\n" +
@@ -52,6 +53,9 @@ const (
 	textPreviewWorking = "⏳ Готовлю превью…"
 	textPreview        = "Добавить этот стикер в пак?\nЭмодзи: %s"                                // emoji
 	textPreviewWhite   = "\n\nПрозрачные места здесь белые, в стикере они останутся прозрачными." // only if it has any
+	// textPreviewTinted stands instead of textPreviewWhite under a sticker with an
+	// outline: it names the color of its background (imaging.Flatten).
+	textPreviewTinted  = "\n\nПрозрачные места здесь серо-голубые, чтобы была видна белая обводка. В стикере они останутся прозрачными."
 	textPreviewRefused = "⚠️ Telegram не принял превью. В пак я ничего не добавил: можно повторить или добавить стикер без превью.\nЭмодзи: %s"
 	textPreviewUnsure  = "⚠️ Telegram не дал ясного ответа, и я не знаю, дошло ли превью. В пак я ничего не добавил: можно повторить или добавить стикер без превью.\nЭмодзи: %s"
 	textImageCancel    = "Хорошо, стикер не добавляю."
@@ -268,6 +272,24 @@ const (
 	textGroupNotice = "Я работаю только в личных сообщениях: паки создаются от имени того, кто пишет. Напиши мне в личку."
 )
 
+// The look of a sticker. What is written on it is «текст»: «подпись» is only the
+// caption of a photo.
+const (
+	textStyle = "Как оформить стикер?\nЭмодзи: %s" // emoji
+	// textStyleNoEdge explains why there are no outlines on the screen.
+	textStyleNoEdge = "\n\nОбводка бывает, только если у картинки прозрачный фон. " +
+		"Пришли такую PNG или WEBP как файл («📎 → Файл»): в фото Telegram прозрачность не сохраняет."
+	// textAskText names all the letters of the Kazakh alphabet the font lacks.
+	textAskText = "Какой текст написать на стикере? Пришли его — до %s.\n\n" +
+		"Подойдут русские и латинские буквы, цифры и знаки препинания. " +
+		"Эмодзи и казахских букв Ә, Ғ, Қ, Ң, Ө, Ұ, Ү, Һ в моём шрифте нет." // characters
+	textTextTooLong     = "Текст слишком длинный: можно до %s. Пришли покороче."                // characters
+	textTextMissing     = "Этих символов нет в моём шрифте: %s. Пришли текст без них."          // characters
+	textTextMissingMore = "Этих символов нет в моём шрифте: %s и ещё %d. Пришли текст без них." // characters, how many more
+	textTextHidden      = "В тексте есть скрытые символы или знаки над буквами, которых нет в моём шрифте. Набери его заново без них."
+	textTextNoRoom      = "Текст не помещается на стикер: буквы вышли бы слишком мелкими. Пришли покороче — длинное слово я не переношу."
+)
+
 // Albums: several images with one emoji.
 const (
 	textAlbumAsk    = "%s. Какой эмодзи у стикеров? Выбери или пришли свой — поставлю его всем." // images
@@ -345,6 +367,7 @@ const (
 const (
 	toastDraftGone    = "Эта картинка устарела — пришли её ещё раз"
 	toastCheckoutBusy = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны"
+	toastTitleFirst   = "Сейчас жду название пака. Сначала пришли его или нажми «Отмена» под вопросом о нём"
 	toastFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже"
 )
 
@@ -398,6 +421,7 @@ const (
 	btnToMosaic   = "🧩 Вернуться к мозаике"
 	btnAdd        = "➕ Добавить"
 	btnEmoji      = "✏️ Изменить эмодзи"
+	btnStyle      = "🎨 Оформить"
 	btnUndo       = "↩️ Отменить добавление"
 	btnAddToMine  = "➕ В мой пак"
 	btnDelete     = "🗑 Удалить из пака"
@@ -429,6 +453,16 @@ const (
 	btnReceipt    = "%d\u00a0⭐ · %s"         // amount, paid date
 	btnReceiptOf  = "🧩 ×%d · %d\u00a0⭐ · %s" // mosaics, amount, paid date
 	btnUnlinked   = "Без привязки к платежу"
+
+	btnNoOutline    = "Без обводки"
+	btnThinOutline  = "Тонкая обводка"
+	btnThickOutline = "Толстая обводка"
+	btnAddText      = "Добавить текст"
+	btnNewText      = "Сменить текст"
+	btnNoText       = "Убрать текст"
+	btnContour      = "Текст с контуром"
+	btnPlate        = "Текст на плашке"
+	btnNoStyle      = "Сбросить оформление"
 )
 
 // stickerEmoji are the emoji offered for a new sticker, two rows of four.

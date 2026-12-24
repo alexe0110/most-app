@@ -19,6 +19,8 @@ var (
 	ErrBadEmoji         = errors.New("stickerbot: not an emoji")
 	ErrStickerGone      = errors.New("stickerbot: sticker no longer exists")
 	ErrBadTitle         = errors.New("stickerbot: bad pack title")
+	ErrTextTooLong      = errors.New("stickerbot: sticker text is too long")
+	ErrTextDoesNotFit   = errors.New("stickerbot: sticker text does not fit the picture at a readable size")
 	ErrSameTitle        = errors.New("stickerbot: pack already has this title")
 	ErrBadGrid          = errors.New("stickerbot: mosaic grid out of bounds")
 	ErrMosaicLimit      = errors.New("stickerbot: no mosaics left")
@@ -91,6 +93,17 @@ type RateLimitedError struct {
 
 func (e *RateLimitedError) Error() string {
 	return fmt.Sprintf("stickerbot: rate limited, retry after %s", e.RetryAfter)
+}
+
+// MissingGlyphsError means the bot's font lacks some characters of a sticker's
+// text. Its message does not name them: errors get logged, and they are the
+// user's text.
+type MissingGlyphsError struct {
+	Runes []rune // each once, in the order of the text
+}
+
+func (e *MissingGlyphsError) Error() string {
+	return "stickerbot: the font cannot draw some characters of the sticker text"
 }
 
 // definitive reports a Telegram answer that refused a sticker call: nothing
