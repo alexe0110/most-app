@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/go-pdf/fpdf"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -166,6 +167,22 @@ func TestPageCount(t *testing.T) {
 			require.Equal(t, tt.pages, pages)
 		})
 	}
+}
+
+func TestEditPDF_deadline(t *testing.T) {
+	t.Parallel()
+	const limit = 20 * time.Second
+	start := time.Now()
+
+	_, err := editPDF(t.Context(), func(ctx context.Context) ([]byte, error) {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.False(t, deadline.Before(start.Add(limit)))
+		require.False(t, deadline.After(time.Now().Add(limit)))
+		return testPDF(t, 100), nil
+	})
+
+	require.NoError(t, err)
 }
 
 // A result over the input limit can't be counted, but it is still a result.

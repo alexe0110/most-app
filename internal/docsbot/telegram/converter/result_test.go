@@ -1,6 +1,7 @@
 package converter_test
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -9,6 +10,9 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
+	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -112,4 +116,24 @@ func TestConvertSave_recordsWhatTheResultIs(t *testing.T) {
 			require.Equal(t, []int{tt.pages, tt.width, tt.height}, []int{got.PageCount, got.Width, got.Height})
 		})
 	}
+}
+
+// A result over the input limit can't be read back to count its pages; the count
+// the operation knows still makes the caption and is kept for saving.
+func TestSendResult_pagesOfAResultOverTheInputLimit(t *testing.T) {
+	t.Parallel()
+	h := newConvHarness(t)
+	c := converter.New(converter.Deps{Log: slog.New(slog.DiscardHandler)})
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	made := fileop.Result{Data: make([]byte, convert.MaxInputBytes+1), Pages: 2}
+
+	require.True(t, c.SendPDF(ctx, h.bot, testUser, made))
+
+	require.Len(t, h.docs, 1)
+	require.Equal(t, "Готово: 2 страницы.", h.docs[0].caption)
+	token := resultToken.FindStringSubmatch(h.docMarkups[0])
+	require.NotNil(t, token, "%q", h.docMarkups[0])
+	kept, ok := c.KeptResult(token[1], testUser)
+	require.True(t, ok)
+	require.Equal(t, 2, kept.PageCount)
 }

@@ -153,7 +153,6 @@ linters:
             - "**/internal/platform/fileop/*.go"
           allow:
             - github.com/alexe0110/most-app/internal/platform/convert$ # the engine it wraps
-            - github.com/alexe0110/most-app/internal/platform/fileop$ # its own external tests
           deny:
             - pkg: github.com/go-telegram/bot
               desc: "fileop is bytes in, result out: downloads are platform/tg, texts and names are the bots'"

@@ -200,7 +200,7 @@ func TestImageSupport(t *testing.T) {
 		name        string
 		mime, file  string
 		supported   bool
-		unsupported bool // known, but can't be decoded
+		undecodable bool // known, but can't be decoded
 	}{
 		{"jpeg", "image/jpeg", "a.jpg", true, false},
 		{"jpg", "image/jpg", "a.jpg", true, false},
@@ -223,7 +223,7 @@ func TestImageSupport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tt.supported, SupportedImageMIME(tt.mime))
-			require.Equal(t, tt.unsupported, UnsupportedImage(tt.mime, tt.file))
+			require.Equal(t, tt.undecodable, KnownUndecodableImage(tt.mime, tt.file))
 		})
 	}
 }

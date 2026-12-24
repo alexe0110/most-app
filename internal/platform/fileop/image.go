@@ -72,10 +72,11 @@ func SupportedImageMIME(mime string) bool {
 	}
 }
 
-// UnsupportedImage reports a modern image format that is known but can't be
-// decoded: HEIC/HEIF/AVIF, by MIME type or, when the MIME is missing or generic,
-// by the extension of the file name.
-func UnsupportedImage(mime, name string) bool {
+// KnownUndecodableImage reports an image format the bots recognize but can't
+// decode: HEIC/HEIF/AVIF, by MIME type or, when the MIME is missing or generic, by
+// the extension of the file name. False does not mean the file is supported: that
+// is SupportedImageMIME.
+func KnownUndecodableImage(mime, name string) bool {
 	switch mime {
 	case "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/avif":
 		return true

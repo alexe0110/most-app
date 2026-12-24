@@ -2,20 +2,10 @@ package converter
 
 import (
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/go-telegram/bot"
 	"github.com/stretchr/testify/require"
-
-	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
-	"github.com/alexe0110/most-app/internal/platform/convert"
-	"github.com/alexe0110/most-app/internal/platform/fileop"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 func TestPlural(t *testing.T) {
@@ -113,33 +103,6 @@ func TestCompressedCaption(t *testing.T) {
 			require.False(t, strings.Contains(got, "%!"), got)
 		})
 	}
-}
-
-// A result over the input limit can't be read back to count its pages; the count
-// the operation knows still makes the caption and is kept for saving.
-func TestSendResult_pagesOfAResultOverTheInputLimit(t *testing.T) {
-	t.Parallel()
-	var caption, markup string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		caption, markup = r.FormValue("caption"), r.FormValue("reply_markup")
-		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":7,"document":{"file_id":"res"}}}`)
-	}))
-	t.Cleanup(ts.Close)
-	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe())
-	require.NoError(t, err)
-	c := New(Deps{Log: slog.New(slog.DiscardHandler)})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	made := fileop.Result{Data: make([]byte, convert.MaxInputBytes+1), Pages: 2}
-
-	require.True(t, c.sendResult(ctx, b, 1, 1, resultFile{name: "Скан.pdf", file: made, kind: resultPDF}))
-
-	require.Equal(t, "Готово: 2 страницы.", caption)
-	_, token, ok := strings.Cut(markup, "conv:sv:")
-	require.True(t, ok, markup)
-	token, _, _ = strings.Cut(token, `"`)
-	kept, ok := c.results.peek(token, 1)
-	require.True(t, ok)
-	require.Equal(t, 2, kept.file.PageCount)
 }
 
 func TestCompressNothingText(t *testing.T) {

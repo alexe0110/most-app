@@ -288,7 +288,7 @@ func IsPDF(doc docsbot.Document) bool {
 
 // unsupportedText is the refusal for a stored document the converter can't take.
 func unsupportedText(doc docsbot.Document) string {
-	if fileop.UnsupportedImage(doc.MIME, doc.Title) {
+	if fileop.KnownUndecodableImage(doc.MIME, doc.Title) {
 		return textConvertFormatNotSupported
 	}
 	return textConvertUnsupported

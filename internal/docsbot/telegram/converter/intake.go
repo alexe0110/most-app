@@ -26,7 +26,7 @@ func (c *Converter) onDocument(ctx context.Context, b *bot.Bot, update *models.U
 	}
 	if !fileop.SupportedImageMIME(doc.MimeType) {
 		text := textConvertUnsupported
-		if fileop.UnsupportedImage(doc.MimeType, doc.FileName) {
+		if fileop.KnownUndecodableImage(doc.MimeType, doc.FileName) {
 			text = textConvertFormatNotSupported
 		}
 		c.out(b).Send(ctx, update.Message.Chat.ID, text)
