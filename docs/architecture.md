@@ -60,7 +60,7 @@ flowchart LR
 | Память о пользователях | 4096 записей без медиа, неактивные удаляются через 10 мин при следующем запросе |
 
 - **Кто берёт слот.** Most Files: загрузка и замена содержимого в облаке, конвертер, экран «О файле», проверка PDF. Most Stickers: чтение размера, превью, стикер, мозаика, обложка.
-- **Новый вход обработки** получает тот же экземпляр бюджета на весь путь от скачивания до отправки результата. Скачать файл через конвертер без слота нельзя. Собственный ограничитель `platform/convert` (2 операции) — только для вызовов вне этих путей.
+- **Новый вход обработки** получает тот же экземпляр бюджета на весь путь от скачивания до отправки результата. Собственный ограничитель `platform/convert` (2 операции) — только для вызовов вне этих путей.
 - **Порядок**, если нужна блокировка диалога или пака: резерв пользователя, блокировка, слот. Ожидание блокировки слот не занимает. Превью стикера и мозаики блокировку пака не берёт и освобождает слот до отправки фото.
 - **Отказ.** River откладывает задачу на 5 с, не тратя попытку. Конвертер сохраняет шаг, на котором был пользователь.
 - **Ожидание пользователя** слот не занимает: действие по кнопке берёт свой и заново проверяет файл.
@@ -68,7 +68,30 @@ flowchart LR
 - **Документ с неизвестным MIME в Most Stickers.** До вопроса об эмодзи бот под слотом читает только размер. Слота нет — всё равно спрашивает: файл проверит превью. В черновике остаются идентификатор файла, оформление стикера и, если открывали мозаику, размер картинки.
 - **Рестарт** сбрасывает только ограничители.
 
-Лимиты размеров, измерения и откат — в [operations.md](operations.md#ресурсы-обработки-файлов).
+**Путь операции конвертера и «О файле»:**
+
+1. Бот берёт слот; дальше его несёт `ctx`.
+2. `platform/tg` скачивает: `DownloadAdmitted` — один файл, `DownloadAllAdmitted` — несколько по порядку, с общими лимитом байт и сроком. Без слота — отказ.
+3. `platform/fileop` проверяет лимиты, ограничивает время, сверяет очищенную копию с оригиналом и возвращает результат с числом страниц и размером картинки.
+4. `platform/convert` читает и пишет форматы.
+
+Шаги 2–4 не привязаны к боту: названия файлов, тексты, сессии, сохранение и замена остаются у него. Most Stickers и подсчёт страниц PDF при загрузке в облако вызывают `convert` напрямую.
+
+Где доступны операции:
+
+| Операция | Документ Most Files: карточка, выбор категории | `/convert` | Most Tools | `fileop` |
+|---|---|---|---|---|
+| Фото в PDF | одна картинка | несколько, в том числе альбом | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
+| Альбом в PDF | кнопкой под новым альбомом, в карточке нет | как фото в PDF | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
+| Сжать картинку | готовые лимиты, в JPG | готовые и свой лимит; PNG — в JPG или PNG | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `Compress` |
+| WEBP в JPG | да | нет | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `ToJPG` |
+| Повернуть PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Rotate` |
+| Оставить или убрать страницы | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `SelectPages` |
+| Склеить PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `Merge` |
+| Показать метаданные | только в выборе категории | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Inspect` |
+| Очистить метаданные | с экрана «О файле» | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `CleanRefusal`, `Clean` |
+
+Экраны и форматы — в [converter.md](products/most-files/converter.md); лимиты размеров, измерения и откат — в [operations.md](operations.md#ресурсы-обработки-файлов).
 
 ### Стек
 
@@ -100,7 +123,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 | Пакет | Может импортировать | Не может | Правило |
 |---|---|---|---|
-| `internal/docsbot` | stdlib и пакеты без I/O (`platform/admission`) | адаптеры бота, `platform/tg`, `db`, `gdrive`, `yadisk`, `oauth`, `convert`, внешние SDK (`pgx`, River, `go-telegram/bot`) | `domain` |
+| `internal/docsbot` | stdlib и пакеты без I/O (`platform/admission`) | адаптеры бота, `platform/tg`, `db`, `gdrive`, `yadisk`, `oauth`, `convert`, `fileop`, внешние SDK (`pgx`, River, `go-telegram/bot`) | `domain` |
 | `internal/stickerbot` | stdlib, `platform/admission`, `platform/stars` | адаптеры бота, остальные `platform/*`, те же SDK | `stickerdomain` |
 | входящие адаптеры | домен, `platform/*`, SDK | адаптер `postgres`: нужен порт у потребителя | `inbound`, `stickerinbound` |
 | `<бот>/postgres` | домен, `platform/*`, SDK | входящие адаптеры; у Most Files задачи ставит через свой `JobInserter` | `postgres`, `stickerpostgres` |
@@ -108,6 +131,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `docsbottest`, `stickerbottest`, `starstest` | домен, `stars`, SDK | — ; сами импортируются только из `_test.go` | одноимённые |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот | `platform` |
 | `internal/platform/stars` | stdlib | `go-telegram/bot`, другие `platform/*`: его импортирует домен бота | `stars` |
+| `internal/platform/fileop` | stdlib, `platform/convert` | `go-telegram/bot`, другие `platform/*`: слот и скачивание — у вызывающего | `fileop` |
 | `internal/<бот>`, `cmd/<бот>` | свой бот, `platform/*`, SDK | другой бот | `docsbotalone`, `stickerbotalone` |
 | `cmd/docsgen` | stdlib | весь `internal/`: env и меню команд читает из исходников | `docsgen` |
 
@@ -115,7 +139,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 **Платежи Stars:** домен бота проверяет заказ и читает факты платежа через `platform/stars`, транспорт — `tg.Stars` и `tg.PaymentCharge`. Протокол — [flows/stars.md](flows/stars.md#платежи-stars-общий-протокол).
 
-**Интерфейс объявляет потребитель:** `docsbot.Repo`, `Storage`, `FileSource` — домен; `tg.Users`, `tg.IntakeLock` — `platform/tg`; `feedback.Store`, `feedback.Tracker` — `platform/feedback`; `telegram.Authorizer` — адаптер Telegram; `JobInserter`, `ReminderInserter`, `UploadCanceller` — `docsbot/postgres`.
+**Интерфейс объявляет потребитель:** `docsbot.Repo`, `Storage`, `FileSource` — домен; `tg.Users`, `tg.IntakeLock`, `tg.FileDownloader` — `platform/tg`; `feedback.Store`, `feedback.Tracker` — `platform/feedback`; `telegram.Authorizer` — адаптер Telegram; `JobInserter`, `ReminderInserter`, `UploadCanceller` — `docsbot/postgres`.
 
 ### Путь апдейта
 
@@ -243,7 +267,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
 - Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
 - Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
-- Обработка файлов: `internal/platform/admission/budget.go`.
+- Обработка файлов: `internal/platform/admission/budget.go`, `internal/platform/tg/download_media.go`, `internal/platform/fileop`, `internal/platform/convert`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
 - Очередь: `internal/platform/jobs/jobs.go`, `internal/docsbot/jobs/queue.go`.
