@@ -116,6 +116,7 @@ func TestStyle_choices(t *testing.T) {
 		{"contour again", []func(*env){write("Мяу"), tap(plateIt), tap(contourIt)}, "white:png:ph1+«Мяу»", []string{thinIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
 		{"another text", []func(*env){write("Мяу"), tap(plateIt), write("Гав")}, "white:png:ph1+«Гав»+plate", []string{thinIt, thickIt, newTextIt, noTextIt, contourIt, resetIt, backIt}},
 		{"no text again", []func(*env){write("Мяу"), tap(plateIt), tap(noTextIt)}, "white:png:ph1", []string{thinIt, thickIt, addTextIt, backIt}},
+		{"markup is just text", []func(*env){write("<b>&amp;</b>")}, "white:png:ph1+«<b>&amp;</b>»", []string{thinIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
 		{"outline and text", []func(*env){tap(thinIt), write("Мяу")}, "tinted:png:ph1+thin+«Мяу»", []string{noOutlineIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
 		{"reset", []func(*env){tap(thinIt), write("Мяу"), tap(plateIt), tap(resetIt)}, "white:png:ph1", []string{thinIt, thickIt, addTextIt, backIt}},
 	}
@@ -168,6 +169,8 @@ func TestStyle_noOutlineForASolidPicture(t *testing.T) {
 func TestStyle_badText(t *testing.T) {
 	tests := []struct{ name, typed, answer string }{
 		{"too long", strings.Repeat("я", stickerbot.MaxStickerText+1), "Текст слишком длинный: можно до 40\u00a0символов."},
+		{"a whole message", strings.Repeat("я", 4096), "Текст слишком длинный"},
+		{"control characters", "\x07\x1b", "скрытые символы или знаки над буквами"},
 		{"kazakh", "Сәлем, қалай?", "Этих символов нет в моём шрифте: ә, қ."},
 		{"emoji only", "🔥", "Этих символов нет в моём шрифте: 🔥."},
 		{"emoji with a selector", "Люблю ❤️", "Этих символов нет в моём шрифте: ❤."},

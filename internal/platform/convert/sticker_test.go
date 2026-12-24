@@ -63,6 +63,7 @@ func TestStickerPNGSize(t *testing.T) {
 		{"noise with an outline and a text", noise(512, 512, true), false, 16, "Щука", 512, 512},
 		{"landscape with an outline", clearSides(1600, 900), false, 16, "", 512, 302},
 		{"portrait with an outline", clearSides(300, 1000), false, 64, "", 243, 512},
+		{"thin line with an outline", clearSides(2000, 3), false, 16, "", 512, 33},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

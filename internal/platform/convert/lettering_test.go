@@ -1,8 +1,10 @@
 package convert
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -191,4 +193,29 @@ func TestStickerPNG_textOverOutline(t *testing.T) {
 		require.Greater(t, onPicture, 2000, "lettering %d", l)
 		require.Equal(t, white, got.NRGBAAt(outline.Min.X+width/2, text.Min.Y-10), "the outline above the text")
 	}
+}
+
+// A photo turned on its side gets the text at the bottom of what the user sees.
+func TestStickerPNG_textOnRotatedPhoto(t *testing.T) {
+	t.Parallel()
+	gray := color.NRGBA{R: 128, G: 128, B: 128, A: 255}
+	data := jpegWithOrientation(t, filled(600, 300, gray), 6)
+
+	out, err := StickerPNG(t.Context(), data, styled("Мяу", LetteringPlate))
+
+	require.NoError(t, err)
+	got, err := png.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	require.Equal(t, image.Rect(0, 0, 256, 512), got.Bounds())
+	var plate image.Rectangle
+	for y := range 512 {
+		for x := range 256 {
+			if r, _, _, _ := got.At(x, y).RGBA(); r > 0xf000 {
+				plate = plate.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	require.InDelta(t, 512-textMargin, plate.Max.Y, 1, "not at the bottom")
+	require.Greater(t, plate.Min.Y, 256)
+	require.InDelta(t, 256, plate.Min.X+plate.Max.X, 2, "not in the middle")
 }
