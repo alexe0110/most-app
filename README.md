@@ -21,7 +21,7 @@ flowchart LR
     DB[("🐘 Postgres<br/>у каждого бота свои таблицы<br/>очередь River у Most Files")]
     G["Google Диск"]
     Y["Яндекс Диск"]
-    P["Стикерпаки<br/>и Stars в Telegram"]
+    P["Паки<br/>и Stars в Telegram"]
 
     U <-->|"документы, поиск, inline"| F
     U <-->|"картинки → стикеры, мозаики"| S
@@ -43,19 +43,20 @@ make db-up                    # Postgres в Docker
 make run                      # Most Files; Most Stickers: make run-stickers
 ```
 
-Локально миграции применяются при старте; отдельно можно выполнить `make migrate`. Порядок выката в Railway (сначала миграции, затем запуск) и отката описан в [операциях](docs/operations.md#старт-и-миграции). Список команд выводит `make help`. Перед push выполните шаги из раздела «Before done» в [CLAUDE.md](CLAUDE.md#commands).
+Локально миграции применяются при старте; отдельно можно выполнить `make migrate`. Порядок выката в Railway (сначала миграции, затем запуск) и отката описан в [операциях](docs/operations.md#старт-и-миграции). Список команд выводит `make help`. Перед push выполните проверки из абзаца `Before "done"` в [CLAUDE.md](CLAUDE.md#commands).
 
 ## Документация
 
-- [CLAUDE.md](CLAUDE.md): правила кода и архитектуры.
-- [Most Files](docs/products/most-files.md): сценарии, экраны, кнопки.
-- [Most Stickers](docs/products/most-stickers.md): сценарии, требования и решения.
-- [docs/architecture.md](docs/architecture.md): слои, пакеты, сборка.
-- [docs/flows.md](docs/flows.md): фоновые потоки, загрузка в облако, OAuth.
+- [docs/products/most-files.md](docs/products/most-files.md): Most Files — что видит пользователь. Оглавление сценариев, сами они в [docs/products/most-files/](docs/products/most-files/).
+- [docs/products/most-stickers.md](docs/products/most-stickers.md): Most Stickers — сценарии, требования и решения.
+- [docs/flows/README.md](docs/flows/README.md): что происходит внутри — выгрузка, OAuth, платежи, сбои. Оглавление каталога [docs/flows/](docs/flows/).
+- [docs/architecture.md](docs/architecture.md): слои, пакеты, путь апдейта, состояние в памяти.
 - [docs/model.md](docs/model.md): таблицы и статусы.
 - [docs/security.md](docs/security.md): что храним, токены, логи.
-- [docs/operations.md](docs/operations.md): CI, деплой, миграции, метрики.
+- [docs/operations.md](docs/operations.md): CI, деплой, миграции, действия оператора.
+- [docs/metrics.md](docs/metrics.md): метрики.
+- [CLAUDE.md](CLAUDE.md): обязательные правила кода и архитектуры.
 - [docs/code_conventions.md](docs/code_conventions.md): как пишется код, тесты.
 - [docs/texts.md](docs/texts.md): пользовательские тексты.
-- [docs/learning.md](docs/learning.md): шпаргалка Python → Go.
-- [docs/generated/](docs/generated/): env и команды ботов. Генерируется `make docs`.
+- [docs/generated/](docs/generated/): env и команды ботов, генерирует `make docs`.
+- [tests/e2e/README.md](tests/e2e/README.md): локальные сквозные сценарии.

@@ -1,106 +1,43 @@
 # Code conventions — Most
 
 Как пишется Go-код ботов Most. Читать перед первой задачей и при сомнении «куда это положить и как назвать».
-Жёсткие правила и правила кода — в [CLAUDE.md](../CLAUDE.md) (Hard rules, Code rules); здесь они не повторяются, только поясняются примерами. Слои, пакеты и кто кого импортирует — [architecture.md](architecture.md#слои-и-пакеты).
+Жёсткие правила и правила кода — в [CLAUDE.md](../CLAUDE.md) (Hard rules, Code rules): здесь только то, как их выполнять. Слои, пакеты и кто кого импортирует — [architecture.md](architecture.md#слои-и-пакеты).
 
 ## 1. Домен
 
 Файлы домена: сущности (`document.go`, `category.go`, `status.go`), ошибки (`errors.go`), ответы (`reply.go`), порты (`ports.go`), юзкейсы (`service*.go` по темам).
 
-**Порты** — ровно те методы, что нужны домену (Hard rule 3). Несколько записей атомарно — один метод порта (Code rule 5):
+- **Порт** — ровно те методы, что нужны домену (Hard rule 3). Несколько записей атомарно — один метод порта (Code rule 5):
 
-```go
-// ports.go
-type Storage interface {
-	Connected(ctx context.Context, user UserID) (bool, error)
-	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
-	// ...
-}
+  ```go
+  // SaveChosen сохраняет документ и в той же транзакции ставит задачу загрузки.
+  SaveChosen(ctx context.Context, c SaveChoice) (title string, saved bool, err error)
+  ```
 
-// Uploads writes a document's upload state together with its cloud upload job.
-type Uploads interface {
-	SaveChosen(ctx context.Context, c SaveChoice) (title string, saved bool, err error)
-	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
-	RetryUpload(ctx context.Context, user UserID, id DocumentID) (queued bool, err error)
-	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
-}
-```
+- **Юзкейс** — метод одного `Service`. Ветвящийся возвращает `Reply`: смысл ответа, не кнопки. Юзкейс с одним исходом возвращает свой конкретный тип:
 
-**Юзкейсы** — методы одного `Service`. Ветвящийся юзкейс возвращает `Reply` — смысл ответа, не кнопки; юзкейс с одним исходом — свой конкретный тип:
+  ```go
+  func (s *Service) Receive(ctx context.Context, in IncomingFile) (Reply, error)
+  func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID, cat Category) (Saved, error)
+  ```
 
-```go
-func (s *Service) Receive(ctx context.Context, in IncomingFile) (Reply, error)
-func (s *Service) ChooseCategory(ctx context.Context, user UserID, id DocumentID, cat Category) (Saved, error)
-```
-
-```go
-// reply.go — адаптер канала сам решает, как это нарисовать
-type Reply interface{ isReply() }
-
-type NeedCategory struct{ Doc Document }
-type AlreadySaved struct{ Doc Document }
-type Saved struct {
-	Doc        Document
-	OfferDrive bool
-	Already    bool
-	First      bool
-}
-type TooManyPending struct{}
-type RateLimited struct{}
-type QuotaExceeded struct{}
-```
-
-Ошибки ввода — sentinel-ошибки домена (`ErrUnknownCategory`, `ErrNotFound`), а не `Reply`.
+- **`Reply`** — структура в `reply.go` с методом `isReply()`: `NeedCategory{Doc}`, `AlreadySaved{Doc}`, `QuotaExceeded{}`. Отказ по лимиту — `Reply`, а не ошибка.
+- **Ошибка ввода** — sentinel-ошибка домена (`ErrUnknownCategory`, `ErrNotFound`), а не `Reply`.
 
 ## 2. Поток запроса
 
-Образец формы — `Service.Receive` и `internal/docsbot/telegram/docs_intake.go`.
+Образец формы — `Service.Receive` и `internal/docsbot/telegram/docs_intake.go`:
 
-```mermaid
-sequenceDiagram
-    participant H as docsbot/telegram
-    participant S as docsbot.Service
-    participant R as postgres.Documents
-    H->>S: Receive(ctx, IncomingFile)
-    S->>R: Admit: одна транзакция, блокировка владельца, лимиты, вставка
-    S-->>H: NeedCategory{Doc}
-    H->>H: сообщение с кнопками категорий
-    H->>S: ChooseCategory(ctx, user, id, cat)
-    S->>R: Uploads.SaveChosen: одна транзакция
-    R->>R: документ saved + задача upload в River
-    S-->>H: Saved{Doc}
-```
+1. Хендлер собирает вход (`IncomingFile`) и зовёт один метод сервиса.
+2. Сервис решает и ходит только в порты; проверка и запись, которые нельзя разделить, — один метод порта (`Repo.Admit`: дубликат, лимиты, вставка).
+3. Хендлер выбирает экран по типу `Reply`.
+4. Долгая работа (загрузка в облако) — задача River, вне запроса.
 
-- Тот же файл ещё раз — `Receive` отвечает `AlreadySaved` (или снова `NeedCategory`, если категория не выбрана).
-- Лимиты — `QuotaExceeded`, `RateLimited`, `TooManyPending`, файл не сохраняется.
-- Облако не подключено — `SaveChosen` с `BackupNone`, задачи нет.
-- Загрузку в облако делает воркер `docsbot/jobs` вне запроса.
+Весь путь апдейта — [architecture.md](architecture.md#путь-апдейта), сохранение и загрузка — [flows/files-saving.md](flows/files-saving.md#сохранение-и-выгрузка).
 
 ## 3. Сборка зависимостей
 
-`cmd/docsbot/main.go` собирает всё конструкторами `New…`:
-
-```go
-func run() error { // main вызывает run и печатает ошибку
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	log := logging.New(cfg.LogLevel)
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	// миграции, jobs.NewInserter, postgres.NewDocuments(pool, jobQueue), облака,
-	// docsbot.NewService(docsbot.Ports{...}), telegram, воркеры River, HTTP-сервер
-}
-```
-
-Новая зависимость домена — поле в `docsbot.Ports` и строка в `main.go`.
+`cmd/<бот>/main.go` собирает всё конструкторами `New…`, `main` только вызывает `run` и печатает ошибку. Новая зависимость домена — поле в `docsbot.Ports` и строка в `main.go`. Порядок сборки — [architecture.md](architecture.md#проводка-cmddocsbot).
 
 ## 4. Именование
 
@@ -110,7 +47,7 @@ func run() error { // main вызывает run и печатает ошибку
 | Файлы | `snake_case.go`, по сущности или теме | `document.go`, `service_intake.go` |
 | Конструкторы | `New` / `NewXxx` | `docsbot.NewService`, `postgres.NewDocuments` |
 | Интерфейсы | по роли, без префикса `I` | `Storage`, `Repo`, `Uploads` |
-| Ошибки | `ErrXxx` для sentinel, `XxxError` для типов | `ErrNotFound` |
+| Ошибки | `ErrXxx` для sentinel, `XxxError` для типов | `ErrNotFound`, `RateLimitedError` |
 | Без повторов | имя пакета — часть имени | `docsbot.Service`, не `docsbot.DocsService` |
 | Сокращения | заглавными целиком | `UserID`, `DocumentID`, `URL` |
 | Получатель | 1–2 буквы, одинаково везде | `func (s *Service)` |
@@ -121,7 +58,7 @@ func run() error { // main вызывает run и печатает ошибку
 Правило — Code rule 1. Как именно:
 - Сначала понятное имя, потом комментарий.
 - Doc-комментарий на каждом экспортируемом имени, начинается с имени, одно-два предложения (проверяет `revive`).
-- В каждом пакете — `doc.go` с описанием пакета.
+- В каждом пакете — `doc.go` с описанием пакета: отдельного списка пакетов в документации нет.
 - Поясняй неочевидное: инварианты, обход багов библиотек, причину решения, исключение из правила.
 - Закомментированный код не оставляем.
 
@@ -142,47 +79,29 @@ func run() error { // main вызывает run и печатает ошибку
 
 ## 8. Конфиг, логи, БД
 
-- Конфиг только из env в `platform/config` → типизированный struct; пакеты получают поля через конструктор, env сами не читают. Список — [generated/env.md](generated/env.md).
-- Логи: `log/slog`, JSON, ключ-значение: `log.InfoContext(ctx, "data deleted", "user_id", user)`. Что нельзя логировать — [security.md](security.md#логи).
-- Запросы — Hard rule 6; транзакция — только `inTx` (`postgres/tx.go`). Задачу в той же транзакции ставит `JobInserter` (`postgres/jobs.go`, реализует `docsbot/jobs.Queue`): адаптер передаёт ему `tx` (без замыканий в портах — Code rule 9).
-- Безусловный `UPDATE` статуса допустим, только если он корректен при одном воркере очереди ([очередь](flows.md#очередь)); это пишется комментарием у запроса.
+- **Конфиг** — только env, читает его только `platform/config` и отдаёт типизированный struct; пакеты получают поля через конструктор. Список — [generated/env.md](generated/env.md).
+- **Логи** — `log/slog`, JSON, ключ-значение: `log.InfoContext(ctx, "data deleted", "user_id", user)`. Что нельзя логировать — [security.md](security.md#логи).
+- **Запросы** — Hard rule 6. Транзакцию открывает только `inTx` (`postgres/tx.go`), задачу в ней ставит `JobInserter` (`postgres/jobs.go`, реализует `docsbot/jobs.Queue`): адаптер передаёт ему `tx`.
+- **`UPDATE` статуса** — с условием на состояние, из которого переход допустим, и с проверкой числа строк, если от него зависит следующий шаг. Воркеров и процессов может быть несколько ([очередь](flows/queue.md#очередь)), и запоздавшая задача не должна перетереть итог. Причину условия пишет комментарий у запроса.
 
 ## 9. Тесты
 
 Команды — `make help`. Что под ними:
 
-- **unit** (`go test -race -shuffle=on -count=1 ./...`): домен с фейками `docsbottest`, `platform/*`, адаптеры без сети. Порядок случаен — тест не зависит от соседей, общее состояние пакета только для чтения.
-- **integration** (`go test -tags=integration -count=1 ./...`): адаптеры + настоящий Postgres. Файлы `//go:build integration`. Пакет добавляет `main_integration_test.go` с `func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }`: на пакет один контейнер Postgres (testcontainers), шаблонная база мигрируется один раз (goose + River). `dbtest.New(t)` создаёт отдельную базу на тест (`CREATE DATABASE … TEMPLATE`) и удаляет её в `t.Cleanup`. Фоновую работу ждём `require.Eventually` по состоянию в БД, не `time.Sleep`. Образец — `internal/platform/db/dbtest/dbtest_integration_test.go`.
-- **покрытие**: `make test-cover` пишет сводку по пакетам и `coverage.out`. **e2e** — локальные сценарии обоих ботов с реальными Telegram и облаком, их вспомогательный код проверяет `make test-e2e-unit`; сценарии, запуск, дамп и ручная проверка — [tests/e2e/README.md](../tests/e2e/README.md).
+- **unit** (`make test`): домен с фейками `docsbottest`, `platform/*`, адаптеры без сети. Порядок случаен — тест не зависит от соседей, общее состояние пакета только для чтения.
+- **integration** (`make test-int`): адаптеры и настоящий Postgres, файлы с `//go:build integration`. Образец — `internal/platform/db/dbtest/dbtest_integration_test.go`.
+  - Пакет добавляет `main_integration_test.go` с `func TestMain(m *testing.M) { os.Exit(dbtest.Run(m)) }`: один контейнер на пакет, миграции применяются один раз к шаблонной базе.
+  - `dbtest.New(t)` создаёт отдельную базу на тест и удаляет её в `t.Cleanup`.
+  - Фоновую работу ждём `require.Eventually` по состоянию в БД, не `time.Sleep`.
+- **покрытие** (`make test-cover`): сводка по пакетам и `coverage.out`.
+- **e2e**: локальные сценарии обоих ботов с реальными Telegram и облаком — [tests/e2e/README.md](../tests/e2e/README.md).
+
+Как писать:
+
+- **Table-driven**: случай — строка таблицы, `t.Run`, свежий фейк на каждый случай. Образец — `TestService_Receive_limits` в `service_intake_test.go`.
+- **Ассерты** — `testify/require`. `assert` — только в горутинах и в `EventuallyWithT`: `require` останавливает лишь горутину самого теста.
+- **Фикстуры** — хелперы с `t.Helper()` и `t.Cleanup()`.
 - Если в директории все `.go`-файлы под build-тегом, нужен нетеггированный `doc.go`, иначе `go test ./...` падает.
-- Ассерты — только `testify/require`; фикстуры — хелперы с `t.Helper()` и `t.Cleanup()`.
-
-Table-driven тест (сокращённо, `service_intake_test.go`):
-
-```go
-func TestService_Receive_limits(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(*docsbottest.FakeRepo)
-		want  docsbot.Reply
-	}{
-		{"20 pending", func(r *docsbottest.FakeRepo) { seedMany(r, 20, docsbot.StatusPending, old) }, docsbot.TooManyPending{}},
-		{"5000 total", func(r *docsbottest.FakeRepo) { seedMany(r, 5000, docsbot.StatusSaved, old) }, docsbot.QuotaExceeded{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := docsbottest.NewFakeRepo()
-			tt.setup(repo)
-			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, /* ...фейки портов */)
-
-			rep, err := svc.Receive(t.Context(), intakeFile("new"))
-
-			require.NoError(t, err)
-			require.IsType(t, tt.want, rep)
-		})
-	}
-}
-```
 
 ## Где в коде
 

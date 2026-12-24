@@ -4,7 +4,7 @@ package docsbot
 // label (also the Drive folder name) comes from the categories table below.
 type Category string
 
-// Categories (product.md).
+// Categories (docs/products/most-files.md).
 const (
 	CatPassport     Category = "passport"
 	CatCertificates Category = "certificates"
@@ -45,8 +45,8 @@ var categories = []struct {
 	{CatOther, "Другое", true},
 }
 
-// AllCategories lists the regular categories in display order (product.md);
-// CatInbox is not among them.
+// AllCategories lists the regular categories in display order
+// (docs/products/most-files.md); CatInbox is not among them.
 var AllCategories = func() []Category {
 	var out []Category
 	for _, c := range categories {
