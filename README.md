@@ -46,7 +46,7 @@ make db-up                    # Postgres в Docker
 make run                      # Most Files; Most Stickers: make run-stickers; Most Tools: make run-tools
 ```
 
-Most Tools база не нужна: для него `make db-up` можно пропустить, а `.env` нужен свой, с токеном и именем dev-бота.
+Most Tools база не нужна: для него `make db-up` можно пропустить, а `.env` нужен свой: переменные — [раздел «Most Tools»](docs/generated/env.md#most-tools-cmdtoolsbot).
 
 Локально миграции применяются при старте; отдельно можно выполнить `make migrate`. Порядок выката в Railway (сначала миграции, затем запуск) и отката описан в [операциях](docs/operations.md#старт-и-миграции). Список команд выводит `make help`. Перед push выполните проверки из абзаца `Before "done"` в [CLAUDE.md](CLAUDE.md#commands).
 
