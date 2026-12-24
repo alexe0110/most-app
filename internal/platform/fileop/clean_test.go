@@ -121,6 +121,34 @@ func TestVerifyCopy(t *testing.T) {
 	}
 }
 
+// The failures Strip shares with Inspect stay what they are; any other one is the
+// writer's, with the cause kept so a too large copy is still told apart.
+func TestStripError(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		err    error
+		writer bool // reported as ErrCleanFailed
+	}{
+		{"timeout", convert.ErrTimeout, false},
+		{"encrypted", convert.ErrEncrypted, false},
+		{"file too large", convert.ErrFileTooLarge, false},
+		{"too many pages", convert.ErrPDFTooManyPages, false},
+		{"copy too large", convert.ErrOutputTooLarge, true},
+		{"unreadable", convert.ErrUnreadable, true},
+		{"anything else", errors.New("boom"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := stripError(tt.err)
+
+			require.ErrorIs(t, got, tt.err)
+			require.Equal(t, tt.writer, errors.Is(got, ErrCleanFailed))
+		})
+	}
+}
+
 func TestClean(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

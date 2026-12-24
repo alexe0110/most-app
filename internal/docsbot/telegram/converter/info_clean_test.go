@@ -180,6 +180,8 @@ func TestInfoFlow_keepCleanedRecordsWhatTheCopyIs(t *testing.T) {
 		pages, width, height int
 	}{
 		{"word.pdf", "application/pdf", pages, 0, 0},
+		{"pdf_ironpdf.pdf", "application/pdf", 4, 0, 0},
+		{"gps.heic", "image/heic", 0, 0, 0}, // the size of a HEIC is not read from its header
 		{"gps.jpg", "image/jpeg", 0, jpgW, jpgH},
 		{"text.png", "image/png", 0, pngW, pngH},
 		{"exif.webp", "image/webp", 0, webpW, webpH},
