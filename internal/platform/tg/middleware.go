@@ -26,7 +26,7 @@ type ctxKey int
 const userIDKey ctxKey = iota
 
 // UserIDFromContext returns the internal user id stashed by the ensureUser
-// middleware, if the update had a sender.
+// middleware, if the update had a sender and the bot has accounts (see New).
 func UserIDFromContext(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(userIDKey).(string)
 	return id, ok

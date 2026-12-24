@@ -1,6 +1,8 @@
 package tg
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -148,4 +151,79 @@ func TestBot_DownloadLimited_remaining(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The whole chain New installs, for a bot with accounts and for one without:
+// only the account differs.
+func TestNew_middleware(t *testing.T) {
+	type result struct {
+		reached, hasDeadline bool
+		userID               string // "": none in the context
+		apiCalls             []string
+	}
+	private := chatMessage(models.ChatTypePrivate)
+	inline := &models.Update{InlineQuery: &models.InlineQuery{From: &models.User{ID: 1}}}
+	tests := []struct {
+		name   string
+		users  *fakeUsers // nil: no accounts
+		update *models.Update
+		want   result
+	}{
+		{"no accounts: a private message", nil, private, result{reached: true, hasDeadline: true}},
+		{"no accounts: a private callback", nil, chatCallback(models.ChatTypePrivate), result{reached: true, hasDeadline: true}},
+		{"no accounts: an inline query", nil, inline, result{reached: true, hasDeadline: true}},
+		{"no accounts: a payment in a group", nil, paymentMessage(models.ChatTypeGroup, false), result{reached: true, hasDeadline: true}},
+		{"no accounts: a group is left", nil, chatMessage(models.ChatTypeGroup), result{apiCalls: []string{"sendMessage", "leaveChat"}}},
+		{"no accounts: a channel post is dropped", nil, chatMessage(models.ChatTypeChannel), result{}},
+		{"accounts: a private message", &fakeUsers{id: "user-1"}, private, result{reached: true, hasDeadline: true, userID: "user-1"}},
+		{"accounts: a known inline user", &fakeUsers{id: "user-1", found: true}, inline, result{reached: true, hasDeadline: true, userID: "user-1"}},
+		{"accounts: a group is left", &fakeUsers{id: "user-1"}, chatMessage(models.ChatTypeGroup), result{apiCalls: []string{"sendMessage", "leaveChat"}}},
+		{"accounts: a failing store drops the update", &fakeUsers{err: io.ErrUnexpectedEOF}, private, result{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got result
+			var users Users // a nil *fakeUsers in it would not be nil
+			if tt.users != nil {
+				users = tt.users
+			}
+			b := newTestBot(t, users, discardLog(), &got.apiCalls)
+			b.Client().RegisterHandlerMatchFunc(anyUpdate, func(ctx context.Context, _ *bot.Bot, _ *models.Update) {
+				got.reached = true
+				_, got.hasDeadline = ctx.Deadline()
+				got.userID, _ = UserIDFromContext(ctx)
+			})
+
+			b.Client().ProcessUpdate(t.Context(), tt.update)
+
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestNew_recoversPanicWithoutAccounts(t *testing.T) {
+	var logs bytes.Buffer
+	b := newTestBot(t, nil, slog.New(slog.NewJSONHandler(&logs, nil)), new([]string))
+	b.Client().RegisterHandlerMatchFunc(anyUpdate, func(context.Context, *bot.Bot, *models.Update) { panic("boom") })
+
+	require.NotPanics(t, func() { b.Client().ProcessUpdate(t.Context(), chatMessage(models.ChatTypePrivate)) })
+
+	require.Contains(t, logs.String(), "panic in telegram handler")
+}
+
+func anyUpdate(*models.Update) bool { return true }
+
+// newTestBot is New over a fake Bot API that adds the methods called to calls.
+// Updates are processed synchronously, and so are the calls.
+func newTestBot(t *testing.T, users Users, log *slog.Logger, calls *[]string) *Bot {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls = append(*calls, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+	}))
+	t.Cleanup(ts.Close)
+	b, err := New(Config{Token: testToken, GroupNotice: "only private"}, users, log, bot.WithServerURL(ts.URL))
+	require.NoError(t, err)
+	return b
 }
