@@ -1,32 +1,22 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 )
 
 // configDir holds the code that reads the environment.
 const configDir = "internal/platform/config"
 
-// envSpec is one bot's settings: its Load function, the struct it fills and
-// the receiver types whose validate methods state the requirements.
+// envSpec says where a bot's settings are read: its Load function, the struct it
+// fills and the receiver types whose validate methods state the requirements.
 type envSpec struct {
-	Title, Load, Type string
-	Validators        []string
-}
-
-// envSpecs are the bots of the series, in the order of the docs.
-var envSpecs = []envSpec{
-	{Title: "Most Files (`cmd/docsbot`)", Load: "Load", Type: "Config", Validators: []string{"Config", "common", "Migration"}},
-	{Title: "Most Stickers (`cmd/stickerbot`)", Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common", "Migration"}},
+	Load, Type string
+	Validators []string
 }
 
 // envVar is one environment variable read by a Load function. Default values
@@ -38,7 +28,7 @@ type envVar struct {
 	Description string
 }
 
-func renderEnvDoc(_ context.Context, root string) (string, error) {
+func renderEnvDoc(root string) (string, error) {
 	files, err := parseDir(filepath.Join(root, configDir))
 	if err != nil {
 		return "", err
@@ -47,35 +37,14 @@ func renderEnvDoc(_ context.Context, root string) (string, error) {
 	b.WriteString("# Переменные окружения\n\n")
 	fmt.Fprintf(&b, "Что читают функции `Load*` пакета `%s`; у каждого бота свой сервис и своё окружение. "+
 		"Значения по умолчанию не выводятся — только есть ли они.\n", configDir)
-	for _, spec := range envSpecs {
-		vars, err := parseEnvSpec(files, spec)
+	for _, bot := range bots() {
+		vars, err := parseEnvSpec(files, bot.Env)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "\n## %s\n\nФункция `config.%s`.\n\n%s", spec.Title, spec.Load, renderEnv(vars))
+		fmt.Fprintf(&b, "\n## %s (`%s`)\n\nФункция `config.%s`.\n\n%s", bot.Title, bot.Cmd, bot.Env.Load, renderEnv(vars))
 	}
 	return b.String(), nil
-}
-
-// parseDir parses the non-test Go files of dir.
-func parseDir(dir string) ([]*ast.File, error) {
-	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		return nil, err
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", name, err)
-		}
-		files = append(files, f)
-	}
-	return files, nil
 }
 
 func renderEnv(vars []envVar) string {
@@ -91,35 +60,27 @@ func renderEnv(vars []envVar) string {
 	return b.String()
 }
 
-// parseEnv reads the Config of one source file, see parseEnvSpec.
-func parseEnv(src string) ([]envVar, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), "config.go", src, parser.ParseComments)
-	if err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	return parseEnvSpec([]*ast.File{f}, envSpecs[0])
-}
-
 // parseEnvSpec finds the env keys behind the struct fields set in the spec's
 // Load, the field comments and the requirements stated by the validate methods.
 // A field comment that speaks of a default is an error: it would print the
 // value into the public docs.
 func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
 	load := funcDecl(files, "", spec.Load)
-	var validators []*ast.FuncDecl
-	for _, recv := range spec.Validators {
-		if fn := funcDecl(files, recv, "validate"); fn != nil {
-			validators = append(validators, fn)
-		}
+	if load == nil {
+		return nil, fmt.Errorf("config: func %s not found", spec.Load)
 	}
-	if load == nil || len(validators) == 0 {
-		return nil, fmt.Errorf("config: %s or %s.validate not found", spec.Load, spec.Type)
+	if len(spec.Validators) == 0 {
+		return nil, fmt.Errorf("config: no validators listed for %s", spec.Type)
 	}
-	comments := fieldComments(files, spec.Type)
 	required := map[string]string{}
-	for _, fn := range validators {
+	for _, recv := range spec.Validators {
+		fn := funcDecl(files, recv, "validate")
+		if fn == nil {
+			return nil, fmt.Errorf("config: method %s.validate not found", recv)
+		}
 		maps.Copy(required, requirements(fn))
 	}
+	comments := fieldComments(files, spec.Type)
 	locals := localAssignments(load)
 
 	var vars []envVar
@@ -150,6 +111,9 @@ func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
 		}
 		return false
 	})
+	if len(vars) == 0 {
+		return nil, fmt.Errorf("config: no variables found in the %s literal of func %s", spec.Type, spec.Load)
+	}
 	sort.Slice(vars, func(i, j int) bool { return vars[i].Key < vars[j].Key })
 	for _, v := range vars {
 		if strings.Contains(strings.ToLower(v.Description), "default") {
@@ -157,34 +121,6 @@ func parseEnvSpec(files []*ast.File, spec envSpec) ([]envVar, error) {
 		}
 	}
 	return vars, nil
-}
-
-// funcDecl finds a function (recv "") or a method of the receiver type recv.
-func funcDecl(files []*ast.File, recv, name string) *ast.FuncDecl {
-	for _, f := range files {
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if ok && fn.Name.Name == name && receiver(fn) == recv {
-				return fn
-			}
-		}
-	}
-	return nil
-}
-
-func receiver(fn *ast.FuncDecl) string {
-	if fn.Recv == nil || len(fn.Recv.List) == 0 {
-		return ""
-	}
-	if id, ok := fn.Recv.List[0].Type.(*ast.Ident); ok {
-		return id.Name
-	}
-	return "?"
-}
-
-func isIdent(e ast.Expr, name string) bool {
-	id, ok := e.(*ast.Ident)
-	return ok && id.Name == name
 }
 
 // fieldComments maps the fields of struct typeName to their line comment, or
@@ -266,20 +202,6 @@ func envCall(e ast.Expr) (key string, hasDefault, found bool) {
 		return false
 	})
 	return key, hasDefault, found
-}
-
-func isSelector(e ast.Expr, pkg, name string) bool {
-	sel, ok := e.(*ast.SelectorExpr)
-	return ok && isIdent(sel.X, pkg) && sel.Sel.Name == name
-}
-
-func stringLit(e ast.Expr) (string, bool) {
-	lit, ok := e.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return "", false
-	}
-	s, err := strconv.Unquote(lit.Value)
-	return s, err == nil
 }
 
 // requirements reads the "KEY: reason" errors of validate and maps every key

@@ -62,7 +62,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 ### Слои и пакеты
 
-Полный граф импортов — [generated/packages.md](generated/packages.md).
+Назначение каждого пакета — в его doc-комментарии, весь список: `go list -f '{{.ImportPath}}: {{.Doc}}' ./...`.
 
 | Слой | Пакеты | Что делает |
 |---|---|---|
@@ -85,6 +85,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `internal/platform/stars` | stdlib | SDK, другие `platform/*`: его импортирует домен бота |
 | `internal/platform/stars/starstest` | `stars`, SDK | — ; импортируется только из `_test.go` |
 | `cmd/<bot>` | свой бот, `platform/*`, SDK | другой бот |
+| `cmd/docsgen` | stdlib | любой бот: env и меню команд читает из исходников |
 
 Второй бот, `internal/stickerbot` (Most Stickers), устроен так же: домен с портами, адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей (`stickerbot/postgres.Users` реализует `tg.Users`), — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Маршрутизация Most Stickers: команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды в чате поддержки → кнопки `st:` → стикеры, альбомы, прочие медиа, картинки, текст. Правила `stickerdomain`, `stickerinbound`, `stickerpostgres`, `stickerbottest`, `docsbotalone`, `stickerbotalone` в `.golangci.yml` держат те же границы и не дают ботам и их `cmd/<bot>` импортировать друг друга. Продукт и решения — [products/most-stickers.md](products/most-stickers.md).
 

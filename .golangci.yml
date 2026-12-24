@@ -170,6 +170,13 @@ linters:
               desc: "platform must not import bots"
             - pkg: github.com/alexe0110/most-app/internal/stickerbot
               desc: "platform must not import bots"
+        docsgen:
+          list-mode: lax
+          files:
+            - "**/cmd/docsgen/**"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal
+              desc: "docsgen reads bots from source; an import would tie the core scope to their build"
 
 formatters:
   enable:

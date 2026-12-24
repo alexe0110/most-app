@@ -1,6 +1,9 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 
@@ -68,8 +71,18 @@ func (c Config) validate() error {
 }
 `
 
+// parseEnv reads the Config of one source file; validators are the receivers
+// whose validate methods the spec lists.
+func parseEnv(src string, validators ...string) ([]envVar, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), "config.go", src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	return parseEnvSpec([]*ast.File{f}, envSpec{Load: "Load", Type: "Config", Validators: validators})
+}
+
 func TestParseEnvReadsKeysRequirementsAndComments(t *testing.T) {
-	vars, err := parseEnv(configFixture)
+	vars, err := parseEnv(configFixture, "Config")
 	require.NoError(t, err)
 
 	got := map[string]envVar{}
@@ -101,7 +114,7 @@ func TestParseEnvReadsKeysRequirementsAndComments(t *testing.T) {
 }
 
 func TestRenderEnvHidesDefaultValues(t *testing.T) {
-	vars, err := parseEnv(configFixture)
+	vars, err := parseEnv(configFixture, "Config")
 	require.NoError(t, err)
 	out := renderEnv(vars)
 
@@ -112,24 +125,30 @@ func TestRenderEnvHidesDefaultValues(t *testing.T) {
 }
 
 func TestParseEnvFails(t *testing.T) {
+	config := []string{"Config"}
 	tests := []struct {
-		name string
-		src  string
+		name       string
+		src        string
+		validators []string
+		want       string
 	}{
-		{"without Load", "package config\n\nfunc validate() error { return nil }\n"},
-		{"a line comment names a default", strings.Replace(configFixture, "// root folder", "// root folder, default rootFolderDefault", 1)},
-		{"a doc comment names a default", strings.Replace(configFixture, "// URL is the public base.", "// URL is the public base. Defaults to localhost in dev.", 1)},
+		{"without Load", "package config\n\nfunc (c Config) validate() error { return nil }\n", config, "func Load not found"},
+		{"one of the validators is missing", configFixture, []string{"Config", "Migration"}, "Migration.validate not found"},
+		{"no validators are listed", configFixture, nil, "no validators listed for Config"},
+		{"Load reads no variables", "package config\n\nfunc Load() (Config, error) { return Config{}, nil }\n\nfunc (c Config) validate() error { return nil }\n", config, "no variables found"},
+		{"a line comment names a default", strings.Replace(configFixture, "// root folder", "// root folder, default rootFolderDefault", 1), config, "the comment of FOLDER mentions a default"},
+		{"a doc comment names a default", strings.Replace(configFixture, "// URL is the public base.", "// URL is the public base. Defaults to localhost in dev.", 1), config, "the comment of PUBLIC_URL mentions a default"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseEnv(tt.src)
-			require.Error(t, err)
+			_, err := parseEnv(tt.src, tt.validators...)
+			require.ErrorContains(t, err, tt.want)
 		})
 	}
 }
 
 func TestRenderEnvDocCoversEveryBot(t *testing.T) {
-	out, err := renderEnvDoc(t.Context(), "../..")
+	out, err := renderEnvDoc("../..")
 	require.NoError(t, err)
 	require.Contains(t, out, "## Most Files")
 	require.Contains(t, out, "| `GOOGLE_CLIENT_ID` | да |")

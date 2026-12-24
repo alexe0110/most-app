@@ -74,5 +74,5 @@ migrate:  ## Применить миграции обоих ботов (goose и
 sqlc:  ## Сгенерировать код из SQL (нужен sqlc CLI)
 	sqlc generate
 
-docs:  ## сгенерировать docs/generated (схема БД, env, команды, пакеты)
+docs:  ## сгенерировать docs/generated (env, команды ботов)
 	go run ./cmd/docsgen

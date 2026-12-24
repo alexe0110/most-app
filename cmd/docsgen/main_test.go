@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,9 +10,9 @@ import (
 
 func TestRunWritesGeneratedFiles(t *testing.T) {
 	out := t.TempDir()
-	require.NoError(t, run(context.Background(), "../..", out))
+	require.NoError(t, run("../..", out))
 
-	for _, name := range []string{"schema.md", "env.md", "commands.md", "packages.md"} {
+	for _, name := range []string{"env.md", "commands.md"} {
 		body, err := os.ReadFile(filepath.Join(out, name))
 		require.NoError(t, err, name)
 		require.Greater(t, len(body), len(header), name)

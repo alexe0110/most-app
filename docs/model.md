@@ -1,7 +1,7 @@
 # Модель данных
 
 Что хранится в Postgres, кто владеет таблицей и как меняются статусы документа и подключения облака.
-Читать перед миграцией, новым запросом в `postgres/queries/` или изменением статусов. Полная схема (колонки, типы, ключи, ER) — [generated/schema.md](generated/schema.md); потоки, которые двигают статусы, — [flows.md](flows.md).
+Читать перед миграцией, новым запросом в `postgres/queries/` или изменением статусов. Таблицы и колонки — `internal/<bot>/postgres/models.go` (пишет `make sqlc`), типы, ключи и `null` — миграции `migrations/<bot>/`; потоки, которые двигают статусы, — [flows.md](flows.md).
 
 ## Таблицы
 
@@ -127,7 +127,7 @@ stateDiagram-v2
 
 ## Необязательные поля
 
-`null` значит «неизвестно» или «нет». Какие колонки его допускают — [generated/schema.md](generated/schema.md); здесь — то, чего схема не показывает:
+`null` значит «неизвестно» или «нет». Какие колонки его допускают — в миграциях `migrations/<bot>/` (в `models.go` это видно не всегда: `uuid` и `timestamptz` там одного типа и с `null`, и без); здесь — то, чего схема не показывает:
 - `documents.status_message_id` — `on delete set null`; `remote_id` и `backup_provider` — пара, см. [Инварианты](#инварианты).
 - `users.source` и `first_start_at` очищаются при удалении данных.
 - `events.user_id` пуст только у анонимного `data_deleted`; `stickers.events.user_id` — только у `checkout_rejected`.
