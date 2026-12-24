@@ -252,8 +252,9 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - Проводка: `cmd/docsbot/main.go`, `clouds.go` (`newClouds`, `chosenAuth`), `storage.go` (`storageErr`); `cmd/stickerbot/main.go`; `cmd/toolsbot/main.go`.
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
 - Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
-- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`; `internal/toolsbot/telegram/telegram.go`, `album.go`.
+- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
 - Обработка файлов: `internal/platform/admission/budget.go`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
 - Очередь: `internal/platform/jobs/jobs.go`, `internal/docsbot/jobs/queue.go`.
+- Most Tools: `internal/toolsbot/telegram/telegram.go`, `album.go`.

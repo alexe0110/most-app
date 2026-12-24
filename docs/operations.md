@@ -542,7 +542,7 @@ SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status 
 - [ ] `BOT=toolsbot`; остальные переменные — [раздел «Most Tools»](generated/env.md#most-tools-cmdtoolsbot). `APP_ENV` и `TELEGRAM_BOT_USERNAME` — своего окружения.
 - [ ] Для `TELEGRAM_MODE=webhook` — свой домен сервиса в `PUBLIC_URL` и новый `TELEGRAM_WEBHOOK_SECRET`, не от другого бота.
 - [ ] Реплика одна.
-- [ ] Размер на старте — до 2 vCPU и 3 GB. Это план, а не замер: реальные пределы тарифа и цену ещё одного сервиса в dev и в prod проверь в Railway до создания.
+- [ ] Размер на старте — до 2 vCPU и 3 GB, как у [Files и Stickers](#ресурсы-обработки-файлов); их замеры понадобятся, когда бот начнёт обрабатывать файлы. Реальные пределы тарифа и цену ещё одного сервиса в dev и в prod проверь в Railway до создания.
 
 **3. GitHub** — `RAILWAY_TOOLS_SERVICE` в `Most / dev` и `Most / production`. Пока её нет, задача `deploy_toolsbot` в Deploy dev красная, другие боты выкатываются.
 
