@@ -28,7 +28,7 @@ var _ stickerbot.Converter = Converter{}
 
 // Sticker makes a static sticker PNG.
 func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
-	out, err := convert.StickerPNG(ctx, data, stickerSide, maxFileSize)
+	out, err := convert.StickerPNG(ctx, data, convert.StickerSpec{Side: stickerSide, MaxBytes: maxFileSize})
 	if err != nil {
 		return nil, mapErr("make sticker", err)
 	}
@@ -37,11 +37,11 @@ func (Converter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
 
 // OnWhite puts a finished sticker on white.
 func (Converter) OnWhite(ctx context.Context, sticker []byte) ([]byte, bool, error) {
-	out, transparent, err := convert.PNGOnWhite(ctx, sticker)
+	out, err := convert.PNGOnWhite(ctx, sticker)
 	if err != nil {
 		return nil, false, mapErr("put sticker on white", err)
 	}
-	return out, transparent, nil
+	return out.PNG, out.Transparent, nil
 }
 
 // Size reads the image's dimensions from its header, as shown: a photo turned

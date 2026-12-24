@@ -9,13 +9,36 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
+// StickerSpec is how StickerPNG finishes a picture. Its lengths are in pixels of
+// the finished sticker.
+type StickerSpec struct {
+	Side      int // of the longer side, exactly
+	MaxBytes  int
+	Outline   int       // width of the white outline, 0 for none
+	Text      string    // drawn at the bottom, empty for none
+	Lettering Lettering // of the text
+}
+
+// maxOutlineShare is the widest outline taken, as a share of the side. A wider
+// one takes too much of the picture's place, and its cost grows with the width.
+const maxOutlineShare = 8
+
+func (s StickerSpec) valid() bool {
+	return s.Side > 0 && s.Side <= MaxPixels/s.Side && s.MaxBytes > 0 &&
+		s.Outline >= 0 && s.Outline <= s.Side/maxOutlineShare && s.Lettering <= LetteringPlate
+}
+
 // StickerPNG scales a JPEG, PNG or WEBP image so its longer side is exactly
-// side pixels (Telegram's rule for static stickers), keeps transparency and
-// encodes a PNG of at most maxBytes. A full-color PNG that is too big is
-// reduced to 256 colors with dithering, which always fits a side of 512 in
-// 512 KB, since one byte per pixel is 256 KB before compression.
-func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, error) {
-	if side <= 0 || side > MaxPixels/side || maxBytes <= 0 {
+// spec.Side pixels (Telegram's rule for static stickers), keeps transparency,
+// draws the outline and the text of spec and encodes a PNG of at most
+// spec.MaxBytes. A full-color PNG that is too big is reduced to 256 colors with
+// dithering, which always fits a side of 512 in 512 KB, since one byte per
+// pixel is 256 KB before compression.
+//
+// A picture without a cut-out edge gets no outline. A text that cannot be drawn
+// whole is ErrMissingGlyphs or ErrTextDoesNotFit.
+func StickerPNG(ctx context.Context, img []byte, spec StickerSpec) ([]byte, error) {
+	if !spec.valid() {
 		return nil, ErrInvalidTarget
 	}
 	return runBytes(ctx, func(ctx context.Context) ([]byte, error) {
@@ -26,29 +49,61 @@ func StickerPNG(ctx context.Context, img []byte, side, maxBytes int) ([]byte, er
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		b := src.Bounds()
-		w, h := fitSide(b, side)
-		return fitPNG(ctx, resize(src, b, w, h), maxBytes)
+		pic, err := stickerPicture(ctx, src, spec)
+		if err != nil {
+			return nil, err
+		}
+		if err := drawText(pic, spec.Text, spec.Lettering); err != nil {
+			return nil, err
+		}
+		return fitPNG(ctx, pic, spec.MaxBytes)
 	})
 }
 
+// stickerPicture is src at the sticker's size, with its outline if it has an
+// edge for one.
+func stickerPicture(ctx context.Context, src image.Image, spec StickerSpec) (*image.NRGBA, error) {
+	b := src.Bounds()
+	if spec.Outline > 0 && !isOpaque(src) {
+		w, h := fitSide(b, spec.Side-2*spec.Outline)
+		pic := resize(src, b, w, h)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if out, ok := outlined(pic, spec.Outline); ok {
+			return out, ctx.Err()
+		}
+	}
+	w, h := fitSide(b, spec.Side)
+	return resize(src, b, w, h), ctx.Err()
+}
+
+// OnWhite is a picture put on white and what of it was see-through before.
+type OnWhite struct {
+	PNG         []byte
+	Transparent bool // it had pixels that are not opaque
+	CutOut      bool // it had both solid and clear pixels, an edge for an outline
+}
+
 // PNGOnWhite puts a PNG on a white background, for a place that shows no
-// transparency, and reports whether it had transparent pixels at all.
-func PNGOnWhite(ctx context.Context, img []byte) ([]byte, bool, error) {
-	var transparent bool // of the render's goroutine until it returned nil
+// transparency.
+func PNGOnWhite(ctx context.Context, img []byte) (OnWhite, error) {
+	var seen OnWhite // of the render's goroutine until it returned nil
 	out, err := runBytes(ctx, func(context.Context) ([]byte, error) {
 		src, err := decodeUpright(img)
 		if err != nil {
 			return nil, err
 		}
 		flat := flattenOnWhite(src)
-		transparent = flat != src
+		seen.Transparent = flat != src
+		seen.CutOut = seen.Transparent && hasCutOut(alphaOf(src))
 		return encodePNG(flat)
 	})
 	if err != nil {
-		return nil, false, err
+		return OnWhite{}, err
 	}
-	return out, transparent, nil
+	seen.PNG = out
+	return seen, nil
 }
 
 // ThumbnailPNG fits the whole JPEG, PNG or WEBP image into a transparent

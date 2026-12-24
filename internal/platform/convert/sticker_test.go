@@ -20,6 +20,8 @@ const (
 	stickerLimit = 512 * 1024
 )
 
+var plainSticker = StickerSpec{Side: stickerSide, MaxBytes: stickerLimit}
+
 func encodeTest(t *testing.T, img image.Image, asJPEG bool) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -50,17 +52,23 @@ func TestStickerPNGSize(t *testing.T) {
 		name         string
 		img          image.Image
 		jpeg         bool
+		outline      int
+		text         string
 		wantW, wantH int
 	}{
-		{"landscape noise", noise(1600, 900, false), true, 512, 288},
-		{"portrait transparent noise", noise(300, 1000, true), false, 153, 512},
-		{"small square is scaled up", noise(64, 64, false), false, 512, 512},
-		{"thin line", noise(2000, 3, false), false, 512, 1},
+		{"landscape noise", noise(1600, 900, false), true, 0, "", 512, 288},
+		{"portrait transparent noise", noise(300, 1000, true), false, 0, "", 153, 512},
+		{"small square is scaled up", noise(64, 64, false), false, 0, "", 512, 512},
+		{"thin line", noise(2000, 3, false), false, 0, "", 512, 1},
+		{"noise with an outline and a text", noise(512, 512, true), false, 16, "Щука", 512, 512},
+		{"landscape with an outline", clearSides(1600, 900), false, 16, "", 512, 302},
+		{"portrait with an outline", clearSides(300, 1000), false, 64, "", 243, 512},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := StickerPNG(context.Background(), encodeTest(t, tt.img, tt.jpeg), stickerSide, stickerLimit)
+			spec := StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: tt.outline, Text: tt.text}
+			out, err := StickerPNG(context.Background(), encodeTest(t, tt.img, tt.jpeg), spec)
 			require.NoError(t, err)
 			require.LessOrEqual(t, len(out), stickerLimit)
 			cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
@@ -72,11 +80,56 @@ func TestStickerPNGSize(t *testing.T) {
 	}
 }
 
+// The preview and the added sticker are two renders of one picture.
+func TestStickerPNGRepeats(t *testing.T) {
+	t.Parallel()
+	data := encodeTest(t, clearSides(300, 200), false)
+	for _, l := range []Lettering{LetteringContour, LetteringPlate} {
+		spec := StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: 16, Text: "Ну всё, я пошёл", Lettering: l}
+		first, err := StickerPNG(t.Context(), data, spec)
+		require.NoError(t, err)
+		second, err := StickerPNG(t.Context(), data, spec)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(first, second), "lettering %d", l)
+	}
+}
+
+// Nothing to draw, or no edge to outline: the sticker is the scaled picture.
+func TestStickerPNGPlain(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		img     image.Image
+		outline int
+		text    string
+	}{
+		{"zero style, opaque", noise(700, 300, false), 0, ""},
+		{"zero style, transparent", slope(300, 700, true), 0, ""},
+		{"blank text", clearSides(300, 700), 0, " \n\t "},
+		{"outline of an opaque picture", slope(700, 300, false), 16, ""},
+		{"outline of glass", filled(300, 200, color.NRGBA{R: 255, A: 200}), 16, ""},
+		{"outline of a faint glow", filled(300, 200, color.NRGBA{R: 255, A: 100}), 16, ""},
+		{"outline of nothing", filled(300, 200, empty), 16, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w, h := fitSide(tt.img.Bounds(), stickerSide)
+			want, err := fitPNG(t.Context(), resize(tt.img, tt.img.Bounds(), w, h), stickerLimit)
+			require.NoError(t, err)
+			spec := StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: tt.outline, Text: tt.text}
+			got, err := StickerPNG(t.Context(), encodeTest(t, tt.img, false), spec)
+			require.NoError(t, err)
+			require.True(t, bytes.Equal(want, got))
+		})
+	}
+}
+
 func TestStickerPNGKeepsTransparency(t *testing.T) {
 	t.Parallel()
 	img := image.NewNRGBA(image.Rect(0, 0, 100, 100))
 	img.Set(50, 50, color.NRGBA{R: 255, A: 255})
-	out, err := StickerPNG(context.Background(), encodeTest(t, img, false), stickerSide, stickerLimit)
+	out, err := StickerPNG(context.Background(), encodeTest(t, img, false), plainSticker)
 	require.NoError(t, err)
 	dec, err := png.Decode(bytes.NewReader(out))
 	require.NoError(t, err)
@@ -86,10 +139,27 @@ func TestStickerPNGKeepsTransparency(t *testing.T) {
 
 func TestStickerPNGRejects(t *testing.T) {
 	t.Parallel()
-	_, err := StickerPNG(context.Background(), []byte("not an image"), stickerSide, stickerLimit)
-	require.ErrorIs(t, err, ErrUnsupportedFormat)
-	_, err = StickerPNG(context.Background(), []byte("x"), 0, stickerLimit)
-	require.ErrorIs(t, err, ErrInvalidTarget)
+	valid := encodeTest(t, noise(30, 20, true), false)
+	tests := []struct {
+		name string
+		data []byte
+		spec StickerSpec
+		want error
+	}{
+		{"not an image", []byte("not an image"), plainSticker, ErrUnsupportedFormat},
+		{"no side", valid, StickerSpec{MaxBytes: stickerLimit}, ErrInvalidTarget},
+		{"no bytes", valid, StickerSpec{Side: stickerSide}, ErrInvalidTarget},
+		{"negative outline", valid, StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: -1}, ErrInvalidTarget},
+		{"outline too wide", valid, StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: 65}, ErrInvalidTarget},
+		{"unknown lettering", valid, StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Lettering: 2}, ErrInvalidTarget},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := StickerPNG(t.Context(), tt.data, tt.spec)
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
 }
 
 func TestPNGOnWhite(t *testing.T) {
@@ -101,26 +171,31 @@ func TestPNGOnWhite(t *testing.T) {
 		img         image.Image
 		jpeg        bool
 		transparent bool
+		cutOut      bool
 	}{
-		{"opaque", noise(300, 200, false), false, false},
-		{"jpeg", noise(300, 200, false), true, false},
-		{"see-through and empty", glass, false, true},
-		{"reduced to a palette", noise(512, 512, true), false, true},
-		{"thin line", noise(2000, 3, false), false, false},
+		{"opaque", noise(300, 200, false), false, false, false},
+		{"jpeg", noise(300, 200, false), true, false, false},
+		{"see-through and empty", glass, false, true, true},
+		{"see-through all over", filled(40, 20, color.NRGBA{R: 255, A: 200}), false, true, false},
+		{"faint all over", filled(40, 20, color.NRGBA{R: 255, A: 100}), false, true, false},
+		{"nothing but transparency", filled(40, 20, empty), false, true, false},
+		{"reduced to a palette", noise(512, 512, true), false, true, true},
+		{"thin line", noise(2000, 3, false), false, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			sticker, err := StickerPNG(t.Context(), encodeTest(t, tt.img, tt.jpeg), stickerSide, stickerLimit)
+			sticker, err := StickerPNG(t.Context(), encodeTest(t, tt.img, tt.jpeg), plainSticker)
 			require.NoError(t, err)
 
-			out, transparent, err := PNGOnWhite(t.Context(), sticker)
+			out, err := PNGOnWhite(t.Context(), sticker)
 
 			require.NoError(t, err)
-			require.Equal(t, tt.transparent, transparent)
+			require.Equal(t, tt.transparent, out.Transparent)
+			require.Equal(t, tt.cutOut, out.CutOut)
 			src, err := png.Decode(bytes.NewReader(sticker))
 			require.NoError(t, err)
-			got, err := png.Decode(bytes.NewReader(out))
+			got, err := png.Decode(bytes.NewReader(out.PNG))
 			require.NoError(t, err)
 			require.Equal(t, src.Bounds(), got.Bounds())
 			for y := range src.Bounds().Dy() {
@@ -137,7 +212,7 @@ func TestPNGOnWhite(t *testing.T) {
 			}
 		})
 	}
-	_, _, err := PNGOnWhite(t.Context(), []byte("not an image"))
+	_, err := PNGOnWhite(t.Context(), []byte("not an image"))
 	require.ErrorIs(t, err, ErrUnsupportedFormat)
 }
 
@@ -243,9 +318,12 @@ func TestStickerRenderCanceled(t *testing.T) {
 	data := encodeTest(t, image.NewRGBA(image.Rect(0, 0, 10, 10)), false)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := StickerPNG(ctx, data, stickerSide, stickerLimit)
-	require.ErrorIs(t, err, ErrTimeout)
-	_, err = TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
+	spec := StickerSpec{Side: stickerSide, MaxBytes: stickerLimit, Outline: 16, Text: "Щука"}
+	for _, s := range []StickerSpec{plainSticker, spec} {
+		_, err := StickerPNG(ctx, data, s)
+		require.ErrorIs(t, err, ErrTimeout)
+	}
+	_, err := TilesPNG(ctx, data, 2, 1, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
 	_, _, err = TilesPreviewPNG(ctx, data, 2, 1, 100, stickerLimit)
 	require.ErrorIs(t, err, ErrTimeout)
@@ -357,9 +435,9 @@ func TestTilesPreviewPNG(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, image.Rect(0, 0, tt.cols*size, tt.rows*size), got.Bounds())
 			for i, tile := range tiles {
-				white, _, err := PNGOnWhite(t.Context(), tile)
+				white, err := PNGOnWhite(t.Context(), tile)
 				require.NoError(t, err)
-				want, err := png.Decode(bytes.NewReader(white))
+				want, err := png.Decode(bytes.NewReader(white.PNG))
 				require.NoError(t, err)
 				at := image.Pt(i%tt.cols*size, i/tt.cols*size)
 				for y := 1; y < size-1; y++ {

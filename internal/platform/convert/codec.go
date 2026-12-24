@@ -182,7 +182,7 @@ func compressPNG(ctx context.Context, img image.Image, maxBytes int) ([]byte, er
 // and dropping it would turn transparent pixels black. Opaque images are
 // returned as is.
 func flattenOnWhite(img image.Image) image.Image {
-	if o, ok := img.(interface{ Opaque() bool }); ok && o.Opaque() {
+	if isOpaque(img) {
 		return img
 	}
 	b := img.Bounds()
@@ -190,6 +190,12 @@ func flattenOnWhite(img image.Image) image.Image {
 	draw.Draw(dst, b, image.NewUniform(color.White), image.Point{}, draw.Src)
 	draw.Draw(dst, b, img, b.Min, draw.Over)
 	return dst
+}
+
+// isOpaque reports that img says it has no transparent pixels.
+func isOpaque(img image.Image) bool {
+	o, ok := img.(interface{ Opaque() bool })
+	return ok && o.Opaque()
 }
 
 func encodeJPEG(img image.Image, quality int) ([]byte, error) {
