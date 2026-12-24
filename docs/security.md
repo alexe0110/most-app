@@ -15,8 +15,8 @@
 | Документ | `file_id` и `file_unique_id` Telegram, id альбома, название (первая строка подписи или имя файла), категория, тип, размер, MIME, число страниц, размер изображения, статусы загрузки и синхронизации, срок и момент напоминания, если их задали |
 | Облако | зашифрованный refresh token, ключ аккаунта, id папок, адрес копии. У Google это id файла, у Яндекса — путь, а в нём категория и название |
 | Задачи River | id пользователя и документа, у задач корзины — адрес копии |
-| Пользователь Most Stickers | Telegram id, язык, имена и названия паков, сетки мозаик, название следующего пака, конец Pro |
-| Платежи Stars | Telegram id плательщика, charge id, сумма, payload счёта (в нём тоже Telegram id) |
+| Пользователь Most Stickers | Telegram id, язык, имена и названия паков, сетки мозаик, название следующего пака, конец Pro; [попытки сделать мозаику](model.md#most-stickers-stickers): чем оплачена, чем кончилась, когда |
+| Платежи Stars | Telegram id плательщика, charge id, сумма, payload счёта (в нём тоже Telegram id), время; [что куплено и выдано](model.md#most-stickers-stickers) или почему не выдано, время возврата |
 | Оба бота | [события](#продуктовые-события) и [ссылки на обращения](#обратная-связь) |
 
 **Не храним:**
@@ -123,6 +123,10 @@
 | У пользователя | файлы в облаке, сообщения в Telegram; доступ у провайдера, если отозвать его не вышло | наборы в Telegram, сообщения |
 | Логи хостинга | записи с внутренними id | то же, charge id и Telegram id плательщика |
 
+### Политика конфиденциальности
+
+Страница `/privacy` описывает только Most Files. В репозитории политики Most Stickers нет. Пока своя не задана в @BotFather, по [условиям Telegram для разработчиков](https://telegram.org/tos/bot-developers) (раздел 4) действует [стандартная политика ботов](https://telegram.org/privacy-tpa), а за то, что она подходит боту, отвечает разработчик. Нужна ли своя, решает владелец.
+
 ## Инварианты
 
 - В БД нет байтов файлов и их содержимого.
@@ -142,4 +146,4 @@
 | Обратная связь | `internal/platform/feedback`: `send.go` (`header`), `reply.go` |
 | События | `internal/docsbot/event.go` (`EventProps`, `ParseSource`), `internal/stickerbot/event.go` |
 | Удаление и очистка | `internal/docsbot`: `service_settings.go` (`DeleteAllData`), `postgres/settings.go` (`DeleteUserData`); `internal/platform/jobs`: `purge.go`, `purge_oauth.go`; `internal/stickerbot`: `DeleteData` |
-| Политика конфиденциальности | `internal/docsbot/web/templates/privacy.html` |
+| Политика конфиденциальности Most Files | `internal/docsbot/web/templates/privacy.html` |
