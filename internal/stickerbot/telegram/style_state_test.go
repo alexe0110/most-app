@@ -221,6 +221,67 @@ func TestStyle_commandsWhileWaitingForText(t *testing.T) {
 	})
 }
 
+// A title the bot asks for takes the place of the text for the sticker: what is
+// typed next names the pack and is not drawn.
+func TestStyle_titleAskedInstead(t *testing.T) {
+	tests := []struct {
+		name  string
+		ask   func(e *env, card call)
+		shown string
+		title func(e *env) string // the title typed, where it belongs
+	}{
+		{"/newpack", func(e *env, _ call) { e.text("/newpack") }, "Следующий стикер начнёт пак «Псы", func(e *env) string {
+			return e.repo.SettingsByUser[userID].NextTitle
+		}},
+		{"a rename", func(e *env, card call) { e.startRename(card) }, "Пак будет называться «Псы" + suffix, func(e *env) string {
+			e.choose("Сохранить")
+			return strings.TrimSuffix(e.repo.Live(userID)[0].Title, suffix)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newStyleEnv(t)
+			card := e.ownPack()
+			e.previewOf("ph1", "🔥")
+			screen := e.choose(styleIt)
+			ask := e.choose(addTextIt)
+			drawn := len(e.conv.made)
+
+			tt.ask(e.env, card)
+			e.text("Псы")
+
+			require.Contains(t, e.api.lastText(t).form["text"], tt.shown)
+			require.Equal(t, "Псы", tt.title(e.env))
+			for _, data := range append(screen.data(t), ask.data(t)...) {
+				e.press(data)
+				require.Contains(t, e.lastToast(), "недоступно", data)
+			}
+			e.text("Мяу")
+			require.Contains(t, e.api.lastText(t).form["text"], "Пришли картинку", "the picture is given up")
+			require.Len(t, e.conv.made, drawn)
+		})
+	}
+}
+
+// Telegram refuses a title while the bot waits for the text of a newer picture:
+// it does not ask for another title, and the text goes to the sticker.
+func TestStyle_titleRefusedMeanwhile(t *testing.T) {
+	e := newStyleEnv(t)
+	save := e.previewed(e.ownPack(), "Псы").named(t, "Сохранить")
+	e.previewOf("ph1", "🔥")
+	e.choose(styleIt, addTextIt)
+	e.sets.Fail("SetTitle", stickerbot.ErrRejected)
+
+	e.press(save)
+	require.Equal(t, "Telegram не принял это название, оно осталось прежним.", e.api.lastText(t).form["text"])
+	e.text("Мяу")
+
+	require.Equal(t, "white:png:ph1+«Мяу»", e.api.lastPhoto())
+	require.Equal(t, "Коты"+suffix, e.repo.Live(userID)[0].Title)
+	require.Empty(t, e.repo.SettingsByUser[userID].NextTitle)
+	require.Equal(t, 1, e.sets.Count("SetTitle"))
+}
+
 // The text on a sticker is the user's own words: no outcome of it is logged with
 // them.
 func TestStyle_textIsNotLogged(t *testing.T) {

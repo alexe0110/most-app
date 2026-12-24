@@ -54,8 +54,11 @@ func (s Style) WithText(text string) Style {
 }
 
 // Tinted reports whether the preview has a tinted background instead of a white
-// one: a white outline cannot be seen on white.
-func (s Style) Tinted() bool { return s.Outline != OutlineNone }
+// one: a white outline and a white plate cannot be seen on white. The background
+// shows only through transparent pixels, so an opaque sticker looks the same.
+func (s Style) Tinted() bool {
+	return s.Outline != OutlineNone || (s.Text != "" && s.Lettering == LetteringPlate)
+}
 
 // StickerText is the text to draw for what the user typed: in one line, without
 // extra spaces, "" if there is nothing but them. ErrTextTooLong and

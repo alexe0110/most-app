@@ -33,8 +33,13 @@ func TestPreviewSticker(t *testing.T) {
 			want:  stickerbot.Preview{PNG: []byte("tinted:png:photo+thick"), Transparent: true, CutOut: true},
 		},
 		{
-			name: "with a text", style: stickerbot.Style{Text: "Мяу", Lettering: stickerbot.LetteringPlate},
-			want: stickerbot.Preview{PNG: []byte("white:png:photo+«Мяу»+plate")},
+			name: "with a text", style: stickerbot.Style{Text: "Мяу"},
+			want: stickerbot.Preview{PNG: []byte("white:png:photo+«Мяу»")},
+		},
+		{
+			name: "cut out, with a text on a plate", conv: stickerbottest.FakeConverter{Transparent: true, CutOut: true},
+			style: stickerbot.Style{Text: "Мяу", Lettering: stickerbot.LetteringPlate},
+			want:  stickerbot.Preview{PNG: []byte("tinted:png:photo+«Мяу»+plate"), Transparent: true, CutOut: true},
 		},
 		{name: "unreadable", conv: stickerbottest.FakeConverter{Err: boom}, err: boom},
 	}

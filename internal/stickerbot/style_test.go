@@ -61,6 +61,25 @@ func TestStyle_WithText(t *testing.T) {
 	require.Equal(t, stickerbot.Style{Outline: stickerbot.OutlineThin}, plate.WithText(""), "nothing is left of the text")
 }
 
+func TestStyle_Tinted(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		style stickerbot.Style
+		want  bool
+	}{
+		{"as it is", stickerbot.Style{}, false},
+		{"outline", stickerbot.Style{Outline: stickerbot.OutlineThin}, true},
+		{"text with a contour", stickerbot.Style{Text: "Мяу"}, false},
+		{"text on a plate", stickerbot.Style{Text: "Мяу", Lettering: stickerbot.LetteringPlate}, true},
+		{"a plate without a text is not drawn", stickerbot.Style{Lettering: stickerbot.LetteringPlate}, false},
+		{"outline and a text with a contour", stickerbot.Style{Outline: stickerbot.OutlineThick, Text: "Мяу"}, true},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.want, tt.style.Tinted(), tt.name)
+	}
+}
+
 // uploaded keeps the pictures given to Telegram.
 type uploaded struct {
 	stickerbot.Sets

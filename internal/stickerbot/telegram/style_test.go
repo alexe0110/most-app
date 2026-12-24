@@ -112,9 +112,9 @@ func TestStyle_choices(t *testing.T) {
 		{"another outline", []func(*env){tap(thinIt), tap(thickIt)}, "tinted:png:ph1+thick", []string{noOutlineIt, thinIt, addTextIt, resetIt, backIt}},
 		{"no outline again", []func(*env){tap(thickIt), tap(noOutlineIt)}, "white:png:ph1", []string{thinIt, thickIt, addTextIt, backIt}},
 		{"text", []func(*env){write(" Ну\nвсё ")}, "white:png:ph1+«Ну всё»", []string{thinIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
-		{"text on a plate", []func(*env){write("Мяу"), tap(plateIt)}, "white:png:ph1+«Мяу»+plate", []string{thinIt, thickIt, newTextIt, noTextIt, contourIt, resetIt, backIt}},
+		{"text on a plate", []func(*env){write("Мяу"), tap(plateIt)}, "tinted:png:ph1+«Мяу»+plate", []string{thinIt, thickIt, newTextIt, noTextIt, contourIt, resetIt, backIt}},
 		{"contour again", []func(*env){write("Мяу"), tap(plateIt), tap(contourIt)}, "white:png:ph1+«Мяу»", []string{thinIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
-		{"another text", []func(*env){write("Мяу"), tap(plateIt), write("Гав")}, "white:png:ph1+«Гав»+plate", []string{thinIt, thickIt, newTextIt, noTextIt, contourIt, resetIt, backIt}},
+		{"another text", []func(*env){write("Мяу"), tap(plateIt), write("Гав")}, "tinted:png:ph1+«Гав»+plate", []string{thinIt, thickIt, newTextIt, noTextIt, contourIt, resetIt, backIt}},
 		{"no text again", []func(*env){write("Мяу"), tap(plateIt), tap(noTextIt)}, "white:png:ph1", []string{thinIt, thickIt, addTextIt, backIt}},
 		{"markup is just text", []func(*env){write("<b>&amp;</b>")}, "white:png:ph1+«<b>&amp;</b>»", []string{thinIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
 		{"outline and text", []func(*env){tap(thinIt), write("Мяу")}, "tinted:png:ph1+thin+«Мяу»", []string{noOutlineIt, thickIt, newTextIt, noTextIt, plateIt, resetIt, backIt}},
@@ -164,6 +164,7 @@ func TestStyle_noOutlineForASolidPicture(t *testing.T) {
 		e.text("Мяу")
 		require.NotContains(t, e.api.lastText(t).form["text"], "Прозрачные места")
 	}
+	require.NotContains(t, e.choose(styleIt, plateIt).form["text"], "Прозрачные места")
 }
 
 func TestStyle_badText(t *testing.T) {

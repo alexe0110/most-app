@@ -43,32 +43,8 @@ func TestMissingText(t *testing.T) {
 	}
 }
 
-// The next text is the title the bot asked for, so it cannot ask for another one.
-func TestStyle_titleFirst(t *testing.T) {
-	m := newMemoryEnv(t)
-	ctx := tg.ContextWithUserID(t.Context(), "user-1")
-	tok, d := m.waiting()
-	d.stage = stageStyle
-	m.h.st.prompted(tok, d)
-	m.h.st.askTitle(lockUser, titleWait{prompt: "?"})
-
-	m.h.callback(ctx, m.b, pressed(styleData(tok, styleAsk)))
-
-	got, ok := m.h.st.peek(tok, lockUser)
-	require.True(t, ok)
-	require.Equal(t, d, got, "nothing changes")
-	require.Equal(t, []string{"answerCallbackQuery"}, m.api.methods())
-	_, waits := m.h.st.titles.Get(lockUser)
-	require.True(t, waits)
-
-	m.h.st.titles.Delete(lockUser)
-	m.h.callback(ctx, m.b, pressed(styleData(tok, styleAsk)))
-	got, _ = m.h.st.peek(tok, lockUser)
-	require.Equal(t, stageText, got.stage)
-}
-
-// A title asked for while the bot waits for the text of a sticker gets the next
-// text; the one after it is for the sticker.
+// The bot never waits for a title and for a text at once: a title wait and a
+// picture end each other. Should it ever, the title goes first.
 func TestStyle_typedTitleWins(t *testing.T) {
 	m := newMemoryEnv(t)
 	ctx := tg.ContextWithUserID(t.Context(), "user-1")

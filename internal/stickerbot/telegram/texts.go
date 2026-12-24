@@ -53,9 +53,10 @@ const (
 	textPreviewWorking = "⏳ Готовлю превью…"
 	textPreview        = "Добавить этот стикер в пак?\nЭмодзи: %s"                                // emoji
 	textPreviewWhite   = "\n\nПрозрачные места здесь белые, в стикере они останутся прозрачными." // only if it has any
-	// textPreviewTinted stands instead of textPreviewWhite under a sticker with an
-	// outline: it names the color of its background (imaging.Flatten).
-	textPreviewTinted  = "\n\nПрозрачные места здесь серо-голубые, чтобы была видна белая обводка. В стикере они останутся прозрачными."
+	// textPreviewTinted stands instead of textPreviewWhite under a sticker with
+	// white of its own (Style.Tinted): an outline, a plate or both, so it names
+	// neither. It names the color of the background (imaging.Flatten).
+	textPreviewTinted  = "\n\nПрозрачные места здесь серо-голубые, чтобы белое на них было видно. В стикере они останутся прозрачными."
 	textPreviewRefused = "⚠️ Telegram не принял превью. В пак я ничего не добавил: можно повторить или добавить стикер без превью.\nЭмодзи: %s"
 	textPreviewUnsure  = "⚠️ Telegram не дал ясного ответа, и я не знаю, дошло ли превью. В пак я ничего не добавил: можно повторить или добавить стикер без превью.\nЭмодзи: %s"
 	textImageCancel    = "Хорошо, стикер не добавляю."
@@ -287,7 +288,8 @@ const (
 	textTextMissing     = "Этих символов нет в моём шрифте: %s. Пришли текст без них."          // characters
 	textTextMissingMore = "Этих символов нет в моём шрифте: %s и ещё %d. Пришли текст без них." // characters, how many more
 	textTextHidden      = "В тексте есть скрытые символы или знаки над буквами, которых нет в моём шрифте. Набери его заново без них."
-	textTextNoRoom      = "Текст не помещается на стикер: буквы вышли бы слишком мелкими. Пришли покороче — длинное слово я не переношу."
+	textTextNoRoom      = "Текст не помещается на стикер: буквы вышли бы слишком мелкими. Пришли покороче — длинное слово я не переношу. " +
+		"На очень вытянутой картинке текст может не поместиться совсем."
 )
 
 // Albums: several images with one emoji.
@@ -367,7 +369,6 @@ const (
 const (
 	toastDraftGone    = "Эта картинка устарела — пришли её ещё раз"
 	toastCheckoutBusy = "Сейчас не могу принять оплату — попробуй через минуту. Звёзды не списаны"
-	toastTitleFirst   = "Сейчас жду название пака. Сначала пришли его или нажми «Отмена» под вопросом о нём"
 	toastFailed       = "Что-то пошло не так. Попробуй ещё раз чуть позже"
 )
 

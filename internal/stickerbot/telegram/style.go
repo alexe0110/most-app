@@ -9,7 +9,6 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
@@ -62,11 +61,6 @@ func (h *handlers) onStyle(ctx context.Context, b *bot.Bot, q *models.CallbackQu
 		return
 	}
 	d, ok := h.st.peek(tok, q.From.ID)
-	if _, titled := h.st.titles.Get(q.From.ID); ok && titled && action == styleAsk {
-		unlock()
-		h.out(b).Answer(ctx, q.ID, tg.WithToast(toastTitleFirst)) // the next text is the title
-		return
-	}
 	render, left := false, 0
 	if ok = ok && d.image; ok {
 		render, left, ok = h.styleStep(ctx, b, tok, &d, action)
