@@ -37,7 +37,7 @@ flowchart LR
 
 - **HTTP:** `GET /healthz`, `GET /readyz`, webhook, а у Most Files ещё OAuth callback каждого облака и публичные страницы. Роль `worker` отвечает только на `/healthz` и `/readyz`.
 - **Данные.** Всё, что должно пережить рестарт, — в Postgres, включая очередь задач. Файлы лежат в Telegram, в базе — `tg_file_id`; при подключённом облаке воркер скачивает файл из Telegram и загружает его в облако.
-- **Most Tools** — только приём апдейтов и HTTP: ни базы, ни очереди, ни пользователей ([почему](products/most-tools.md#решения)). `tg.New` получает `nil` вместо `Users`, `Serve` — конфиг без базы, очереди и замка. `/readyz` у него говорит только о приёме.
+- **Most Tools** — только приём апдейтов и HTTP: ни базы, ни очереди, ни пользователей ([почему](products/most-tools.md#решения)). `tg.New` получает `nil` вместо `Users`, `Serve` — конфиг без базы, очереди и замка.
 
 Приём апдейтов у всех ботов общий (`platform/tg`), режим задаёт `TELEGRAM_MODE` — webhook или long polling:
 

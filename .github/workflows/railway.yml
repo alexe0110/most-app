@@ -31,7 +31,8 @@ jobs:
     steps:
       # A wrong service would ship one bot over another, so fail loudly instead.
       # The list is explicit: a new bot gets its own variable and its own line. An
-      # empty variable of another bot is fine, that bot is just not set up yet.
+      # empty variable of another bot is fine, that bot is just not set up yet. Any
+      # shared service stops every bot: which of the two variables is wrong is unknown.
       - name: Pick the service
         id: service
         env:

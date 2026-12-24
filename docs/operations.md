@@ -67,7 +67,7 @@ flowchart TD
 3. После тестов подтверди деплой в environment `Most / production`.
 4. Успех: `starting` с `revision` = SHA, `/readyz` 200. `revision` = `unknown` — образ без файла `REVISION`.
 
-Шаг деплоя падает до выката, если: не задана переменная сервиса этого бота, у двух ботов один сервис, SHA неполный, дерево не совпадает с SHA. Пустая переменная другого бота не мешает: он просто ещё не заведён. `REVISION` не добавляй в `.gitignore`, `.railwayignore`, `.dockerignore`.
+Шаг деплоя падает до выката, если: не задана переменная сервиса этого бота, у любых двух ботов один сервис, SHA неполный, дерево не совпадает с SHA. Пустая переменная другого бота не мешает: он просто ещё не заведён. `REVISION` не добавляй в `.gitignore`, `.railwayignore`, `.dockerignore`.
 
 **Настройки GitHub** (Settings → Environments, отдельно `Most / dev` и `Most / production`):
 
@@ -202,7 +202,7 @@ Down-миграции не нужны и опасны: 0019 откажет пр�
 
 ### Единственный приём апдейтов (`INTAKE_GUARD`)
 
-Most Files и Most Stickers: у Most Tools [замка нет](architecture.md#кто-владеет-приёмом-апдейтов), у него всегда одна реплика. `advisory` — апдейты принимает один процесс, `off` (по умолчанию) — каждый. [Устройство](architecture.md#кто-владеет-приёмом-апдейтов). Нужны прямое соединение с PostgreSQL (не pgbouncer transaction) и свободное соединение в пуле. Без БД апдейты не принимаются.
+Most Files и Most Stickers: у Most Tools [замка нет](architecture.md#кто-владеет-приёмом-апдейтов). `advisory` — апдейты принимает один процесс, `off` (по умолчанию) — каждый. [Устройство](architecture.md#кто-владеет-приёмом-апдейтов). Нужны прямое соединение с PostgreSQL (не pgbouncer transaction) и свободное соединение в пуле. Без БД апдейты не принимаются.
 
 - **Включить** (сначала dev, будет пауза): останови все реплики → `INTAKE_GUARD=advisory` → запусти. Успех: `intake lock acquired`, `/readyz` 200.
 - **Выкат с замком** можно с перекрытием: новая пишет `standing by`, после остановки старой — `intake lock acquired`. Апдейты не теряются.
@@ -539,9 +539,8 @@ SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status 
 
 **2. Railway — свой сервис в каждом окружении**, по [общей таблице](#ci-и-деплой). Отличия:
 
-- [ ] `BOT=toolsbot`; остальные переменные — [раздел «Most Tools»](generated/env.md#most-tools-cmdtoolsbot). `APP_ENV` и `TELEGRAM_BOT_USERNAME` — своего окружения, `TOOLS_SUPPORT` — общая почта или канал, не личный аккаунт. Переменных базы нет.
+- [ ] `BOT=toolsbot`; остальные переменные — [раздел «Most Tools»](generated/env.md#most-tools-cmdtoolsbot). `APP_ENV` и `TELEGRAM_BOT_USERNAME` — своего окружения.
 - [ ] Для `TELEGRAM_MODE=webhook` — свой домен сервиса в `PUBLIC_URL` и новый `TELEGRAM_WEBHOOK_SECRET`, не от другого бота.
-- [ ] Pre-Deploy Command пустой, Healthcheck Path `/readyz`, `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
 - [ ] Реплика одна.
 - [ ] Размер на старте — до 2 vCPU и 3 GB. Это план, а не замер: реальные пределы тарифа и цену ещё одного сервиса в dev и в prod проверь в Railway до создания.
 
