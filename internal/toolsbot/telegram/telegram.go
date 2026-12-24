@@ -40,7 +40,7 @@ func Register(b *bot.Bot, deps Deps) {
 	}
 	b.RegisterHandlerMatchFunc(ownsCallback, h.onCallback)
 	b.RegisterHandlerMatchFunc(owns(isAlbumPart), h.onAlbumPart) // before other media: an album gets one answer
-	b.RegisterHandlerMatchFunc(owns(tg.OtherMedia), h.reply(textOtherMedia))
+	b.RegisterHandlerMatchFunc(owns(isOther), h.reply(textOtherMedia))
 	b.RegisterHandlerMatchFunc(owns(isFile), h.reply(textFile))
 	b.RegisterHandlerMatchFunc(owns(isText), h.reply(textUnknown))
 }
@@ -93,6 +93,13 @@ func isCommand(cmd string) func(*models.Message) bool {
 // is other media.
 func isFile(m *models.Message) bool {
 	return !tg.OtherMedia(m) && (len(m.Photo) > 0 || m.LivePhoto != nil || m.Document != nil)
+}
+
+// isOther matches whatever else a person can send or forward, so that nothing of
+// theirs is met with silence. Service messages are not listed: nobody wrote them.
+func isOther(m *models.Message) bool {
+	return tg.OtherMedia(m) || m.Dice != nil || m.Story != nil || m.PaidMedia != nil || m.Checklist != nil ||
+		m.RichMessage != nil || m.Game != nil || m.Invoice != nil || m.Giveaway != nil || m.GiveawayWinners != nil
 }
 
 func isText(m *models.Message) bool { return m.Text != "" }

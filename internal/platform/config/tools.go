@@ -68,7 +68,7 @@ func (c Tools) validate() error {
 	if c.TelegramMode == "webhook" && c.PublicURL == "" {
 		return fmt.Errorf("PUBLIC_URL: required when TELEGRAM_MODE=webhook")
 	}
-	if c.Support == "" {
+	if strings.TrimSpace(c.Support) == "" {
 		return fmt.Errorf("TOOLS_SUPPORT: must not be empty")
 	}
 	return nil

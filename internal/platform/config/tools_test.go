@@ -47,6 +47,7 @@ func TestLoadTools(t *testing.T) {
 		{name: "no username", extra: map[string]string{"TELEGRAM_BOT_USERNAME": ""}, wantErr: "TELEGRAM_BOT_USERNAME: must not be empty"},
 		{name: "a username of the @ alone", extra: map[string]string{"TELEGRAM_BOT_USERNAME": "@"}, wantErr: "TELEGRAM_BOT_USERNAME: must not be empty"},
 		{name: "no support contact", extra: map[string]string{"TOOLS_SUPPORT": ""}, wantErr: "TOOLS_SUPPORT: must not be empty"},
+		{name: "a support contact of spaces", extra: map[string]string{"TOOLS_SUPPORT": " \n"}, wantErr: "TOOLS_SUPPORT: must not be empty"},
 		{
 			name:    "webhook without a secret",
 			extra:   map[string]string{"TELEGRAM_MODE": "webhook", "PUBLIC_URL": "https://tools.example"},

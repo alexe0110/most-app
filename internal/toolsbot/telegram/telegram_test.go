@@ -1,8 +1,10 @@
 package telegram_test
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
+	"testing/synctest"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -57,6 +59,29 @@ func TestAnswers(t *testing.T) {
 		{"a sticker", message(func(m *models.Message) { m.Sticker = &models.Sticker{} }), otherMedia},
 		{"an animation, which also carries a file", message(func(m *models.Message) { document(m); m.Animation = &models.Animation{} }), otherMedia},
 		{"a location", message(func(m *models.Message) { m.Location = &models.Location{} }), otherMedia},
+		{"a file over 20 MB", message(func(m *models.Message) { m.Document = &models.Document{FileSize: 50 << 20} }), noFiles},
+		{"a forwarded /start", message(func(m *models.Message) {
+			*m = *text("/start").Message
+			m.ForwardOrigin = &models.MessageOrigin{}
+		}), greeting},
+		{"a command followed by an emoji", text("/help 👋"), help},
+		{"a command in capitals", text("/START"), unknown},
+		{"a command after an emoji", message(func(m *models.Message) {
+			m.Text = "👋 /start"
+			m.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Offset: 3, Length: 6}} // in UTF-16
+		}), unknown},
+		{"a command entity of no length", commandEntity("/start", 0), unknown},
+		{"a command entity of a negative length", commandEntity("/start", -1), unknown},
+		// What a person can send or forward besides the above.
+		{"a die", message(func(m *models.Message) { m.Dice = &models.Dice{Emoji: "🎲", Value: 3} }), otherMedia},
+		{"a story", message(func(m *models.Message) { m.Story = &models.Story{} }), otherMedia},
+		{"paid media", message(func(m *models.Message) { m.PaidMedia = &models.PaidMediaInfo{} }), otherMedia},
+		{"a checklist", message(func(m *models.Message) { m.Checklist = &models.Checklist{} }), otherMedia},
+		{"a game", message(func(m *models.Message) { m.Game = &models.Game{} }), otherMedia},
+		{"a forwarded giveaway", message(func(m *models.Message) { m.Giveaway = &models.Giveaway{} }), otherMedia},
+		{"forwarded giveaway winners", message(func(m *models.Message) { m.GiveawayWinners = &models.GiveawayWinners{} }), otherMedia},
+		{"a forwarded invoice", message(func(m *models.Message) { m.Invoice = &models.Invoice{} }), otherMedia},
+		{"a rich message", message(func(m *models.Message) { m.RichMessage = &models.RichMessage{} }), otherMedia},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,6 +123,8 @@ func TestSilence(t *testing.T) {
 		{"a channel post", &models.Update{ID: 1, ChannelPost: &models.Message{Text: "/start", Chat: models.Chat{ID: -1, Type: models.ChatTypeChannel}}}},
 		{"a button of a channel post", pressed(models.ChatTypeChannel)},
 		{"the user blocked the bot", &models.Update{ID: 1, MyChatMember: &models.ChatMemberUpdated{Chat: models.Chat{ID: userTg, Type: models.ChatTypePrivate}}}},
+		{"an empty message", message(func(*models.Message) {})},
+		{"a command entity without a text", commandEntity("", 1)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -108,14 +135,53 @@ func TestSilence(t *testing.T) {
 	}
 }
 
+// Every kind of update the SDK knows, empty: nobody to answer, and nothing
+// panics, in the match functions above all, which run outside the recover
+// middleware.
+func TestEmptyUpdates(t *testing.T) {
+	kinds := reflect.TypeFor[models.Update]()
+	for i := range kinds.NumField() {
+		field := kinds.Field(i)
+		if field.Type.Kind() != reflect.Pointer {
+			continue // the id
+		}
+		t.Run(field.Name, func(t *testing.T) {
+			e := newEnv(t)
+			u := &models.Update{ID: 1}
+			reflect.ValueOf(u).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+
+			e.send(u)
+
+			require.Empty(t, e.api.all())
+		})
+	}
+}
+
 func TestGroup_noticeThenLeaves(t *testing.T) {
-	e := newEnv(t)
+	command := text("/start")
+	command.Message.Chat = models.Chat{ID: -100, Type: models.ChatTypeGroup}
+	button := pressed(models.ChatTypeGroup)
+	button.CallbackQuery.Message.Message.Chat.ID = -100
+	tests := []struct {
+		name   string
+		update *models.Update
+		down   bool // the network is down: both calls fail and are logged
+	}{
+		{name: "a command", update: command},
+		{name: "a button", update: button},
+		{name: "no network", update: command, down: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.api.down = tt.down
 
-	u := text("/start")
-	u.Message.Chat = models.Chat{ID: -100, Type: models.ChatTypeGroup}
-	e.send(u)
+			e.send(tt.update)
 
-	require.Equal(t, []call{{"sendMessage", "-100", telegram.GroupNotice()}, {"leaveChat", "-100", ""}}, e.api.all())
+			require.Equal(t, []call{{"sendMessage", "-100", telegram.GroupNotice()}, {"leaveChat", "-100", ""}}, e.api.all())
+			require.NotContains(t, e.logs.String(), token)
+		})
+	}
 }
 
 func TestDeadButton(t *testing.T) {
@@ -134,44 +200,52 @@ func TestDeadButton(t *testing.T) {
 }
 
 // What /privacy says about the log: it holds nothing of the user, whether the
-// answer went through or Telegram refused it.
+// answer went through or not. Nor does it hold the token.
 func TestLogsNameNobody(t *testing.T) {
 	tests := []struct {
 		name, answer string // of Telegram to a message
+		down         bool   // the network is down
 		wantLogged   string
 	}{
-		{"answered", "", "message from telegram"},
-		{"refused", `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`, "chat not found"},
-		{"blocked", `{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`, "bot blocked by user"},
-		{"Telegram is down", `{"ok":false,"error_code":502,"description":"Bad Gateway"}`, "send telegram message"},
-		{"an answer cut short", `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret_name"},"text":"secret text"`, "send telegram message"},
+		{name: "answered", wantLogged: "message from telegram"},
+		{name: "refused", answer: `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`, wantLogged: "chat not found"},
+		{name: "blocked", answer: `{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`, wantLogged: "bot blocked by user"},
+		{name: "flood limit", answer: `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5","parameters":{"retry_after":5}}`, wantLogged: "retry after 5"},
+		{name: "Telegram is down", answer: `{"ok":false,"error_code":502,"description":"Bad Gateway"}`, wantLogged: "send telegram message"},
+		{name: "an answer cut short", answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret_name"},"text":"secret text"`, wantLogged: "send telegram message"},
+		{name: "no network", down: true, wantLogged: "send telegram message"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.api.answer = tt.answer
-			who := func(m *models.Message) {
-				m.From = &models.User{ID: userTg, FirstName: "secret first", Username: "secret_name"}
-			}
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.api.answer, e.api.down = tt.answer, tt.down
+				who := func(m *models.Message) {
+					m.From = &models.User{ID: userTg, FirstName: "secret first", Username: "secret_name"}
+				}
 
-			for _, u := range []*models.Update{
-				message(func(m *models.Message) { who(m); m.Text = "secret text" }),
-				message(func(m *models.Message) { who(m); photo(m); m.Caption = "secret caption" }),
-				message(func(m *models.Message) {
-					who(m)
-					m.Document = &models.Document{FileID: "secret-id", FileName: "secret.pdf"}
-				}),
-				pressed(models.ChatTypePrivate),
-			} {
-				e.send(u)
-			}
+				for _, u := range []*models.Update{
+					message(func(m *models.Message) { who(m); m.Text = "secret text" }),
+					message(func(m *models.Message) { who(m); photo(m); m.Caption = "secret caption" }),
+					message(func(m *models.Message) {
+						who(m)
+						m.Document = &models.Document{FileID: "secret-id", FileName: "secret.pdf"}
+					}),
+					part("secret-album", func(m *models.Message) { who(m); photo(m); m.Caption = "secret caption" }),
+					pressed(models.ChatTypePrivate),
+				} {
+					e.send(u)
+				}
+				wait(longerThanAnAlbum) // the album is answered by a timer
 
-			require.Len(t, e.api.all(), 4)
-			logs := e.logs.String()
-			require.Contains(t, logs, tt.wantLogged)
-			require.NotContains(t, logs, "secret")
-			require.NotContains(t, logs, "file-id")
-			require.NotContains(t, logs, strconv.FormatInt(userTg, 10), "no Telegram id either")
+				require.Len(t, e.api.all(), 5)
+				logs := e.logs.String()
+				require.Contains(t, logs, tt.wantLogged)
+				require.NotContains(t, logs, "secret")
+				require.NotContains(t, logs, "file-id")
+				require.NotContains(t, logs, strconv.FormatInt(userTg, 10), "no Telegram id either")
+				require.NotContains(t, logs, token)
+			})
 		})
 	}
 }

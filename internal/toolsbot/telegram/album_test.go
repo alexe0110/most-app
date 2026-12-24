@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ func TestAlbum_oneAnswer(t *testing.T) {
 		want  string
 	}{
 		{"photos", photos, noFiles},
+		{"ten photos, the largest album", slices.Repeat(photos[:1], 10), noFiles},
 		{"files", []func(*models.Message){document, document}, noFiles},
 		{"a photo among videos", []func(*models.Message){video, photo, video}, noFiles},
 		{"videos only", []func(*models.Message){video, video}, otherMedia},

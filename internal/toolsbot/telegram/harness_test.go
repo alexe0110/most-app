@@ -2,9 +2,11 @@ package telegram_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 const (
 	userTg  = int64(700100200300) // no timestamp or duration in a log contains it
 	support = "support@most.example"
+	token   = "123:abc"
 )
 
 // call is one request the bot made to Telegram.
@@ -31,6 +34,7 @@ type api struct {
 	mu     sync.Mutex // guards the fields: album answers come from timers
 	calls  []call
 	answer string // to sendMessage; "": ok
+	down   bool   // no request gets through
 }
 
 func (a *api) Do(r *http.Request) (*http.Response, error) {
@@ -41,6 +45,9 @@ func (a *api) Do(r *http.Request) (*http.Response, error) {
 	defer a.mu.Unlock()
 	method := path.Base(r.URL.Path)
 	a.calls = append(a.calls, call{method: method, chat: r.FormValue("chat_id"), text: r.FormValue("text")})
+	if a.down { // as http.Client fails: the error carries the URL, token and all
+		return nil, &url.Error{Op: "Post", URL: r.URL.String(), Err: errors.New("connection refused")}
+	}
 	body := `{"ok":true,"result":true}`
 	if method == "sendMessage" {
 		body = `{"ok":true,"result":{"message_id":1}}`
@@ -76,7 +83,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) restart() {
 	e.t.Helper()
 	log := slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, err := tg.New(tg.Config{Token: "123:abc", GroupNotice: telegram.GroupNotice()}, nil, log, bot.WithHTTPClient(0, e.api))
+	b, err := tg.New(tg.Config{Token: token, GroupNotice: telegram.GroupNotice()}, nil, log, bot.WithHTTPClient(0, e.api))
 	require.NoError(e.t, err)
 	telegram.Register(b.Client(), telegram.Deps{Log: log, Support: support, AlbumTimer: b.AfterFunc})
 	e.bot = b
@@ -91,6 +98,15 @@ func message(fill func(*models.Message)) *models.Update {
 	m := &models.Message{ID: 1, From: &models.User{ID: userTg}, Chat: models.Chat{ID: userTg, Type: models.ChatTypePrivate}}
 	fill(m)
 	return &models.Update{ID: 1, Message: m}
+}
+
+// commandEntity is a message of s with a command entity of the given length at
+// its start, whatever s is.
+func commandEntity(s string, length int) *models.Update {
+	return message(func(m *models.Message) {
+		m.Text = s
+		m.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: length}}
+	})
 }
 
 // text is a message with s; the first word is a command if it starts with "/".
