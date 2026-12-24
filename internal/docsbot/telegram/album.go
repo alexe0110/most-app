@@ -99,7 +99,7 @@ func (d *docs) flushAlbum(ctx context.Context, b *bot.Bot, st albumState) {
 	case st.fresh > 0:
 		text := textChooseCategory
 		if st.fresh > 1 {
-			text = fmt.Sprintf(textChooseCategoryGroup, st.fresh, plural(st.fresh, pluralFileOne, pluralFileFew, pluralFileMany))
+			text = fmt.Sprintf(textChooseCategoryGroup, st.fresh)
 		}
 		if st.dups > 0 {
 			text += "\n\n" + fmt.Sprintf(textAlbumDuplicates, st.dups)
