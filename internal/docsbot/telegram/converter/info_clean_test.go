@@ -24,7 +24,9 @@ import (
 // password, so the file still reads in full.
 func encryptedPDF(t *testing.T, userPW string) []byte {
 	t.Helper()
-	conf := model.NewDefaultConfiguration()
+	// The default configuration reads pdfcpu's global state, which convert sets up in
+	// parallel tests.
+	conf := model.NewStatelessConfiguration()
 	conf.UserPW, conf.OwnerPW = userPW, "owner-pw"
 	var out bytes.Buffer
 	require.NoError(t, api.Encrypt(t.Context(), bytes.NewReader(fixtureFile(t, "word.pdf")), &out, conf))
