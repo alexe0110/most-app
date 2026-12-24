@@ -1,6 +1,3 @@
-// Package telegram is the Telegram adapter of Most Stickers: the inbound
-// handlers that turn updates into stickerbot.Service calls, and the outbound
-// adapters (Files, Sets, Payments) over the Bot API.
 package telegram
 
 import (

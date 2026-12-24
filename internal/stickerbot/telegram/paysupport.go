@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -63,7 +64,7 @@ func (h *handlers) offerReceipts(ctx context.Context, b *bot.Bot, chat, tgUser i
 	h.st.receipts.Set(tok, pick)
 	out := h.out(b)
 	if _, err := out.TrySend(ctx, chat, textPayPick, tg.WithKeyboard(receiptKeyboard(tok, rs))); err != nil {
-		out.LogFailure(ctx, logLevel(err), "offer receipts", err)
+		out.LogFailure(ctx, slog.LevelWarn, "offer receipts", err)
 		h.st.receipts.Delete(tok)
 	}
 }

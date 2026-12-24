@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -86,7 +88,7 @@ func (h *handlers) sendMosaic(ctx context.Context, b *bot.Bot, d draft, ids []st
 	msg, err := out.TrySendMessage(sendCtx, d.chat, text, tg.WithEntities(entities))
 	switch {
 	case err != nil:
-		out.LogFailure(ctx, logLevel(err), "send mosaic", err)
+		out.LogFailure(ctx, slog.LevelWarn, "send mosaic", err)
 		return false
 	case msg == nil:
 		return false
@@ -112,7 +114,7 @@ func hasEmoji(entities []models.MessageEntity, ids []string) bool {
 // mosaic emoji with a custom_emoji entity over it; offsets count UTF-16 units.
 func mosaicMessage(g stickerbot.Grid, ids []string) (string, []models.MessageEntity) {
 	placeholder := stickerbot.MosaicEmoji
-	width := utf16Len(placeholder)
+	width := len(utf16.Encode([]rune(placeholder)))
 	var sb strings.Builder
 	entities := make([]models.MessageEntity, 0, len(ids))
 	offset := 0
@@ -128,16 +130,4 @@ func mosaicMessage(g stickerbot.Grid, ids []string) (string, []models.MessageEnt
 		offset += width
 	}
 	return sb.String(), entities
-}
-
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }

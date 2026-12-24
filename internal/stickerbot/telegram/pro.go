@@ -99,7 +99,7 @@ func (h *handlers) onBuy(ctx context.Context, b *bot.Bot, q *models.CallbackQuer
 		return
 	}
 	if err := out.TrySendStarsInvoice(ctx, q.From.ID, invoiceOf(order)); err != nil {
-		out.LogFailure(ctx, logLevel(err), "send invoice", err)
+		out.LogFailure(ctx, slog.LevelWarn, "send invoice", err)
 		out.Answer(ctx, q.ID, tg.WithToast(textInvoiceFailed))
 		return
 	}

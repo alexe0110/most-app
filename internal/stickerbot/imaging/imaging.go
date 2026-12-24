@@ -1,6 +1,3 @@
-// Package imaging is the stickerbot.Converter: it makes stickers and mosaic
-// tiles with the shared image code of platform/convert, which caps how many
-// images are decoded at once across the process.
 package imaging
 
 import (

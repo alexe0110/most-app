@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 
@@ -363,6 +362,6 @@ func (r *FakeRepo) PackNames() []string {
 	for _, p := range r.packs {
 		out = append(out, p.Name)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

@@ -137,7 +137,7 @@ func (h *handlers) promptImage(ctx context.Context, b *bot.Bot, p picture, tok s
 	msg, err := out.TrySend(ctx, d.chat, textAskEmoji, tg.WithKeyboard(emojiKeyboard(tok)))
 	if err != nil {
 		h.st.discardImage(d.owner)
-		out.LogFailure(ctx, logLevel(err), "ask emoji", err)
+		out.LogFailure(ctx, slog.LevelWarn, "ask emoji", err)
 		return
 	}
 	d.msg = msg
@@ -244,7 +244,7 @@ func (h *handlers) addSticker(ctx context.Context, b *bot.Bot, tok string, d dra
 	defer cancel()
 	out := h.out(b)
 	if _, err := out.TrySendSticker(ctx, d.chat, res.Sticker.FileID, tg.WithKeyboard(draftKeyboard(undo, added))); err != nil {
-		out.LogFailure(ctx, logLevel(err), "send sticker", err)
+		out.LogFailure(ctx, slog.LevelWarn, "send sticker", err)
 		h.st.drafts.Delete(undo)
 	}
 }
@@ -312,13 +312,4 @@ func (h *handlers) staleButton(ctx context.Context, b *bot.Bot, q *models.Callba
 		text = toastDraftGone
 	}
 	h.out(b).Answer(ctx, q.ID, tg.WithToast(text))
-}
-
-// logLevel is the level for a failed send: a user who blocked the bot is not
-// the bot's failure.
-func logLevel(err error) slog.Level {
-	if tg.IsBlocked(err) {
-		return slog.LevelInfo
-	}
-	return slog.LevelWarn
 }

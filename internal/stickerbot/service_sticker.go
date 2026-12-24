@@ -95,11 +95,11 @@ func (s *Service) addToCurrent(ctx context.Context, u User, cur Pack, st InputSt
 		if err != nil {
 			return Added{}, err
 		}
-		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.baseTitle(cur.Title), counted), pro), packContinuation{continued: true})
+		return s.startPack(ctx, u, st, s.packTitle(nextTitle(s.ShortTitle(cur.Title), counted), pro), packContinuation{continued: true})
 	case errors.Is(err, ErrSetGone):
 		// The user deleted the set in @Stickers: the new set keeps its title
 		// and its pack replaces this one.
-		return s.startPack(ctx, u, st, s.packTitle(s.baseTitle(cur.Title), pro), packContinuation{continued: s.continuedPack(cur), replaces: cur.ID})
+		return s.startPack(ctx, u, st, s.packTitle(s.ShortTitle(cur.Title), pro), packContinuation{continued: s.continuedPack(cur), replaces: cur.ID})
 	case err != nil && definitive(err):
 		return Added{}, fmt.Errorf("add sticker: %w", err)
 	case err != nil:
