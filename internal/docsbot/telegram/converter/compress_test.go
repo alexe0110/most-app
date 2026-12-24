@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"image/png"
+	"math/rand"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +157,65 @@ func TestConvert_compressShrinkIsSent(t *testing.T) {
 	require.NotEmpty(t, h.docMarkups[0], "with its buttons")
 	require.NotContains(t, h.allTexts(), "сжимать нечего")
 	require.Len(t, h.repo.Events, 1)
+}
+
+// noisePNG is a w×h PNG of random pixels, encoded as the converter does it.
+func noisePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	rng := rand.New(rand.NewSource(1))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, color.RGBA{uint8(rng.Intn(256)), uint8(rng.Intn(256)), uint8(rng.Intn(256)), 255})
+		}
+	}
+	var out bytes.Buffer
+	require.NoError(t, (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&out, img))
+	return out.Bytes()
+}
+
+// A picture 32 pixels high is not scaled down any more, so a limit of 1 KB is out
+// of reach. A smaller file still goes out, after a note that says so; one that is
+// no smaller than the source does not.
+func TestConvert_compressLimitOutOfReach(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		format string
+		sent   bool
+	}{
+		{"smaller than the source", "conv:fmtjpeg", true},
+		{"as large as the source", "conv:fmtpng", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			h.serve("doc", noisePNG(t, 300, 32))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			h.bot.ProcessUpdate(ctx, commandUpdate("convert"))
+			h.bot.ProcessUpdate(ctx, callbackOn("conv:compress", h.lastMsg()))
+			h.bot.ProcessUpdate(ctx, documentUpdate("image/png"))
+			h.bot.ProcessUpdate(ctx, callbackOn("conv:limitcustom", h.lastMsg()))
+			h.bot.ProcessUpdate(ctx, convText("1"))
+			before := len(h.texts)
+			h.bot.ProcessUpdate(ctx, callbackOn(tt.format, h.lastMsg()))
+
+			if !tt.sent {
+				require.Empty(t, h.docs)
+				require.Empty(t, h.repo.Events)
+				require.Equal(t, fmt.Sprintf(converter.TextCompressNothing, "1\u00A0КБ"), h.lastShown())
+				require.Contains(t, h.editMarkups[len(h.editMarkups)-1], "conv:fmtjpeg", "another format can be chosen")
+				require.Contains(t, h.logs.String(), "compression did not help")
+				return
+			}
+			require.Len(t, h.docs, 1)
+			require.Greater(t, len(h.docs[0].data), 1<<10)
+			require.Contains(t, h.texts[before], "Меньше не вышло")
+			require.Equal(t, before+1, h.docs[0].textsBefore, "the note comes before the file")
+			require.Len(t, h.repo.Events, 1)
+		})
+	}
 }
 
 // The session keeps the file id: the image is fetched when the compression runs,

@@ -5,15 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/admission"
-	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -64,7 +62,7 @@ func (k resultKind) replaceText() string {
 // resultFile is a converted file ready to be sent.
 type resultFile struct {
 	name string
-	data []byte
+	file fileop.Result
 	kind resultKind
 	// sourceDoc is the stored document it was made from, "" when there is none.
 	sourceDoc docsbot.DocumentID
@@ -78,21 +76,12 @@ type resultFile struct {
 // buttons are removed again, since they could not work. Without the user's
 // internal id the file goes out without buttons.
 func (c *Converter) sendResult(ctx context.Context, b *bot.Bot, chatID, tgUser int64, r resultFile) bool {
-	pages := 0
-	if strings.EqualFold(filepath.Ext(r.name), ".pdf") {
-		// The result is already in memory; a failed count only leaves the page count unknown.
-		pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-		defer cancel()
-		if n, err := convert.PageCount(pctx, r.data); err == nil {
-			pages = n
-			if r.caption == "" {
-				r.caption = fmt.Sprintf(textResultPages, n, plural(n, pluralPageOne, pluralPageFew, pluralPageMany))
-			}
-		}
+	if n := r.file.Pages; n > 0 && r.caption == "" {
+		r.caption = fmt.Sprintf(textResultPages, n, plural(n, pluralPageOne, pluralPageFew, pluralPageMany))
 	}
 	params := &bot.SendDocumentParams{
 		ChatID:   chatID,
-		Document: &models.InputFileUpload{Filename: r.name, Data: bytes.NewReader(r.data)},
+		Document: &models.InputFileUpload{Filename: r.name, Data: bytes.NewReader(r.file.Data)},
 		Caption:  r.caption,
 	}
 	user, haveUser := userID(ctx)
@@ -114,16 +103,12 @@ func (c *Converter) sendResult(ctx context.Context, b *bot.Bot, chatID, tgUser i
 		c.removeKeyboard(ctx, b, chatID, msg)
 		return true
 	}
-	width, height := 0, 0
-	if w, h, ok := convert.ImageSize(r.data); ok { // header only; other formats stay unknown
-		width, height = w, h
-	}
 	c.results.put(token, tgUser, convResult{
 		user: user, sourceDoc: r.sourceDoc, kind: r.kind,
 		file: docsbot.IncomingFile{
 			Kind: docsbot.KindDocument, FileID: msg.Document.FileID, FileUniqueID: msg.Document.FileUniqueID,
-			Title: docsbot.TrimExt(r.name), FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType, PageCount: pages,
-			Width: width, Height: height,
+			Title: docsbot.TrimExt(r.name), FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType,
+			PageCount: r.file.Pages, Width: r.file.Width, Height: r.file.Height,
 		},
 	})
 	return true
@@ -209,21 +194,7 @@ func (c *Converter) removeKeyboard(ctx context.Context, b *bot.Bot, chatID int64
 // download fetches a Telegram file's bytes; the cap and the token-safe errors
 // belong to the downloader.
 func (c *Converter) download(ctx context.Context, fileID string) ([]byte, error) {
-	return c.downloadLimited(ctx, fileID, tg.MaxFileBytes)
-}
-
-func (c *Converter) downloadLimited(ctx context.Context, fileID string, limit int) ([]byte, error) {
-	if !admission.Held(ctx) {
-		return nil, admission.ErrBusy
-	}
-	if limit <= 0 {
-		return nil, tg.ErrFileTooLarge
-	}
-	data, _, err := c.files.DownloadLimited(ctx, fileID, limit)
-	if len(data) > limit {
-		return nil, tg.ErrFileTooLarge
-	}
-	return data, err
+	return tg.DownloadAdmitted(ctx, c.files, fileID, tg.MaxFileBytes)
 }
 
 // resultFileName is the file name of a converted document: the title without its

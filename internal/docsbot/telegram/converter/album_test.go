@@ -189,6 +189,56 @@ func TestConvertAlbum_tooBigRefused(t *testing.T) {
 	require.Len(t, h.repo.Docs, 2, "photos stay pending to save one by one")
 }
 
+// Real sizes can differ from the declared ones. The offer comes back with its
+// buttons and still works.
+func TestConvertAlbum_realSizeOverLimitKeepsTheOffer(t *testing.T) {
+	t.Parallel()
+	const limit = 20 << 20
+	tests := []struct {
+		name      string
+		sizes     map[string]int
+		downloads []string
+	}{
+		{"all photos together", map[string]int{"img01": limit/2 + 1, "img02": limit / 2}, []string{"img01", "img02"}},
+		{"the first photo alone", map[string]int{"img01": limit + 1}, []string{"img01"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, ft := albumHarness(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for n := 1; n <= 2; n++ {
+				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+			}
+			ft.Fire()
+			offer := albumToken.FindStringSubmatch(h.albumMarkup())
+			require.NotNil(t, offer)
+			for id, size := range tt.sizes {
+				h.serve(id, make([]byte, size))
+			}
+			tap := callbackOn(offer[0], 5)
+			tap.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{
+				InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "PDF", CallbackData: offer[0]}}},
+			}
+
+			h.bot.ProcessUpdate(ctx, tap)
+
+			require.Equal(t, tt.downloads, h.downloads)
+			require.Empty(t, h.docs)
+			require.Empty(t, h.repo.Events)
+			require.Len(t, h.repo.Docs, 2, "the originals stay")
+			require.Contains(t, h.lastShown(), "в один PDF не поместятся")
+			require.Contains(t, h.editMarkups[len(h.editMarkups)-1], offer[0], "the buttons are back")
+
+			for id := range tt.sizes {
+				h.serve(id, h.photo)
+			}
+			h.bot.ProcessUpdate(ctx, tap)
+			require.Len(t, h.docs, 1, "the offer still works")
+		})
+	}
+}
+
 func TestConvertAlbum_tooManyPhotosKeepsOldPicker(t *testing.T) {
 	t.Parallel()
 	h, ft := albumHarness(t)

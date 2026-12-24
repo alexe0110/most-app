@@ -11,6 +11,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -100,25 +101,23 @@ func (c *Converter) onQuick(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 
-	if known && compressUseless(len(src), maxBytes, 0) {
+	res, err := quickConvert(ctx, doc, src, op, maxBytes)
+	if errors.Is(err, fileop.ErrNoGain) {
+		if len(src) > maxBytes {
+			c.log.InfoContext(ctx, "compression did not help", "user_id", user, "doc_id", id, "in_bytes", len(src))
+		}
 		c.show(ctx, b, chatID, msgID, compressNothingText(maxBytes), menu)
 		return
 	}
-	res, err := quickConvert(ctx, doc, src, op, maxBytes)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert document", "err", err, "user_id", user, "doc_id", id, "op", op)
 		c.show(ctx, b, chatID, msgID, convertErrorText(err), menu)
 		return
 	}
-	if known && compressUseless(len(src), maxBytes, len(res.data)) {
-		c.log.InfoContext(ctx, "compression did not help", "user_id", user, "doc_id", id, "in_bytes", len(src), "out_bytes", len(res.data))
-		c.show(ctx, b, chatID, msgID, compressNothingText(maxBytes), menu)
-		return
-	}
 	c.log.InfoContext(ctx, "document converted", "user_id", user, "doc_id", id, "op", op,
-		"in_bytes", len(src), "out_bytes", len(res.data))
-	if known && len(res.data) > maxBytes {
-		c.out(b).Send(ctx, chatID, fmt.Sprintf(textConvertBestEffort, len(res.data)/1_024))
+		"in_bytes", len(src), "out_bytes", len(res.file.Data))
+	if known && len(res.file.Data) > maxBytes {
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textConvertBestEffort, len(res.file.Data)/1_024))
 	}
 	res.sourceDoc = id
 	if !c.sendResult(ctx, b, chatID, p.tgUser, res) {
@@ -131,20 +130,18 @@ func (c *Converter) onQuick(ctx context.Context, b *bot.Bot, p press) {
 
 // quickConvert runs a quick operation of the menu on the downloaded source.
 func quickConvert(ctx context.Context, doc docsbot.Document, src []byte, op string, maxBytes int) (resultFile, error) {
-	ictx, cancel := context.WithTimeout(ctx, imageTimeout)
-	defer cancel()
 	switch op {
 	case opPDF:
-		out, err := convert.ImagesToPDF(ictx, [][]byte{src})
-		return resultFile{name: resultFileName(doc.Title, nameFallbackPhoto, nameTagPDF, "pdf"), data: out, kind: resultPDF}, err
+		out, err := fileop.PhotosToPDF(ctx, [][]byte{src})
+		return resultFile{name: resultFileName(doc.Title, nameFallbackPhoto, nameTagPDF, "pdf"), file: out, kind: resultPDF}, err
 	case opJPG:
-		out, err := convert.ToJPEG(ictx, src)
-		return resultFile{name: resultFileName(doc.Title, nameFallbackPhoto, nameTagJPG, "jpg"), data: out, kind: resultJPG}, err
+		out, err := fileop.ToJPG(ctx, src)
+		return resultFile{name: resultFileName(doc.Title, nameFallbackPhoto, nameTagJPG, "jpg"), file: out, kind: resultJPG}, err
 	default:
-		out, err := convert.Compress(ictx, src, maxBytes, convert.JPEG)
+		out, err := fileop.Compress(ctx, src, maxBytes, convert.JPEG)
 		return resultFile{
-			name: resultFileName(doc.Title, nameFallbackPhoto, nameTagCompressed, "jpg"), data: out, kind: resultCompressed,
-			caption: compressedCaption(len(src), len(out)),
+			name: resultFileName(doc.Title, nameFallbackPhoto, nameTagCompressed, "jpg"), file: out, kind: resultCompressed,
+			caption: compressedCaption(len(src), len(out.Data)),
 		}, err
 	}
 }

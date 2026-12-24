@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -23,9 +24,9 @@ func (c *Converter) onDocument(ctx context.Context, b *bot.Bot, update *models.U
 		c.out(b).Send(ctx, update.Message.Chat.ID, textPDFNotPDF)
 		return
 	}
-	if !SupportedImageMIME(doc.MimeType) {
+	if !fileop.SupportedImageMIME(doc.MimeType) {
 		text := textConvertUnsupported
-		if unsupportedImage(doc.MimeType, doc.FileName) {
+		if fileop.UnsupportedImage(doc.MimeType, doc.FileName) {
 			text = textConvertFormatNotSupported
 		}
 		c.out(b).Send(ctx, update.Message.Chat.ID, text)
@@ -95,10 +96,10 @@ func (c *Converter) addPage(ctx context.Context, b *bot.Bot, update *models.Upda
 	c.sessions.update(user, func(s *session) {
 		switch {
 		case s.step != stepCollectPDF:
-		case len(s.images) >= maxAlbumPages:
-			refusal = fmt.Sprintf(textPhotosTooMany, maxAlbumPages)
-		case size > maxAlbumBytes-s.imageSum:
-			refusal = fmt.Sprintf(textPhotosTooBig, maxAlbumBytes>>20)
+		case len(s.images) >= fileop.MaxPhotos:
+			refusal = fmt.Sprintf(textPhotosTooMany, fileop.MaxPhotos)
+		case size > fileop.MaxPhotosBytes-s.imageSum:
+			refusal = fmt.Sprintf(textPhotosTooBig, fileop.MaxPhotosBytes>>20)
 		default:
 			s.images = append(s.images, pendingImage{msgID: update.Message.ID, fileID: fileID, size: size})
 			s.imageSum += max(0, size)

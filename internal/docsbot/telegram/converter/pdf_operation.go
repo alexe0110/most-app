@@ -9,6 +9,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 )
 
 // PDF operations of the menu (conv:q:<docID>:<op>).
@@ -189,16 +190,14 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, r pdfRequest, 
 // failure to show, "" when the result is sent.
 func (c *Converter) rotatePDF(ctx context.Context, b *bot.Bot, r pdfRequest, data []byte) string {
 	user, _ := userID(ctx)
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	out, err := convert.RotatePDF(pctx, data, 90)
+	out, err := fileop.Rotate(ctx, data, 90)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert pdf", "err", err, "user_id", user, "doc_id", r.src.docID, "op", r.op)
 		return pdfErrorText(err)
 	}
-	c.log.InfoContext(ctx, "pdf converted", "user_id", user, "doc_id", r.src.docID, "op", r.op, "in_bytes", len(data), "out_bytes", len(out))
+	c.log.InfoContext(ctx, "pdf converted", "user_id", user, "doc_id", r.src.docID, "op", r.op, "in_bytes", len(data), "out_bytes", len(out.Data))
 	name := resultFileName(r.src.title, nameFallbackDocument, nameTagEdited, "pdf")
-	if !c.sendResult(ctx, b, r.chatID, r.tgUser, resultFile{name: name, data: out, sourceDoc: r.src.docID, kind: resultPDF}) {
+	if !c.sendResult(ctx, b, r.chatID, r.tgUser, resultFile{name: name, file: out, sourceDoc: r.src.docID, kind: resultPDF}) {
 		return textSendFailed
 	}
 	c.done(ctx, pdfConvertOp(r.op), entryOf(r.src.docID))

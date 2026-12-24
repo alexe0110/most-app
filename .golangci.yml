@@ -47,6 +47,8 @@ linters:
               desc: "domain must not depend on OAuth"
             - pkg: github.com/alexe0110/most-app/internal/platform/convert
               desc: "domain must not depend on the file converter"
+            - pkg: github.com/alexe0110/most-app/internal/platform/fileop
+              desc: "domain must not depend on the file converter"
             - pkg: github.com/jackc/pgx
               desc: "domain must not depend on the database driver"
             - pkg: github.com/riverqueue/river

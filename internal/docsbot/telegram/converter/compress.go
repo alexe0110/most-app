@@ -11,6 +11,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -61,31 +62,23 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	unlock()
 
 	// The declared sizes are not trusted: the real total is checked as the pages arrive.
-	// The downloads share one budget well under the handler timeout, so the error
-	// below can still be shown on a live ctx when Telegram is slow.
-	dlCtx, cancel := context.WithTimeout(ctx, photosDownloadBudget)
-	defer cancel()
-	images := make([][]byte, 0, len(pending))
-	total := 0
-	for _, img := range pending {
-		data, err := c.downloadLimited(dlCtx, img.fileID, maxAlbumBytes-total)
-		if total > 0 && errors.Is(err, tg.ErrFileTooLarge) {
-			c.show(ctx, b, chatID, msgID, fmt.Sprintf(textPhotosOverLimit, maxAlbumBytes>>20), nil)
-			return
-		}
-		if err != nil {
-			c.log.ErrorContext(ctx, "convert download photo", "err", err, "user_id", user)
-			release()
-			c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
-			return
-		}
-		total += len(data)
-		images = append(images, data)
+	fileIDs := make([]string, len(pending))
+	for i, img := range pending {
+		fileIDs[i] = img.fileID
+	}
+	images, err := tg.DownloadAllAdmitted(ctx, c.files, fileIDs, fileop.MaxPhotosBytes)
+	if len(images) > 0 && errors.Is(err, tg.ErrFileTooLarge) {
+		c.show(ctx, b, chatID, msgID, fmt.Sprintf(textPhotosOverLimit, fileop.MaxPhotosBytes>>20), nil)
+		return
+	}
+	if err != nil {
+		c.log.ErrorContext(ctx, "convert download photo", "err", err, "user_id", user)
+		release()
+		c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
+		return
 	}
 
-	ictx, cancelImage := context.WithTimeout(ctx, imageTimeout)
-	pdf, err := convert.ImagesToPDF(ictx, images)
-	cancelImage()
+	pdf, err := fileop.PhotosToPDF(ctx, images)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert images to pdf", "err", err, "user_id", user, "pages", len(images))
 		release()
@@ -94,7 +87,7 @@ func (c *Converter) finishPDF(ctx context.Context, b *bot.Bot, p press) {
 	}
 
 	name := scanName(c.now())
-	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, data: pdf, kind: resultPDF}) {
+	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, file: pdf, kind: resultPDF}) {
 		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioCompress))
 		return
@@ -202,14 +195,15 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 		c.retry(ctx, b, chatID, user, sess, msgID, textConvertDownloadFailed, retryKB)
 		return true
 	}
-	if compressUseless(len(src), maxBytes, 0) {
+	out, err := fileop.Compress(ctx, src, maxBytes, format)
+	if errors.Is(err, fileop.ErrNoGain) {
+		if len(src) > maxBytes {
+			c.log.InfoContext(ctx, "compression did not help", "user_id", user, "in_bytes", len(src))
+		}
 		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, compressNothingText(maxBytes), retryKB)
 		return true
 	}
-	ictx, cancelImage := context.WithTimeout(ctx, imageTimeout)
-	out, err := convert.Compress(ictx, src, maxBytes, format)
-	cancelImage()
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert compress", "err", err)
 		release()
@@ -217,17 +211,11 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 		return true
 	}
 
-	if compressUseless(len(src), maxBytes, len(out)) {
-		c.log.InfoContext(ctx, "compression did not help", "user_id", user, "in_bytes", len(src), "out_bytes", len(out))
-		release()
-		c.retry(ctx, b, chatID, user, sess, msgID, compressNothingText(maxBytes), retryKB)
-		return true
-	}
-	if len(out) > maxBytes {
-		c.out(b).Send(ctx, chatID, fmt.Sprintf(textConvertBestEffort, len(out)/1_024))
+	if len(out.Data) > maxBytes {
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textConvertBestEffort, len(out.Data)/1_024))
 	}
 	name := resultFileName(sess.sourceTitle, nameFallbackPhoto, nameTagCompressed, formatExt(format))
-	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, data: out, kind: resultCompressed, caption: compressedCaption(len(src), len(out))}) {
+	if !c.sendResult(ctx, b, chatID, user, resultFile{name: name, file: out, kind: resultCompressed, caption: compressedCaption(len(src), len(out.Data))}) {
 		release()
 		c.retry(ctx, b, chatID, user, sess, msgID, textSendFailed, c.reportable(textSendFailed, retryKB, scenarioCompress))
 		return true
@@ -235,13 +223,6 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 	c.done(ctx, docsbot.ConvertCompress, docsbot.ConvertStandalone)
 	c.finish(ctx, b, chatID, msgID)
 	return true
-}
-
-// compressUseless reports whether compressing an image of before bytes to limit
-// cannot help: it already fits, or, once the result is known (after > 0), it is
-// not smaller. Both compress paths use it, so neither sends a bigger file.
-func compressUseless(before, limit, after int) bool {
-	return before <= limit || (after > 0 && after >= before)
 }
 
 // compressNothingText tells the user that compressing to limit changes nothing.

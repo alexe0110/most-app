@@ -129,6 +129,9 @@ func TestCompress(t *testing.T) {
 func TestCompress_errors(t *testing.T) {
 	t.Parallel()
 	photo := testJPEG(t, 64, 48)
+	// 32 pixels high is not scaled down any more, so compressing this again changes nothing.
+	smallest, err := convert.Compress(t.Context(), testJPEG(t, 64, 32), 1, convert.PNG)
+	require.NoError(t, err)
 	tests := []struct {
 		name     string
 		img      []byte
@@ -139,6 +142,7 @@ func TestCompress_errors(t *testing.T) {
 		{"already fits", photo, len(photo), convert.JPEG, ErrNoGain},
 		{"a fitting file is not even read", []byte("plain text"), 100, convert.JPEG, ErrNoGain},
 		{"result is larger than the source", fixture(t, "tiny.webp"), 10, convert.JPEG, ErrNoGain},
+		{"result is as large as the source", smallest, 1, convert.PNG, ErrNoGain},
 		{"not an image", []byte("plain text"), 5, convert.JPEG, convert.ErrUnsupportedFormat},
 		{"too many pixels", hugeWebP(t), 10, convert.JPEG, convert.ErrImageTooLarge},
 		{"no limit", photo, 0, convert.JPEG, convert.ErrInvalidTarget},

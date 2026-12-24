@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 
@@ -71,9 +72,8 @@ func (c *Converter) showWorking(ctx context.Context, b *bot.Bot, chatID int64, m
 }
 
 // metaTimeout bounds one metadata operation (reading, cleaning, checking the
-// copy: each gets its own). A PDF takes no longer than an image here: pdfTimeout
-// and imageTimeout are the same 20 seconds, so one value serves both.
-const metaTimeout = imageTimeout
+// copy: each gets its own).
+const metaTimeout = 20 * time.Second
 
 // onInfo shows what is hidden in a stored document: conv:i:<docID>. The message
 // it was pressed on (the picker) stays as it is.
