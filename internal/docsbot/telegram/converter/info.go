@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -70,10 +70,6 @@ func (c *Converter) showWorking(ctx context.Context, b *bot.Bot, chatID int64, m
 	}
 	return c.show(ctx, b, chatID, msgID, textConvertProgress, nil)
 }
-
-// metaTimeout bounds one metadata operation (reading, cleaning, checking the
-// copy: each gets its own).
-const metaTimeout = 20 * time.Second
 
 // onInfo shows what is hidden in a stored document: conv:i:<docID>. The message
 // it was pressed on (the picker) stays as it is.
@@ -157,15 +153,13 @@ func fileFormat(t convert.FileType) docsbot.FileFormat {
 	return ""
 }
 
-// loadInfo downloads the document and reads its metadata, under metaTimeout.
+// loadInfo downloads the document and reads its metadata.
 func (c *Converter) loadInfo(ctx context.Context, doc docsbot.Document) ([]byte, convert.FileInfo, error) {
 	data, err := c.download(ctx, doc.TgFileID)
 	if err != nil {
 		return nil, convert.FileInfo{}, fmt.Errorf("%w: %w", errDownload, err)
 	}
-	ictx, cancel := context.WithTimeout(ctx, metaTimeout)
-	defer cancel()
-	info, err := convert.Inspect(ictx, data)
+	info, err := fileop.Inspect(ctx, data)
 	if err != nil {
 		return nil, convert.FileInfo{}, err
 	}
