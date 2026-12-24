@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
+	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -226,6 +227,57 @@ func TestConvertPDF_fileChangedAfterTheCheck(t *testing.T) {
 			require.Contains(t, h.lastShown(), tt.want)
 			h.bot.ProcessUpdate(ctx, commandUpdate("cancel"))
 			require.Equal(t, tt.retry, strings.Contains(h.lastText(), "Вышел из конвертера"), "got %q", h.lastText())
+		})
+	}
+}
+
+// A merge that cannot be built any more fetches nothing further: the parts after
+// the failed one stay on the server.
+func TestConvertPDF_mergeStopsAtTheFirstFailedDownload(t *testing.T) {
+	t.Parallel()
+	const half = convert.MaxInputBytes/2 + 1
+	tests := []struct {
+		name   string
+		grown  map[string]int // parts that are larger at the end than when they were added
+		finish userTurn
+		want   []string // what the last turn downloads
+		shown  string
+		retry  bool // the session stays for another try
+	}{
+		{"the first part is over the limit", map[string]int{"a": convert.MaxInputBytes + 1}, press("conv:done"), []string{"a"}, "20\u00a0МБ", false},
+		{"a later part overflows the total", map[string]int{"a": half, "b": half}, press("conv:done"), []string{"a", "b"}, "20\u00a0МБ", false},
+		{"a download fails", nil, offline(press("conv:done")), []string{"a"}, converter.TextConvertDownloadFailed, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newConvHarness(t)
+			for id, pages := range map[string]int{"a": 1, "b": 2, "c": 3} {
+				h.serve(id, testPDF(t, pages))
+			}
+			ctx := t.Context()
+			for _, turn := range fromConvert("a", press("conv:p:merge"), sendPDF("b"), sendPDF("c")) {
+				h.bot.ProcessUpdate(ctx, turn(h))
+			}
+			require.Equal(t, []string{"a", "b", "c"}, h.downloads, "each part is checked once when it arrives")
+			for id, size := range tt.grown {
+				h.serve(id, make([]byte, size))
+			}
+
+			h.bot.ProcessUpdate(ctx, tt.finish(h))
+
+			require.Equal(t, tt.want, h.downloads[3:])
+			require.Empty(t, h.docs)
+			require.Contains(t, h.lastShown(), tt.shown)
+			if !tt.retry {
+				h.bot.ProcessUpdate(ctx, commandUpdate("cancel"))
+				require.NotContains(t, h.lastText(), "Вышел из конвертера", "the session is gone")
+				return
+			}
+			h.bot.ProcessUpdate(ctx, online(press("conv:done"))(h))
+			require.Equal(t, []string{"a", "a", "b", "c"}, h.downloads[3:], "a retry fetches each part once")
+			require.Len(t, h.docs, 1)
+			require.Equal(t, 6, pdfPages(t, h.docs[0].data))
 		})
 	}
 }

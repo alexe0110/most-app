@@ -28,11 +28,7 @@ const (
 	opJPG       = "jpg" // WEBP -> JPEG, no compression
 )
 
-const (
-	maxLimitKB = 20 * 1_024 // largest custom target, in KB
-	// photosDownloadBudget caps all downloads of one merge together.
-	photosDownloadBudget = 80 * time.Second
-)
+const maxLimitKB = 20 * 1_024 // largest custom target, in KB
 
 // SavedView shows the docs side of a saved result: cards, the category picker and
 // limit notices. Declared here, at the consumer; the docs adapter implements it.

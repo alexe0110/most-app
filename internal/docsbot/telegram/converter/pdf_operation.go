@@ -8,7 +8,6 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
-	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 )
 
@@ -172,9 +171,7 @@ func (c *Converter) pdfOperation(ctx context.Context, b *bot.Bot, r pdfRequest, 
 		return
 	}
 
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	pages, err := convert.PageCount(pctx, data)
+	pages, err := fileop.PageCount(ctx, data)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert pdf", "err", err, "user_id", user, "doc_id", r.src.docID, "op", r.op)
 		release()

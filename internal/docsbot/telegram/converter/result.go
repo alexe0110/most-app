@@ -104,14 +104,19 @@ func (c *Converter) sendResult(ctx context.Context, b *bot.Bot, chatID, tgUser i
 		return true
 	}
 	c.results.put(token, tgUser, convResult{
-		user: user, sourceDoc: r.sourceDoc, kind: r.kind,
-		file: docsbot.IncomingFile{
-			Kind: docsbot.KindDocument, FileID: msg.Document.FileID, FileUniqueID: msg.Document.FileUniqueID,
-			Title: docsbot.TrimExt(r.name), FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType,
-			PageCount: r.file.Pages, Width: r.file.Width, Height: r.file.Height,
-		},
+		user: user, sourceDoc: r.sourceDoc, kind: r.kind, file: sentFile(msg.Document, r.name, r.file),
 	})
 	return true
+}
+
+// sentFile describes a sent result for saving it later: the ids of doc, the copy
+// Telegram has stored, and what the operation knows about the file.
+func sentFile(doc *models.Document, name string, r fileop.Result) docsbot.IncomingFile {
+	return docsbot.IncomingFile{
+		Kind: docsbot.KindDocument, FileID: doc.FileID, FileUniqueID: doc.FileUniqueID,
+		Title: docsbot.TrimExt(name), FileSize: doc.FileSize, MIME: doc.MimeType,
+		PageCount: r.Pages, Width: r.Width, Height: r.Height,
+	}
 }
 
 // resultSource tells what the result may do to the document it was made from. A
