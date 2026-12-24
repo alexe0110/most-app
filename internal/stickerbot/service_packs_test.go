@@ -21,11 +21,11 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	first, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	first, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	_, err = e.svc.StartNewPack(ctx, alice, "Второй")
 	require.NoError(t, err)
-	second, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	second, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	m, err := e.svc.MakeMosaic(ctx, alice, "c", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	cur, err := e.svc.MakeCurrent(ctx, alice, first.Pack.ID)
 	require.NoError(t, err)
 	require.True(t, cur.Current)
-	got, err := e.svc.AddSticker(ctx, alice, "d", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("d"), smile)
 	require.NoError(t, err)
 	require.Equal(t, first.Pack.ID, got.Pack.ID)
 
@@ -56,7 +56,7 @@ func TestPacksCurrentAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, e.sets.Set(first.Pack.Name))
 	// With the current pack gone, the next sticker starts a new one.
-	got, err = e.svc.AddSticker(ctx, alice, "e", smile)
+	got, err = e.svc.AddSticker(ctx, alice, pic("e"), smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 }
@@ -291,7 +291,7 @@ func TestDeletePackAlreadyGoneInTelegram(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv()
 	ctx := context.Background()
-	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	a, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	require.NoError(t, e.sets.DeleteSet(ctx, a.Pack.Name))
 	_, err = e.svc.DeletePack(ctx, alice, a.Pack.ID)
@@ -352,7 +352,7 @@ func TestStartNewPack(t *testing.T) {
 			room, err := e.svc.TitleRoom(t.Context(), alice)
 			require.NoError(t, err)
 			require.Equal(t, tt.want.Room, room)
-			added, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+			added, err := e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 			require.NoError(t, err)
 			require.Equal(t, got.Title, added.Pack.Title)
 			require.Equal(t, got.Title, e.sets.Set(added.Pack.Name).Title)
@@ -367,7 +367,7 @@ func TestPendingTitleWaitsForPackCreation(t *testing.T) {
 	defer gate.Release()
 	returned := make(chan error, 1)
 	go func() {
-		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		_, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 		returned <- err
 	}()
 	gate.RequireEntered(t)
@@ -380,7 +380,7 @@ func TestPendingTitleWaitsForPackCreation(t *testing.T) {
 	require.NoError(t, stickerbottest.RequireReturn(t, returned))
 	_, err = e.svc.StartNewPack(ctx, alice, "Коты")
 	require.NoError(t, err)
-	next, err := e.svc.AddSticker(ctx, alice, "b", smile)
+	next, err := e.svc.AddSticker(ctx, alice, pic("b"), smile)
 	require.NoError(t, err)
 	require.Equal(t, "Коты @"+bot, next.Pack.Title)
 }
@@ -468,11 +468,11 @@ func TestDeleteData(t *testing.T) {
 	e := defaultEnv()
 	ctx := context.Background()
 	bob := stickerbot.User{ID: "user-2", TgID: 202}
-	a, err := e.svc.AddSticker(ctx, alice, "a", smile)
+	a, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 	require.NoError(t, err)
 	_, err = e.svc.MakeMosaic(ctx, alice, "b", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 	require.NoError(t, err)
-	_, err = e.svc.AddSticker(ctx, bob, "c", smile)
+	_, err = e.svc.AddSticker(ctx, bob, pic("c"), smile)
 	require.NoError(t, err)
 	_, err = e.svc.CompletePayment(ctx, proPayment(alice, "ch1"))
 	require.NoError(t, err)
@@ -500,7 +500,7 @@ func TestDeleteData(t *testing.T) {
 	require.False(t, bobSt.Until.IsZero())
 
 	// The bot works for the user again from scratch.
-	got, err := e.svc.AddSticker(ctx, alice, "d", smile)
+	got, err := e.svc.AddSticker(ctx, alice, pic("d"), smile)
 	require.NoError(t, err)
 	require.True(t, got.NewPack)
 }

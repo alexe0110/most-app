@@ -22,68 +22,89 @@ type problem struct {
 	retry bool
 }
 
-// explain picks the user's text for an error of the domain. An error it does
-// not know is a failure of the bot or Telegram: the user may try again.
+// explain picks the user's text for an error. One that classify does not know is
+// a failure of the bot or Telegram: the user may try again.
 func explain(err error) problem {
+	if p, ok := classify(err); ok {
+		return p
+	}
+	return problem{textFailed, true}
+}
+
+// known reports an error that classify names: it is the user's input or a
+// Telegram limit, not a failure worth an error log.
+func known(err error) bool {
+	_, ok := classify(err)
+	return ok
+}
+
+// classify finds the problem behind an error of the domain or of the media
+// budget; ok is false for any other error.
+func classify(err error) (p problem, ok bool) {
 	var rl *stickerbot.RateLimitedError
+	var missing *stickerbot.MissingGlyphsError
 	switch {
 	// The unconfirmed errors go first: they also wrap the call's own failure, and
 	// a pending mosaic wraps ErrSetUnconfirmed. Repeating could make the sticker
 	// or the set twice, or delete two stickers, so no retry buttons.
 	case errors.Is(err, stickerbot.ErrMosaicPending):
-		return problem{textMosaicPending, false}
+		return problem{textMosaicPending, false}, true
 	case errors.Is(err, stickerbot.ErrUnconfirmed):
-		return problem{textUnconfirmed, false}
+		return problem{textUnconfirmed, false}, true
 	case errors.Is(err, stickerbot.ErrSetUnconfirmed):
-		return problem{textSetUnconfirmed, false}
+		return problem{textSetUnconfirmed, false}, true
 	case errors.Is(err, stickerbot.ErrDeleteUnconfirmed):
-		return problem{textDeleteUnconfirmed, false}
+		return problem{textDeleteUnconfirmed, false}, true
 	// A cover may be set again and again, so its buttons stay.
 	case errors.Is(err, stickerbot.ErrCoverUnconfirmed):
-		return problem{textCoverUnconfirmed, true}
+		return problem{textCoverUnconfirmed, true}, true
 	case errors.Is(err, stickerbot.ErrCoverRejected):
-		return problem{textCoverRejected, true}
+		return problem{textCoverRejected, true}, true
 	case errors.Is(err, stickerbot.ErrCoverKind):
-		return problem{textCoverKind, false}
+		return problem{textCoverKind, false}, true
 	case errors.Is(err, stickerbot.ErrSetChanged):
-		return problem{textSetChanged, false}
+		return problem{textSetChanged, false}, true
 	case errors.Is(err, stickerbot.ErrTitleRejected):
-		return problem{textTitleRejected, false}
+		return problem{textTitleRejected, false}, true
 	case errors.Is(err, stickerbot.ErrSameTitle):
-		return problem{textSameTitle, false}
+		return problem{textSameTitle, false}, true
 	case errors.As(err, &rl):
-		return problem{fmt.Sprintf(textRateLimited, waitText(rl.RetryAfter)), true}
+		return problem{fmt.Sprintf(textRateLimited, waitText(rl.RetryAfter)), true}, true
 	case errors.Is(err, admission.ErrUserBusy):
-		return problem{textUserBusy, true}
+		return problem{textUserBusy, true}, true
 	case admission.Rejected(err):
-		return problem{textMediaBusy, true}
+		return problem{textMediaBusy, true}, true
 	case errors.Is(err, stickerbot.ErrFileTooLarge):
-		return problem{fmt.Sprintf(textFileTooLarge, fileLimit()), false}
+		return problem{fmt.Sprintf(textFileTooLarge, fileLimit()), false}, true
 	case errors.Is(err, stickerbot.ErrUnsupportedImage):
-		return problem{textBadImage, false}
+		return problem{textBadImage, false}, true
 	case errors.Is(err, stickerbot.ErrImageTooLarge):
-		return problem{fmt.Sprintf(textHugeImage, pixelLimit()), false}
+		return problem{fmt.Sprintf(textHugeImage, pixelLimit()), false}, true
 	case errors.Is(err, stickerbot.ErrBadEmoji):
-		return problem{textBadEmojiTg, true}
-	case errors.Is(err, stickerbot.ErrBadGrid):
-		return problem{textMosaicTooThin, false}
+		return problem{textBadEmojiTg, true}, true
+	case errors.Is(err, stickerbot.ErrTextTooLong):
+		return problem{fmt.Sprintf(textTextTooLong, textLimit()), false}, true
+	case errors.As(err, &missing):
+		return problem{missingText(missing.Runes), false}, true
+	case errors.Is(err, stickerbot.ErrTextDoesNotFit):
+		return problem{textTextNoRoom, false}, true
 	// The preview is shown again for these two; the text is for when it cannot be.
 	case errors.Is(err, stickerbot.ErrMosaicLimit):
-		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}
+		return problem{fmt.Sprintf(textMosaicLimit, stickerbot.FreeMosaics, days(stickerbot.FreeWindow)), false}, true
 	case errors.Is(err, stickerbot.ErrTermsChanged):
-		return problem{textMosaicUnasked, false}
+		return problem{textMosaicUnasked, false}, true
 	case errors.Is(err, stickerbot.ErrStickerCopies):
-		return problem{textCopies, false}
+		return problem{textCopies, false}, true
 	case errors.Is(err, stickerbot.ErrStickerGone):
-		return problem{textStickerGone, false}
+		return problem{textStickerGone, false}, true
 	// The user deleted their data while the mosaic was being made, the picture's
 	// draft with it. Before ErrNotFound, which it may wrap: no pack is missing.
 	case errors.Is(err, stickerbot.ErrUseGone):
-		return problem{textDraftGone, false}
+		return problem{textDraftGone, false}, true
 	case errors.Is(err, stickerbot.ErrNotFound), errors.Is(err, stickerbot.ErrSetGone):
-		return problem{textPackGone, false}
+		return problem{textPackGone, false}, true
 	}
-	return problem{textFailed, true}
+	return problem{}, false
 }
 
 // mosaicRefused reports that a mosaic cannot be made on the terms its preview
@@ -102,10 +123,6 @@ func (h *handlers) explainTo(user int64, err error) problem {
 	}
 	return p
 }
-
-// known reports an error that explain names: it is the user's input or a
-// Telegram limit, not a failure worth an error log.
-func known(err error) bool { return explain(err).text != textFailed }
 
 // logFailure logs a failed use case once: an unknown error, a set left
 // without a pack or a set whose outcome is unknown (they need a person,

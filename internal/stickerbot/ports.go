@@ -118,11 +118,16 @@ type Files interface {
 // Converter turns images into what Telegram accepts. It is CPU-heavy and bounds
 // its own concurrency.
 type Converter interface {
-	// Sticker makes a static sticker: PNG, the longer side 512 px, at most 512 KB.
-	Sticker(ctx context.Context, data []byte) ([]byte, error)
-	// OnWhite puts a sticker made by Sticker on a white background, for a photo
-	// that shows no transparency, and reports whether it has transparent pixels.
-	OnWhite(ctx context.Context, sticker []byte) (png []byte, transparent bool, err error)
+	// Sticker makes a static sticker: PNG, the longer side 512 px, at most 512 KB,
+	// decorated with style. A picture without a cut-out edge gets no outline;
+	// ErrTextDoesNotFit if the letters of the text would be too small to read.
+	Sticker(ctx context.Context, data []byte, style Style) ([]byte, error)
+	// Flatten puts a sticker made by Sticker with the same style on the
+	// background of its preview.
+	Flatten(ctx context.Context, sticker []byte, style Style) (Preview, error)
+	// MissingGlyphs lists the characters of a sticker's text that Sticker cannot
+	// draw, each once, in order.
+	MissingGlyphs(text string) ([]rune, error)
 	// Size reads the image's dimensions without decoding it.
 	Size(ctx context.Context, data []byte) (width, height int, err error)
 	// Tiles crops the image to the grid's proportions and cuts it into

@@ -29,7 +29,7 @@ func TestMediaWaitForPackLockDoesNotBlockAnotherUser(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.AddSticker(ctx, User{ID: "a"}, "a", []string{"x"})
+		_, err := s.AddSticker(ctx, User{ID: "a"}, Picture{FileID: "a"}, []string{"x"})
 		done <- err
 	}()
 	require.Eventually(t, func() bool {
@@ -37,11 +37,11 @@ func TestMediaWaitForPackLockDoesNotBlockAnotherUser(t *testing.T) {
 		defer s.locks.mu.Unlock()
 		return s.locks.m["a"].refs == 2
 	}, time.Second, time.Millisecond)
-	_, err = s.AddSticker(t.Context(), User{ID: "a"}, "duplicate", []string{"x"})
+	_, err = s.AddSticker(t.Context(), User{ID: "a"}, Picture{FileID: "duplicate"}, []string{"x"})
 	require.ErrorIs(t, err, admission.ErrUserBusy)
 	bCtx, bCancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer bCancel()
-	_, err = s.AddSticker(bCtx, User{ID: "b"}, "b", []string{"x"})
+	_, err = s.AddSticker(bCtx, User{ID: "b"}, Picture{FileID: "b"}, []string{"x"})
 	require.ErrorContains(t, err, "synthetic download failure")
 	require.Equal(t, "b", <-files.started)
 	cancel()

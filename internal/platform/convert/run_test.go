@@ -214,7 +214,7 @@ func BenchmarkMediaAdmission(b *testing.B) {
 							return
 						}
 						defer release()
-						if _, err := StickerPNG(ctx, raw, 512, 512*1024); err != nil {
+						if _, err := StickerPNG(ctx, raw, plainSticker); err != nil {
 							b.Error(err)
 						}
 					})

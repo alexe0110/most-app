@@ -197,13 +197,6 @@ func TestMosaicResult(t *testing.T) {
 	}
 }
 
-func TestMosaicWithoutGrid(t *testing.T) {
-	e := newEnv(t, fakeConverter(0, 0))
-	thin := e.mosaicOf("ph1")
-	require.Contains(t, thin.form["text"], "слишком вытянутая")
-	require.NotEmpty(t, thin.button(t, "st:b:"), "a sticker is still possible")
-}
-
 func TestPacks(t *testing.T) {
 	e := defaultEnv(t)
 	e.text("/packs")

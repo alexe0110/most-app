@@ -129,9 +129,9 @@ func pressed(data string) *models.Update {
 	return &models.Update{CallbackQuery: &models.CallbackQuery{ID: "cb", From: models.User{ID: lockUser}, Data: data}}
 }
 
-func typedEmoji(emoji string) *models.Update {
+func typed(text string) *models.Update {
 	return &models.Update{Message: &models.Message{
-		From: &models.User{ID: lockUser}, Chat: models.Chat{ID: lockUser, Type: models.ChatTypePrivate}, Text: emoji,
+		From: &models.User{ID: lockUser}, Chat: models.Chat{ID: lockUser, Type: models.ChatTypePrivate}, Text: text,
 	}}
 }
 
@@ -214,7 +214,7 @@ func TestPreviewSurvivesAHeldAnswer(t *testing.T) {
 					require.Contains(t, photo.text, tt.shown[i])
 				}
 				require.Contains(t, m.api.methods(), "deleteMessage", "the status of the first render")
-				m.h.onText(ctx, m.b, typedEmoji("👻"))
+				m.h.onText(ctx, m.b, typed("👻"))
 				require.True(t, slices.ContainsFunc(m.api.sent(), func(c memoryCall) bool {
 					return (c.method == "sendPhoto" || c.method == "editMessageCaption") && strings.Contains(c.text, "👻")
 				}), "%v", m.api.methods())
@@ -243,7 +243,7 @@ func TestImageFlowReleasesLocks(t *testing.T) {
 			h.callback(ctx, b, pressed(data))
 		}
 		typed := func() string {
-			h.onText(ctx, b, typedEmoji("🔥"))
+			h.onText(ctx, b, typed("🔥"))
 			tok, ok := h.st.last.Get(lockUser)
 			require.True(t, ok)
 			return tok

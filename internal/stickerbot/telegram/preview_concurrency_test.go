@@ -38,6 +38,7 @@ func TestPreview_lateRender(t *testing.T) {
 		{"another emoji typed", func(e *env, _ call) { e.text("😎") }, 1, "Эмодзи: 😎", "😎"},
 		{"another emoji picked", func(e *env, s call) { e.press(s.button(e.t, "st:e:")) }, 1, "Эмодзи: 😀", "😀"},
 		{"a second tap on retry", func(e *env, s call) { e.press(s.named(e.t, retryIt)) }, 1, "Эмодзи: 🔥", "🔥"},
+		{"a look picked", func(e *env, s call) { e.press("st:s:" + tokenOf(e.t, s) + ":2") }, 1, "Эмодзи: 🔥", "🔥"},
 		{"cancel", func(e *env, s call) { e.press("st:x:" + tokenOf(e.t, s)) }, 0, "стикер не добавляю", ""},
 		{"a new image", func(e *env, _ call) { e.photo("ph2", "") }, 0, "Какой эмодзи", ""},
 		{"a new image with an emoji", func(e *env, _ call) { e.photo("ph2", "😎") }, 0, ownBusy, ""},
@@ -124,6 +125,7 @@ func TestPreview_simultaneousTapsActOnce(t *testing.T) {
 		{"add twice", addIt, addIt, []int{1}},
 		{"add and cancel", addIt, cancelIt, []int{0, 1}},
 		{"add and change the emoji", addIt, emojiIt, []int{0, 1}},
+		{"add and change the look", addIt, styleIt, []int{0, 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

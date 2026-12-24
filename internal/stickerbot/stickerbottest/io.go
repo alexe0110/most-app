@@ -38,8 +38,9 @@ func (f FakeFiles) Download(ctx context.Context, fileID string) ([]byte, error) 
 type FakeConverter struct {
 	W, H int
 	Err  error
-	// Transparent makes every picture one with transparent pixels.
-	Transparent bool
+	// Transparent makes every picture one with transparent pixels, CutOut one
+	// with an edge for an outline.
+	Transparent, CutOut bool
 	// Script, if set, scripts the methods "Sticker", "Tiles" and
 	// "TilesPreview"; a pointer, since the fake is passed by value.
 	Script *Script
@@ -57,18 +58,49 @@ func (c FakeConverter) before(ctx context.Context, method string) error {
 	return c.Err
 }
 
-func (c FakeConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+// Sticker names the file and what its style adds: "png:<file>+thick+«Мяу»+plate".
+func (c FakeConverter) Sticker(ctx context.Context, data []byte, style stickerbot.Style) ([]byte, error) {
 	if err := c.before(ctx, "Sticker"); err != nil {
 		return nil, err
 	}
-	return append([]byte("png:"), data...), nil
+	out := "png:" + string(data)
+	switch style.Outline {
+	case stickerbot.OutlineThin:
+		out += "+thin"
+	case stickerbot.OutlineThick:
+		out += "+thick"
+	}
+	if style.Text != "" {
+		out += "+«" + style.Text + "»"
+	}
+	if style.Lettering == stickerbot.LetteringPlate {
+		out += "+plate"
+	}
+	return []byte(out), nil
 }
 
-func (c FakeConverter) OnWhite(_ context.Context, sticker []byte) ([]byte, bool, error) {
+// Flatten names the background before the sticker.
+func (c FakeConverter) Flatten(_ context.Context, sticker []byte, style stickerbot.Style) (stickerbot.Preview, error) {
 	if c.Err != nil {
-		return nil, false, c.Err
+		return stickerbot.Preview{}, c.Err
 	}
-	return append([]byte("white:"), sticker...), c.Transparent, nil
+	back := "white:"
+	if style.Tinted() {
+		back = "tinted:"
+	}
+	return stickerbot.Preview{PNG: append([]byte(back), sticker...), Transparent: c.Transparent, CutOut: c.CutOut}, nil
+}
+
+// MissingGlyphs has a font of ASCII and the Russian alphabet only.
+func (c FakeConverter) MissingGlyphs(text string) ([]rune, error) {
+	var missing []rune
+	for _, r := range text {
+		drawn := (r >= ' ' && r <= '~') || (r >= 'А' && r <= 'я') || r == 'Ё' || r == 'ё'
+		if !drawn && !slices.Contains(missing, r) {
+			missing = append(missing, r)
+		}
+	}
+	return missing, c.Err
 }
 
 func (c FakeConverter) Size(context.Context, []byte) (int, int, error) {
@@ -155,7 +187,7 @@ func (c *FileConverter) Rendered() []string {
 	return slices.Clone(c.rendered)
 }
 
-func (c *FileConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+func (c *FileConverter) Sticker(ctx context.Context, data []byte, style stickerbot.Style) ([]byte, error) {
 	file := string(data)
 	c.mu.Lock()
 	c.rendered = append(c.rendered, file)
@@ -166,5 +198,5 @@ func (c *FileConverter) Sticker(ctx context.Context, data []byte) ([]byte, error
 			return nil, err
 		}
 	}
-	return c.FakeConverter.Sticker(ctx, data)
+	return c.FakeConverter.Sticker(ctx, data, style)
 }

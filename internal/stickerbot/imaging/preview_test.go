@@ -36,7 +36,8 @@ func (u *uploads) Upload(ctx context.Context, user int64, img []byte) (string, e
 	return u.FakeSets.Upload(ctx, user, img)
 }
 
-// The preview shows, on white, the very picture that «Add» gives the pack.
+// The preview shows the very picture that «Add» gives the pack: on white or, if a
+// white outline or plate would be lost there, on a tint.
 func TestPreviewMatchesTheAddedSticker(t *testing.T) {
 	halfClear := image.NewNRGBA(image.Rect(0, 0, 300, 200))
 	draw.Draw(halfClear, image.Rect(0, 0, 150, 200), image.NewUniform(color.NRGBA{R: 200, G: 40, A: 255}), image.Point{}, draw.Src)
@@ -44,18 +45,34 @@ func TestPreviewMatchesTheAddedSticker(t *testing.T) {
 	palette.SetColorIndex(10, 10, 1)
 	opaque := image.NewNRGBA(image.Rect(0, 0, 90, 120))
 	draw.Draw(opaque, opaque.Bounds(), image.NewUniform(color.NRGBA{B: 255, A: 255}), image.Point{}, draw.Src)
-	tests := []struct {
-		name        string
-		img         image.Image
-		transparent bool
-	}{
-		{"opaque", opaque, false},
-		{"partly clear", halfClear, true},
-		{"palette with a clear color", palette, true},
-		{"very wide", image.NewGray(image.Rect(0, 0, 4000, 3)), false},
-		{"very tall", image.NewGray(image.Rect(0, 0, 1, 3000)), false},
-		{"one pixel", image.NewGray(image.Rect(0, 0, 1, 1)), false},
+	white, tint := color.RGBA{R: 255, G: 255, B: 255, A: 255}, color.RGBA{R: 0x7c, G: 0x90, B: 0xa8, A: 255}
+	outline := func(o stickerbot.Outline) stickerbot.Style { return stickerbot.Style{Outline: o} }
+	text := func(l stickerbot.Lettering) stickerbot.Style {
+		return stickerbot.Style{Text: "Ну всё!", Lettering: l}
 	}
+	all := stickerbot.Style{Outline: stickerbot.OutlineThick, Text: "Ну всё!", Lettering: stickerbot.LetteringPlate}
+	tests := []struct {
+		name                string
+		img                 image.Image
+		style               stickerbot.Style
+		transparent, cutOut bool
+		corner              color.RGBA // at the bottom right, clear in halfClear; zero: not checked
+		plate               bool       // it reaches into the clear half
+	}{
+		{name: "opaque", img: opaque, corner: color.RGBA{B: 255, A: 255}},
+		{name: "partly clear", img: halfClear, transparent: true, cutOut: true, corner: white},
+		{name: "palette with a clear color", img: palette, transparent: true, cutOut: true, corner: white},
+		{name: "very wide", img: image.NewGray(image.Rect(0, 0, 4000, 3))},
+		{name: "very tall", img: image.NewGray(image.Rect(0, 0, 1, 3000))},
+		{name: "one pixel", img: image.NewGray(image.Rect(0, 0, 1, 1))},
+		{name: "thin outline", img: halfClear, style: outline(stickerbot.OutlineThin), transparent: true, cutOut: true, corner: tint},
+		{name: "thick outline", img: halfClear, style: outline(stickerbot.OutlineThick), transparent: true, cutOut: true, corner: tint},
+		{name: "text with a contour", img: halfClear, style: text(stickerbot.LetteringContour), transparent: true, cutOut: true, corner: white},
+		{name: "text on a plate", img: opaque, style: text(stickerbot.LetteringPlate), corner: color.RGBA{B: 255, A: 255}},
+		{name: "plate on a partly clear picture", img: halfClear, style: text(stickerbot.LetteringPlate), transparent: true, cutOut: true, corner: tint, plate: true},
+		{name: "outline and text", img: halfClear, style: all, transparent: true, cutOut: true, corner: tint, plate: true},
+	}
+	made := map[string]string{} // the look by the sticker: every one is another picture
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var src bytes.Buffer
@@ -67,19 +84,46 @@ func TestPreviewMatchesTheAddedSticker(t *testing.T) {
 			}, "most_stickers_bot", stickerbot.Titles{Stickers: "s", Mosaic: "m"})
 			u := stickerbot.User{ID: "user-1", TgID: 1}
 
-			preview, err := svc.PreviewSticker(t.Context(), u, "f")
+			pic := stickerbot.Picture{FileID: "f", Style: tt.style}
+			preview, err := svc.PreviewSticker(t.Context(), u, pic)
 			require.NoError(t, err)
-			_, err = svc.AddSticker(t.Context(), u, "f", []string{"🔥"})
+			_, err = svc.AddSticker(t.Context(), u, pic, []string{"🔥"})
 			require.NoError(t, err)
 
-			require.Equal(t, tt.transparent, preview.Transparent)
+			require.Equal(t, []bool{tt.transparent, tt.cutOut}, []bool{preview.Transparent, preview.CutOut})
 			require.Len(t, sets.png, 1)
-			want, transparent, err := imaging.Converter{}.OnWhite(t.Context(), sets.png[0])
+			require.Empty(t, made[string(sets.png[0])], "looks like another one")
+			made[string(sets.png[0])] = tt.name
+			want, err := imaging.Converter{}.Flatten(t.Context(), sets.png[0], tt.style)
 			require.NoError(t, err)
-			require.Equal(t, tt.transparent, transparent)
-			require.Equal(t, want, preview.PNG)
+			require.Equal(t, want, preview)
+			shown, err := png.Decode(bytes.NewReader(preview.PNG))
+			require.NoError(t, err)
+			if tt.corner != (color.RGBA{}) {
+				last := shown.Bounds().Max.Sub(image.Pt(1, 1))
+				require.Equal(t, tt.corner, color.RGBAModel.Convert(shown.At(last.X, last.Y)))
+			}
+			if tt.plate {
+				b := shown.Bounds()
+				clearHalf := image.Rect(b.Dx()/2+20, 0, b.Dx(), b.Dy()) // past an outline of the solid one
+				require.Greater(t, count(shown, clearHalf, white), 1000, "the plate stands out")
+				require.Greater(t, count(shown, clearHalf, tint), 1000, "from the background")
+			}
 		})
 	}
+}
+
+// count is how many pixels of img in r have the color c.
+func count(img image.Image, r image.Rectangle, c color.RGBA) int {
+	n := 0
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if color.RGBAModel.Convert(img.At(x, y)) == c {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // tiles keeps the pictures a new set was made of.

@@ -67,9 +67,9 @@ func (s *Service) generatedCounter(ctx context.Context, u User, cur Pack) (bool,
 // the @bot suffix is ignored: a rename may have added or dropped it.
 func (s *Service) continues(title, prev string) bool {
 	for _, counted := range []bool{true, false} {
-		next := nextTitle(s.baseTitle(prev), counted)
+		next := nextTitle(s.ShortTitle(prev), counted)
 		for _, pro := range []bool{true, false} {
-			if s.baseTitle(s.packTitle(next, pro)) == s.baseTitle(title) {
+			if s.ShortTitle(s.packTitle(next, pro)) == s.ShortTitle(title) {
 				return true
 			}
 		}

@@ -19,6 +19,9 @@ func TestGrids(t *testing.T) {
 		{"landscape 4:3", 800, 600, []stickerbot.Grid{{3, 2}, {5, 4}, {7, 5}, {8, 6}}},
 		{"portrait", 600, 800, []stickerbot.Grid{{2, 3}, {4, 5}, {5, 7}, {6, 8}}},
 		{"panorama", 4000, 500, []stickerbot.Grid{{8, 1}, {10, 1}}},
+		{"a line", 25_000_000, 1, []stickerbot.Grid{{10, 1}}},
+		{"a standing line", 1, 25_000_000, []stickerbot.Grid{{1, 10}}},
+		{"one pixel", 1, 1, []stickerbot.Grid{{3, 3}, {4, 4}, {6, 6}, {7, 7}}},
 		{"empty", 0, 100, nil},
 	}
 	for _, tt := range tests {
@@ -30,6 +33,30 @@ func TestGrids(t *testing.T) {
 				require.True(t, g.Valid(), g.String())
 			}
 		})
+	}
+}
+
+// Whatever the proportions, there is a grid to offer: a picture with a size never
+// ends in ErrBadGrid.
+func TestGrids_neverEmpty(t *testing.T) {
+	t.Parallel()
+	const pixels = 25_000_000 // the largest picture the converter takes
+	check := func(w, h int) {
+		grids := stickerbot.Grids(w, h)
+		require.NotEmpty(t, grids, "%d×%d", w, h)
+		for _, g := range grids {
+			require.True(t, g.Valid(), "%d×%d: %s", w, h, g)
+		}
+	}
+	for w := 1; w <= 300; w++ {
+		for h := 1; h <= 300; h++ {
+			check(w, h)
+		}
+	}
+	for long := 1; long <= pixels; long += long/50 + 1 {
+		check(long, 1)
+		check(1, long)
+		check(long, pixels/long)
 	}
 }
 

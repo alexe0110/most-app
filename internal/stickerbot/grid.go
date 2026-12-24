@@ -32,9 +32,6 @@ func (g Grid) Valid() bool {
 
 func (g Grid) String() string { return fmt.Sprintf("%d×%d", g.Cols, g.Rows) }
 
-// gridTargets are the approximate tile counts offered, from small to the maximum.
-var gridTargets = [...]float64{8, 18, 32, MaxMosaicTiles}
-
 // Grids offers mosaic sizes for an image of w×h pixels: grids close to the
 // image's proportions with about 8, 18, 32 and 50 tiles, smallest first,
 // without repeats. A very long image gets fewer options, since a side is capped.
@@ -44,7 +41,7 @@ func Grids(w, h int) []Grid {
 	}
 	ratio := float64(w) / float64(h)
 	var out []Grid
-	for _, target := range gridTargets {
+	for _, target := range [...]float64{8, 18, 32, MaxMosaicTiles} {
 		g := Grid{Cols: clampSide(math.Round(math.Sqrt(target * ratio)))}
 		g.Rows = clampSide(math.Round(float64(g.Cols) / ratio))
 		for g.Tiles() > MaxMosaicTiles {

@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"strconv"
 )
 
 // Stickers holds the settings of Most Stickers (cmd/stickerbot). It reads the
@@ -74,7 +73,7 @@ func LoadStickers() (Stickers, error) {
 	if err != nil {
 		return Stickers{}, err
 	}
-	feedbackChatID, err := parseFeedbackChatID(os.Getenv("FEEDBACK_CHAT_ID"))
+	feedbackChatID, err := optionalInt("FEEDBACK_CHAT_ID", os.Getenv("FEEDBACK_CHAT_ID"))
 	if err != nil {
 		return Stickers{}, err
 	}
@@ -121,26 +120,4 @@ func (c Stickers) validate() error {
 		return fmt.Errorf("STICKER_SUPPORT: must not be empty")
 	}
 	return nil
-}
-
-func optionalInt(key, raw string) (int64, error) {
-	if raw == "" {
-		return 0, nil
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%s: not a number", key)
-	}
-	return v, nil
-}
-
-func optionalBool(key, raw string) (bool, error) {
-	if raw == "" {
-		return false, nil
-	}
-	v, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("%s: not true or false", key)
-	}
-	return v, nil
 }

@@ -1,6 +1,3 @@
-// Package telegram is the Telegram adapter of Most Stickers: the inbound
-// handlers that turn updates into stickerbot.Service calls, and the outbound
-// adapters (Files, Sets, Payments) over the Bot API.
 package telegram
 
 import (
@@ -223,7 +220,7 @@ func (h *handlers) routes() []route {
 		{cbEmoji, h.onEmojiButton}, {cbRetryEmoji, h.onRetryEmoji}, {cbMosaic, h.onMosaic}, {cbGrid, h.onGrid},
 		{cbMakeMosaic, h.onMakeMosaic},
 		{cbRetryView, h.onRetryPreview}, {cbAdd, h.onAdd}, {cbImageCancel, h.onImageCancel},
-		{cbBackEmoji, h.onBackToEmoji}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
+		{cbBackEmoji, h.onBackToEmoji}, {cbStyle, h.onStyle}, {cbCopy, h.onCopy}, {cbDelSticker, h.onDeleteSticker},
 		{cbPack, h.onPack}, {cbMakeCur, h.onMakeCurrent}, {cbRemoveYes, h.onRemoveYes},
 		{cbRemove, h.onRemove}, {cbList, h.onList}, {cbBuy, h.onBuy}, {cbTitleCancel, h.onTitleCancel},
 		{cbWipeAsk, h.onWipeAsk}, {cbWipeYes, h.onWipeYes}, {cbWipeNo, h.onWipeNo},

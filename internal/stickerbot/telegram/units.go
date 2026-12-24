@@ -6,6 +6,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
 // The numbers of the texts, with their units. The limits come from the constants
@@ -21,6 +22,9 @@ func limit(n int, one, many string) string { return counted(n, one, many, many) 
 
 // titleLimit is the longest title a user may type: «до 45 символов».
 func titleLimit(chars int) string { return limit(chars, limitChar, limitChars) }
+
+// textLimit is the longest text for a sticker: «до 40 символов».
+func textLimit() string { return limit(stickerbot.MaxStickerText, limitChar, limitChars) }
 
 // pixelLimit is the largest picture the bot reads.
 func pixelLimit() string {

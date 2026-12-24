@@ -45,7 +45,7 @@ func TestPreview_captionNotEdited(t *testing.T) {
 				moved := e.api.lastText(t)
 				require.Contains(t, moved.form["text"], "Эмодзи: 😎")
 				require.NotContains(t, moved.form["text"], "белые", "no picture to speak of")
-				require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, moved.labels(t))
+				require.Equal(t, []string{retryIt, addIt, emojiIt, styleIt, cancelIt}, moved.labels(t))
 				e.press(moved.named(t, addIt))
 			}
 			require.Equal(t, [][]string{{"😎"}}, e.emoji())
@@ -64,7 +64,7 @@ func TestPreview_addFailsAfterThePhotoWasDeleted(t *testing.T) {
 	e.press(preview.named(t, addIt))
 
 	failed := e.api.lastText(t)
-	require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, failed.labels(t))
+	require.Equal(t, []string{retryIt, addIt, emojiIt, styleIt, cancelIt}, failed.labels(t))
 	e.sets.Fail("Upload", nil)
 	e.press(failed.named(t, retryIt))
 	require.Len(t, e.api.all("sendPhoto"), 2)
@@ -91,7 +91,7 @@ func TestPreview_photoDeletedWhileAdding(t *testing.T) {
 
 	failed := e.api.lastText(t)
 	require.Equal(t, "sendMessage", failed.method)
-	require.Equal(t, []string{retryIt, addIt, emojiIt, cancelIt}, failed.labels(t))
+	require.Equal(t, []string{retryIt, addIt, emojiIt, styleIt, cancelIt}, failed.labels(t))
 }
 
 // «Add» while the user's one image slot is taken adds nothing and keeps the

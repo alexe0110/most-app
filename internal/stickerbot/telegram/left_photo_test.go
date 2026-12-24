@@ -84,6 +84,22 @@ func TestLeftPhotoIsDeleted(t *testing.T) {
 			instead: "sendMessage", shown: "Эмодзи: 😎",
 		},
 		{
+			name: "a text for the sticker typed", photo: sticker,
+			act: func(e *env, _ *stickerbottest.Script, _ call) {
+				e.choose(styleIt, addTextIt)
+				e.text("Мяу")
+			},
+			instead: "sendMessage", shown: "Добавить этот стикер",
+		},
+		{
+			name: "a text typed, its status not sent", photo: sticker, sends: []answer{serverError()},
+			act: func(e *env, _ *stickerbottest.Script, _ call) {
+				e.choose(styleIt, addTextIt)
+				e.text("Мяу")
+			},
+			instead: "sendPhoto", shown: "Добавить этот стикер",
+		},
+		{
 			name: "status of adding the sticker", photo: sticker, captions: []answer{serverError()},
 			act:     func(e *env, _ *stickerbottest.Script, p call) { e.press(p.named(e.t, addIt)) },
 			instead: "sendMessage", shown: "Создал пак",

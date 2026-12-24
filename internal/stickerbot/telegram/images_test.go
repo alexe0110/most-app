@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/stickerbot"
 	"github.com/alexe0110/most-app/internal/stickerbot/stickerbottest"
 )
 
@@ -60,7 +61,7 @@ type recordingConverter struct {
 	files chan string
 }
 
-func (c recordingConverter) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+func (c recordingConverter) Sticker(ctx context.Context, data []byte, style stickerbot.Style) ([]byte, error) {
 	c.files <- string(data)
-	return c.FakeConverter.Sticker(ctx, data)
+	return c.FakeConverter.Sticker(ctx, data, style)
 }

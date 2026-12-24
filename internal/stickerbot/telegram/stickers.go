@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -44,7 +45,7 @@ func (h *handlers) onSticker(ctx context.Context, b *bot.Bot, upd *models.Update
 	}
 	tok := h.st.put(d)
 	if _, err := out.TrySend(ctx, m.Chat.ID, text, tg.WithKeyboard(draftKeyboard(tok, d))); err != nil {
-		out.LogFailure(ctx, logLevel(err), "offer sticker", err)
+		out.LogFailure(ctx, slog.LevelWarn, "offer sticker", err)
 		h.st.drafts.Delete(tok)
 	}
 }

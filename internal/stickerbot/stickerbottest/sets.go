@@ -12,9 +12,6 @@ import (
 	"github.com/alexe0110/most-app/internal/stickerbot"
 )
 
-// maxEmojiSet is Telegram's size of a custom-emoji set.
-const maxEmojiSet = 200
-
 // FakeSets is Telegram's sticker set API in memory, with its limits. Its Script
 // scripts the methods "Upload", "Create", "Add", "Get", "DeleteSticker",
 // "DeleteSet", "SetTitle", "SetStickerCover" and "SetEmojiCover".
@@ -23,8 +20,6 @@ type FakeSets struct {
 	mu   sync.Mutex // guards every field below
 	seq  int
 	Sets map[string]*FakeSet
-	// Taken are names Telegram reports as occupied by someone else.
-	Taken map[string]bool
 	// TakeNext makes this many next Create calls report a taken name.
 	TakeNext int
 	// NextUnique is the unique id of the next added sticker instead of a new
@@ -62,7 +57,7 @@ var _ stickerbot.Sets = (*FakeSets)(nil)
 
 // NewFakeSets returns an empty Telegram.
 func NewFakeSets() *FakeSets {
-	return &FakeSets{Sets: map[string]*FakeSet{}, Taken: map[string]bool{}}
+	return &FakeSets{Sets: map[string]*FakeSet{}}
 }
 
 // Set returns a copy of a set, nil if it does not exist.
@@ -129,7 +124,7 @@ func (f *FakeSets) Create(ctx context.Context, s stickerbot.NewSet) error {
 		f.TakeNext--
 		return stickerbot.ErrNameTaken
 	}
-	if _, ok := f.Sets[s.Name]; ok || f.Taken[s.Name] {
+	if _, ok := f.Sets[s.Name]; ok {
 		return stickerbot.ErrNameTaken
 	}
 	if !strings.Contains(s.Name, "_by_") {
@@ -169,11 +164,7 @@ func (f *FakeSets) Add(ctx context.Context, user int64, name string, st stickerb
 	if !ok || set.Owner != user {
 		return stickerbot.ErrSetGone
 	}
-	limit := stickerbot.MaxPackStickers
-	if set.Kind == stickerbot.KindMosaic {
-		limit = maxEmojiSet
-	}
-	if len(set.Stickers) >= limit {
+	if len(set.Stickers) >= stickerbot.MaxPackStickers {
 		return stickerbot.ErrSetFull
 	}
 	f.appendLocked(set, st)

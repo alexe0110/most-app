@@ -181,7 +181,7 @@ func batchEnd(ctx, next context.Context) error {
 func (s *Service) addPatiently(ctx, starts context.Context, u User, file string, emoji []string) (Added, error) {
 	busy, limited := 0, false
 	for {
-		added, err := s.AddSticker(ctx, u, file, emoji)
+		added, err := s.AddSticker(ctx, u, Picture{FileID: file}, emoji)
 		var rl *RateLimitedError
 		var wait time.Duration
 		switch {

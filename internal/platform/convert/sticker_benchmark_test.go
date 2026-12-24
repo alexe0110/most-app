@@ -159,7 +159,7 @@ func benchmarkStickerWave(b *testing.B, path string, mosaic bool, n int) {
 					outputs[j], err = TilesPNG(ctx, data, 10, 5, 100, stickerLimit)
 				} else {
 					var out []byte
-					out, err = StickerPNG(ctx, data, stickerSide, stickerLimit)
+					out, err = StickerPNG(ctx, data, plainSticker)
 					outputs[j] = [][]byte{out}
 				}
 				if err != nil {

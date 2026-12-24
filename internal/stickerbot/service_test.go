@@ -58,7 +58,7 @@ func TestImagesInMemoryAreBounded(t *testing.T) {
 	for i := range users {
 		wg.Go(func() {
 			u := stickerbot.User{ID: stickerbot.UserID("user-" + strconv.Itoa(i)), TgID: int64(1000 + i)}
-			_, err := svc.AddSticker(t.Context(), u, "photo", smile)
+			_, err := svc.AddSticker(t.Context(), u, pic("photo"), smile)
 			errs <- err
 		})
 	}
@@ -98,18 +98,22 @@ func (f *faultyImages) Download(_ context.Context, fileID string) ([]byte, error
 	return []byte(fileID), nil
 }
 
-func (f *faultyImages) Sticker(ctx context.Context, data []byte) ([]byte, error) {
+func (f *faultyImages) Sticker(ctx context.Context, data []byte, style stickerbot.Style) ([]byte, error) {
 	if f.mode != "download" && f.fail() {
 		if f.mode == "panic" {
 			panic("decoder bug")
 		}
 		return nil, errImage
 	}
-	return stickerbottest.FakeConverter{}.Sticker(ctx, data)
+	return stickerbottest.FakeConverter{}.Sticker(ctx, data, style)
 }
 
-func (f *faultyImages) OnWhite(ctx context.Context, sticker []byte) ([]byte, bool, error) {
-	return stickerbottest.FakeConverter{}.OnWhite(ctx, sticker)
+func (f *faultyImages) Flatten(ctx context.Context, sticker []byte, style stickerbot.Style) (stickerbot.Preview, error) {
+	return stickerbottest.FakeConverter{}.Flatten(ctx, sticker, style)
+}
+
+func (f *faultyImages) MissingGlyphs(text string) ([]rune, error) {
+	return stickerbottest.FakeConverter{}.MissingGlyphs(text)
 }
 
 func (f *faultyImages) Size(ctx context.Context, data []byte) (int, int, error) {
@@ -147,7 +151,7 @@ func TestImageSlotIsReturned(t *testing.T) {
 						err = errImage
 					}
 				}()
-				_, err = svc.AddSticker(ctx, alice, "photo", smile)
+				_, err = svc.AddSticker(ctx, alice, pic("photo"), smile)
 				return err
 			}
 			for range stickerbot.MaxImageJobs {
@@ -172,7 +176,7 @@ func TestImageSlotWaitRespectsContext(t *testing.T) {
 	for i := range stickerbot.MaxImageJobs {
 		wg.Go(func() {
 			u := stickerbot.User{ID: stickerbot.UserID("user-" + strconv.Itoa(i)), TgID: int64(1000 + i)}
-			_, _ = svc.AddSticker(t.Context(), u, "photo", smile) // only holds a slot
+			_, _ = svc.AddSticker(t.Context(), u, pic("photo"), smile) // only holds a slot
 		})
 	}
 	for range stickerbot.MaxImageJobs {
@@ -181,7 +185,7 @@ func TestImageSlotWaitRespectsContext(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	_, err := svc.AddSticker(ctx, alice, "photo", smile)
+	_, err := svc.AddSticker(ctx, alice, pic("photo"), smile)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	close(files.open)
@@ -217,7 +221,7 @@ func TestImageSlotCoversUploadAndReturnsAfterCheck(t *testing.T) {
 					_, err := svc.MakeMosaic(t.Context(), alice, "photo", stickerbot.Grid{Cols: 2, Rows: 1}, stickerbot.UseFree)
 					done <- err
 				} else {
-					_, err := svc.AddSticker(t.Context(), alice, "photo", smile)
+					_, err := svc.AddSticker(t.Context(), alice, pic("photo"), smile)
 					done <- err
 				}
 			}()

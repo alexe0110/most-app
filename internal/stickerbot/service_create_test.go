@@ -93,7 +93,7 @@ func TestCreatePackSettlesTelegramAndTheStore(t *testing.T) {
 			e := defaultEnv()
 			tt.setup(e)
 
-			got, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
+			got, err := e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 
 			require.ErrorIs(t, err, tt.want)
 			requireOutcome(t, e, tt.after)
@@ -116,7 +116,7 @@ func TestAddStickerKeepsAnUnconfirmedSet(t *testing.T) {
 	gate := e.sets.Block("Get")
 	errs := make(chan error, 1)
 	go func() {
-		_, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
+		_, err := e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 		errs <- err
 	}()
 	gate.RequireEntered(t)
@@ -136,7 +136,7 @@ func TestAddStickerExpiresWhilePackIsStored(t *testing.T) {
 	defer cancel()
 	errs := make(chan error, 1)
 	go func() {
-		_, err := e.svc.AddSticker(ctx, alice, "a", smile)
+		_, err := e.svc.AddSticker(ctx, alice, pic("a"), smile)
 		errs <- err
 	}()
 	deadline := gate.RequireEntered(t)
@@ -160,7 +160,7 @@ func TestAddStickerRetriesTakenName(t *testing.T) {
 	for _, tt := range tests {
 		e := defaultEnv()
 		e.sets.TakeNext = tt.taken
-		got, err := e.svc.AddSticker(context.Background(), alice, "a", smile)
+		got, err := e.svc.AddSticker(context.Background(), alice, pic("a"), smile)
 		if !tt.ok {
 			require.ErrorIs(t, err, stickerbot.ErrNameTaken)
 			continue
@@ -246,7 +246,7 @@ func TestContinuationNumber(t *testing.T) {
 			}
 			e.fillCurrent(t)
 
-			got, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+			got, err := e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 
 			require.NoError(t, err)
 			require.True(t, got.NewPack)
@@ -265,7 +265,7 @@ func TestContinuationNumberUnknown(t *testing.T) {
 	boom := errors.New("boom")
 	e.repo.Fail("OtherStickerTitles", boom)
 
-	_, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+	_, err := e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 
 	require.ErrorIs(t, err, boom)
 	require.Equal(t, 2, e.sets.Count("Create"), "no pack is made under a guessed title")

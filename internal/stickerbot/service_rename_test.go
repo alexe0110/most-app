@@ -20,7 +20,7 @@ func (e *env) namedPack(t *testing.T, title string) stickerbot.Pack {
 	t.Helper()
 	_, err := e.svc.StartNewPack(t.Context(), alice, title)
 	require.NoError(t, err)
-	added, err := e.svc.AddSticker(t.Context(), alice, "a", smile)
+	added, err := e.svc.AddSticker(t.Context(), alice, pic("a"), smile)
 	require.NoError(t, err)
 	return added.Pack
 }

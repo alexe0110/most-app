@@ -58,6 +58,9 @@ func (e *env) advance(d time.Duration) {
 	e.now = e.now.Add(d)
 }
 
+// pic is a picture as it is, without anything added.
+func pic(fileID string) stickerbot.Picture { return stickerbot.Picture{FileID: fileID} }
+
 // parallel runs fn n times at once, released together, for races (run with -race).
 func parallel(n int, fn func(i int)) {
 	var wg sync.WaitGroup

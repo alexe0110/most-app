@@ -57,7 +57,7 @@ func Load() (Config, error) {
 		publicURL = devPublicURL
 	}
 
-	feedbackChatID, err := parseFeedbackChatID(os.Getenv("FEEDBACK_CHAT_ID"))
+	feedbackChatID, err := optionalInt("FEEDBACK_CHAT_ID", os.Getenv("FEEDBACK_CHAT_ID"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -214,23 +214,35 @@ const (
 // offers Google Drive only.
 func (c Config) YandexEnabled() bool { return c.YandexClientID != "" }
 
-// parseFeedbackChatID reads FEEDBACK_CHAT_ID; empty means feedback is off.
-func parseFeedbackChatID(raw string) (int64, error) {
-	if raw == "" {
-		return 0, nil
-	}
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("FEEDBACK_CHAT_ID: not a number")
-	}
-	return id, nil
-}
-
 func getenv(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
 	}
 	return def
+}
+
+// optionalInt reads a whole number; empty is zero.
+func optionalInt(key, raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: not a number", key)
+	}
+	return v, nil
+}
+
+// optionalBool reads a switch; empty is false.
+func optionalBool(key, raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s: not true or false", key)
+	}
+	return v, nil
 }
 
 // INTAKE_GUARD values: off keeps every replica taking updates, the behavior

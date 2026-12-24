@@ -69,7 +69,7 @@ func TestAlbumScreensExpire(t *testing.T) {
 		time.Sleep(draftTTL)
 		m.tap(ask)
 		m.tap(retry)
-		m.h.onText(tg.ContextWithUserID(context.Background(), "7"), m.b, typedEmoji("🔥"))
+		m.h.onText(tg.ContextWithUserID(context.Background(), "7"), m.b, typed("🔥"))
 		time.Sleep(time.Minute)
 		synctest.Wait()
 

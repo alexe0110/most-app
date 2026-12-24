@@ -31,7 +31,7 @@ var (
 	ErrUnsupportedFormat = errors.New("convert: unsupported image format")
 	ErrImageTooLarge     = errors.New("convert: image exceeds pixel limit")
 	ErrInvalidFormat     = errors.New("convert: invalid output format")
-	ErrInvalidTarget     = errors.New("convert: target size must be positive")
+	ErrInvalidTarget     = errors.New("convert: target size out of range")
 )
 
 // A4 page and margin, in millimetres.

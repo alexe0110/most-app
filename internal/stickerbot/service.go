@@ -159,8 +159,9 @@ func CleanTitle(title string) (string, error) {
 	return title, nil
 }
 
-// baseTitle undoes packTitle's suffix.
-func (s *Service) baseTitle(title string) string {
+// ShortTitle is a pack title without the @bot suffix that packTitle adds on the
+// free plan: the user's part of it, for messages and for naming the next pack.
+func (s *Service) ShortTitle(title string) string {
 	return strings.TrimSuffix(title, s.attribution())
 }
 
@@ -244,6 +245,3 @@ func (l *userLocks) release(user UserID, ul *userLock) {
 		delete(l.m, user)
 	}
 }
-
-// ShortTitle is a pack title without the free plan's @bot suffix, for messages.
-func (s *Service) ShortTitle(title string) string { return s.baseTitle(title) }

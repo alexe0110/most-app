@@ -75,7 +75,7 @@ const (
 	textFirstDoc = "Сохранил. Чтобы найти его потом, напиши слово из названия — или открой /list."
 
 	textChooseCategory      = "В какую категорию сохранить?"
-	textChooseCategoryGroup = "Выбери категорию для %d %s:" // files in the album, plural("файл")
+	textChooseCategoryGroup = "Выбери категорию для %d файлов:" // no plural(): shown for 2+ files, the pending cap (20) keeps it below 21
 	textChooseCategoryAlbum = "Выбери категорию для альбома:"
 	textAlbumChoice         = "Альбом: %d %s. Что сделать?"                       // count, plural("изображение")
 	textAlbumDuplicates     = "Уже есть у тебя: %d"                               // %d = duplicate files
@@ -169,10 +169,6 @@ const (
 	pluralDocumentOne  = "документ"
 	pluralDocumentFew  = "документа"
 	pluralDocumentMany = "документов"
-
-	pluralFileOne  = "файл"
-	pluralFileFew  = "файла"
-	pluralFileMany = "файлов"
 
 	pluralImageOne  = "изображение"
 	pluralImageFew  = "изображения"

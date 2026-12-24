@@ -42,17 +42,17 @@ func TestConverter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []int{640, 480}, []int{w, h})
 
-	st, err := c.Sticker(ctx, data)
+	st, err := c.Sticker(ctx, data, stickerbot.Style{})
 	require.NoError(t, err)
 	cfg, err := png.DecodeConfig(bytes.NewReader(st))
 	require.NoError(t, err)
 	require.Equal(t, 512, cfg.Width)
 	require.Equal(t, 384, cfg.Height)
 
-	preview, transparent, err := c.OnWhite(ctx, st)
+	preview, err := c.Flatten(ctx, st, stickerbot.Style{})
 	require.NoError(t, err)
-	require.True(t, transparent)
-	cfg, err = png.DecodeConfig(bytes.NewReader(preview))
+	require.True(t, preview.Transparent)
+	cfg, err = png.DecodeConfig(bytes.NewReader(preview.PNG))
 	require.NoError(t, err)
 	require.Equal(t, []int{512, 384}, []int{cfg.Width, cfg.Height})
 
@@ -106,7 +106,7 @@ func TestConverterErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := c.Size(t.Context(), tt.data)
 			require.ErrorIs(t, err, tt.want)
-			_, err = c.Sticker(t.Context(), tt.data)
+			_, err = c.Sticker(t.Context(), tt.data, stickerbot.Style{})
 			require.ErrorIs(t, err, tt.want)
 			_, err = c.Tiles(t.Context(), tt.data, stickerbot.Grid{Cols: 2, Rows: 1})
 			require.ErrorIs(t, err, tt.want)
@@ -114,10 +114,20 @@ func TestConverterErrors(t *testing.T) {
 			require.ErrorIs(t, err, tt.want)
 			_, err = c.Cover(t.Context(), tt.data)
 			require.ErrorIs(t, err, tt.want)
-			_, _, err = c.OnWhite(t.Context(), tt.data)
+			_, err = c.Flatten(t.Context(), tt.data, stickerbot.Style{})
 			require.ErrorIs(t, err, tt.want)
 		})
 	}
+}
+
+// The user is asked for a shorter text, and hears which characters to leave out.
+func TestConverterText(t *testing.T) {
+	c := imaging.Converter{}
+	_, err := c.Sticker(t.Context(), pngOf(t, 100, 100), stickerbot.Style{Text: "Достопримечательность"})
+	require.ErrorIs(t, err, stickerbot.ErrTextDoesNotFit)
+	missing, err := c.MissingGlyphs("Сәлем 🔥")
+	require.NoError(t, err)
+	require.Equal(t, []rune("ә🔥"), missing)
 }
 
 func TestConverterSizeOversizedImage(t *testing.T) {
@@ -127,7 +137,7 @@ func TestConverterSizeOversizedImage(t *testing.T) {
 	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
 	_, _, err := (imaging.Converter{}).Size(t.Context(), data)
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
-	_, err = (imaging.Converter{}).Sticker(t.Context(), data)
+	_, err = (imaging.Converter{}).Sticker(t.Context(), data, stickerbot.Style{})
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
 	_, err = (imaging.Converter{}).Tiles(t.Context(), data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, stickerbot.ErrImageTooLarge)
@@ -142,7 +152,7 @@ func TestConverterCanceled(t *testing.T) {
 	data := pngOf(t, 4, 3)
 	_, _, err := c.Size(ctx, data)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = c.Sticker(ctx, data)
+	_, err = c.Sticker(ctx, data, stickerbot.Style{})
 	require.ErrorIs(t, err, convert.ErrTimeout)
 	_, err = c.Tiles(ctx, data, stickerbot.Grid{Cols: 2, Rows: 1})
 	require.ErrorIs(t, err, convert.ErrTimeout)
