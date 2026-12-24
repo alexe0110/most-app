@@ -68,30 +68,23 @@ flowchart LR
 - **Документ с неизвестным MIME в Most Stickers.** До вопроса об эмодзи бот под слотом читает только размер. Слота нет — всё равно спрашивает: файл проверит превью. В черновике остаются идентификатор файла, оформление стикера и, если открывали мозаику, размер картинки.
 - **Рестарт** сбрасывает только ограничители.
 
-**Путь операции конвертера и «О файле»:**
-
-1. Бот берёт слот; дальше его несёт `ctx`.
-2. `platform/tg` скачивает: `DownloadAdmitted` — один файл, `DownloadAllAdmitted` — несколько по порядку, с общими лимитом байт и сроком. Без слота — отказ.
-3. `platform/fileop` проверяет лимиты, ограничивает время, сверяет очищенную копию с оригиналом и возвращает результат с числом страниц и размером картинки.
-4. `platform/convert` читает и пишет форматы.
-
-Шаги 2–4 не привязаны к боту: названия файлов, тексты, сессии, сохранение и замена остаются у него. Most Stickers и подсчёт страниц PDF при загрузке в облако вызывают `convert` напрямую.
+**Путь операции конвертера и «О файле»:** слот в `ctx` → `tg.DownloadAdmitted` или `tg.DownloadAllAdmitted` → `platform/fileop` → `platform/convert`; подробности — в комментариях пакетов. Most Stickers и подсчёт страниц PDF при загрузке в облако вызывают `convert` напрямую.
 
 Где доступны операции:
 
 | Операция | Документ Most Files: карточка, выбор категории | `/convert` | Most Tools | `fileop` |
 |---|---|---|---|---|
-| Фото в PDF | одна картинка | несколько, в том числе альбом | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
-| Альбом в PDF | кнопкой под новым альбомом, в карточке нет | как фото в PDF | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
-| Сжать картинку | готовые лимиты, в JPG | готовые и свой лимит; PNG — в JPG или PNG | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `Compress` |
+| Фото в PDF | да | да | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
+| Альбом в PDF | только у нового альбома | да | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `PhotosToPDF` |
+| Сжать картинку | да | да | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `Compress` |
 | WEBP в JPG | да | нет | план, [#214](https://github.com/alexe0110/most-app/issues/214) | `ToJPG` |
 | Повернуть PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Rotate` |
 | Оставить или убрать страницы | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `SelectPages` |
 | Склеить PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `Merge` |
 | Показать метаданные | только в выборе категории | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Inspect` |
-| Очистить метаданные | с экрана «О файле» | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `CleanRefusal`, `Clean` |
+| Очистить метаданные | только в выборе категории | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `CleanRefusal`, `Clean` |
 
-Экраны и форматы — в [converter.md](products/most-files/converter.md); лимиты размеров, измерения и откат — в [operations.md](operations.md#ресурсы-обработки-файлов).
+Кнопки, готовые лимиты и форматы — в [converter.md](products/most-files/converter.md) и [saving.md](products/most-files/saving.md#альбом); лимиты размеров, измерения и откат — в [operations.md](operations.md#ресурсы-обработки-файлов).
 
 ### Стек
 
@@ -130,8 +123,8 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | входящие адаптеры между собой | — | друг друга: связь через порты домена | не проверяется |
 | `docsbottest`, `stickerbottest`, `starstest` | домен, `stars`, SDK | — ; сами импортируются только из `_test.go` | одноимённые |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот | `platform` |
-| `internal/platform/stars` | stdlib | `go-telegram/bot`, другие `platform/*`: его импортирует домен бота | `stars` |
 | `internal/platform/fileop` | stdlib, `platform/convert` | `go-telegram/bot`, другие `platform/*`: слот и скачивание — у вызывающего | `fileop` |
+| `internal/platform/stars` | stdlib | `go-telegram/bot`, другие `platform/*`: его импортирует домен бота | `stars` |
 | `internal/<бот>`, `cmd/<бот>` | свой бот, `platform/*`, SDK | другой бот | `docsbotalone`, `stickerbotalone` |
 | `cmd/docsgen` | stdlib | весь `internal/`: env и меню команд читает из исходников | `docsgen` |
 
