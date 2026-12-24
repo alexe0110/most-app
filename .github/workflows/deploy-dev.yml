@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 # Each bot deploys after the core tests and its own; a failure in one bot does
-# not hold the other back.
+# not hold the others back.
 jobs:
   tests_core:
     uses: ./.github/workflows/tests.yml
@@ -29,6 +29,11 @@ jobs:
     with:
       scope: stickerbot
 
+  tests_toolsbot:
+    uses: ./.github/workflows/tests.yml
+    with:
+      scope: toolsbot
+
   deploy_docsbot:
     needs: [tests_core, tests_docsbot]
     uses: ./.github/workflows/railway.yml
@@ -44,5 +49,14 @@ jobs:
     with:
       environment: "Most / dev"
       bot: stickerbot
+      sha: ${{ github.sha }}
+    secrets: inherit
+
+  deploy_toolsbot:
+    needs: [tests_core, tests_toolsbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / dev"
+      bot: toolsbot
       sha: ${{ github.sha }}
     secrets: inherit
