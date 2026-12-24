@@ -155,4 +155,13 @@ func TestRenderEnvDocCoversEveryBot(t *testing.T) {
 	require.Contains(t, out, "## Most Stickers")
 	require.Contains(t, out, "| `STICKER_SUPPORT` | да |")
 	require.Contains(t, out, "| `TELEGRAM_TOKEN` | да |", "requirements of the shared validate are read")
+	_, tools, found := strings.Cut(out, "## Most Tools")
+	require.True(t, found)
+	for _, row := range []string{
+		"| `APP_ENV` | да | — |", "| `TELEGRAM_TOKEN` | да |", "| `TELEGRAM_BOT_USERNAME` | да |", "| `TOOLS_SUPPORT` | да |",
+		"| `PUBLIC_URL` | при TELEGRAM_MODE=webhook |", "| `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook |",
+	} {
+		require.Contains(t, tools, row)
+	}
+	require.NotContains(t, tools, "DATABASE_URL", "the bot has no database")
 }

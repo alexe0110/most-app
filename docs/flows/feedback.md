@@ -1,6 +1,6 @@
 # Обратная связь
 
-Как обращение пользователя попадает в чат команды и как ответ возвращается к нему в обоих ботах.
+Как обращение пользователя попадает в чат команды и как ответ возвращается к нему в Most Files и Most Stickers. В Most Tools [обращений через бота нет](../products/most-tools.md#решения).
 Читать перед изменением `platform/feedback`, `/feedback` или `/paysupport`.
 
 См. также: [экраны Most Files](../products/most-files/data.md#обратная-связь), [поддержка Most Stickers](../products/most-stickers.md#поддержка), [приватность](../security.md#обратная-связь), [настройка чата Most Stickers](../operations.md#поддержка-most-stickers).

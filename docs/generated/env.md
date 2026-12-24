@@ -56,3 +56,19 @@
 | `TELEGRAM_MODE` | нет | есть | polling \| webhook |
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |
 | `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | required in webhook mode |
+
+## Most Tools (`cmd/toolsbot`)
+
+Функция `config.LoadTools`.
+
+| Переменная | Обязательна | По умолчанию | Описание |
+|---|---|---|---|
+| `APP_ENV` | да | — | dev \| prod: each environment is a Telegram bot of its own |
+| `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
+| `PORT` | нет | есть | listen address, ":" + PORT |
+| `PUBLIC_URL` | при TELEGRAM_MODE=webhook | — | PublicURL is the base for the webhook. |
+| `TELEGRAM_BOT_USERNAME` | да | — | TelegramBotUsername is the username of this environment's bot, required: startup refuses a token that belongs to another bot. It is never taken from getMe, or a swapped token would pass unnoticed. |
+| `TELEGRAM_MODE` | нет | есть | polling \| webhook |
+| `TELEGRAM_TOKEN` | да | — | bot API token, required |
+| `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | required in webhook mode |
+| `TOOLS_SUPPORT` | да | — | Support is the non-personal support contact, an email or a support channel, never a staff member's account: /support shows it. The code cannot check it. |

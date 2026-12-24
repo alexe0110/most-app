@@ -18,6 +18,7 @@
 | Звёзды списаны, покупки нет; возврат | [Обращения](#платежи-most-stickers-обращения) |
 | Включить или выключить продажу мозаик | [Продажа мозаик](#продажа-мозаик-most-stickers) |
 | `sticker set left without a pack`, мозаика зависла | [Наборы без пака](#наборы-most-stickers-без-пака) |
+| Завести и выкатить Most Tools | [Запуск Most Tools](#запуск-most-tools) |
 
 ## Как работает
 
@@ -30,10 +31,13 @@ flowchart TD
     M --> TS["Tests: core"]
     M --> TD["Tests: docsbot"]
     M --> TT["Tests: stickerbot"]
+    M --> TL["Tests: toolsbot"]
     TS --> RD["railway up docsbot в dev"]
     TD --> RD
     TS --> RS["railway up stickerbot в dev"]
     TT --> RS
+    TS --> RT["railway up toolsbot в dev"]
+    TL --> RT
     W["Ручной запуск Deploy prod: ref и бот"] --> RV["resolve: ref → один SHA"]
     RV --> DP["Tests: core и бота на этом SHA"]
     DP --> AP["Подтверждение в environment"]
@@ -44,26 +48,26 @@ flowchart TD
 
 | Workflow | Когда | Что делает |
 |---|---|---|
-| Tests (`tests.yml`) | pull request и деплой | Части `core`, `docsbot`, `stickerbot` (`SCOPE_*` в `makefile`): `unit_tests` (сборка, `make test`, у ботов Docker-образ) и `integration_tests`. На pull request — все, в деплое — нужные |
+| Tests (`tests.yml`) | pull request и деплой | Части `core`, `docsbot`, `stickerbot`, `toolsbot` (`SCOPE_*` в `makefile`): `unit_tests` (сборка, `make test`, у ботов Docker-образ) и `integration_tests`. На pull request — все, в деплое — нужные |
 | Linters (`linters.yml`) | pull request, push в `main` | `golangci-lint`. Деплой его не ждёт |
 | Deploy dev (`deploy-dev.yml`) | push в `main` | Бот выкатывается после `core` и своих тестов. Новый запуск отменяет предыдущий |
 | Deploy prod (`deploy-prod.yml`) | вручную | Тестирует и выкатывает один SHA. Идущий запуск не отменяется; из ожидающих остаётся последний |
 | _Reusable / Railway deploy (`railway.yml`) | из двух предыдущих | Общий шаг деплоя одного бота |
 
-**Что держит деплой.** Тесты бота держат только его деплой. `core` не компилирует код ботов ([границы](architecture.md#слои-и-пакеты)), но держит оба деплоя, если в одном боте:
+**Что держит деплой.** Тесты бота держат только его деплой. `core` не компилирует код ботов ([границы](architecture.md#слои-и-пакеты)), но держит деплой всех ботов, если в одном из них:
 
-- сломана миграция: тестовая БД (`platform/db/dbtest`) применяет миграции обоих ботов;
+- сломана миграция: тестовая БД (`platform/db/dbtest`) применяет миграции Most Files и Most Stickers;
 - не обновлён `make sqlc` или `make docs`, ошибка в SQL, синтаксис в пакете `telegram`, меню команд не литералом;
 - сломаны импорты: нет зависимости в `go.mod` или пакета (`go mod tidy`), цикл или разные имена пакета в папке (`make test-scopes`).
 
 **Выкатить в prod:**
 
-1. Actions → Deploy prod → Run workflow: `ref` (ветка, тег, SHA; по умолчанию `main`), `bot` (`docsbot`, `stickerbot`, `all`).
+1. Actions → Deploy prod → Run workflow: `ref` (ветка, тег, SHA; по умолчанию `main`), `bot` (`docsbot`, `stickerbot`, `toolsbot`, `all`).
 2. `resolve` пишет SHA в summary. `ref` не найден или есть и тег, и ветка с этим именем — передай SHA.
 3. После тестов подтверди деплой в environment `Most / production`.
 4. Успех: `starting` с `revision` = SHA, `/readyz` 200. `revision` = `unknown` — образ без файла `REVISION`.
 
-Шаг деплоя падает до выката, если: нет переменной сервиса, у ботов один сервис, SHA неполный, дерево не совпадает с SHA. `REVISION` не добавляй в `.gitignore`, `.railwayignore`, `.dockerignore`.
+Шаг деплоя падает до выката, если: не задана переменная сервиса этого бота, у двух ботов один сервис, SHA неполный, дерево не совпадает с SHA. Пустая переменная другого бота не мешает: он просто ещё не заведён. `REVISION` не добавляй в `.gitignore`, `.railwayignore`, `.dockerignore`.
 
 **Настройки GitHub** (Settings → Environments, отдельно `Most / dev` и `Most / production`):
 
@@ -72,17 +76,18 @@ flowchart TD
 | secret | `RAILWAY_TOKEN` | токен Railway окружения |
 | variable | `RAILWAY_SERVICE` | сервис Most Files |
 | variable | `RAILWAY_STICKER_SERVICE` | сервис Most Stickers |
+| variable | `RAILWAY_TOOLS_SERVICE` | сервис Most Tools |
 
 **Сервис Railway** — свой на каждого бота, `Dockerfile` общий.
 
 | Что | Значение |
 |---|---|
-| `BOT` | `docsbot` или `stickerbot`. Пусто — падает сборка; не совпала с бинарём — процесс не стартует |
+| `BOT` | `docsbot`, `stickerbot` или `toolsbot`. Пусто — падает сборка; не совпала с бинарём — процесс не стартует |
 | Переменные бота | [generated/env.md](generated/env.md) |
-| `TELEGRAM_BOT_USERNAME` | задавай явно, иначе чужой токен не заметить |
+| `TELEGRAM_BOT_USERNAME` | задавай явно, иначе чужой токен не заметить. Most Tools без неё не стартует |
 | Healthcheck Path | `/readyz` ([проверки](#проверки-готовности-railway)) |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `15`: бот [дорабатывает апдейты](architecture.md#система) до 10 с, Railway по умолчанию шлёт SIGKILL [сразу](https://docs.railway.com/deployments/reference) |
-| Pre-Deploy Command, `MIGRATE_ON_START` | [переход на Pre-Deploy](#переход-на-pre-deploy-в-railway) |
+| Pre-Deploy Command, `MIGRATE_ON_START` | [переход на Pre-Deploy](#переход-на-pre-deploy-в-railway). Most Tools они не нужны |
 
 Процесс работает не от root (uid 65532). Базовые образы закреплены по digest, обновляет Dependabot.
 
@@ -96,13 +101,15 @@ flowchart TD
 4. Most Stickers: [сверка платежей](flows/stars.md#сверка-с-историей-stars).
 5. Webhook (`TELEGRAM_MODE=webhook`), очередь River (Most Files), HTTP.
 
+У Most Tools базы нет, поэтому шагов 2 и 4 нет: переменные → `getMe` → webhook и HTTP.
+
 **С webhook на polling.** Бот webhook не снимает, а с ним [`getUpdates` не работает](https://core.telegram.org/bots/api#getupdates) (`get telegram updates rejected`).
 
 1. Поставь `TELEGRAM_MODE=polling`, дождись `bot started` с `mode=polling` и остановки старой реплики. Раньше webhook не снимай: при неудачном выкате старая реплика останется без апдейтов при `/readyz` 200.
 2. `curl -s "https://api.telegram.org/bot$TELEGRAM_TOKEN/deleteWebhook"` без `drop_pending_updates`: среди ждущих апдейтов могут быть оплаты.
 3. Успех: ошибок `rejected` нет, бот отвечает. Перезапуск не нужен.
 
-**Миграции:**
+**Миграции** (Most Files и Most Stickers):
 
 | Способ | Что происходит |
 |---|---|
@@ -110,7 +117,7 @@ flowchart TD
 | `MIGRATE_ON_START=true` (по умолчанию) | То же, затем запуск |
 | `MIGRATE_ON_START=false` | Только чтение версий. Нет нужной — не стартует. Версии новее кода допустимы |
 
-- У каждого бота свой набор и таблица: `goose_db_version`, `goose_db_version_stickerbot`. Порядок выката ботов не важен.
+- У каждого из двух ботов свой набор и таблица: `goose_db_version`, `goose_db_version_stickerbot`. Порядок выката ботов не важен.
 - Один advisory lock на базу: ожидание до 5 минут, всего 10. Повтор безопасен.
 - Версии фиксируются по одной: после ошибки применённые остаются.
 - Только вперёд, предыдущий бинарник продолжает работать. [Откат](#откат) кода не отменяет DDL.
@@ -125,6 +132,7 @@ flowchart TD
 | `goose up: migration version <N>: …` | Упала миграция N. Причина по SQLSTATE, исправь и повтори |
 | `migration lock: …` | Миграции держит другой запуск: дождись или останови |
 | `BOT does not match … binary` | `BOT` сменили без пересборки |
+| `usage: toolsbot (no arguments)` | У Most Tools нет команд, `migrate` тоже: убери Pre-Deploy Command |
 | `TELEGRAM_BOT_USERNAME is …, but the token belongs to …` | Токен или имя от другого бота |
 | `ping Postgres: …` | База недоступна или отказала (SQLSTATE). Проверь её и `DATABASE_URL` |
 | `get me: …` | Причину покажет `curl -s "https://api.telegram.org/bot$TELEGRAM_TOKEN/getMe"`: 401/404 — исправь `TELEGRAM_TOKEN`, иначе жди Telegram |
@@ -134,7 +142,7 @@ flowchart TD
 
 ### Переход на Pre-Deploy в Railway
 
-Для каждого сервиса и окружения, сначала dev.
+Для каждого сервиса с базой и окружения, сначала dev.
 
 1. Выкати ревизию с командой `migrate` при `MIGRATE_ON_START=true`. Дождись остановки старого экземпляра.
 2. Settings → Deploy: Pre-Deploy Command `/app migrate`, timeout 600 с. Ненулевой код [останавливает деплой](https://docs.railway.com/deployments/pre-deploy-command).
@@ -149,7 +157,7 @@ flowchart TD
 | Маршрут | 200 | 503 |
 |---|---|---|
 | `/healthz` | HTTP отвечает, и во время остановки | — |
-| `/readyz` | приём идёт, ping БД за 1 с, у Most Files работает River | остановка, ошибка БД, River остановлен |
+| `/readyz` | приём идёт, ping БД за 1 с, у Most Files работает River; у Most Tools — только приём | остановка, ошибка БД, River остановлен |
 
 - Работают в webhook и polling. У [worker](#роли-процессов-и-ёмкость-облачной-очереди) — только БД и River. [Замок приёма](#единственный-приём-апдейтов-intake_guard) не влияет.
 - Healthcheck Path `/readyz`: сначала dev. Перед сменой убедись, что выкаченная версия отвечает 200.
@@ -164,7 +172,7 @@ Deploy prod со старым `ref`. Схема остаётся новой; н�
 1. Проверь, чего нет в старом коммите (нет в выводе — нет в версии):
 
    ```bash
-   git ls-tree -r --name-only <ref> -- migrations internal/platform/config internal/platform/stars internal/docsbot/jobs
+   git ls-tree -r --name-only <ref> -- migrations internal/platform/config internal/platform/stars internal/docsbot/jobs cmd/toolsbot
    git grep -hoE '^test-scopes|INTAKE_GUARD|PROCESS_ROLE|/readyz' <ref> -- makefile internal/platform/config internal/platform/tg | sort -u
    ```
 
@@ -175,6 +183,7 @@ Deploy prod со старым `ref`. Схема остаётся новой; н�
 | Нет в старом коммите | Что сделать и чем грозит |
 |---|---|
 | `test-scopes` в `makefile` (до Most Stickers) | Текущий workflow упадёт. Поставь тег на коммит и запусти Deploy prod из него («Use workflow from» и `ref` — тег): выкатится только Most Files, без `resolve` и `REVISION`. Проверяй по коммиту запуска |
+| `cmd/toolsbot` | Most Tools на такой коммит не откатить: тесты и сборка упадут, останется прежняя версия. Мешает — [останови сервис](#запуск-most-tools). Остальных ботов выкатывай по одному или через `all`: их деплой это не держит |
 | `internal/platform/config/migration.go` | Убери Pre-Deploy Command: версия мигрирует при старте |
 | `/readyz` | Верни Healthcheck Path `/healthz` |
 | `INTAKE_GUARD` | Сначала останови все реплики ([почему](#единственный-приём-апдейтов-intake_guard)) |
@@ -193,7 +202,7 @@ Down-миграции не нужны и опасны: 0019 откажет пр�
 
 ### Единственный приём апдейтов (`INTAKE_GUARD`)
 
-`advisory` — апдейты принимает один процесс, `off` (по умолчанию) — каждый. [Устройство](architecture.md#кто-владеет-приёмом-апдейтов). Нужны прямое соединение с PostgreSQL (не pgbouncer transaction) и свободное соединение в пуле. Без БД апдейты не принимаются.
+Most Files и Most Stickers: у Most Tools [замка нет](architecture.md#кто-владеет-приёмом-апдейтов), у него всегда одна реплика. `advisory` — апдейты принимает один процесс, `off` (по умолчанию) — каждый. [Устройство](architecture.md#кто-владеет-приёмом-апдейтов). Нужны прямое соединение с PostgreSQL (не pgbouncer transaction) и свободное соединение в пуле. Без БД апдейты не принимаются.
 
 - **Включить** (сначала dev, будет пауза): останови все реплики → `INTAKE_GUARD=advisory` → запусти. Успех: `intake lock acquired`, `/readyz` 200.
 - **Выкат с замком** можно с перекрытием: новая пишет `standing by`, после остановки старой — `intake lock acquired`. Апдейты не теряются.
@@ -516,6 +525,38 @@ SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status 
    - Отдаются 100 самых старых. Нет нужного — запусти бота, дождись `pending_update_count: 0` в `getWebhookInfo` и начни заново, снова добавив бота.
 3. Задай `FEEDBACK_CHAT_ID`, запусти бота.
 
+### Запуск Most Tools
+
+Список для владельца, сначала весь путь на dev, потом на prod. Что умеет бот — [products/most-tools.md](products/most-tools.md). До [#214](https://github.com/alexe0110/most-app/issues/214) бота не рекламируй: не ставь ссылок на него в других ботах, каналах и на сайте.
+
+**1. BotFather — два разных бота, dev и prod.**
+
+1. `/newbot` для каждого. Токен клади сразу в переменную своего окружения Railway, в репозиторий и переписку — нет.
+2. Команды не задавай: меню ставит сам бот при старте ([список](generated/commands.md#most-tools)).
+3. Описание и «О боте» — честно: файлы он пока не обрабатывает.
+4. Оформление — из [#119](https://github.com/alexe0110/most-app/issues/119): у prod обычный аватар, у dev приглушённый, чтобы не перепутать; приветственная картинка общая.
+5. Inline-режим и платежи не включай.
+
+**2. Railway — свой сервис в каждом окружении**, по [общей таблице](#ci-и-деплой). Отличия:
+
+- [ ] `BOT=toolsbot`; остальные переменные — [раздел «Most Tools»](generated/env.md#most-tools-cmdtoolsbot). `APP_ENV` и `TELEGRAM_BOT_USERNAME` — своего окружения, `TOOLS_SUPPORT` — общая почта или канал, не личный аккаунт. Переменных базы нет.
+- [ ] Для `TELEGRAM_MODE=webhook` — свой домен сервиса в `PUBLIC_URL` и новый `TELEGRAM_WEBHOOK_SECRET`, не от другого бота.
+- [ ] Pre-Deploy Command пустой, Healthcheck Path `/readyz`, `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15`.
+- [ ] Реплика одна.
+- [ ] Размер на старте — до 2 vCPU и 3 GB. Это план, а не замер: реальные пределы тарифа и цену ещё одного сервиса в dev и в prod проверь в Railway до создания.
+
+**3. GitHub** — `RAILWAY_TOOLS_SERVICE` в `Most / dev` и `Most / production`. Пока её нет, задача `deploy_toolsbot` в Deploy dev красная, другие боты выкатываются.
+
+**4. Проверка после выката:**
+
+- [ ] В логе `starting` с нужным `revision` и `bot started` с `mode=webhook`, `/readyz` 200, ошибок нет.
+- [ ] Меню команд на месте. `/start`, `/help`, `/cancel`, `/privacy` отвечают, в `/support` верный контакт — напиши по нему.
+- [ ] Фото, файл, голосовое, обычный текст — по одному ответу; альбом — тоже один.
+- [ ] Из группы бот выходит, написав, что работает в личке.
+- [ ] Most Files и Most Stickers отвечают как раньше.
+
+**5. Откат:** [Deploy prod](#откат) с прежним `ref`: данных у бота нет, терять нечего. Прежней версии ещё нет — останови сервис в Railway. Апдейты Telegram держит [до 24 часов](https://core.telegram.org/bots/api#getting-updates).
+
 ### Событие inline_sent
 
 BotFather → `/setinlinefeedback` → бот → `Enabled`, для Most Files dev и prod. Без этого `inline_sent` не пишется.
@@ -532,7 +573,7 @@ BotFather → `/setinlinefeedback` → бот → `Enabled`, для Most Files d
 | Что | Код |
 |---|---|
 | CI и деплой | `.github/workflows/`, `SCOPE_*` в `makefile`, `Dockerfile`, `.dockerignore`, `.github/dependabot.yml` |
-| Порядок старта, `revision` | `cmd/docsbot/main.go`, `cmd/stickerbot/main.go` |
+| Порядок старта, `revision` | `cmd/docsbot/main.go`, `cmd/stickerbot/main.go`, `cmd/toolsbot/main.go` |
 | Переменные, `migrate` | `internal/platform/config`, `migrations/command.go` |
 | Миграции и схема | `migrations/`, `internal/platform/db` (`Schema.Prepare`) |
 | Probe, остановка, роли, замок приёма, имя бота | `internal/platform/tg` (`Serve`, `ServeWorker`, `VerifyUsername`), `internal/platform/db/intake.go` |

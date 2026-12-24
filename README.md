@@ -8,6 +8,7 @@
 
 - **Most Files** (`docsbot`) хранит документы в Telegram, раскладывает их по категориям и находит. Если пользователь подключил облако, бот копирует файлы на его Google Диск или Яндекс Диск.
 - **Most Stickers** (`stickerbot`) делает из картинок стикеры и мозаики из эмодзи и складывает их в паки пользователя. Подробнее в [docs/products/most-stickers.md](docs/products/most-stickers.md).
+- **Most Tools** (`toolsbot`) — утилиты для фото и файлов, без базы и аккаунтов. Пока каркас: отвечает на команды, файлы ещё не обрабатывает. Подробнее в [docs/products/most-tools.md](docs/products/most-tools.md).
 
 ```mermaid
 flowchart LR
@@ -16,15 +17,17 @@ flowchart LR
     subgraph core["Общее ядро · internal/platform"]
         F["📄 Most Files<br/>docsbot"]
         S["🎨 Most Stickers<br/>stickerbot"]
+        T["🧰 Most Tools<br/>toolsbot"]
     end
 
-    DB[("🐘 Postgres<br/>у каждого бота свои таблицы<br/>очередь River у Most Files")]
+    DB[("🐘 Postgres<br/>у Most Files и Most Stickers свои таблицы<br/>очередь River у Most Files")]
     G["Google Диск"]
     Y["Яндекс Диск"]
     P["Паки<br/>и Stars в Telegram"]
 
     U <-->|"документы, поиск, inline"| F
     U <-->|"картинки → стикеры, мозаики"| S
+    U <-->|"команды, пока без обработки файлов"| T
     F --> DB
     S --> DB
     F -.->|"копия файла"| G
@@ -40,8 +43,10 @@ flowchart LR
 cp .env.example .env          # заполнить, описание: docs/generated/env.md
 set -a; source .env; set +a   # бот читает только env, .env сам не грузит
 make db-up                    # Postgres в Docker
-make run                      # Most Files; Most Stickers: make run-stickers
+make run                      # Most Files; Most Stickers: make run-stickers; Most Tools: make run-tools
 ```
+
+Most Tools база не нужна: для него `make db-up` можно пропустить, а `.env` нужен свой, с токеном и именем dev-бота.
 
 Локально миграции применяются при старте; отдельно можно выполнить `make migrate`. Порядок выката в Railway (сначала миграции, затем запуск) и отката описан в [операциях](docs/operations.md#старт-и-миграции). Список команд выводит `make help`. Перед push выполните проверки из абзаца `Before "done"` в [CLAUDE.md](CLAUDE.md#commands).
 
@@ -49,6 +54,7 @@ make run                      # Most Files; Most Stickers: make run-stickers
 
 - [docs/products/most-files.md](docs/products/most-files.md): Most Files — что видит пользователь. Оглавление сценариев, сами они в [docs/products/most-files/](docs/products/most-files/).
 - [docs/products/most-stickers.md](docs/products/most-stickers.md): Most Stickers — сценарии, требования и решения.
+- [docs/products/most-tools.md](docs/products/most-tools.md): Most Tools — что бот отвечает сейчас, решения и что дальше.
 - [docs/flows/README.md](docs/flows/README.md): что происходит внутри — выгрузка, OAuth, платежи, сбои. Оглавление каталога [docs/flows/](docs/flows/).
 - [docs/architecture.md](docs/architecture.md): слои, пакеты, путь апдейта, состояние в памяти.
 - [docs/model.md](docs/model.md): таблицы и статусы.

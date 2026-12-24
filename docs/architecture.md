@@ -1,6 +1,6 @@
 # Архитектура
 
-Из чего состоит процесс бота, как в нём проходит апдейт Telegram и где живёт состояние. Примеры — на Most Files (`docsbot`); Most Stickers устроен так же, отличия названы.
+Из чего состоит процесс бота, как в нём проходит апдейт Telegram и где живёт состояние. Примеры — на Most Files (`docsbot`); Most Stickers устроен так же, отличия названы. Most Tools — без базы и очереди ([ниже](#система)).
 Читать перед изменением пакетов, портов, проводки в `cmd/<бот>` или памяти адаптеров.
 Фоновые потоки — в [flows/README.md](flows/README.md), таблицы и статусы — в [model.md](model.md).
 
@@ -37,8 +37,9 @@ flowchart LR
 
 - **HTTP:** `GET /healthz`, `GET /readyz`, webhook, а у Most Files ещё OAuth callback каждого облака и публичные страницы. Роль `worker` отвечает только на `/healthz` и `/readyz`.
 - **Данные.** Всё, что должно пережить рестарт, — в Postgres, включая очередь задач. Файлы лежат в Telegram, в базе — `tg_file_id`; при подключённом облаке воркер скачивает файл из Telegram и загружает его в облако.
+- **Most Tools** — только приём апдейтов и HTTP: ни базы, ни очереди, ни пользователей ([почему](products/most-tools.md#решения)). `tg.New` получает `nil` вместо `Users`, `Serve` — конфиг без базы, очереди и замка. `/readyz` у него говорит только о приёме.
 
-Приём апдейтов у обоих ботов общий (`platform/tg`), режим задаёт `TELEGRAM_MODE` — webhook или long polling:
+Приём апдейтов у всех ботов общий (`platform/tg`), режим задаёт `TELEGRAM_MODE` — webhook или long polling:
 
 - **Очередь в памяти** — 1024 апдейта и 32 обработчика. Для `pre_checkout_query` отдельная, 32 места и 4 обработчика: Telegram ждёт ответа 10 с, и обычные апдейты не должны его задерживать. При polling pre-checkout принимаются первыми.
 - **Очередь полна.** Место ждут до 250 мс. Потом webhook отвечает 503, а polling не подтверждает апдейт и повторяет получение с паузой.
@@ -108,10 +109,12 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `docsbottest`, `stickerbottest`, `starstest` | домен, `stars`, SDK | — ; сами импортируются только из `_test.go` | одноимённые |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот | `platform` |
 | `internal/platform/stars` | stdlib | `go-telegram/bot`, другие `platform/*`: его импортирует домен бота | `stars` |
-| `internal/<бот>`, `cmd/<бот>` | свой бот, `platform/*`, SDK | другой бот | `docsbotalone`, `stickerbotalone` |
+| `internal/<бот>`, `cmd/<бот>` | свой бот, `platform/*`, SDK | другой бот; Most Tools — ещё `migrations`, `platform/db`, `jobs`, `oauth`, `gdrive`, `yadisk`, `stars`, `pgx`, River | `docsbotalone`, `stickerbotalone`, `toolsbotalone` |
 | `cmd/docsgen` | stdlib | весь `internal/`: env и меню команд читает из исходников | `docsgen` |
 
 **Most Stickers** (`internal/stickerbot`): адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей, — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Продукт — [products/most-stickers.md](products/most-stickers.md).
+
+**Most Tools** (`internal/toolsbot`): адаптер `telegram` и проводка `cmd/toolsbot`. Домена нет, пока нет операций над файлами: `Service` и порты появятся вместе с первой. Продукт — [products/most-tools.md](products/most-tools.md).
 
 **Платежи Stars:** домен бота проверяет заказ и читает факты платежа через `platform/stars`, транспорт — `tg.Stars` и `tg.PaymentCharge`. Протокол — [flows/stars.md](flows/stars.md#платежи-stars-общий-протокол).
 
@@ -127,7 +130,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
    | `withTimeout` | 2 мин на апдейт; без срока только экспорт (`telegram.IsExport`) |
    | `privateOnly` | в группе — уведомление и выход. Проходят inline-апдейты, реплаи не-команды в чате обратной связи и служебные сообщения об оплате и возврате из любого чата: бот из него не выходит, а отвечает плательщику в личку |
    | `logUpdate` | пишет только id и вид апдейта |
-   | `ensureUser` | создаёт или обновляет пользователя, внутренний id кладёт в `ctx` |
+   | `ensureUser` | создаёт или обновляет пользователя, внутренний id кладёт в `ctx`. У Most Tools этого шага нет |
 
    Исключения `ensureUser`:
    - inline — только поиск, незнакомец не создаётся;
@@ -136,8 +139,11 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 2. **Маршрутизация** (`telegram.Register`, выигрывает первый подходящий):
    - **Most Files:** команды ([меню](generated/commands.md) и `/export`) → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит из режима обратной связи (`leavingFeedback`).
    - **Most Stickers:** команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды → кнопки `st:` → стикеры → альбомы → прочие медиа → картинки → текст.
+   - **Most Tools:** команды → любые кнопки (своих нет) → альбомы → прочие медиа → фото и файлы → текст.
 3. **Сценарий:** хендлер вызывает метод `docsbot.Service`, сервис ходит только в порты.
 4. **Ответ:** сервис возвращает смысл (`NeedCategory`, `Saved`, `Card`, …), адаптер выбирает текст (`texts.go`) и клавиатуру и отправляет через [`tg.Sender`](#отправка-сообщений).
+
+У Most Tools шагов 3 и 4 нет: хендлер сразу отвечает текстом.
 
 Фоновые воркеры (`docsbot/jobs`) зовут те же методы сервиса и сообщают итог пользователю через `telegram.Notifier`.
 
@@ -187,6 +193,8 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Most Stickers: альбом после сборки и номера учтённых сообщений | `albums`, `albumToks`, `asked`, `wiped` | 30 мин | кнопки ответят, что альбом устарел; [добавление остановится](flows/stickers-packs.md#альбом) |
 | Most Stickers: платежи, предложенные в `/paysupport` | `receipts` | 10 мин | кнопка ответит, что список устарел |
 | Most Stickers: оплаты, которые бот не смог записать | `missedCharges` | 24 ч | ничего: бот не стартует, пока [сверка](flows/stars.md#если-процесс-упал) не запишет их. До записи плательщику [ничего не продаётся](flows/stars.md#платёж-не-записался) |
+| Most Tools: сборка альбома | `toolsbot/telegram` `albums.parts` | 1,5 с после последней части, не дольше 10 с | процесс упал — альбом останется без ответа |
+| Most Tools: альбомы, на которые бот ответил | `albums.answered` | 10 мин | опоздавшая часть получит ещё один ответ |
 
 **Удобство, кэши и ограничители:** потеря стоит лишнего шага или запроса.
 
@@ -203,7 +211,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 - `tg.TTLMap` удаляет просроченное при каждой записи и держит не больше `tg.MaxStoreEntries` (10 000) записей, вытесняя самую старую.
 - Сессий конвертера тоже не больше 10 000, но сверх лимита новая не открывается.
-- Альбомы обоих ботов собирает `tg.Groups`: группа отдаётся один раз. Сверх 10 000 открытых групп самая старая отдаётся раньше срока, а не теряется.
+- Альбомы всех ботов собирает `tg.Groups`: группа отдаётся один раз. Сверх 10 000 открытых групп самая старая отдаётся раньше срока, а не теряется.
 
 ### Кто владеет приёмом апдейтов
 
@@ -225,6 +233,8 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 Замок не сохраняет принятые апдейты при падении, не масштабирует приём и не заменяет идемпотентность записей. Включение и откат — [operations.md](operations.md#единственный-приём-апдейтов-intake_guard).
 
+**Most Tools** работает без замка: замок держит PostgreSQL, а базы у бота нет. Поэтому реплика одна, и число реплик не увеличивают. При выкатке старая и новая какое-то время работают вместе, но терять нечего: диалогов у бота нет. Худшее — части одного альбома попадут в разные процессы, и ответов будет два; при polling Telegram до остановки старой реплики отвечает одной из них 409. Черновики в памяти, если появятся, потребуют другого решения.
+
 ## Инварианты
 
 - **Данные:** фильтр по `user_id`, `meta_version`, CHECK и уникальные ключи — [model.md](model.md#инварианты); `events.props` — [security.md](security.md#продуктовые-события); байты файлов — [security.md](security.md#что-храним-и-чего-не-храним).
@@ -239,10 +249,10 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 ## Где в коде
 
-- Проводка: `cmd/docsbot/main.go`, `clouds.go` (`newClouds`, `chosenAuth`), `storage.go` (`storageErr`); `cmd/stickerbot/main.go`.
+- Проводка: `cmd/docsbot/main.go`, `clouds.go` (`newClouds`, `chosenAuth`), `storage.go` (`storageErr`); `cmd/stickerbot/main.go`; `cmd/toolsbot/main.go`.
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
 - Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
-- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
+- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`; `internal/toolsbot/telegram/telegram.go`, `album.go`.
 - Обработка файлов: `internal/platform/admission/budget.go`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.

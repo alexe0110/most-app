@@ -94,7 +94,7 @@
   - `dbtest.New(t)` создаёт отдельную базу на тест и удаляет её в `t.Cleanup`.
   - Фоновую работу ждём `require.Eventually` по состоянию в БД, не `time.Sleep`.
 - **покрытие** (`make test-cover`): сводка по пакетам и `coverage.out`.
-- **e2e**: локальные сценарии обоих ботов с реальными Telegram и облаком — [tests/e2e/README.md](../tests/e2e/README.md).
+- **e2e**: локальные сценарии Most Files и Most Stickers с реальными Telegram и облаком — [tests/e2e/README.md](../tests/e2e/README.md).
 
 Как писать:
 
