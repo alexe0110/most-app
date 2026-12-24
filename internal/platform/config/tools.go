@@ -1,0 +1,75 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Tools holds the settings of Most Tools (cmd/toolsbot). The bot has no database
+// and no accounts, so it reads nothing about them.
+type Tools struct {
+	Env      string // dev | prod: each environment is a Telegram bot of its own
+	LogLevel string // debug | info | warn | error
+	HTTPAddr string // listen address, ":" + PORT
+
+	TelegramToken         string // bot API token, required
+	TelegramMode          string // polling | webhook
+	TelegramWebhookSecret string // required in webhook mode
+	// TelegramBotUsername is the username of this environment's bot, required:
+	// startup refuses a token that belongs to another bot. It is never taken from
+	// getMe, or a swapped token would pass unnoticed.
+	TelegramBotUsername string
+
+	// PublicURL is the base for the webhook.
+	PublicURL string
+
+	// Support is the non-personal support contact, an email or a support channel,
+	// never a staff member's account: /support shows it. The code cannot check it.
+	Support string
+}
+
+// LoadTools reads the Most Tools settings from env and validates them.
+func LoadTools() (Tools, error) {
+	cfg := Tools{
+		Env:      os.Getenv("APP_ENV"),
+		LogLevel: getenv("LOG_LEVEL", defaultLogLevel),
+		HTTPAddr: ":" + getenv("PORT", defaultPort),
+
+		TelegramToken:         os.Getenv("TELEGRAM_TOKEN"),
+		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),
+		TelegramWebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
+		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
+
+		PublicURL: os.Getenv("PUBLIC_URL"),
+
+		Support: os.Getenv("TOOLS_SUPPORT"),
+	}
+	if err := cfg.validate(); err != nil {
+		return Tools{}, err
+	}
+	return cfg, nil
+}
+
+func (c Tools) validate() error {
+	if c.Env == "" {
+		return fmt.Errorf("APP_ENV: must not be empty")
+	}
+	if err := validateProcess(c.Env, c.LogLevel); err != nil {
+		return err
+	}
+	if err := (telegram{token: c.TelegramToken, mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret}).validate(); err != nil {
+		return err
+	}
+	// A bare "@" names no bot, and VerifyUsername would take any for it.
+	if strings.TrimPrefix(c.TelegramBotUsername, "@") == "" {
+		return fmt.Errorf("TELEGRAM_BOT_USERNAME: must not be empty")
+	}
+	if c.TelegramMode == "webhook" && c.PublicURL == "" {
+		return fmt.Errorf("PUBLIC_URL: required when TELEGRAM_MODE=webhook")
+	}
+	if c.Support == "" {
+		return fmt.Errorf("TOOLS_SUPPORT: must not be empty")
+	}
+	return nil
+}
