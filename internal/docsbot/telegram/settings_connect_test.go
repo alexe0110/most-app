@@ -57,6 +57,8 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 			"📤 <b>Отправка в другие чаты выключена</b>", []string{"d:inl:1", "d:st"}},
 		{"back on the main screen", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:c", "d:st") },
 			"⚙️ <b>Настройки</b>\n\n" + connected, []string{"d:st:c", "d:st:d", "d:st:i", "d:fb:s"}},
+		{"cloud section after a press that started nothing", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:c", "d:tr") },
+			connected, []string{"d:dca", "d:st"}},
 		{"the message is not the settings any more", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:dc") }, "", nil},
 		{"unknown message is skipped silently", func(*testing.T) *telegram.SettingsMessages { return telegram.NewSettingsMessages() }, "", nil},
 	}

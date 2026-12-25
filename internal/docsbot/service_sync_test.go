@@ -420,7 +420,7 @@ func TestService_RetryBackup_missingRemoteReuploads(t *testing.T) {
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing })
 	svc, _ := syncService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{})
 
-	require.NoError(t, svc.RetryBackup(t.Context(), user, doc.ID))
+	require.NoError(t, svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{}))
 
 	got := repo.Docs[doc.ID]
 	require.Equal(t, docsbot.BackupPending, got.BackupStatus)

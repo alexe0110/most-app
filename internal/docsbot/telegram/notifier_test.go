@@ -43,6 +43,20 @@ type fakeBotAPI struct {
 	blocked  bool   // when set, sendMessage fails with 403 (user blocked the bot)
 	// messageFaults come before the settings above, see takeFault.
 	messageFaults []string
+	// beforeEdit, when set, runs once as the next editMessageText comes in, before
+	// it is recorded: what it sends reaches the chat first.
+	beforeEdit func()
+}
+
+func (f *fakeBotAPI) takeBeforeEdit(method string) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beforeEdit == nil || method != "editMessageText" {
+		return func() {}
+	}
+	hook := f.beforeEdit
+	f.beforeEdit = nil
+	return hook
 }
 
 func (f *fakeBotAPI) callsOf(method string) []botCall {
@@ -59,6 +73,7 @@ func (f *fakeBotAPI) callsOf(method string) []botCall {
 
 func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	f.takeBeforeEdit(method)()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	call := botCall{

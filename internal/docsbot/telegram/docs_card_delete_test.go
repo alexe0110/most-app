@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -89,19 +90,62 @@ func TestDeleteYes_fromDeadlinesReturnsToDeadlines(t *testing.T) {
 	require.Equal(t, []string{"d:oc:" + string(keep.ID) + ":u"}, listed(last(sent.editMarkups)))
 }
 
-// A second press of «Да, удалить» finds no document: it says so, and touches
-// nothing else.
+// A second press of «Да, удалить» finds no document: a toast says so, and what
+// the first one left on the message stays.
 func TestDeleteYes_twice(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  docsbot.Document
+		want string
+	}{
+		{"nothing in a cloud", docsbot.Document{}, "🗑️ Документ удалён из каталога."},
+		{"the cloud file stayed", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "r1"},
+			"Документ удалён. Файл остался на Google Диске — удали его вручную."},
+	}
+	for _, tt := range tests {
+		for name, second := range map[string]func(*models.Update) *models.Update{
+			"parallel press": onPicker,
+			"late press":     func(u *models.Update) *models.Update { return u },
+		} {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				b, sent, repo := newBot(t)
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				tt.doc.UserID, tt.doc.Status, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, "Первый"
+				doc, kept := repo.Seed(tt.doc), seedPassport(repo, "Второй", "u2")
+
+				b.ProcessUpdate(ctx, onPicker(dataCallback("d:dy:"+string(doc.ID))))
+				b.ProcessUpdate(ctx, second(dataCallback("d:dy:"+string(doc.ID))))
+
+				require.Len(t, sent.edits, 1)
+				require.Contains(t, telegram.Glyphs(sent.edits[0]), tt.want)
+				require.Equal(t, []string{telegram.ToastDone, telegram.ToastGone}, sent.answers)
+				require.Empty(t, sent.texts, "no error message")
+				require.Equal(t, map[docsbot.DocumentID]docsbot.Document{kept.ID: kept}, repo.Docs)
+			})
+		}
+	}
+}
+
+// An old question about a document that is gone, or is another user's: the toast
+// says where the rest is, and «Отмена» still leads out of the message.
+func TestDeleteYes_nothingToDelete(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	doc, kept := seedPassport(repo, "Первый", "u1"), seedPassport(repo, "Второй", "u2")
+	foreign := repo.Seed(docsbot.Document{UserID: "22222222-2222-2222-2222-222222222222", Status: docsbot.StatusSaved, Title: "Чужой паспорт"})
+	for _, id := range []string{"missing", string(foreign.ID)} {
+		sent.answers, sent.edits = nil, nil
 
-	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
-	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
+		b.ProcessUpdate(ctx, onPicker(dataCallback("d:dy:"+id)))
 
-	require.Equal(t, telegram.TextGone, last(sent.edits))
-	require.Empty(t, sent.texts, "no error message")
-	require.Equal(t, map[docsbot.DocumentID]docsbot.Document{kept.ID: kept}, repo.Docs)
+		require.Equal(t, []string{telegram.ToastGone}, sent.answers)
+		require.Empty(t, sent.edits)
+		require.Equal(t, foreign, repo.Docs[foreign.ID])
+
+		b.ProcessUpdate(ctx, onPicker(dataCallback("d:dn:"+id)))
+
+		require.Equal(t, []string{telegram.TextGone}, sent.edits)
+		require.Contains(t, last(sent.editMarkups), telegram.BtnMyDocs)
+	}
 }
 
 func TestDeleteNo_restoresCardAndStaleIsGone(t *testing.T) {

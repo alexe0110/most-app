@@ -156,7 +156,6 @@ func (d *docs) onTransfer(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).Answer(ctx, p.queryID)
 		return
 	}
-	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 	view, ok, err := d.svc.TransferSaved(ctx, p.user, p.chatID, p.msgID)
 	if ok {
 		d.log.InfoContext(ctx, "transfer started", "user_id", p.user, "count", len(view.Lines))
@@ -170,7 +169,6 @@ func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).Answer(ctx, p.queryID)
 		return
 	}
-	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 	view, ok, err := d.svc.RetryFailed(ctx, p.user, p.chatID, p.msgID)
 	if ok {
 		d.log.InfoContext(ctx, "retry all", "user_id", p.user, "count", len(view.Lines))
@@ -189,7 +187,10 @@ type groupedOutcome struct {
 
 // showGrouped draws the status of a started upload and answers the callback.
 // When nothing was queued, a toast says why, and the message shows the cloud
-// section: what can be done now.
+// section: what can be done now. It is left alone when it may be the status of
+// the uploads a first press has started: it lost the button, or some are on
+// their way. The presses of a double tap are handled in parallel, so the message
+// may still have had the button when the second one was made.
 func (d *docs) showGrouped(ctx context.Context, b *bot.Bot, p press, res groupedOutcome) {
 	toast := ""
 	defer func() { d.out(b).Answer(ctx, p.queryID, tg.WithToast(toast)) }()
@@ -200,12 +201,23 @@ func (d *docs) showGrouped(ctx context.Context, b *bot.Bot, p press, res grouped
 		d.fail(ctx, b, p.chatID, res.what, res.err)
 		return
 	case res.ok:
+		forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 		d.redrawStatus(ctx, b, p.user, res.view)
 		return
 	default:
 		toast = res.nothing
 	}
-	d.showSettings(ctx, b, p, settingsCloud)
+	if !p.onButton() {
+		return
+	}
+	view, err := d.svc.Settings(ctx, p.user)
+	if err != nil {
+		d.fail(ctx, b, p.chatID, "settings", err)
+		return
+	}
+	if view.Pending == 0 {
+		d.showSettings(ctx, b, p, settingsCloud)
+	}
 }
 
 func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {

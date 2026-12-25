@@ -38,11 +38,11 @@ var statusCuts = []statusCut{
 // renderStatusMessage draws a status message (HTML) according to its kind: a
 // live card for one document, or, for a batch or a transfer, one common view:
 // how far it got, what did not reach the cloud and why, then the uploaded
-// documents by category.
-func renderStatusMessage(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
+// documents by category. yandexFolder and orig are as in cardView.
+func renderStatusMessage(v docsbot.StatusView, yandexFolder, orig string) (string, *models.InlineKeyboardMarkup) {
 	sm, lines := v.Message, v.Lines
 	if sm.Kind == docsbot.StatusSingle && len(lines) == 1 {
-		return renderSingleStatus(v, yandexFolder)
+		return renderSingleStatus(v, yandexFolder, orig)
 	}
 	st := tallyStatus(lines, v.Binding())
 	if sm.Kind == docsbot.StatusTransfer {
@@ -214,9 +214,9 @@ func statusKeyboard(id docsbot.StatusMessageID, st statusTally) *models.InlineKe
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 // renderSingleStatus draws the one uploading document of v as a card with a live
-// storage line and, once the upload failed, its retry; yandexFolder is as in
-// cardView.
-func renderSingleStatus(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
+// storage line and, once the upload failed, its retry; yandexFolder
+// and orig are as in cardView.
+func renderSingleStatus(v docsbot.StatusView, yandexFolder, orig string) (string, *models.InlineKeyboardMarkup) {
 	card := v.Card(v.Lines[0])
-	return cardText(card), cardView{card: card, status: v.Message.ID, yandexFolder: yandexFolder}.keyboard()
+	return cardText(card), cardView{card: card, orig: orig, status: v.Message.ID, yandexFolder: yandexFolder}.keyboard()
 }

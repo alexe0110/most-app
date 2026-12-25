@@ -333,7 +333,7 @@ func TestSyncs_scopedByUser(t *testing.T) {
 	require.False(t, ok)
 	_, err = e.repo.CompleteRemoteSync(ctx, e.otherUser, doc, docsbot.RemoteSyncOutcome{RemoteID: "foreign", Status: docsbot.SyncOK})
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
-	claimed, err := e.with(m).RetryUpload(ctx, e.otherUser, id)
+	claimed, err := e.with(m).RetryUpload(ctx, e.otherUser, id, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.False(t, claimed)
 
@@ -512,7 +512,7 @@ func TestSyncs_retryUploadTakesBackedUpMissing(t *testing.T) {
 	failed := e.seed(t, e.user, "f", "failed", "ok")
 	uploading := e.seed(t, e.user, "u", "uploading", "ok")
 
-	got, err := jobs.RetryUpload(ctx, e.user, missing)
+	got, err := jobs.RetryUpload(ctx, e.user, missing, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.True(t, got)
 	r := e.row(t, missing)
@@ -521,16 +521,16 @@ func TestSyncs_retryUploadTakesBackedUpMissing(t *testing.T) {
 	require.Empty(t, r.Remote, "stale file id dropped")
 	require.Empty(t, r.Provider, "the re-upload may go to another cloud")
 
-	again, err := jobs.RetryUpload(ctx, e.user, missing)
+	again, err := jobs.RetryUpload(ctx, e.user, missing, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.False(t, again, "second tap")
 
 	for _, id := range []docsbot.DocumentID{okDoc, uploading} {
-		got, err = jobs.RetryUpload(ctx, e.user, id)
+		got, err = jobs.RetryUpload(ctx, e.user, id, docsbot.CardMessage{})
 		require.NoError(t, err)
 		require.False(t, got)
 	}
-	got, err = jobs.RetryUpload(ctx, e.user, failed)
+	got, err = jobs.RetryUpload(ctx, e.user, failed, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.True(t, got)
 	require.Equal(t, row{Title: "Старое", Category: "other", Backup: "backed_up", Sync: "ok", TgFile: "file-o", Remote: "remote-o", Provider: "google"},
@@ -546,7 +546,7 @@ func TestSyncs_retryUploadClearsContentDirty(t *testing.T) {
 	_, err := e.pool.Exec(t.Context(), `update documents set content_dirty = true where id = $1::uuid`, string(id))
 	require.NoError(t, err)
 
-	got, err := e.with(uploadJobs{}).RetryUpload(t.Context(), e.user, id)
+	got, err := e.with(uploadJobs{}).RetryUpload(t.Context(), e.user, id, docsbot.CardMessage{})
 
 	require.NoError(t, err)
 	require.True(t, got)

@@ -62,7 +62,7 @@ func TestRenderStatusMessage_single(t *testing.T) {
 			tt.view.Message = docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
 			tt.view.Lines = []docsbot.Document{doc}
 
-			text, kb := renderStatusMessage(tt.view, tt.yandexFolder)
+			text, kb := renderStatusMessage(tt.view, tt.yandexFolder, "")
 
 			require.Equal(t, tt.want, glyphs(text))
 			require.Equal(t, tt.rows, labels(kb))
@@ -81,7 +81,7 @@ func TestRenderStatusMessage_single(t *testing.T) {
 
 // renderGoogleStatus renders a status message of a user whose chosen cloud is Google Drive.
 func renderGoogleStatus(sm docsbot.StatusMessage, lines []docsbot.Document, folders map[docsbot.Category]string) (string, *models.InlineKeyboardMarkup) {
-	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle, Active: true, Account: "a"}, "")
+	return renderStatusMessage(docsbot.StatusView{Message: sm, Lines: lines, FolderByCat: folders, Chosen: docsbot.ProviderGoogle, Active: true, Account: "a"}, "", "")
 }
 
 func batchDoc(title string, cat docsbot.Category, st docsbot.BackupStatus, reason docsbot.BackupReason) docsbot.Document {
@@ -278,7 +278,7 @@ func TestRenderStatusMessage_done(t *testing.T) {
 		{
 			name: "every document has been deleted since",
 			kind: docsbot.StatusBatch,
-			want: "Документов из этой загрузки уже нет.",
+			want: "Документов из этой загрузки здесь уже нет.",
 		},
 	}
 	for _, tt := range tests {
@@ -419,7 +419,7 @@ func TestRenderStatusMessage_fitsTelegramLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			text, kb := renderGoogleStatus(batchMsg, tt.lines, folders)
 
-			noCloud, _ := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, FolderByCat: folders}, "")
+			noCloud, _ := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, FolderByCat: folders}, "", "")
 			require.LessOrEqual(t, utf16Len(noCloud), statusTextLimit)
 			require.Contains(t, noCloud, textRetryNeedsCloud)
 

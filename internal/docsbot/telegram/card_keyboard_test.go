@@ -77,7 +77,7 @@ func TestCard_states(t *testing.T) {
 			"☁️ Обновляю на Google Диске…", [][]string{{send}, {openGoogle, more}}},
 
 		{"upload failed", failed(docsbot.BackupReasonQuota, ""), google, nil,
-			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {more}}},
+			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {btnRetryUpload}, {more}}},
 		{"upload failed, on its live status", failed(docsbot.BackupReasonQuota, ""), google, func(v *cardView) { v.status = "sm1" },
 			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {btnRetryUpload}, {more}}},
 		{"upload failed, no cloud to repeat it to", failed(docsbot.BackupReasonQuota, ""), "", func(v *cardView) { v.status, v.card.CanUpload = "sm1", false },

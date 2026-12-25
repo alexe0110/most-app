@@ -11,7 +11,8 @@ import (
 )
 
 // onRetry re-queues a failed or a lost backup and shows the document's card as
-// uploading. It answers the callback itself: a quiet toast when there is nothing
+// uploading: the message becomes the live status of the upload, and the worker
+// redraws it with the outcome. It answers the callback itself: a quiet toast when there is nothing
 // to repeat any more (double tap, stale button), or when the cloud has to be
 // seen to first; the card then loses the button.
 func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
@@ -25,7 +26,7 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	err := d.svc.RetryBackup(ctx, user, id)
+	err := d.svc.RetryBackup(ctx, user, id, docsbot.CardMessage{ChatID: p.chatID, MessageID: p.msgID})
 	switch {
 	case errors.Is(err, docsbot.ErrNotRetryable):
 		toast = toastNotRetryable
@@ -46,6 +47,14 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 		toast = toastCopyUnverified
 	}
 	d.showCard(ctx, b, p.at(), card, "")
+	if toast != "" {
+		return
+	}
+	// The worker stores the outcome before it redraws the message, so a redraw
+	// that came before the one above left it stored by now; a later one stays.
+	if card, ok = d.loadCard(ctx, b, p, id); ok && card.Doc.BackupStatus.Terminal() {
+		d.showCard(ctx, b, p.at(), card, "")
+	}
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It
@@ -98,7 +107,7 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	if !view.Grouped {
 		return
 	}
-	text, kb := renderStatusMessage(view, d.yandexFolder)
+	text, kb := renderStatusMessage(view, d.yandexFolder, d.origin(view.Message.ChatID, view.Message.MessageID))
 	// A redraw replaces a rename prompt shown on this message; the armed rename
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.

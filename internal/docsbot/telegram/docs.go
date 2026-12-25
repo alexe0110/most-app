@@ -296,7 +296,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
 	switch c.action {
-	case actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies:
+	case actDeleteYes, actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies:
 		return true
 	}
 	return false
@@ -307,7 +307,7 @@ func toastFor(c callbackData) string {
 	switch c.action {
 	case actSend:
 		return toastSending
-	case actSetCategory, actDeleteYes:
+	case actSetCategory:
 		return toastDone
 	}
 	return ""

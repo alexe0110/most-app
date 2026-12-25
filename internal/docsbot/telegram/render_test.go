@@ -58,7 +58,7 @@ func TestRender_hostileTitle(t *testing.T) {
 			require.NotContains(t, status, title, "status message is HTML: the raw title must not appear")
 			require.Equal(t, 2, strings.Count(status, html.EscapeString(truncateMiddle(title, listTitleRunes))))
 
-			single, _ := renderSingleStatus(docsbot.StatusView{Message: docsbot.StatusMessage{ID: "sm"}, Lines: []docsbot.Document{doc}}, "")
+			single, _ := renderSingleStatus(docsbot.StatusView{Message: docsbot.StatusMessage{ID: "sm"}, Lines: []docsbot.Document{doc}}, "", "")
 			require.NotContains(t, single, title)
 			require.Contains(t, single, html.EscapeString(title))
 		})

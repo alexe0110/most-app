@@ -92,6 +92,18 @@ func NewRenames() *Renames {
 	return &Renames{m: tg.NewTTLMap[int64, renameEntry](renameTTL, tg.MaxStoreEntries, time.Now)}
 }
 
+// Origins is where cards were opened from, shared by the docs handlers and the
+// Notifier: the worker redraws the card a retried upload is shown on.
+type Origins struct {
+	m *tg.TTLMap[originKey, string]
+}
+
+// NewOrigins makes the shared origins; pass it to Register (WithOrigins) and to
+// NewNotifier (WithNotifierOrigins).
+func NewOrigins() *Origins {
+	return &Origins{m: tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now)}
+}
+
 // SettingsMessages is the settings-message memory shared by the docs handlers
 // (which record the message) and NotifyConnected (which edits it).
 type SettingsMessages struct {

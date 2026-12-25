@@ -348,13 +348,14 @@ func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, 
 // file is gone from the cloud. Any other state (done, in flight, already
 // retried) or a foreign document returns ErrNotRetryable; a connection that
 // cannot take the upload returns ErrCloudNotReady; a lost file that was not in
-// the connected account returns ErrCopyElsewhere.
-func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) error {
+// the connected account returns ErrCopyElsewhere. card is the message the retry
+// was asked from: it becomes the document's live status (Uploads.RetryUpload).
+func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID, card CardMessage) error {
 	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return err
 	}
-	queued, err := s.claimAndRequeue(ctx, user, b, id)
+	queued, err := s.claimAndRequeue(ctx, user, b, id, card)
 	if err != nil {
 		return err
 	}
@@ -367,7 +368,7 @@ func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) e
 // claimAndRequeue atomically moves a failed or a lost document to pending and
 // queues its upload under b. queued is false when there is nothing to repeat;
 // nothing is done then, and on ErrCloudNotReady and ErrCopyElsewhere.
-func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, id DocumentID) (queued bool, err error) {
+func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, id DocumentID, card CardMessage) (queued bool, err error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -384,7 +385,7 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, i
 	case lost && b.Copy(doc) != CopyOwn:
 		return false, ErrCopyElsewhere
 	}
-	queued, err = s.uploads.RetryUpload(WithBinding(ctx, b), user, id)
+	queued, err = s.uploads.RetryUpload(WithBinding(ctx, b), user, id, card)
 	if errors.Is(err, ErrBindingChanged) {
 		return false, ErrCloudNotReady
 	}

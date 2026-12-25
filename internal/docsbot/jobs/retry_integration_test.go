@@ -30,7 +30,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[i] = svc.RetryBackup(t.Context(), user, id)
+			errs[i] = svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 		}()
 	}
 	wg.Wait()
@@ -55,7 +55,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 	require.Equal(t, 1, storage.count())
 
 	// A stale button on the now backed-up document is a quiet no-op.
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, id), docsbot.ErrNotRetryable)
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
 	status, _ := backupState(t, pool, id)
 	require.Equal(t, "backed_up", status)
 }
@@ -66,7 +66,7 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 		run  func(*testing.T, *docsbot.Service, docsbot.UserID, docsbot.DocumentID) bool
 	}{
 		{"document retry", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, id docsbot.DocumentID) bool {
-			err := svc.RetryBackup(t.Context(), user, id)
+			err := svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 			if err != nil {
 				require.ErrorIs(t, err, docsbot.ErrNotRetryable)
 			}

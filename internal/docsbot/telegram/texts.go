@@ -132,6 +132,8 @@ const (
 	// Callback toasts.
 	toastSending = "Отправляю…"
 	toastDone    = "Готово"
+	// toastGone answers a press that left its message as it was: where to go on.
+	toastGone = "Этого документа уже нет. Остальные — в /list"
 	// toastNotRetryable: the upload is no longer failed (double tap or stale button).
 	toastNotRetryable = "Уже в работе или готово"
 	// toastNothingToRetry: the retry button has outlived the failed uploads.
@@ -444,8 +446,9 @@ const (
 	// saved: count of two or more.
 	textStatusAllInTelegram = "Все %s есть в Telegram."
 	textStatusOneInTelegram = "Документ есть в Telegram."
-	// textStatusEmpty: the documents of the batch have been deleted since.
-	textStatusEmpty    = "Документов из этой загрузки уже нет."
+	// textStatusEmpty: the documents of the batch have been deleted since, or
+	// repeated from their cards, which took them out of it.
+	textStatusEmpty    = "Документов из этой загрузки здесь уже нет."
 	textStatusCategory = "%s · %d"  // category label (maybe a link), uploaded documents
 	textStatusMore     = "и ещё %s" // count of the titles left out
 	// textStatusSeparate: the bot does not change a separate copy later: cloudName.Loc.

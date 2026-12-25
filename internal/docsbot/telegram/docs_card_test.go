@@ -292,7 +292,7 @@ func TestChangeCategory_backOnLiveStatusMessageKeepsStatus(t *testing.T) {
 // Whatever button carries another user's document id, the message says that there
 // is no such document and nothing of it changes or shows.
 func TestCard_anotherUsersDocumentIsGone(t *testing.T) {
-	for _, data := range []string{"d:oc:%s:s", "d:m:%s", "d:chc:%s", "d:cb:%s", "d:sc:%s:auto", "d:rn:%s", "d:rnc:%s", "d:rm:%s", "d:rmx:%s", "d:del:%s", "d:dy:%s", "d:dn:%s"} {
+	for _, data := range []string{"d:oc:%s:s", "d:m:%s", "d:chc:%s", "d:cb:%s", "d:sc:%s:auto", "d:rn:%s", "d:rnc:%s", "d:rm:%s", "d:rmx:%s", "d:del:%s", "d:dn:%s"} {
 		t.Run(data, func(t *testing.T) {
 			b, sent, repo := newBot(t)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)

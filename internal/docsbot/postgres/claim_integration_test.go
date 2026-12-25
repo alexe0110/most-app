@@ -64,8 +64,11 @@ func TestUploads_claimAndJobCommitTogether(t *testing.T) {
 		status bool // a status message is opened on success
 	}{
 		{"retry one", docsbot.BackupFailed, func(r *adapters, u docsbot.UserID, id docsbot.DocumentID) (bool, error) {
-			return r.RetryUpload(t.Context(), u, id)
+			return r.RetryUpload(t.Context(), u, id, docsbot.CardMessage{})
 		}, false},
+		{"retry one from its card", docsbot.BackupFailed, func(r *adapters, u docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+			return r.RetryUpload(t.Context(), u, id, docsbot.CardMessage{ChatID: 1, MessageID: 2})
+		}, true},
 		{"transfer not backed up", docsbot.BackupNone, func(r *adapters, u docsbot.UserID, _ docsbot.DocumentID) (bool, error) {
 			_, ok, err := r.StartGroupedUpload(t.Context(), docsbot.GroupedUpload{User: u, ChatID: 1, MessageID: 2, Claim: docsbot.ClaimNotBackedUp})
 			return ok, err
@@ -148,23 +151,23 @@ func TestRetryUpload_claimsOnlyFailed(t *testing.T) {
 	failed := mk("failed", docsbot.BackupFailed)
 
 	// Someone else cannot claim it.
-	ok, err := repo.RetryUpload(ctx, b, failed)
+	ok, err := repo.RetryUpload(ctx, b, failed, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.Equal(t, docsbot.BackupFailed, backupOf(t, repo, a, failed).BackupStatus)
 
 	// The owner claims once; the double tap gets nothing.
-	ok, err = repo.RetryUpload(ctx, a, failed)
+	ok, err = repo.RetryUpload(ctx, a, failed, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, docsbot.BackupPending, backupOf(t, repo, a, failed).BackupStatus)
-	ok, err = repo.RetryUpload(ctx, a, failed)
+	ok, err = repo.RetryUpload(ctx, a, failed, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.False(t, ok)
 
 	for _, st := range []docsbot.BackupStatus{docsbot.BackupBackedUp, docsbot.BackupUploading, docsbot.BackupPending, docsbot.BackupNone, docsbot.BackupTooLarge} {
 		id := mk("s-"+string(st), st)
-		ok, err = repo.RetryUpload(ctx, a, id)
+		ok, err = repo.RetryUpload(ctx, a, id, docsbot.CardMessage{})
 		require.NoError(t, err)
 		require.False(t, ok, "%s is not retryable", st)
 		require.Equal(t, st, backupOf(t, repo, a, id).BackupStatus)
@@ -185,10 +188,58 @@ func TestRetryUpload_claimsWhatTheDomainOffers(t *testing.T) {
 			failed := backupOf(t, repo, a, id)
 			require.Equal(t, reason, failed.BackupReason)
 
-			claimed, err := repo.RetryUpload(t.Context(), a, id)
+			claimed, err := repo.RetryUpload(t.Context(), a, id, docsbot.CardMessage{})
 
 			require.NoError(t, err)
 			require.Equal(t, failed.UploadRetryable(), claimed)
+		})
+	}
+}
+
+// The card becomes the document's single status message, unless another upload of
+// the status message the document is in is still running.
+func TestRetryUpload_tracksTheUploadOnTheCard(t *testing.T) {
+	tests := []struct {
+		name  string
+		other docsbot.BackupStatus // another document of its status message, "" for no message
+		moved bool
+	}{
+		{"no status message", "", true},
+		{"finished batch", docsbot.BackupBackedUp, true},
+		{"batch still running", docsbot.BackupPending, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, a, _ := claimUsers(t)
+			ctx := t.Context()
+			id := titled(t, repo, a, "doc", "d").ID
+			require.NoError(t, repo.SetBackupStatus(ctx, a, id, docsbot.BackupFailed))
+			var before docsbot.StatusMessageID
+			if tt.other != "" {
+				other := titled(t, repo, a, "other", "d").ID
+				require.NoError(t, repo.SetBackupStatus(ctx, a, other, tt.other))
+				sm, err := repo.Create(ctx, a, 1, 1, docsbot.StatusBatch)
+				require.NoError(t, err)
+				require.NoError(t, repo.Attach(ctx, a, id, sm.ID))
+				require.NoError(t, repo.Attach(ctx, a, other, sm.ID))
+				before = sm.ID
+			}
+
+			ok, err := repo.RetryUpload(ctx, a, id, docsbot.CardMessage{ChatID: 1, MessageID: 2})
+
+			require.NoError(t, err)
+			require.True(t, ok)
+			after := backupOf(t, repo, a, id).StatusMessageID
+			if !tt.moved {
+				require.Equal(t, before, after)
+				return
+			}
+			require.NotEqual(t, before, after)
+			sm, err := repo.ByID(ctx, a, after)
+			require.NoError(t, err)
+			require.Equal(t, docsbot.StatusSingle, sm.Kind)
+			require.Equal(t, 2, sm.MessageID)
+			require.False(t, sm.Closed)
 		})
 	}
 }
@@ -201,7 +252,7 @@ func TestRetryUpload_parallelClaimsWinOnce(t *testing.T) {
 	wins := make(chan bool, 10)
 	for range 10 {
 		go func() {
-			ok, err := repo.RetryUpload(t.Context(), a, d.ID)
+			ok, err := repo.RetryUpload(t.Context(), a, d.ID, docsbot.CardMessage{})
 			if err != nil {
 				ok = false
 			}

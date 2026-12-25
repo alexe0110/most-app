@@ -92,7 +92,7 @@ func TestRenderStatusMessage_troubles(t *testing.T) {
 		}
 		for _, mix := range mixes {
 			t.Run(tt.name+"/"+mix.name, func(t *testing.T) {
-				text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: mix.lines, Chosen: chosen, Active: true, Account: "a"}, "")
+				text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: mix.lines, Chosen: chosen, Active: true, Account: "a"}, "", "")
 
 				require.Equal(t, mix.want, glyphs(text))
 				require.Equal(t, tt.retry, tt.doc.UploadRetryable())
@@ -141,7 +141,7 @@ func TestRenderStatusMessage_noCloudToRepeatTo(t *testing.T) {
 			t.Run(tt.name+"/"+cloud.name, func(t *testing.T) {
 				cloud.view.Message, cloud.view.Lines = batchMsg, tt.lines
 
-				text, kb := renderStatusMessage(cloud.view, "")
+				text, kb := renderStatusMessage(cloud.view, "", "")
 
 				require.True(t, strings.HasSuffix(text, tt.wantEnd), text)
 				if tt.wantRows == nil {
@@ -151,6 +151,43 @@ func TestRenderStatusMessage_noCloudToRepeatTo(t *testing.T) {
 				require.Equal(t, tt.wantRows, labels(kb))
 			})
 		}
+	}
+}
+
+// With no cloud chosen the recorded copies count where they are: none of them is
+// in «another» cloud, and the message names theirs.
+func TestRenderStatusMessage_noCloudChosen(t *testing.T) {
+	copyOf := batchDoc("Акт", docsbot.CatWork, docsbot.BackupBackedUp, "")
+	quota := batchDoc("Скан", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota)
+	missing := copyOf
+	missing.SyncStatus = docsbot.SyncMissing
+	const (
+		inTelegram = "\nВсе %d документа есть в Telegram.\n\n"
+		noSpace    = "<b>Не загрузил «Скан»</b>\nВ облаке нет места. Освободи место и повтори загрузку.\n\nЧтобы повторить загрузку, проверь облако в /settings."
+		separate   = "\n\nКопии на Яндекс Диске отдельные: если изменишь документ здесь, они не обновятся."
+	)
+	tests := []struct {
+		name  string
+		lines []docsbot.Document
+		want  string
+	}{
+		{"copies in Google and a failure", append(batchOf(3, copyOf), quota), "☁️ <b>На Google Диске — 3 из 4</b>" + fmt.Sprintf(inTelegram, 4) + noSpace +
+			"\n\n📁 Работа · 3\n<blockquote expandable>• Акт\n• Акт\n• Акт</blockquote>"},
+		{"separate copies in Yandex and a failure", append(batchOf(2, separateCopy("a")), quota), "☁️ <b>На Яндекс Диске — 2 из 3</b>" + fmt.Sprintf(inTelegram, 3) + noSpace +
+			"\n\n📁 Работа · 2\n<blockquote expandable>• Скан\n• Скан</blockquote>" + separate},
+		{"all in Google", batchOf(3, copyOf), "☁️ <b>Загрузил 3 документа на Google Диск</b>\n\n📁 Работа · 3"},
+		{"in both clouds", []docsbot.Document{copyOf, separateCopy("a")}, "☁️ <b>Загрузил 2 документа в облако</b>\n\n📁 Работа · 2" + separate},
+		{"in both clouds and a failure", []docsbot.Document{copyOf, separateCopy("a"), quota}, "☁️ <b>В облаке — 2 из 3</b>" + fmt.Sprintf(inTelegram, 3) + noSpace +
+			"\n\n📁 Работа · 2\n<blockquote expandable>• Акт\n• Скан</blockquote>" + separate},
+		{"one of the files is gone", []docsbot.Document{copyOf, missing}, "☁️ <b>На Google Диске — 1 из 2</b>" + fmt.Sprintf(inTelegram, 2) +
+			"<b>Файла нет на Google Диске: «Акт»</b>\nОткрой документ, чтобы загрузить его заново.\n\n📁 Работа · 1\n<blockquote expandable>• Акт</blockquote>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines}, "Most Files", "")
+			require.Equal(t, tt.want, glyphs(text))
+			require.Equal(t, [][]string{{btnMyDocs}}, labels(kb))
+		})
 	}
 }
 
@@ -213,7 +250,7 @@ func TestRenderStatusMessage_separateCopies(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: docsbot.ProviderYandex, Active: true, Account: "a"}, "Most Files")
+			text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: tt.lines, Chosen: docsbot.ProviderYandex, Active: true, Account: "a"}, "Most Files", "")
 			require.Equal(t, tt.want, glyphs(text))
 			if tt.rows == nil {
 				require.Nil(t, kb)

@@ -23,7 +23,7 @@ func TestService_uploadPortFailureChangesNothing(t *testing.T) {
 		act    func(*docsbot.Service, docsbot.DocumentID) error
 	}{
 		{"retry one document", docsbot.BackupFailed, func(svc *docsbot.Service, id docsbot.DocumentID) error {
-			return svc.RetryBackup(t.Context(), user, id)
+			return svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 		}},
 		{"transfer saved", docsbot.BackupNone, func(svc *docsbot.Service, _ docsbot.DocumentID) error {
 			_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
@@ -77,7 +77,7 @@ func TestService_RetryBackup_onlyFromFailed(t *testing.T) {
 			doc := repo.Seed(docsbot.Document{UserID: tt.owner, Status: docsbot.StatusSaved, BackupStatus: tt.status})
 			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
-			err := svc.RetryBackup(t.Context(), user, doc.ID)
+			err := svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{})
 
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -88,6 +88,59 @@ func TestService_RetryBackup_onlyFromFailed(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []docsbot.DocumentID{doc.ID}, uploads.Requeued)
 			require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
+		})
+	}
+}
+
+// The message a retry was asked from becomes the document's status, unless
+// another upload of the status message the document is in is still running.
+func TestService_RetryBackup_tracksTheUploadOnTheCard(t *testing.T) {
+	card := docsbot.CardMessage{ChatID: 5, MessageID: 50}
+	tests := []struct {
+		name  string
+		batch []docsbot.BackupStatus // the other documents of its status message, nil for none
+		doc   docsbot.BackupStatus
+		card  docsbot.CardMessage
+		moved bool
+	}{
+		{"no status message", nil, docsbot.BackupFailed, card, true},
+		{"alone in a status message", []docsbot.BackupStatus{}, docsbot.BackupFailed, card, true},
+		{"finished batch", []docsbot.BackupStatus{docsbot.BackupBackedUp, docsbot.BackupFailed}, docsbot.BackupFailed, card, true},
+		{"batch still running", []docsbot.BackupStatus{docsbot.BackupBackedUp, docsbot.BackupPending}, docsbot.BackupFailed, card, false},
+		{"no card", nil, docsbot.BackupFailed, docsbot.CardMessage{}, false},
+		{"nothing to repeat", nil, docsbot.BackupBackedUp, card, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, repo := docsbottest.NewDeps(docsbottest.FakeStorage{IsConnected: true})
+			var before docsbot.StatusMessageID
+			if tt.batch != nil {
+				sm, err := repo.Status.Create(t.Context(), user, 5, 3, docsbot.StatusBatch)
+				require.NoError(t, err)
+				before = sm.ID
+			}
+			for _, st := range tt.batch {
+				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: st, StatusMessageID: before})
+			}
+			id := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: tt.doc, StatusMessageID: before}).ID
+
+			err := svc.RetryBackup(t.Context(), user, id, tt.card)
+
+			if tt.doc == docsbot.BackupFailed {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, docsbot.ErrNotRetryable)
+			}
+			after := repo.Docs[id].StatusMessageID
+			if !tt.moved {
+				require.Equal(t, before, after)
+				return
+			}
+			require.NotEqual(t, before, after)
+			sm := repo.Status.Msgs[after]
+			require.Equal(t, docsbot.StatusSingle, sm.Kind)
+			require.Equal(t, card, docsbot.CardMessage{ChatID: sm.ChatID, MessageID: sm.MessageID})
+			require.False(t, sm.Closed)
 		})
 	}
 }
@@ -114,7 +167,7 @@ func TestService_retryNeedsACloud(t *testing.T) {
 	failed := docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}
 	lost := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, RemoteID: "f1", BackupProvider: docsbot.ProviderGoogle}
 	one := func(svc *docsbot.Service, id docsbot.DocumentID, _ docsbot.StatusMessageID) error {
-		return svc.RetryBackup(t.Context(), user, id)
+		return svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 	}
 	retries := []struct {
 		name string
@@ -211,7 +264,7 @@ func TestService_RetryBackup_lostFile(t *testing.T) {
 			repo.Docs[doc.ID] = doc
 			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
 
-			err := svc.RetryBackup(t.Context(), user, doc.ID)
+			err := svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{})
 
 			if tt.want == nil {
 				require.NoError(t, err)
@@ -239,7 +292,7 @@ func TestService_retryNothingToRepeatWithoutACloud(t *testing.T) {
 	uploads := &docsbottest.FakeUploads{Repo: repo}
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, uncertain.ID), docsbot.ErrNotRetryable)
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, uncertain.ID, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
 	n, err := svc.RetryStatusFailed(t.Context(), user, sm.ID)
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -269,8 +322,8 @@ func TestService_RetryBackup_doubleTapQueuesOnce(t *testing.T) {
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
-	require.NoError(t, svc.RetryBackup(t.Context(), user, doc.ID))
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, doc.ID), docsbot.ErrNotRetryable)
+	require.NoError(t, svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{}))
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
 	require.Len(t, uploads.Requeued, 1)
 }
 
@@ -279,7 +332,7 @@ func TestService_RetryBackup_parallelTapsQueueOnce(t *testing.T) {
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
 	svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
 
-	errs := runParallel(20, func(int) error { return svc.RetryBackup(t.Context(), user, doc.ID) })
+	errs := runParallel(20, func(int) error { return svc.RetryBackup(t.Context(), user, doc.ID, docsbot.CardMessage{}) })
 
 	ok := 0
 	for _, err := range errs {

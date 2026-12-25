@@ -12,7 +12,7 @@ import (
 )
 
 func TestMostEmoji_everyIconIsComplete(t *testing.T) {
-	require.Len(t, mostEmoji, 27)
+	require.Len(t, mostEmoji, 26)
 	decimal := regexp.MustCompile(`^[1-9]\d+$`)
 	seen := map[string]int{}
 	for i, e := range mostEmoji {

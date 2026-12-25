@@ -244,6 +244,7 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 		{"origins", d.origins.TTL(), d.origins.Limit(), originTTL},
 		{"settings messages", d.settingsMsgs.TTL(), d.settingsMsgs.Limit(), settingsTTL},
 		{"shared renames", NewRenames().m.TTL(), NewRenames().m.Limit(), renameTTL},
+		{"shared origins", NewOrigins().m.TTL(), NewOrigins().m.Limit(), originTTL},
 		{"shared settings messages", NewSettingsMessages().m.TTL(), NewSettingsMessages().m.Limit(), settingsTTL},
 	}
 	for _, tt := range tests {

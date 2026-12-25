@@ -45,7 +45,6 @@ const (
 	iconHelp
 	iconSliders
 	iconChat
-	iconPen
 	iconTrash
 )
 
@@ -85,7 +84,6 @@ var mostEmoji = [...]emoji{
 	iconHelp:    {"5291822595446976244", "❓"},
 	iconSliders: {"5294171671974953425", "⚙️"},
 	iconChat:    {"5292119523716017955", "💬"},
-	iconPen:     {"5293991669895572851", "✏️"},
 	iconTrash:   {"5291905917812520716", "🗑️"},
 }
 

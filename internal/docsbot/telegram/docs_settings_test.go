@@ -102,7 +102,7 @@ func TestGroupedUpload_cloudNotReady(t *testing.T) {
 				doc := repo.Seed(tt.doc)
 				cloud.Set(repo)
 
-				b.ProcessUpdate(ctx, dataCallback(tt.data))
+				b.ProcessUpdate(ctx, onPicker(dataCallback(tt.data)))
 
 				require.Equal(t, doc, repo.Docs[doc.ID], "nothing is claimed")
 				require.Equal(t, []string{telegram.ToastCloudNotReady}, sent.answers)
@@ -181,31 +181,76 @@ func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
 	}
 }
 
-// There is nothing left to upload: a stale button says so.
+// A press that finds nothing to upload says so. The message shows the cloud
+// section only when it cannot be the status of uploads started from it.
 func TestGroupedUpload_nothingToDo(t *testing.T) {
+	const none, pending, done = docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupBackedUp
 	tests := []struct {
-		data      string
-		status    docsbot.BackupStatus
-		wantToast string
+		name       string
+		data       string
+		status     docsbot.BackupStatus
+		lostButton bool
+		wantToast  string
+		wantScreen bool
 	}{
-		{"d:try", docsbot.BackupBackedUp, telegram.ToastNothingToTransfer},
-		{"d:tr", docsbot.BackupPending, telegram.ToastNothingToTransfer},
-		{"d:rta", docsbot.BackupBackedUp, telegram.ToastNothingToRetry},
-		{"d:rta", docsbot.BackupNone, telegram.ToastNothingToRetry},
+		{"stale offer", "d:try", done, false, telegram.ToastNothingToTransfer, true},
+		{"stale upload button", "d:tr", done, false, telegram.ToastNothingToTransfer, true},
+		{"stale retry button", "d:rta", done, false, telegram.ToastNothingToRetry, true},
+		{"nothing failed", "d:rta", none, false, telegram.ToastNothingToRetry, true},
+		{"offer, uploads on their way", "d:try", pending, false, telegram.ToastNothingToTransfer, false},
+		{"upload button, uploads on their way", "d:tr", pending, false, telegram.ToastNothingToTransfer, false},
+		{"retry button, uploads on their way", "d:rta", pending, false, telegram.ToastNothingToRetry, false},
+		{"the message became a status, all uploaded", "d:tr", done, true, telegram.ToastNothingToTransfer, false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.data+"/"+string(tt.status), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: tt.status, Title: "x"})
+			press := dataCallback(tt.data)
+			if !tt.lostButton {
+				press = onPicker(press)
+			}
 
-			b.ProcessUpdate(ctx, dataCallback(tt.data))
+			b.ProcessUpdate(ctx, press)
 
 			require.Equal(t, doc, repo.Docs[doc.ID])
 			require.Equal(t, []string{tt.wantToast}, sent.answers)
 			require.Empty(t, sent.texts)
+			if !tt.wantScreen {
+				require.Empty(t, sent.edits)
+				return
+			}
 			require.Len(t, sent.edits, 1)
 			require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextCloudOn, telegram.CloudGoogleNom))
+		})
+	}
+}
+
+// The second press of a double tap leaves the live status the first one drew,
+// and the return from the consent page does not take it for the settings.
+func TestGroupedUpload_doubleTap(t *testing.T) {
+	for _, data := range []string{"d:try", "d:tr", "d:rta"} {
+		t.Run(data, func(t *testing.T) {
+			msgs := telegram.NewSettingsMessages()
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true}, telegram.WithSettingsMessages(msgs))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for range 2 {
+				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, Title: "x"})
+			}
+			b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+
+			b.ProcessUpdate(ctx, onPicker(dataCallback(data)))
+			b.ProcessUpdate(ctx, onPicker(dataCallback(data)))
+
+			require.Len(t, sent.edits, 2, "the section, then the status")
+			require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, 2))
+			require.Contains(t, []string{telegram.ToastNothingToTransfer, telegram.ToastNothingToRetry}, last(sent.answers))
+
+			e := newNotifierEnv(t)
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithConnectSettings(msgs, e.svc))
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
+			require.Empty(t, e.api.callsOf("editMessageText"))
 		})
 	}
 }

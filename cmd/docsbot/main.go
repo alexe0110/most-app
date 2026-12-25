@@ -182,6 +182,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 	privacyURL := strings.TrimRight(cfg.PublicURL, "/") + "/privacy"
 
 	renames := telegram.NewRenames()               // shared by the bot handlers and the notifier
+	origins := telegram.NewOrigins()               // likewise
 	settingsMsgs := telegram.NewSettingsMessages() // shared by the /settings handlers and the connect callback
 	// The OAuth services and docsbot.Service need each other: the service checks
 	// the storage connection through oauth, and oauth notifies the user through
@@ -217,8 +218,8 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		Reminders: postgres.NewReminders(d.pool, d.queue),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
-	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google), telegram.WithCustomEmoji(cfg.CustomEmoji)}
-	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierLocker(d.documents.CloudLocks()), telegram.WithNotifierCustomEmoji(cfg.CustomEmoji)}
+	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithOrigins(origins), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google), telegram.WithCustomEmoji(cfg.CustomEmoji)}
+	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierOrigins(origins), telegram.WithNotifierLocker(d.documents.CloudLocks()), telegram.WithNotifierCustomEmoji(cfg.CustomEmoji)}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))

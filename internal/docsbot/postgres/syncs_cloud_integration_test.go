@@ -315,7 +315,7 @@ func TestSyncs_accountGoesWithTheCopy(t *testing.T) {
 	missing := e.seed(t, e.user, "m", "backed_up", "missing")
 	e.bindTo(t, missing, "k")
 
-	queued, err := e.with(&marker{pool: e.pool}).RetryUpload(ctx, e.user, missing)
+	queued, err := e.with(&marker{pool: e.pool}).RetryUpload(ctx, e.user, missing, docsbot.CardMessage{})
 
 	require.NoError(t, err)
 	require.True(t, queued)
@@ -348,10 +348,50 @@ func TestSyncs_staleCompletionAndSweeperCannotWrite(t *testing.T) {
 	require.ErrorIs(t, e.repo.FailBackup(stale, e.user, id, docsbot.BackupReasonUnavailable), docsbot.ErrBindingChanged)
 	require.ErrorIs(t, e.repo.RequeueUpload(stale, e.user, id), docsbot.ErrBindingChanged)
 	failed := e.seed(t, e.user, "f", "failed", "ok")
-	queued, err := e.repo.RetryUpload(stale, e.user, failed)
+	queued, err := e.repo.RetryUpload(stale, e.user, failed, docsbot.CardMessage{})
 	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
 	require.False(t, queued)
 	require.Equal(t, "failed", e.row(t, failed).Backup)
 	require.Equal(t, "pending", e.row(t, id).Sync)
 	require.Equal(t, "remote-a", e.row(t, id).Remote)
+}
+
+// Nothing is claimed for a connection that is not the one the caller checked.
+func TestStartGroupedUpload_staleConnectionClaimsNothing(t *testing.T) {
+	connections := []struct {
+		name       string
+		generation int64
+		status     string
+	}{
+		{"stale generation", 2, "active"},
+		{"inactive connection", 1, "revoked"},
+	}
+	for _, claim := range []docsbot.GroupedClaim{docsbot.ClaimNotBackedUp, docsbot.ClaimFailedUploads} {
+		for _, tt := range connections {
+			t.Run(string(claim)+"/"+tt.name, func(t *testing.T) {
+				e := newSyncEnv(t)
+				ctx := t.Context()
+				e.connect(t, "google", "a", tt.generation)
+				_, err := e.pool.Exec(ctx, "update integrations set status = $2 where user_id = $1::uuid", string(e.user), tt.status)
+				require.NoError(t, err)
+				_, err = e.pool.Exec(ctx, "insert into docs_settings (user_id, storage_provider) values ($1::uuid, 'google') on conflict (user_id) do update set storage_provider = 'google'", string(e.user))
+				require.NoError(t, err)
+				ids := []docsbot.DocumentID{e.seed(t, e.user, "f", "failed", "ok"), e.seed(t, e.user, "n", "none", "ok")}
+				before := []docsbot.Document{backupOf(t, e.repo, e.user, ids[0]), backupOf(t, e.repo, e.user, ids[1])}
+				checked := docsbot.WithBinding(ctx, docsbot.Binding{Provider: docsbot.ProviderGoogle, Active: true, Account: "a", Generation: 1})
+				m := &marker{pool: e.pool}
+
+				id, ok, err := e.with(m).StartGroupedUpload(checked, docsbot.GroupedUpload{User: e.user, ChatID: 1, MessageID: 2, Claim: claim})
+
+				require.ErrorIs(t, err, docsbot.ErrBindingChanged)
+				require.False(t, ok)
+				require.Empty(t, id)
+				for i, doc := range before {
+					require.Equal(t, doc, backupOf(t, e.repo, e.user, ids[i]))
+				}
+				require.Zero(t, statusMessageCount(t, e.pool))
+				require.Zero(t, m.calls)
+			})
+		}
+	}
 }

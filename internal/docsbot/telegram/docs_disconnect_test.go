@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -68,6 +69,28 @@ func TestDisconnect_confirmation(t *testing.T) {
 			require.Empty(t, sent.texts, "the settings message is edited in place")
 		})
 	}
+}
+
+// After a disconnect an old batch status still names the cloud its copies are in.
+func TestDisconnect_batchKeepsItsCopies(t *testing.T) {
+	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	sm, err := repo.Status.Create(ctx, docsbottest.TestUserID, 100, 7, docsbot.StatusBatch)
+	require.NoError(t, err)
+	doc := docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Акт", StatusMessageID: sm.ID}
+	doc.BackupStatus, doc.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonQuota
+	repo.Seed(doc)
+	doc.BackupStatus, doc.BackupReason, doc.BackupProvider, doc.RemoteID = docsbot.BackupBackedUp, "", docsbot.ProviderGoogle, "r1"
+	for range 3 {
+		repo.Seed(doc)
+	}
+	b.ProcessUpdate(ctx, dataCallback("d:dc"))
+	repo.Chosen = "" // the storage adapter clears it, the fake does not
+
+	b.ProcessUpdate(ctx, dataCallback("d:rsm:"+string(sm.ID)))
+
+	require.Contains(t, last(sent.edits), "<b>На Google Диске — 3 из 4</b>")
+	require.NotContains(t, last(sent.edits), "другом облаке")
 }
 
 // The button of an old screen when there is no cloud any more: nothing to ask

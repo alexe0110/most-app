@@ -3,6 +3,7 @@ package docsbot
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // StatusTarget returns the user's open status message if it is still inside the
@@ -28,6 +29,11 @@ func (s *Service) OpenStatus(ctx context.Context, user UserID, chatID int64, mes
 		return StatusMessage{}, fmt.Errorf("attach document: %w", err)
 	}
 	return sm, nil
+}
+
+// UploadsRunning reports that an upload of docs other than except is not over yet.
+func UploadsRunning(docs []Document, except DocumentID) bool {
+	return slices.ContainsFunc(docs, func(d Document) bool { return d.ID != except && !d.BackupStatus.Terminal() })
 }
 
 // AttachStatus adds the document to an existing status message.
@@ -150,7 +156,7 @@ func (s *Service) RetryStatusFailed(ctx context.Context, user UserID, id StatusM
 		if !d.UploadRetryable() {
 			continue
 		}
-		queued, err := s.claimAndRequeue(ctx, user, b, d.ID)
+		queued, err := s.claimAndRequeue(ctx, user, b, d.ID, CardMessage{})
 		if err != nil {
 			return n, err
 		}

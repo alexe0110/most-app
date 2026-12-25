@@ -17,7 +17,6 @@ func TestToastFor(t *testing.T) {
 	}
 	require.Equal(t, toastSending, toastFor(data("d:snd:1")))
 	require.Equal(t, toastDone, toastFor(data("d:sc:1:other")))
-	require.Equal(t, toastDone, toastFor(data("d:dy:1")))
 	require.Empty(t, toastFor(data("d:rn:1")))
 	require.Empty(t, toastFor(data("d:")))
 	require.Empty(t, toastFor(callbackData{}))

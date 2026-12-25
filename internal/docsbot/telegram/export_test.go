@@ -108,6 +108,8 @@ const (
 	TextStorageTooLarge      = textStorageTooLarge
 	TextUnsupported          = textUnsupported
 	ToastNotRetryable        = toastNotRetryable
+	ToastGone                = toastGone
+	ToastDone                = toastDone
 	ToastNothingToRetry      = toastNothingToRetry
 	ToastCloudNotReady       = toastCloudNotReady
 	BtnReminderAdd           = btnReminderAdd

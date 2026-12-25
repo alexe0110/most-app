@@ -22,7 +22,8 @@ type cardView struct {
 	// orig is where the card was opened from, see originKey.
 	orig string
 	// status is the live upload status the card is drawn on, "" for any other
-	// card: a failed upload is repeated through its status message.
+	// card: there a failed upload is repeated through its status message, and
+	// another card becomes the status of the upload it repeats.
 	status docsbot.StatusMessageID
 	// reconnectURL is the consent link that gives back the lost access to the
 	// copy, for a card that canReconnect; "" leaves the button out.
@@ -68,8 +69,11 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 	doc := v.card.Doc
 	switch {
 	case doc.BackupStatus == docsbot.BackupFailed:
-		btn := models.InlineKeyboardButton{Text: btnRetryUpload, CallbackData: docCB(actRetryBatch, "", string(v.status))}
-		return btn, v.status != "" && doc.UploadRetryable() && v.card.CanUpload
+		btn := models.InlineKeyboardButton{Text: btnRetryUpload, CallbackData: docCB(actRetry, doc.ID)}
+		if v.status != "" {
+			btn.CallbackData = docCB(actRetryBatch, "", string(v.status))
+		}
+		return btn, doc.UploadRetryable() && v.card.CanUpload
 	case !doc.InDrive() || v.card.OtherAccount || v.card.Unverified:
 		return models.InlineKeyboardButton{}, false
 	case doc.SyncStatus == docsbot.SyncMissing:

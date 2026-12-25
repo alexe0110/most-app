@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -55,6 +56,93 @@ func TestRetry_keepsTheCard(t *testing.T) {
 			require.Len(t, sent.edits, edits, "a second press changes nothing")
 			require.Equal(t, telegram.ToastNotRetryable, last(sent.answers))
 		})
+	}
+}
+
+// The card a retry was pressed on is the status of the upload: the outcome
+// redraws it, however fast the worker is, and nothing else is sent. A document of
+// a finished batch comes from its card to that status too.
+func TestRetry_outcomeRedrawsTheCard(t *testing.T) {
+	failed := docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}
+	lost := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, RemoteID: "f1"}
+	send, more, toList := "📤 "+telegram.BtnCardSend, telegram.BtnCardMore, telegram.BtnToList
+	docs := []struct {
+		name  string
+		doc   docsbot.Document
+		open  bool // the card was opened from a list
+		batch bool // the document is in a finished batch
+	}{
+		{"failed upload, from its notice", failed, false, false},
+		{"failed upload, from a list", failed, true, false},
+		{"failed upload of a finished batch, from a list", failed, true, true},
+		{"lost file, from a list", lost, true, false},
+	}
+	outcomes := []struct {
+		name    string
+		apply   func(*docsbot.Document)
+		want    string
+		buttons []string
+	}{
+		{"uploaded", func(d *docsbot.Document) {
+			d.BackupStatus, d.BackupProvider, d.BackupAccount, d.RemoteID = docsbot.BackupBackedUp, docsbot.ProviderGoogle, docsbottest.AccountA, "f2"
+		}, "☁️ Telegram · Google Диск", []string{send, "Google Диск", more}},
+		{"failed", func(d *docsbot.Document) {
+			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonUnavailable
+		}, "⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", []string{send, telegram.BtnRetryUpload, more}},
+	}
+	for _, tt := range docs {
+		for _, outcome := range outcomes {
+			for _, fast := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/fast %t", tt.name, outcome.name, fast), func(t *testing.T) {
+					cloud := docsbottest.FakeStorage{IsConnected: true}
+					origins := telegram.NewOrigins()
+					b, _, repo := newBotOpts(t, slog.New(slog.DiscardHandler), cloud, telegram.WithOrigins(origins))
+					ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+					e := newNotifierEnv(t) // its API gets the calls of the handlers too
+					svc := docsbottest.NewCloudsService(repo, docsbottest.Google(cloud), docsbottest.Ports{Folders: repo, Status: repo.Status, Reminders: repo.Reminders})
+					n := telegram.NewNotifier(e.bot, telegram.NotifierDeps{
+						Users: chatLookup{}, Auth: docsbottest.FakeAuth{}, Service: svc, History: repo.Status, Log: slog.New(slog.DiscardHandler),
+					}, telegram.WithNotifierOrigins(origins))
+
+					tt.doc.UserID, tt.doc.Status, tt.doc.Category, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther, "Полис"
+					if tt.batch {
+						sm, err := repo.Status.Create(ctx, docsbottest.TestUserID, 100, 3, docsbot.StatusBatch)
+						require.NoError(t, err)
+						require.NoError(t, repo.Status.Close(ctx, docsbottest.TestUserID, sm.ID))
+						tt.doc.StatusMessageID = sm.ID
+						other := docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp, StatusMessageID: sm.ID}
+						repo.Seed(other)
+					}
+					id := repo.Seed(tt.doc).ID
+					buttons := outcome.buttons
+					if tt.open {
+						b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(id)+":l:other:1"))
+						buttons = append(slices.Clone(buttons), toList)
+					}
+					finish := func() {
+						doc := repo.Docs[id]
+						outcome.apply(&doc)
+						repo.Docs[id] = doc
+						require.NoError(t, n.UploadOutcome(ctx, docsbottest.TestUserID, id))
+					}
+					if fast {
+						e.api.beforeEdit = finish
+					}
+
+					b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(id)))
+					if !fast {
+						finish()
+					}
+
+					edits := e.api.callsOf("editMessageText")
+					card := edits[len(edits)-1]
+					require.Equal(t, "7", card.messageID)
+					require.Equal(t, "📁 <b>Полис</b>\nДругое\n\n"+outcome.want, telegram.Glyphs(card.text))
+					require.Equal(t, buttons, telegram.Labels(t, card.markup))
+					require.Empty(t, e.api.callsOf("sendMessage"), "the outcome is told once")
+				})
+			}
+		}
 	}
 }
 

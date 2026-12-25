@@ -55,6 +55,7 @@ type Notifier struct {
 	history notificationHistory
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
+	origins *tg.TTLMap[originKey, string]  // shared with the docs handlers; nil when not wired
 
 	yandexFolder string // the app folder on Yandex Disk; "" when Yandex is off
 }
@@ -87,6 +88,11 @@ type NotifierOption func(*Notifier)
 // WithNotifierRenames shares the rename state with the docs handlers (see Renames).
 func WithNotifierRenames(r *Renames) NotifierOption {
 	return func(n *Notifier) { n.renames = r.m }
+}
+
+// WithNotifierOrigins shares where cards were opened from (see Origins).
+func WithNotifierOrigins(o *Origins) NotifierOption {
+	return func(n *Notifier) { n.origins = o.m }
 }
 
 // WithNotifierYandexFolder sets the app folder on Yandex Disk, so cards of
@@ -133,6 +139,15 @@ func (n *Notifier) dropRename(chat int64, msg int) {
 	}
 }
 
+// origin is where the card on the message was opened from; "" when unknown.
+func (n *Notifier) origin(m docsbot.StatusMessage) string {
+	if n.origins == nil {
+		return ""
+	}
+	orig, _ := n.origins.Get(originKey{m.ChatID, m.MessageID})
+	return orig
+}
+
 // UploadOutcome reflects a document's final upload state: it refreshes the batch
 // status message, or, for a document outside one, sends a single notice. It only
 // returns errors; the worker logs them.
@@ -153,7 +168,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	if !view.Grouped {
 		return n.singleOutcome(ctx, user, view)
 	}
-	text, kb := renderStatusMessage(view, n.yandexFolder)
+	text, kb := renderStatusMessage(view, n.yandexFolder, n.origin(view.Message))
 	if err := n.throttle(ctx, view.Message); err != nil {
 		return err
 	}

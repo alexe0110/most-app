@@ -29,7 +29,8 @@ const (
 	uploadOtherCloud
 )
 
-// uploadStateOf reads the state of a document in the cloud of b.
+// uploadStateOf reads the state of a document in the cloud of b, or, with none
+// chosen, in the cloud it was uploaded to.
 func uploadStateOf(d docsbot.Document, b docsbot.Binding) uploadState {
 	switch d.BackupStatus {
 	case docsbot.BackupBackedUp:
@@ -44,8 +45,14 @@ func uploadStateOf(d docsbot.Document, b docsbot.Binding) uploadState {
 	return uploadRunning
 }
 
+// copyState reads the state of a recorded copy. With no cloud chosen there is
+// none to compare it with: the copy counts where it is.
 func copyState(d docsbot.Document, b docsbot.Binding) uploadState {
-	switch b.Copy(d) {
+	class := b.Copy(d)
+	if b.Provider == "" {
+		class = docsbot.CopyOwn
+	}
+	switch class {
 	case docsbot.CopyOwn:
 		if d.SyncStatus == docsbot.SyncMissing {
 			return uploadMissing
@@ -66,7 +73,7 @@ func failedState(d docsbot.Document, b docsbot.Binding) uploadState {
 	switch d.BackupReason {
 	case docsbot.BackupReasonIndependent:
 		switch {
-		case b.Provider != docsbot.ProviderYandex:
+		case b.Provider != "" && b.Provider != docsbot.ProviderYandex:
 			return uploadOtherCloud
 		case d.BackupAccount != "" && b.Account != "" && d.BackupAccount != b.Account:
 			return uploadOtherAccount
@@ -84,7 +91,8 @@ func failedState(d docsbot.Document, b docsbot.Binding) uploadState {
 
 // statusTally is what a batch status message is drawn from.
 type statusTally struct {
-	// chosen is the cloud the uploads go to and the category folders are in; cloud names it.
+	// chosen is the cloud the uploads go to and the category folders are in.
+	// cloud names it, or, with none chosen, the one all the copies are in.
 	chosen docsbot.Provider
 	cloud  cloudName
 	// finished counts the documents nothing is running for, uploaded those with a
@@ -114,7 +122,7 @@ type trouble struct {
 
 func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
 	st := statusTally{
-		chosen: b.Provider, cloud: cloudOf(b.Provider), total: len(docs), saved: savedText(docs),
+		chosen: b.Provider, cloud: cloudOf(cmp.Or(b.Provider, copiesCloud(docs))), total: len(docs), saved: savedText(docs),
 		allSaved: !slices.ContainsFunc(docs, func(d docsbot.Document) bool { return d.Status != docsbot.StatusSaved }),
 		photos:   onlyPhotos(docs), titles: map[docsbot.Category][]string{},
 	}
@@ -147,6 +155,23 @@ func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
 	}
 	slices.SortStableFunc(st.troubles, func(a, b trouble) int { return cmp.Compare(a.state, b.state) })
 	return st
+}
+
+// copiesCloud is the cloud that holds every recorded copy of docs, "" when there
+// is none or they are in several.
+func copiesCloud(docs []docsbot.Document) docsbot.Provider {
+	var cloud docsbot.Provider
+	for _, d := range docs {
+		if uploadStateOf(d, docsbot.Binding{}) != uploadDone {
+			continue
+		}
+		p := docCloud(d, "")
+		if cloud != "" && p != cloud {
+			return ""
+		}
+		cloud = p
+	}
+	return cloud
 }
 
 // addTrouble files a title under its reason and the cloud the reason names.

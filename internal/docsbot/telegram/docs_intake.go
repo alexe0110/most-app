@@ -327,7 +327,7 @@ func (d *docs) trackGroupUpload(ctx context.Context, b *bot.Bot, chatID int64, u
 	if len(docs) > 1 {
 		kind = docsbot.StatusBatch
 	}
-	text, kb := renderStatusMessage(docsbot.StatusView{Message: docsbot.StatusMessage{Kind: kind}, Lines: docs, Chosen: d.chosenCloud(ctx, user)}, d.yandexFolder)
+	text, kb := renderStatusMessage(docsbot.StatusView{Message: docsbot.StatusMessage{Kind: kind}, Lines: docs, Chosen: d.chosenCloud(ctx, user)}, d.yandexFolder, "")
 	d.out(b).Edit(ctx, chatID, pickerMsgID, text, kb)
 	sm, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, docs[0].ID, kind)
 	if err != nil {
@@ -370,7 +370,7 @@ func (d *docs) trackUpload(ctx context.Context, b *bot.Bot, chatID int64, user d
 	}
 	text, kb := renderStatusMessage(docsbot.StatusView{
 		Message: docsbot.StatusMessage{Kind: kind}, Lines: []docsbot.Document{doc}, Chosen: d.chosenCloud(ctx, user),
-	}, d.yandexFolder)
+	}, d.yandexFolder, "")
 	d.out(b).Edit(ctx, chatID, pickerMsgID, text, kb)
 	if _, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, doc.ID, kind); err != nil {
 		d.fail(ctx, b, chatID, "open status", err)

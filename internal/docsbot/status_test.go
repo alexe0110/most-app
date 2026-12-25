@@ -184,7 +184,7 @@ func TestDocument_UploadRetryable(t *testing.T) {
 
 					require.Equal(t, st == docsbot.BackupFailed && retryable[reason], doc.UploadRetryable())
 
-					claimed, err := (&docsbottest.FakeUploads{Repo: repo}).RetryUpload(t.Context(), user, doc.ID)
+					claimed, err := (&docsbottest.FakeUploads{Repo: repo}).RetryUpload(t.Context(), user, doc.ID, docsbot.CardMessage{})
 					require.NoError(t, err)
 					gone := doc.InDrive() && sync == docsbot.SyncMissing && !reason.Manual()
 					require.Equal(t, doc.UploadRetryable() || gone, claimed)
