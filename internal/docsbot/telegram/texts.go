@@ -4,6 +4,9 @@ package telegram
 // (docs/texts.md): documents are "хранятся в Telegram" / "ещё не на Google Диске", the
 // goal is the user's own cloud; never "временно". A text about one cloud names it
 // through %s with a cloudName phrase (cloud.go), preposition included.
+//
+// Messages are HTML (screens): a value put into one is escaped where it is put.
+// Button labels, toasts, file captions and inline results are plain text.
 
 // Cloud names by case, preposition included (cloudName). The plain «облако» is
 // for a text that cannot tell which cloud it is about.
@@ -12,42 +15,43 @@ const (
 	cloudGoogleAcc = "на Google Диск"
 	cloudGoogleLoc = "на Google Диске"
 	cloudGoogleDat = "к Google Диску"
+	cloudGoogleGen = "Google Диска"
 	cloudYandexNom = "Яндекс Диск"
 	cloudYandexAcc = "на Яндекс Диск"
 	cloudYandexLoc = "на Яндекс Диске"
 	cloudYandexDat = "к Яндекс Диску"
+	cloudYandexGen = "Яндекс Диска"
 	cloudAnyTitle  = "Облако"
 	cloudAnyNom    = "облако"
 	cloudAnyAcc    = "в облако"
 	cloudAnyLoc    = "в облаке"
 	cloudAnyDat    = "к облаку"
+	cloudAnyGen    = "облака"
+
+	// Loc at the start of a sentence (cloudName.LocTitle).
+	cloudGoogleLocTitle = "На Google Диске"
+	cloudYandexLocTitle = "На Яндекс Диске"
+	cloudAnyLocTitle    = "В облаке"
+
+	// The account a cloud is connected to (cloudName.Account).
+	cloudGoogleAccount = "аккаунт Google"
+	cloudYandexAccount = "аккаунт Яндекса"
+	cloudAnyAccount    = "аккаунт облака"
 )
 
 // Core flow texts.
 const (
-	textStart = "Привет! Я Most Files — храню документы и быстро нахожу нужный.\n\n" +
-		"Пришли фото, PDF или файл: паспорт, полис, справку. Выбери категорию — и готово. " +
-		"Потом напиши слово из названия, и я пришлю документ.\n\n" +
-		"Документы хранятся в Telegram. Хочешь копию в своём облаке — подключи его в /settings: " +
-		"я создам там свою папку и буду видеть только то, что положу в неё сам."
-
-	// textHelp* are joined by helpText: the inline line needs the bot username.
-	textHelp = "Что я умею:\n" +
-		"• Сохраняю документы — пришли фото, PDF или файл и выбери категорию.\n" +
-		"• Нахожу — напиши слово из названия, например «полис».\n" +
-		"• /list — все документы по категориям.\n" +
-		"• /convert — фото в PDF, сжатие, страницы и склейка PDF.\n"
-	textHelpInline   = "• В любом чате набери @%s и название — отправлю документ прямо туда. Включается в /settings.\n" // %s = bot username
-	textHelpFeedback = "• /feedback — написать разработчикам.\n"
-	textHelpTail     = "• /settings — облако, отправка из чатов, удаление данных.\n\n" +
-		"Документы хранятся в Telegram, а после подключения облака — ещё и там."
-
+	// textStart greets a user without documents: iconFolder, iconClip.
+	textStart = "%s <b>Most Files</b>\n" +
+		"Сохраняй документы в Telegram и находи их по названию.\n\n" +
+		"<blockquote>%s <b>Пришли фото или файл</b>\n" +
+		"Выбери категорию или сохрани во «Входящие» и разбери позже.</blockquote>\n\n" +
+		"Облако для копий — /settings"
 	// textStartInline answers ?start=inline when inline mode is already on: %s = bot username.
 	textStartInline = "Набери @%s и слово из названия в любом чате — я покажу документы, выбери нужный, и он отправится в этот чат."
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
-	textPrivacy = "Как я обращаюсь с данными: %s"
+	textPrivacy = `<a href="%s">Как я храню данные</a>`
 
-	textDriveConnected = "%s подключён ✅" // cloudName.Title of a known cloud
 	// textStorageBusy refuses a second cloud while the chosen one works:
 	// new cloudName.Nom, chosen cloudName.Loc, chosen cloudName.Nom.
 	textStorageBusy = "Не подключил %s: копии уже сохраняются %s. " +
@@ -56,10 +60,9 @@ const (
 	// connected cloud: cloudName.Nom twice.
 	textStorageOtherAccount = "Не подключил %s: не удалось подтвердить, что это тот же аккаунт. " +
 		"Чтобы сменить аккаунт, сначала отключи %s — файлы в прежнем аккаунте останутся."
-	// textAccountChanged follows textDriveConnected when the cloud now belongs
-	// to another account than before.
-	textStorageAccountUnknown = "Не удалось проверить аккаунт %s. Отключи облако и подключи его заново. Документы в Telegram на месте."
-	textAccountChanged        = "Это другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
+	// textAccountChanged follows textCloudOn when the cloud now belongs to
+	// another account than before.
+	textAccountChanged = "Это другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
 		"правки и удаление в боте их не затронут."
 	// textConnectIntro is the screen before Google's consent page: %s = Drive root folder name.
 	textConnectIntro = "Сейчас откроется Google. Я попрошу доступ только к своей папке «%s» — " +
@@ -72,85 +75,131 @@ const (
 	textConnectLater = "Хорошо, подключить можно позже в /settings."
 
 	// textFirstDoc follows the first saved document.
-	textFirstDoc = "Сохранил. Чтобы найти его потом, напиши слово из названия — или открой /list."
+	textFirstDoc = "Чтобы найти документ, напиши слово из названия или открой /list."
 
-	textChooseCategory      = "В какую категорию сохранить?"
-	textChooseCategoryGroup = "Выбери категорию для %d файлов:" // no plural(): shown for 2+ files, the pending cap (20) keeps it below 21
-	textChooseCategoryAlbum = "Выбери категорию для альбома:"
-	textAlbumChoice         = "Альбом: %d %s. Что сделать?"                       // count, plural("изображение")
-	textAlbumDuplicates     = "Уже есть у тебя: %d"                               // %d = duplicate files
-	textGroupSaved          = "Сохранил %d %s в «%s»."                            // count, plural("документ"), category
-	textGroupTooLarge       = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
-	textAlreadySaved        = "Этот документ у тебя уже есть:"
-	textReplacedDone        = "♻️ Оригинал заменён" // caption of the card after the converter replaced the file
+	// The question about a new file, after what the file is; for the photos of an
+	// album saved one by one it is the whole screen.
+	textChooseCategory       = "Куда сохранить документ?"
+	textChooseCategoryGroup  = "Куда сохранить файлы?"
+	textChooseCategoryPhotos = "Куда сохранить фотографии?"
+	// textPickerFile stands for a new file with neither a name nor a known type.
+	textPickerFile = "Файл"
+	// textAlbumHead is the new files of an album: count, plural("фотография") or
+	// plural("файл"); the rest of the album is counted below it.
+	textAlbumHead       = "<b>%d %s</b>"
+	textAlbumDuplicates = "Уже есть в твоих документах: %d"
+	textAlbumRefused    = "Не принял: %d" // the reason is a message of its own
+	textAlbumChoice     = "Собрать фото в один PDF или сохранить каждое как отдельный документ?"
+	textGroupTooLarge   = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
+	textAlreadySaved    = "Уже есть в твоих документах."                      // heads the card of a file sent again
+	textReplacedDone    = "Заменил оригинал."                                 // heads the card after the converter replaced the file
 
-	textRenamePrompt = "Сейчас: «%s». Пришли новое название — до %d символов." // title (HTML-escaped), docsbot.MaxTitleRunes
-	// textChangeCategory replaces the card while the category picker is open: %s = title.
-	textChangeCategory = "Новая категория для «%s»:"
+	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
+	// textChangeCategory follows the title while the category picker replaces the card.
+	textChangeCategory = "В какую категорию перенести?"
 	textRenameEmpty    = "Название пустое. Пришли новое название или нажми «Отмена»."
-	textRenameTooLong  = "Название слишком длинное, максимум %d символов. Пришли покороче или нажми «Отмена»." // docsbot.MaxTitleRunes
+	textRenameTooLong  = "Название слишком длинное, максимум %d\u00A0символов. Пришли покороче или нажми «Отмена»." // docsbot.MaxTitleRunes
 
-	textDeleteConfirm = "Удалить «%s»? Вернуть его будет нельзя." // %s = title
-	// textDeleteConfirmDrive is shown for a document in the active cloud whose
-	// trash keeps files for 30 days: title, cloudName.Loc.
-	textDeleteConfirmUnverified = "Удалить «%s»? Если подтвердится аккаунт копии, файл %s попадёт в корзину на 30 дней."
-	textDeleteConfirmDrive      = "Удалить «%s»? Файл %s попадёт в корзину — оттуда его можно восстановить в течение 30 дней."
-	textDeleteConfirmYandex     = "Удалить «%s» из Telegram? Файл на Яндекс Диске я не меняю. Если нужно, проверь копию в папке приложения."
-	textDeletedYandex           = "Документ удалил в Telegram. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."
+	// The question before a document is deleted: what goes, then one of the lines
+	// about its cloud file.
+	textDeleteConfirm  = "<b>Удалить «%s»?</b>" // title
+	textDeleteCatalog  = "Документ исчезнет из каталога."
+	textDeleteReminder = "Напоминание отменю."
+	// textDeleteTelegram: there is no cloud file to speak of.
+	textDeleteTelegram = "Вернуть документ через бота не получится."
+	// textDeleteTrash: Google Drive keeps its trash for 30 days: cloudName.Gen.
+	textDeleteTrash           = "Попробую отправить файл в корзину %s. Там он хранится 30\u00A0дней."
+	textDeleteTrashUnverified = "Если подтвердится аккаунт копии, попробую отправить файл в корзину %s. Там он хранится 30\u00A0дней." // Gen
+	textDeleteOtherAccount    = "Файл %s останется: он в другом аккаунте."                                                             // Loc
+	textDeleteNotConnected    = "Файл %s останется: это облако не подключено."                                                         // Loc
+	textDeleteUnchanged       = "Файл %s я не меняю."                                                                                  // Loc
+	// textDeleteUnknown: the last write to the cloud has no confirmed result: Loc.
+	textDeleteUnknown = "Последняя операция с файлом %s не подтверждена. Проверь вручную, остался ли он там."
+	// textDeleteUnchecked: the bot could not read which cloud is connected: Dat.
+	textDeleteUnchecked = "Не удалось проверить подключение %s, поэтому не знаю, что будет с файлом там."
+
+	textDeletedYandex = "Документ удалён из каталога. Файл на Яндекс Диске не менял. Если нужно, проверь копию в папке приложения."
+	// textTrashUnconfirmed: nothing is known of the cloud file: cloudName.Loc.
+	textTrashUnconfirmed = "Документ удалён. Не удалось подтвердить удаление файла %s. Проверь облако."
 	// textDeletedRemoteKept: the cloud file could not be trashed and stays: cloudName.Loc.
-	textTrashUnconfirmed  = "Документ удалён. Не удалось подтвердить удаление файла %s. Проверь облако."
 	textDeletedRemoteKept = "Документ удалён. Файл остался %s — удали его вручную."
 	// textDeletedOtherAccount: the file is in another account of the connected
 	// cloud, which the bot does not touch: cloudName.Loc.
 	textDeletedOtherAccount = "Документ удалён. Файл остался %s в другом аккаунте — удали его вручную."
-	textDeleted             = "Документ удалён 🗑"
+	textDeleted             = "Документ удалён из каталога."
 	textGone                = "Этого документа уже нет."
 
 	// Callback toasts.
 	toastSending = "Отправляю…"
 	toastDone    = "Готово"
+	// toastGone answers a press that left its message as it was: where to go on.
+	toastGone = "Этого документа уже нет. Остальные — в /list"
 	// toastNotRetryable: the upload is no longer failed (double tap or stale button).
 	toastNotRetryable = "Уже в работе или готово"
+	// toastNothingToRetry: the retry button has outlived the failed uploads.
+	toastNothingToRetry = "Повторять нечего"
+	// toastNothingToTransfer: every document is uploaded, on its way or not to
+	// be uploaded.
+	toastNothingToTransfer = "Загружать нечего"
+	// toastCloudNotReady: no cloud is connected, its access is lost or its
+	// account is not known; /settings tells which.
+	toastCloudNotReady = "Не могу загрузить. Проверь облако в /settings"
+	// A lost file that is not uploaded again under the connection: it was in
+	// another cloud or account, or nobody knows whose it was.
+	toastCopyElsewhere  = "Не могу загрузить: копия была в другом облаке или аккаунте"
+	toastCopyUnverified = "Не могу загрузить: аккаунт копии не подтверждён"
 
-	textCatalogEmpty = "Пока пусто — пришли документ, и он появится здесь."
-	textNothingFound = "Ничего не нашёл по «%s». Ищу по названию и категории: попробуй часть названия, например «паспорт», или открой /list." // %s = query
-	textSearchHint   = "Напиши, что искать: часть названия документа."
+	textSearchHint = "Напиши, что искать: часть названия документа."
 
 	// textOfferDrive comes with a button per cloud the user can connect.
 	textOfferDrive = "Куда сохранять копии документов? Подключи облако — " +
 		"новые файлы будут попадать туда автоматически, а я увижу только то, что создам сам."
 
-	textTransferOffer     = "Загрузить %s %d %s из Telegram?" // cloudName.Acc, count, plural("документ")
-	textNothingToTransfer = "Всё уже %s."                     // cloudName.Loc
-	textTransferDeclined  = "Хорошо. Загрузить можно позже — в /list или /settings."
-	textBackedUp          = "☁️ «%s» теперь %s."                                 // title, cloudName.Loc
-	textBackupFailed      = "Не удалось загрузить «%s» %s. Попробовать ещё раз?" // title, cloudName.Acc
+	textTransferOffer    = "Загрузить %s %d %s из Telegram?" // cloudName.Acc, count, plural("документ")
+	textTransferDeclined = "Хорошо. Загрузить можно позже в /settings."
+	textBackedUp         = "«%s» теперь %s."                                             // title, cloudName.Loc
+	textBackupFailed     = "Не удалось загрузить «%s» %s. Документ в Telegram на месте." // title, cloudName.Acc
 	// textReconnect: cloudName.Dat, cloudName.Nom.
 	textReconnect = "Я потерял доступ %s — возможно, его отключили в настройках аккаунта. " +
 		"Документы в Telegram на месте. Подключи %s заново — кнопкой ниже или в /settings."
-	textRetryQueued = "Повторяю загрузку %s." // cloudName.Acc
-	textStatusMore  = "и ещё %d %s"           // hidden documents, plural("документ")
 
-	// Storage lines of a card: %s is a cloudName phrase, the case is in the comment.
-	textStoragePending          = "⏳ Загружаю %s…"                          // Acc
-	textStorageInDrive          = "☁️ %s · копия в Telegram"                // Title
-	textStorageInOtherAcc       = "⛅ %s, другой аккаунт · копия в Telegram" // Title
-	textStorageFailed           = "⚠️ Не удалось загрузить %s"              // Acc
-	textStorageTooLarge         = "📥 Только в Telegram: больше %d\u00A0МБ"  // docsbot.MaxDriveBytes in MB
-	textStorageSyncing          = "⏳ Обновляю %s…"                          // Loc
-	textStorageSyncFailed       = "⚠️ Не удалось обновить %s"               // Loc
-	textStorageSyncRevoked      = "⚠️ Не удалось обновить %s: нет доступа"  // Loc
-	textStorageUploadUncertain  = "Документ в Telegram. Не удалось подтвердить загрузку. Проверь, есть ли копия в облаке."
-	textStorageSyncUncertain    = "Документ в Telegram. Не удалось подтвердить изменение файла %s. Проверь копию вручную."
-	textStorageSyncManual       = "Документ в Telegram. Файл на Яндекс Диске не менял. Открой папку и проверь копию."
-	textIndependentCopy         = "☁️ Загружен на Яндекс Диск · копия в Telegram\nФайл «%s» в папке «%s»."
-	textUnconfirmedPath         = "Документ в Telegram. Результат загрузки на Яндекс Диск неизвестен. Проверь файл «%s» в папке «%s»."
-	textIndependentOtherAccount = "Загрузка относится к другому аккаунту."
-	textIndependentEdit         = "Изменение сохранено в Telegram. Если копия есть на Яндекс Диске, измени её вручную."
-	textUnconfirmedCopy         = "Документ в Telegram. Связанную копию на Яндекс Диске подтвердить не удалось. Проверь папку приложения, в том числе «%s» и файл «%s»."
-	textStorageMissing          = "📥 Файла нет %s, копия осталась в Telegram"                           // Loc
-	textDriveFileStayed         = "Файл остался %s в прежней папке — перенеси его вручную, если нужно." // Loc
-	textStorageTelegramOnly     = "📥 Только в Telegram"
+	// Where a document lives, the last line of its card. HTML; %s is a cloudName
+	// phrase, the case is in the comment.
+	textStorageTelegramOnly = "Telegram"
+	textStorageTooLarge     = "Telegram. Файлы больше %d\u00A0МБ в облако не загружаю." // docsbot.MaxDriveBytes in MB
+	textStorageInDrive      = "Telegram · %s"                                           // Title
+	textStorageIndependent  = "Telegram · %s, отдельная копия"                          // Title
+	textStoragePending      = "Загружаю %s…"                                            // Acc
+	textStorageSyncing      = "Обновляю %s…"                                            // Loc
+	textStorageFailed       = "Не удалось загрузить %s. Документ в Telegram на месте."
+	// textRetryNeedsCloud stands in for a retry button the connection cannot
+	// serve, for the reasons of toastCloudNotReady.
+	textRetryNeedsCloud      = "Чтобы повторить загрузку, проверь облако в /settings."
+	textStorageSyncFailed    = "Не удалось обновить файл %s. Изменения сохранены в Telegram." // Loc
+	textStorageMissing       = "Файла нет %s. Документ остался в Telegram."                   // Loc
+	textStorageInOtherAcc    = "Копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
+	textStorageSeparateOther = "Отдельная копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
+	textStorageUnverified    = "Не удалось подтвердить аккаунт копии %s. Проверь файл вручную. Документ в Telegram на месте."
+	// textStorageSyncRevoked: Dat, then cloudName.Account.
+	textStorageSyncRevoked = "Нет доступа %s. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же %s."
+	// textStorageUploadUnknown: the upload may have landed or not: Loc.
+	textStorageUploadUnknown = "Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку %s. Возможно, копия уже там."
+	// textUploadOtherAccount follows it when that was another account of the cloud.
+	textUploadOtherAccount = "Загружал в другой аккаунт, не в подключённый."
+	// textStorageSyncUnknown: the change may have landed or not: Loc.
+	textStorageSyncUnknown = "Не удалось проверить изменение файла %s. В Telegram оно сохранено. Проверь копию вручную."
+	// textStorageSyncManual: the bot does not change this file itself: Loc.
+	textStorageSyncManual = "Файл %s не менял. Проверь копию вручную. Документ в Telegram на месте."
+
+	// textYandexFile tells a person which file to look for: name, folder. The
+	// name is <code> so that a tap copies it.
+	textYandexFile = "Файл <code>%s</code> в папке «%s»."
+	// textYandexFileMaybe is the same for an upload that recorded no path.
+	textYandexFileMaybe = "Копия может называться <code>%s</code> и лежать в папке «%s»."
+
+	// Notes under a card after a change that does not reach the cloud file: Loc.
+	textIndependentEdit = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную."
+	textDriveFileStayed = "Файл остался %s в прежней папке — перенеси его вручную, если нужно."
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: документы не должны попадать в общий чат. Напиши мне в личку."
@@ -170,9 +219,13 @@ const (
 	pluralDocumentFew  = "документа"
 	pluralDocumentMany = "документов"
 
-	pluralImageOne  = "изображение"
-	pluralImageFew  = "изображения"
-	pluralImageMany = "изображений"
+	pluralPhotoOne  = "фотография"
+	pluralPhotoFew  = "фотографии"
+	pluralPhotoMany = "фотографий"
+
+	pluralFileOne  = "файл"
+	pluralFileFew  = "файла"
+	pluralFileMany = "файлов"
 
 	// Accusative: «проверил 1 копию, 2 копии, 5 копий».
 	pluralCopyOne  = "копию"
@@ -184,26 +237,40 @@ const (
 	pluralDayMany = "дней"
 )
 
-// Document card facts, catalog and search headings.
+// Document card facts.
 const (
 	textFactPages    = "%d\u00A0стр."
 	textFactPhoto    = "Фото"
-	textFactCategory = "🗂 %s"          // category and the file facts, already joined
-	textFactSaved    = "📅 Сохранён %s" // date
+	textFactSaved    = "Сохранён %s" // date
 	textSizeKB       = "%d\u00A0КБ"
 	textSizeMBSuffix = "\u00A0МБ"
-	textCatalogTitle = "Твои документы:"
-	// textCategoryTitle heads a category page: label, count, plural("документ").
-	textCategoryTitle = "%s · %d %s"
-	// textInboxCount is the catalog's Inbox button, above the categories: label, count.
-	textInboxCount = "📨 %s (%d)"
-	textFoundTitle = "Нашёл %d %s:" // count, plural("документ")
+)
+
+// The catalog, a category page and search results. The headings come after an icon.
+const (
+	textCatalogTitle  = "<b>Мои документы · %d</b>" // all documents
+	textCatalogSearch = "Ищу по названию и категории. Напиши, например, «билет»."
+	textCatalogEmpty  = "<b>Пока нет документов. Пришли фото или файл.</b>"
+	// textCatalogCount is a button of the catalog: a category or textUpcoming, its count.
+	textCatalogCount = "%s · %d"
+
+	textCategoryTitle = "<b>%s · %d</b>" // label, count
+	textCategoryOrder = "Сначала новые"
+	textCategoryEmpty = "<b>%s</b>\nЗдесь нет документов." // label
+
+	// textRowNumber ends the button of a document that nothing else tells apart
+	// from another on the page.
+	textRowNumber = "№\u00A0%d"
+
+	textFoundTitle = "<b>Нашёл %d %s</b>" // count, plural("документ")
 	// textFoundMore heads a search page with matches after it; the total is
 	// not counted: shown so far (the page's last), the page's first, its last.
-	textFoundMore = "Нашёл больше %d — показаны %d–%d:"
+	textFoundMore = "<b>Нашёл больше %d — показаны %d–%d</b>"
 	// textFoundRange heads the last of several search pages: total,
 	// plural("документ"), the page's first, its last.
-	textFoundRange = "Нашёл %d %s — показаны %d–%d:"
+	textFoundRange   = "<b>Нашёл %d %s — показаны %d–%d</b>"
+	textNothingFound = "<b>Ничего не нашёл по запросу «%s»</b>\n" + // query
+		"Ищу по названию и категории. Попробуй запрос короче или открой /list."
 )
 
 // Command menu descriptions (setMyCommands).
@@ -221,7 +288,6 @@ const (
 	// textDisconnected: cloudName.Nom; the verb comes first, so «облако» fits too.
 	textDisconnected = "Отключил %s. Файлы, которые уже там, остались на месте. " +
 		"Новые документы будут храниться в Telegram. Подключить снова можно в /settings."
-	textNoFailed = "Сейчас нет документов, доступных для повторной загрузки."
 
 	textExportEmpty        = "Пока нечего присылать — сохранённых документов нет."
 	textExportRunning      = "Присылаю документы — подожди, пока закончу."
@@ -239,10 +305,12 @@ const (
 	textExportExpired      = "Место остановки больше недоступно — возможно, бот перезапустился. Начни заново командой /export."
 	textExportNoMore       = "Больше присылать нечего — остальные документы уже удалены."
 
-	textDeleteDataPrompt = "Это удалит все твои данные у бота: документы, категории и подключение к облаку.\n\n" +
-		"Файлы, уже загруженные в твоё облако, останутся у тебя. Сообщения в этом чате бот удалить не может.\n\n" +
+	// textDeleteDataPrompt comes after iconTrash: %s = confirmWord.
+	textDeleteDataPrompt = "<b>Удалить все твои данные?</b>\n" +
+		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n" +
+		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n" +
 		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n" +
-		"Чтобы подтвердить, пришли слово %s. Любое другое сообщение отменит удаление."
+		"Чтобы подтвердить, пришли слово <b>%s</b>. Любой другой текст отменит удаление."
 	// confirmWord is the word the user must type to delete all their data; the prompt
 	// shows it, so the text and the check share this one value.
 	confirmWord     = "УДАЛИТЬ"
@@ -257,41 +325,57 @@ const (
 
 // Inline button labels for the core flow.
 const (
-	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
-	btnCardSend           = "📤 Прислать"
-	btnCardOpen           = "☁️ Открыть"
-	btnCardOpenFolder     = "☁️ Открыть папку" // the category folder of a document on Yandex Disk
-	btnOpenFolder         = "📁 Папка %s"       // cloudName.Loc
-	btnOpenCategoryFolder = "📁 Папка категории"
-	btnRename             = "✏️ Название"
-	btnChangeCat          = "🗂 Категория"
-	btnSortInbox          = "🗂 Разложить" // btnChangeCat on a card in «Входящие»
-	btnToInbox            = "📨 Во входящие"
-	btnDelete             = "🗑 Удалить"
-	btnDeleteYes          = "Да, удалить"
-	btnCancel             = "Отмена"
-	btnTransfer           = "☁️ Загрузить в облако"
-	btnBack               = "⬅️ Назад"
-	btnMyDocs             = "📂 Мои документы"
-	btnBackToCats         = "⬅️ Категории"
-	btnTransferYes        = "Да, загрузить"
-	btnTransferNo         = "Не сейчас"
-	btnRetryBackup        = "🔁 Повторить"
-	btnReupload           = "☁️ Загрузить заново"
-	btnReconnect          = "☁️ Переподключить облако"
-	btnDisconnect         = "🔌 Отключить %s" // cloudName.Nom
-	btnDisconnectYes      = "Да, отключить"
-	btnContinue           = "☁️ Продолжить"
-	btnRetryAll           = "🔁 Повторить загрузку"
-	btnExportAll          = "📤 Прислать все документы"
-	btnExportRetry        = "📤 Продолжить экспорт"
-	btnExportSkip         = "Пропустить документ"
-	btnExportMore         = "📤 Прислать ещё %d" // the next page's size
-	btnDeleteData         = "🗑 Удалить мои данные"
-	btnFeedback           = "💬 Написать разработчикам"
-	btnReportProblem      = "Сообщить о проблеме"
-	btnInlineOn           = "🔗 Из любого чата: вкл"
-	btnInlineOff          = "🔗 Из любого чата: выкл"
+	btnConnectCloud   = "Подключить %s" // cloudName.Nom; one cloud per row
+	btnCardSend       = "Прислать файл" // under iconSend
+	btnCardOpenFolder = "Открыть папку" // the folder of a document on Yandex Disk
+	btnCardMore       = "Ещё"
+	btnPickCategory   = "Выбрать категорию" // on the card of a document in «Входящие»
+	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under iconFolder
+	btnToList         = "К списку"
+	btnToCard         = "К документу"
+	btnRetryUpload    = "Повторить загрузку" // with a count for several documents
+	btnUploadAll      = "Загрузить в облако" // with a count
+	btnRetrySync      = "Повторить обновление"
+	btnRename         = "Переименовать"
+	btnChangeCat      = "Категория"
+	btnToInbox        = "Во входящие" // under iconInbox
+	btnDelete         = "Удалить документ"
+	btnDeleteYes      = "Да, удалить"
+	btnCancel         = "Отмена"
+	btnMyDocs         = "Мои документы"
+	btnBackToCats     = "К категориям"
+	btnTransferYes    = "Да, загрузить"
+	btnTransferNo     = "Не сейчас"
+	btnReupload       = "Загрузить заново"
+	btnReconnect      = "Переподключить облако"
+	btnDisconnect     = "Отключить %s" // cloudName.Nom
+	btnDisconnectYes  = "Да, отключить"
+	btnContinue       = "Продолжить"
+	btnExportAll      = "Прислать все документы" // under iconSend, as the rest of the export
+	btnExportRetry    = "Продолжить экспорт"
+	btnExportSkip     = "Пропустить документ"
+	btnExportMore     = "Прислать ещё %d"        // the next page's size
+	btnDeleteData     = "Удалить мои данные"     // under iconTrash
+	btnFeedback       = "Написать разработчикам" // under iconChat
+	btnReportProblem  = "Сообщить о проблеме"
+)
+
+// The sections of /settings, the topics of /help and the ways between them.
+const (
+	btnCloud         = "Облако"
+	btnMyData        = "Мои данные"
+	btnInline        = "Отправка в другие чаты"
+	btnToSettings    = "К настройкам"
+	btnToCloud       = "К облаку"
+	btnTurnInlineOn  = "Включить отправку"
+	btnTurnInlineOff = "Выключить отправку"
+
+	btnHowItWorks = "Как это работает"
+	btnHelpExpiry = "Сроки"
+	btnHelpCloud  = "Копии в облаке"
+	btnHelpPDF    = "Работа с PDF"
+	btnHelpChats  = "Другие чаты"
+	btnToHelp     = "К справке"
 )
 
 // Feedback: the user writes to the team, the team answers in the same chat.
@@ -312,6 +396,7 @@ const (
 	// textFeedbackFrom* fill the source: for an error %s = scenario, then the time of the error (UTC).
 	textFeedbackFromCommand  = "команда /feedback"
 	textFeedbackFromSettings = "настройки"
+	textFeedbackFromHelp     = "справка"
 	textFeedbackFromError    = "ошибка: %s"
 	textFeedbackFromErrorAt  = "ошибка: %s, %s UTC"
 	textFeedbackNoValue      = "—"
@@ -332,85 +417,164 @@ const (
 
 // Inline button labels that open the converter from the docs flow.
 const (
-	btnConvertCard      = "🛠 Преобразовать"
-	btnConvertPicker    = "🛠 Сжать или в PDF"
-	btnConvertPickerPDF = "🛠 Действия с PDF"
+	btnConvertCard      = "Преобразовать"
+	btnConvertPicker    = "Сжать или в PDF"
+	btnConvertPickerPDF = "Действия с PDF"
 )
 
 // Inline button labels for an album of images.
 const (
-	btnAlbumPDF  = "📄 Собрать в один PDF"
-	btnAlbumEach = "💾 Сохранить по одному"
+	btnAlbumPDF  = "Собрать в один PDF"
+	btnAlbumEach = "Сохранить по отдельности"
 )
 
-// Batch status message and /settings.
+// The status message of a batch of uploads (HTML). A «count» is countText: «4
+// фото» when all of them are photos, «4 документа» otherwise.
 const (
-	textStatusProgress         = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
-	textStatusDone             = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
-	textStatusCompleteCount    = "✅ Загрузил %d из %d"
-	textStatusPartial          = "⚠️ Загрузил %d из %d" // backed up, total
-	textStatusLineDone         = "• ✅ %s"               // title
-	textStatusLineUnverified   = "• ⚠️ %s — аккаунт копии не проверен"
-	textStatusLineOtherAccount = "• ⛅ %s — копия в другом аккаунте"
-	textStatusLineOtherCloud   = "• ⛅ %s — копия в другом облаке"
-	textStatusLineTelegram     = "• 📥 %s — только в Telegram"
-	textStatusLinePending      = "• ⏳ %s"       // title
-	textStatusLineFailed       = "• ⚠️ %s — %s" // title, reason
-	textStatusCategory         = "📁 %s · %d"    // category label (maybe a link), count
-	textReasonQuota            = "нет места %s" // cloudName.Loc
-	textReasonRevoked          = "доступ отозван"
-	textReasonManual           = "копию нужно проверить вручную"
-	textStatusManualHint       = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию в облаке."
-	textReasonUnavailable      = "%s не отвечает" // cloudName.Nom
-	textReasonTooLarge         = "больше %d\u00A0МБ"
-	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.
-	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
+	textCountPhotos = "%d фото"
 
-	textNotInDrive  = "📥 %d %s ещё не %s" // count, plural("документ"), cloudName.Loc
-	textSettingsOn  = "%s: подключён ✅"   // cloudName.Title
-	textSettingsOff = "Облако: не подключено\n" +
-		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
-	// textSettingsRevoked: the chosen cloud lost access, cloudName.Nom.
-	textSettingsRevoked = "%s: нет доступа ⚠️\n" +
-		"Подключи его заново — документы в Telegram на месте."
-	// textSettingsSwitch follows the chosen cloud when another one could be connected instead.
-	textSettingsSwitch = "Чтобы перейти на другое облако, отключи текущее. Документы в нём останутся."
-	// textSettingsInline sits above the switch: who sees the list, who gets the document. %s = bot username.
-	textSettingsInline = "🔗 Отправка из любого чата: набери @%s и слово из названия — список документов видишь только ты. " +
-		"Выбранный документ уйдёт в этот чат, и его увидят все участники. Поиск здесь, в чате с ботом, работает и без этого."
-	textSettingsTotal         = "Документов: %d"          // %d = all documents
-	textSettingsInDrive       = "☁️ В облаке: %d"         // %d = backed up to the active cloud
-	textSettingsTelegram      = "📥 Только в Telegram: %d" // %d = documents
-	textSettingsUnknownCopies = "⚠️ Результат загрузки неизвестен: %d"
-	textSettingsFailed        = "⚠️ Не загрузились: %d" // %d = documents
-	// textSettingsInOtherCloud counts documents left in a cloud other than the
-	// active one: cloudName.Loc, count.
-	textSettingsInOtherCloud = "⛅ Ещё %s: %d"
-	// textSettingsUnknownAccount: the connection's account is unknown and
-	// failed uploads cannot be retried until it is.
-	textSettingsUnknownAccount = "⚠️ Аккаунт не проверен, поэтому повторить загрузку не получится. Отключи облако и подключи его заново."
-	textStorageUnverified      = "⚠️ Не удалось подтвердить аккаунт копии. Проверь файл в облаке вручную. Документ в Telegram на месте."
-	// textSettingsInOtherAccount counts documents left in another account of the
-	// active cloud: cloudName.Loc, count.
-	textSettingsInOtherAccount = "⛅ Ещё %s, в другом аккаунте: %d"
+	// Where the documents of a batch were saved: count, then the category.
+	textSavedIn    = "<b>Сохранил %s в категории «%s».</b>"
+	textSavedInbox = "<b>Сохранил %s во «Входящие».</b>"
+	textSavedApart = "<b>Сохранил %s в разных категориях.</b>"
+
+	textStatusRunning  = "<b>Загружаю %s</b>"    // cloudName.Acc
+	textStatusProgress = "Загрузил %d из %d"     // files confirmed in the cloud, all
+	textStatusDone     = "<b>Загрузил %s %s</b>" // count, cloudName.Acc
+	textStatusPartial  = "<b>%s — %d из %d</b>"  // cloudName.LocTitle, confirmed, all
+	// textStatusAllInTelegram follows textStatusPartial when every document is
+	// saved: count of two or more.
+	textStatusAllInTelegram = "Все %s есть в Telegram."
+	textStatusOneInTelegram = "Документ есть в Telegram."
+	// textStatusEmpty: the documents of the batch have been deleted since, or
+	// repeated from their cards, which took them out of it.
+	textStatusEmpty    = "Документов из этой загрузки здесь уже нет."
+	textStatusCategory = "%s · %d"  // category label (maybe a link), uploaded documents
+	textStatusMore     = "и ещё %s" // count of the titles left out
+	// textStatusSeparate: the bot does not change a separate copy later: cloudName.Loc.
+	textStatusSeparate = "Копии %s отдельные: если изменишь документ здесь, они не обновятся."
+
+	// What happened to the documents that did not reach the cloud, before the
+	// title of the one or the count of several, and the line below it.
+	textTroubleFailed       = "Не загрузил"
+	textTroubleUnknown      = "Не удалось проверить загрузку:"
+	textTroubleMissing      = "Файла нет %s:" // cloudName.Loc
+	textTroubleTelegram     = "Только в Telegram:"
+	textTroubleUnverified   = "Аккаунт копии не проверен:"
+	textTroubleOtherAccount = "Копия в другом аккаунте:"
+	textTroubleOtherCloud   = "Копия в другом облаке:"
+
+	textReasonQuota = "%s нет места. Освободи место и повтори загрузку." // cloudName.LocTitle
+	// textReasonRevoked is about the moment of the upload: the access may be back: cloudName.Dat.
+	textReasonRevoked = "Я потерял доступ %s. Подключи его заново в /settings и повтори загрузку."
+	// textReasonUnavailable: the reason is not known, only that the upload is over.
+	textReasonUnavailable = "Загрузка не завершилась. Попробуй повторить её."
+	textReasonUnknown     = "Проверь папку %s. Возможно, копия уже там. Подробнее — в карточке документа." // cloudName.Loc
+	textReasonTooLarge    = "Файлы больше %d\u00A0МБ в облако не загружаю."                                // docsbot.MaxDriveBytes in MB
 )
 
-// The explicit copy check from /settings.
+// /help and its topics (HTML).
 const (
-	btnCheckCopies    = "🔎 Проверить копии"
-	btnCheckMore      = "🔎 Проверить ещё %d" // the next page's size
-	btnCheckRestart   = "🔎 Начать заново"
-	btnCheckAgain     = "🔎 Проверить снова" // the cloud did not answer: retry from that copy
-	btnCheckStop      = "⏹ Остановить"
+	// textHelp: iconHelp, iconSearch, iconInbox.
+	textHelp = "%s <b>Помощь</b>\n\n" +
+		"%s <b>Найти документ</b>\n" +
+		"Напиши часть названия или категорию. Например, «полис» или «страховки».\n" +
+		"Все документы — /list\n\n" +
+		"%s <b>Сохранить документ</b>\n" +
+		"Пришли файл и выбери категорию."
+
+	// textHelpExpiry: iconCal, an example date, the leads (textHelpLead*),
+	// iconBell, the time of a reminder and its zone.
+	textHelpExpiry = "%s <b>Сроки и напоминания</b>\n\n" +
+		"Открой документ и нажми «Ещё» → «Указать срок». Введи дату, например %s.\n\n" +
+		"Могу напомнить %s.\n\n" +
+		"%s Время напоминания — %s (%s)"
+	textHelpLeadDays  = "за %d\u00A0%s" // days, plural("день")
+	textHelpLeadWeek  = "за неделю"
+	textHelpLeadDay   = "за день"
+	textHelpLeadOnDay = "в день срока"
+	textListOr        = " или " // before the last of a list
+
+	// textHelpCloud: iconCloud, the clouds one can connect (cloudName.Nom),
+	// docsbot.MaxDriveBytes in MB.
+	textHelpCloud = "%s <b>Копии в облаке</b>\n\n" +
+		"Документы хранятся в Telegram. Если нужны ещё и копии, подключи %s: новые документы буду загружать туда сам.\n\n" +
+		"Одновременно работает одно облако. Если его отключить, загруженные файлы останутся на месте.\n\n" +
+		"Файлы больше %d\u00A0МБ в облако не загружаю."
+	// textHelpPDF: iconFile.
+	textHelpPDF = "%s <b>Работа с PDF</b>\n\n" +
+		"Соберу PDF из фото, склею несколько PDF, поверну страницы, оставлю или уберу лишние. Ещё могу сжать фото.\n\n" +
+		"Открой /convert и выбери, что сделать. Результат пришлю новым файлом."
+	// textHelpChats: iconSend; textInlineHow and textInlineWho follow.
+	textHelpChats = "%s <b>Отправка в другие чаты</b>"
+)
+
+// /settings and its sections (HTML).
+const (
+	textSettings = "<b>Настройки</b>"
+
+	// The state of the chosen cloud, after an icon.
+	textCloudOn             = "<b>%s подключён</b>" // cloudName.Title of a known cloud
+	textCloudOff            = "<b>Облако не подключено</b>"
+	textCloudNoAccess       = "<b>Нет доступа %s</b>"                  // cloudName.Dat
+	textCloudAccountUnknown = "<b>Не удалось проверить аккаунт %s</b>" // cloudName.Gen
+
+	// What to do about it, the line below.
+	textCloudConnect = "Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
+	// textCloudRegain: access lost: cloudName.Account.
+	textCloudRegain = "Документы в Telegram на месте. Чтобы загружать и проверять копии, подключи тот же %s."
+	// textCloudRenew: a new consent is refused while the account is unknown, so
+	// the way out is through a disconnect.
+	textCloudRenew = "Отключи облако и подключи его заново: пока аккаунт не проверен, повторить загрузку не получится. Документы в Telegram на месте."
+	// textCloudSwitch: another cloud could be connected instead: cloudName.Loc.
+	textCloudSwitch = "Чтобы сменить облако, отключи текущее. Файлы %s останутся."
+
+	// How many documents there are and where: the total, then a line per place.
+	textSettingsEmpty        = "<b>Документов пока нет</b>"
+	textSettingsTotal        = "<b>%d %s</b>"                         // count, plural("документ")
+	textSettingsCopies       = "• %s — %d"                            // cloudName.LocTitle, copies recorded there
+	textSettingsOtherAccount = "• %s, в другом аккаунте — %d"         // cloudName.LocTitle, count
+	textSettingsUnknown      = "• Результат загрузки неизвестен — %d" // count
+	textSettingsTelegram     = "• Только в Telegram — %d"             // count
+
+	// Uploads that have not reached the cloud, among those in Telegram only.
+	textSettingsPending = "В очереди на загрузку — %d"
+	textSettingsFailed  = "Не загрузились — %d"
+	// textSettingsRetry follows textSettingsFailed where the retry button is not.
+	textSettingsRetry = "Повторить загрузку можно в разделе «Облако»."
+	// textCloudUnknown: the uploads may have landed or not.
+	textCloudUnknown = "Результат загрузки неизвестен — %d. Проверь папку в облаке: копии могут быть уже там."
+
+	textInlineOn  = "Отправка в другие чаты включена"
+	textInlineOff = "Отправка в другие чаты выключена"
+	// textInlineHow holds whether the switch is on or off: bot username. A tap
+	// on the <code> copies the example.
+	textInlineHow = "Когда отправка включена, набери в любом чате <code>@%s полис</code> и выбери документ."
+	textInlineWho = "Список документов видишь только ты. Выбранный файл увидят все участники чата."
+
+	textMyData = "<b>Мои данные</b>\n" +
+		"Могу прислать в этот чат все сохранённые документы.\n\n" +
+		"Если удалить данные, исчезнут документы, категории, сроки и подключение к облаку. " +
+		"Файлы в облаке и сообщения в этом чате останутся."
+)
+
+// The explicit copy check from the cloud section of /settings. The first line of
+// its screen comes after an icon.
+const (
+	btnCheckCopies    = "Проверить копии"
+	btnCheckMore      = "Проверить ещё %d" // the next page's size
+	btnCheckRestart   = "Начать заново"
+	btnCheckAgain     = "Проверить снова" // the cloud did not answer: retry from that copy
+	btnCheckStop      = "Остановить"
 	toastCheckRunning = "Уже проверяю"
-	textCheckRunning  = "⏳ Проверяю копии…"
+	textCheckRunning  = "Проверяю копии…"
 	// textCheckHead: checked, plural("копия", accusative), cloudName.Loc, time.
-	textCheckHead         = "🔎 Проверил %d %s %s в %s."
-	textCheckPresent      = "На месте: %d"
-	textCheckMissing      = "Нет в облаке: %d"
-	textCheckUnknown      = "Не удалось проверить: %d"
-	textCheckOtherAccount = "В другом аккаунте: %d"
-	textCheckSkipped      = "Без проверки: %d — почему, написано в карточке документа"
+	textCheckHead         = "<b>Проверил %d %s %s в %s</b>"
+	textCheckPresent      = "• На месте — %d"
+	textCheckMissing      = "• Нет в облаке — %d"
+	textCheckUnknown      = "• Не удалось проверить — %d"
+	textCheckOtherAccount = "• В другом аккаунте — %d"
+	textCheckSkipped      = "• Без проверки — %d. Почему, написано в карточке документа"
 	textCheckRecent       = "Из них проверены меньше минуты назад, показан прошлый результат: %d"
 	textCheckLeft         = "Осталось проверить: %d из %d." // remaining, total
 	textCheckAllDone      = "Больше проверять нечего."
@@ -427,53 +591,48 @@ const (
 	textCheckNotConnected = "Облако не подключено — проверять нечего."
 )
 
-// Expiry reminders: the card's «⏰» row, its screens and the reminder itself.
-// Dates are dd.mm.yyyy (formatDay), times hh:mm in the bot's zone (zoneLabel).
+// Expiry reminders: the expiry on a card, its screens and the reminder itself.
+// Dates are dd.mm.yyyy (formatDay), times hh:mm in the bot's zone (zoneShort).
 const (
-	// btnReminderAdd is the card's button for a document without a reminder.
-	btnReminderAdd = "⏰ Срок"
-	// btnReminderUntil + the expiry date (15 runes in all) is the card's button
-	// for a document with a reminder.
-	btnReminderUntil   = "⏰ до "
-	btnReminderDate    = "⏰ Изменить дату"
-	btnReminderLeads   = "⏰ Когда напомнить"
-	btnReminderDelete  = "🗑 Удалить напоминание"
+	btnReminderAdd     = "Указать срок"       // for a document without an expiry
+	btnReminderEdit    = "Срок и напоминание" // for one with it
+	btnReminderDate    = "Изменить дату"
+	btnReminderLeads   = "Когда напомнить"
+	btnReminderDelete  = "Удалить напоминание"
 	btnReminderOpenDoc = "Открыть документ" // under the reminder; its text names no document
 
-	textExpiryPrompt = "Пришли дату окончания срока: ДД.ММ.ГГГГ, например 31.12.2030."
+	// The example date is one the parser takes (docsbot.Service.ExampleExpiry).
+	textExpiryPrompt = "Когда истекает срок документа? Пришли дату в формате ДД.ММ.ГГГГ, например %s."
 	// The hints replace the prompt and keep waiting for a date.
-	textExpiryFormat     = "Не понял дату. Пришли её так: ДД.ММ.ГГГГ, например 31.12.2030, или нажми «Отмена»."
+	textExpiryFormat     = "Не понял дату. Пришли её в формате ДД.ММ.ГГГГ, например %s, или нажми «Отмена»."
 	textExpiryNoSuchDate = "Такой даты нет в календаре. Проверь день и месяц или нажми «Отмена»."
 	textExpiryPast       = "Срок должен быть не раньше завтрашнего дня. Пришли другую дату или нажми «Отмена»."
-	textExpiryTooFar     = "Срок дальше чем через %d лет — так далеко я не напоминаю. Пришли другую дату или нажми «Отмена»." // docsbot.MaxExpiryYears
+	textExpiryTooFar     = "Срок дальше чем через %d\u00A0лет — так далеко я не напоминаю. Пришли другую дату или нажми «Отмена»." // docsbot.MaxExpiryYears
 
-	// textReminderLeads asks when to remind: expiry date, time, zone with offset.
-	textReminderLeads = "Срок: %s. Когда напомнить? Время — %s по %s."
+	// textReminderLeads asks when to remind: expiry date, time, zone.
+	textReminderLeads = "<b>Когда напомнить?</b>\nСрок действия — %s\nНапомню в %s по %s."
 	// textReminderLeadGone heads the choice again when the chosen moment has passed meanwhile.
 	textReminderLeadGone = "Это время уже прошло — выбери другое."
 	// textReminderLeadBefore is a lead button before its date: days, plural("день").
 	textReminderLeadBefore = "За %d %s"
 	textReminderLeadOnDay  = "В день срока"
 
-	// textFactReminder is the card's line of a reminder still to come: date, time, zone.
-	textFactReminder = "⏰ Напомню %s в %s (%s)"
-	// textFactExpiry is the card's line once the reminder went out: expiry date.
-	textFactExpiry = "⏰ Срок до %s"
+	// The expiry on a card and on the reminder screen: a date that still holds,
+	// or one that is over, and the reminder still to come: date, time, zone.
+	textExpiryUntil  = "Действует до %s"
+	textExpiryOver   = "Срок истёк %s"
+	textFactReminder = "Напомню %s в %s (%s)"
+	// textReminderDone: the reminder has been closed, or its time has come.
+	textReminderDone = "Время напоминания прошло."
 
-	// textReminderScreen heads the reminder screen: title, expiry date.
-	textReminderScreen = "«%s» — срок до %s."
-	// textReminderNext follows it while the reminder is still to come: date, time, zone.
-	textReminderNext = "Напомню %s в %s (%s)."
-	textReminderDone = "Новых напоминаний пока нет."
+	// textReminderDue is the reminder itself, after iconBell. It names no
+	// document: the notification preview shows it outside the bot.
+	textReminderDue = "Подходит срок одного из документов. Открой, чтобы посмотреть."
 
-	// textReminderDue is the reminder itself. It names no document: the
-	// notification preview shows it outside the bot.
-	textReminderDue = "⏰ Подходит срок одного из документов. Открой, чтобы посмотреть."
-
-	// textUpcomingCount is the catalog's button to the upcoming expiries: count.
-	textUpcomingCount = "⏰ Сроки (%d)"
-	textUpcomingTitle = "Ближайшие сроки:"
-	textUpcomingEmpty = "Ближайших сроков нет."
+	// The upcoming expiries: their catalog button (textCatalogCount) and headings.
+	textUpcoming      = "Сроки"
+	textUpcomingTitle = "<b>Ближайшие сроки</b>"
+	textUpcomingEmpty = "<b>Ближайших сроков нет</b>"
 
 	// textZoneAlmaty names the Asia/Almaty zone; a zone without a name is shown by its offset.
 	textZoneAlmaty = "Алматы"

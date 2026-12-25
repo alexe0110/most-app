@@ -20,6 +20,12 @@ func WithRenames(r *Renames) Option {
 	return func(d *docs) { d.renames = r.m }
 }
 
+// WithOrigins shares where cards were opened from with a Notifier, so a card it
+// redraws keeps its «К списку».
+func WithOrigins(o *Origins) Option {
+	return func(d *docs) { d.origins = o.m }
+}
+
 // WithExportPace replaces the pauses of an export: file follows a single file,
 // perAlbumFile is multiplied by the size of the album before it; used by tests.
 func WithExportPace(file, perAlbumFile time.Duration) Option {
@@ -36,6 +42,12 @@ func WithBotUsername(name string) Option {
 // without it those lines are left out.
 func WithPrivacyURL(url string) Option {
 	return func(d *docs) { d.privacyURL = url }
+}
+
+// WithCustomEmoji turns the custom emoji of texts and buttons on (the default)
+// or off; ordinary emoji then take their place.
+func WithCustomEmoji(on bool) Option {
+	return func(d *docs) { d.plainEmoji = !on }
 }
 
 // WithFeedbackChat sets the chat that receives user feedback and answers it; zero

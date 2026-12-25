@@ -10,54 +10,44 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// reminderLine is the card's line about the document's reminder (plain text),
-// "" without one.
-func reminderLine(r *docsbot.Reminder) string {
-	switch {
-	case r == nil:
-		return ""
-	case r.SentAt.IsZero():
-		return fmt.Sprintf(textFactReminder, formatDay(docsbot.DateOf(r.RemindAt)), formatClock(r.RemindAt), zoneShort(r.RemindAt))
-	default:
-		return fmt.Sprintf(textFactExpiry, formatDay(r.ExpiresOn))
+// expiryQuote (HTML) is a document's expiry, in force or over, with the reminder
+// still to come. A closed reminder is left out: the bot does not know whether
+// the user got it.
+func expiryQuote(r docsbot.Reminder) string {
+	until := textExpiryUntil
+	if r.Expired {
+		until = textExpiryOver
 	}
+	text := fmt.Sprintf("%s <b>%s</b>", iconCal.tag(), fmt.Sprintf(until, formatDay(r.ExpiresOn)))
+	if r.Ahead {
+		at := r.RemindAt
+		text += "\n" + iconBell.tag() + " " + fmt.Sprintf(textFactReminder, formatDay(docsbot.DateOf(at)), formatClock(at), zoneShort(at))
+	}
+	return "<blockquote>" + text + "</blockquote>"
 }
 
-// reminderButton is the card's «⏰» button: «⏰ Срок» without a reminder, the
-// expiry date with one. Either opens actReminder, which decides on the stored
-// state, so a card drawn without the reminder still leads to the right screen.
-func reminderButton(card docsbot.Card) models.InlineKeyboardButton {
-	text := btnReminderAdd
-	if card.Reminder != nil {
-		text = btnReminderUntil + formatDay(card.Reminder.ExpiresOn)
-	}
-	return models.InlineKeyboardButton{Text: text, CallbackData: docCB(actReminder, card.Doc.ID)}
-}
-
-// renderReminder is the screen of a document's reminder (plain text): the
-// expiry, when the reminder fires or that it is closed, and what can be changed.
+// renderReminder is the screen of a document's reminder (HTML): the expiry,
+// when the reminder fires or that its time has passed, and what can be changed.
 func renderReminder(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 	r, id := card.Reminder, card.Doc.ID
-	text := fmt.Sprintf(textReminderScreen, card.Doc.Title, formatDay(r.ExpiresOn)) + "\n"
-	if r.SentAt.IsZero() {
-		text += fmt.Sprintf(textReminderNext, formatDay(docsbot.DateOf(r.RemindAt)), formatClock(r.RemindAt), zoneShort(r.RemindAt))
-	} else {
-		text += textReminderDone
+	text := cardTitle(card.Doc) + "\n\n" + expiryQuote(*r)
+	if !r.Ahead {
+		text += "\n\n" + textReminderDone
 	}
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 		{{Text: btnReminderDate, CallbackData: docCB(actReminderDate, id)}},
 		{{Text: btnReminderLeads, CallbackData: docCB(actReminderLeads, id, dateArg(r.ExpiresOn))}},
 		{{Text: btnReminderDelete, CallbackData: docCB(actReminderDelete, id)}},
-		{{Text: btnBack, CallbackData: docCB(actCardBack, id)}},
+		{{Text: btnToCard, CallbackData: docCB(actCardBack, id)}},
 	}}
 }
 
-// renderLeads asks when to remind of the expiry date (plain text): one button
+// renderLeads asks when to remind of the expiry date (HTML): one button
 // per lead still open, with the day it fires on, and «Отмена» back to the card.
 // opts is not empty.
 func renderLeads(id docsbot.DocumentID, date docsbot.Date, opts []docsbot.ReminderOption) (string, *models.InlineKeyboardMarkup) {
 	at := opts[0].At
-	text := fmt.Sprintf(textReminderLeads, formatDay(date), formatClock(at), zoneLong(at))
+	text := iconBell.tag() + " " + fmt.Sprintf(textReminderLeads, formatDay(date), formatClock(at), zoneShort(at))
 	rows := make([][]models.InlineKeyboardButton, 0, len(opts)+1)
 	for _, o := range opts {
 		rows = append(rows, []models.InlineKeyboardButton{{
@@ -77,22 +67,27 @@ func leadLabel(days int) string {
 	return fmt.Sprintf(textReminderLeadBefore, days, plural(days, pluralDayOne, pluralDayFew, pluralDayMany))
 }
 
-// renderUpcoming lists the upcoming expiries, soonest first, a card-opening
-// button per document, and the way back to the catalog.
+// upcomingRunes is the longest button of the upcoming expiries, its date
+// included: a phone cuts the end of a longer one, and with it the number that
+// tells equal rows apart.
+const upcomingRunes = 35
+
+// renderUpcoming lists the upcoming expiries (HTML), soonest first, a
+// card-opening button per document, and the way back to the catalog.
 func renderUpcoming(list []docsbot.UpcomingReminder) (string, *models.InlineKeyboardMarkup) {
 	text := textUpcomingTitle
 	if len(list) == 0 {
 		text = textUpcomingEmpty
 	}
-	rows := make([][]models.InlineKeyboardButton, 0, len(list)+1)
-	for _, r := range list {
-		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         formatDay(r.ExpiresOn) + " · " + truncateMiddle(r.Title, listTitleRunes),
-			CallbackData: docCB(actOpenCard, r.DocID, "u"),
-		}})
+	upcoming := make([]listRow, len(list))
+	for i, r := range list {
+		upcoming[i] = listRow{lead: formatDay(r.ExpiresOn) + " · ", title: r.Title}
 	}
-	rows = append(rows, []models.InlineKeyboardButton{{Text: btnBackToCats, CallbackData: docCB(actListBack, "")}})
-	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	rows := make([][]models.InlineKeyboardButton, 0, len(list)+1)
+	for i, label := range listLabels(upcoming, upcomingRunes) {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: docCB(actOpenCard, list[i].DocID, "u")}})
+	}
+	return iconCal.tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, toCatalogRow())}
 }
 
 // reminderDueKeyboard is the reminder's button: it opens the document's card,
@@ -111,19 +106,11 @@ func formatDay(d docsbot.Date) string {
 // formatClock writes the time of day of t, in t's zone, as hh:mm.
 func formatClock(t time.Time) string { return t.Format("15:04") }
 
-// zoneShort names the zone of t for the card: its city, or its UTC offset for
+// zoneShort names the zone of t: its city, or its UTC offset for
 // a zone without a name here.
 func zoneShort(t time.Time) string {
 	if city := zoneCity(t.Location()); city != "" {
 		return city
-	}
-	return utcOffset(t)
-}
-
-// zoneLong is zoneShort with the offset: «Алматы (UTC+5)».
-func zoneLong(t time.Time) string {
-	if city := zoneCity(t.Location()); city != "" {
-		return city + " (" + utcOffset(t) + ")"
 	}
 	return utcOffset(t)
 }

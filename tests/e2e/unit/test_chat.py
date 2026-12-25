@@ -113,17 +113,18 @@ def steps(chat: BotChat) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(("text", "buttons", "label", "reason"), [
-    ("В какую категорию сохранить?", ("Другое", "Работа"), "Другое", None),
-    ("Нашёл 2 документа:", (f"📄 {RUN}", "📄 Паспорт Иванова"), f"📄 {RUN}", None),
-    ("Нашёл 2 документа:", (f"📄 {RUN}", "📄 Паспорт Иванова"), "📄 Паспорт Иванова", "разрешённых"),
-    ("Нашёл 1 документ:", ("📄 e2e-f1-99999999",), "📄 e2e-f1-99999999", "разрешённых"),
-    ("Карточка", ("📤 Прислать",), "Другое", "отсутствует"),
+    ("Куда сохранить документ?", ("Другое", "Работа"), "Другое", None),
+    ("🔍 Нашёл 2 документа", (RUN, "Паспорт Иванова"), RUN, None),
+    ("🔍 Нашёл 2 документа", (RUN, "Паспорт Иванова"), "Паспорт Иванова", "разрешённых"),
+    ("🔍 Нашёл 1 документ", ("e2e-f1-99999999",), "e2e-f1-99999999", "разрешённых"),
+    ("Карточка", ("Прислать файл",), "Другое", "отсутствует"),
     ("Карточка", ("Другое", "Другое"), "Другое", "неоднозначна"),
-    (f"📄 {RUN}", ("🗑 Удалить",), "🗑 Удалить", None),
-    ("📄 Паспорт Иванова", ("🗑 Удалить",), "🗑 Удалить", "создано"),
-    ("Удалить «Паспорт Иванова»?", ("Да, удалить", "Отмена"), "Да, удалить", "создано"),
-    (f"Документов: 3 {RUN}", ("🗑 Удалить мои данные",), "🗑 Удалить мои данные", "разрешённых"),
-    ("Google Диск: подключён ✅", ("🔌 Отключить Google Диск",), "🔌 Отключить Google Диск", "разрешённых"),
+    (f"📁 {RUN}", ("Удалить документ",), "Удалить документ", None),
+    ("📁 Паспорт Иванова", ("Удалить документ",), "Удалить документ", "создано"),
+    ("🗑 Удалить «Паспорт Иванова»?", ("Да, удалить", "Отмена"), "Да, удалить", "создано"),
+    (f"📁 Мои данные {RUN}", ("Удалить мои данные",), "Удалить мои данные", "разрешённых"),
+    (f"📁 Мои данные {RUN}", ("🗑 Удалить мои данные",), "🗑 Удалить мои данные", "разрешённых"),
+    ("☁ Google Диск подключён", ("Отключить Google Диск",), "Отключить Google Диск", "разрешённых"),
 ])
 async def test_click_guards(
     chat: BotChat, client: FakeClient, text: str, buttons: tuple[str, ...], label: str, reason: str | None
@@ -135,6 +136,21 @@ async def test_click_guards(
     else:
         await chat.click(screen, label)
     assert client.pressed == ([] if reason else [f"{label}:{buttons.index(label)}".encode()])
+
+
+@pytest.mark.parametrize("shown", ["Прислать файл", "📤 Прислать файл"])
+async def test_a_label_is_the_same_with_and_without_custom_emoji(
+    chat: BotChat, client: FakeClient, shown: str
+) -> None:
+    screen = client.put(make_message(20, "Карточка", buttons=(shown,)))
+    assert telegram_local.has_button(screen, "Прислать файл")
+    await chat.click(screen, "Прислать файл")
+    assert client.pressed == [f"{shown}:0".encode()]
+
+
+@pytest.mark.parametrize("words", [screens_files.WORDS, screens_stickers.WORDS])
+def test_no_known_label_begins_with_an_icon_that_is_left_out(words: Any) -> None:
+    assert not [label for label in words.labels if telegram_local.BUTTON_ICONS.match(label)]
 
 
 @pytest.mark.parametrize(("text", "buttons", "label", "first"), [
@@ -161,21 +177,21 @@ async def test_an_interrupted_wait_keeps_the_screen(
         raise asyncio.CancelledError
 
     sent = await chat.send("/list")
-    client.put(make_message(21, "Твои документы:"))
+    client.put(make_message(21, "📁 Мои документы · 3"))
     monkeypatch.setattr(telegram_local.asyncio, "sleep", interrupt)
     with pytest.raises(asyncio.CancelledError):
         await chat.wait(sent, lambda m: False, "Каталог")
-    assert steps(chat)[0]["answer"]["messages"] == [{"text": "Твои документы:"}]
+    assert steps(chat)[0]["answer"]["messages"] == [{"text": "📁 Мои документы · 3"}]
 
 
 async def test_click_reads_the_screen_again(chat: BotChat, client: FakeClient) -> None:
-    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
+    screen = client.put(make_message(20, "Карточка", buttons=("Прислать файл",)))
     client.put(make_message(20, "Загружаю", buttons=("Отмена",)))
     with pytest.raises(ScenarioFailure, match="отсутствует"):
-        await chat.click(screen, "📤 Прислать")
+        await chat.click(screen, "Прислать файл")
     del client.chat[20]
     with pytest.raises(ScenarioFailure, match="исчезло"):
-        await chat.click(screen, "📤 Прислать")
+        await chat.click(screen, "Прислать файл")
 
 
 @pytest.mark.parametrize(("words", "label", "allowed"), [
@@ -243,7 +259,7 @@ async def test_wait_returns_the_newest_match_since_the_message(chat: BotChat, cl
 
 async def test_timeout_keeps_the_last_screens(chat: BotChat, client: FakeClient) -> None:
     sent = await chat.send("/list")
-    client.put(make_message(21, "Удалить «Паспорт Иванова»?", buttons=("Отмена", "📄 Паспорт Иванова")))
+    client.put(make_message(21, "Удалить «Паспорт Иванова»?", buttons=("Отмена", "Паспорт Иванова")))
     with pytest.raises(ScenarioFailure, match="Каталог: истекло время ожидания"):
         await chat.wait(sent, lambda m: False, "Каталог", timeout=0.01)
     (step,) = steps(chat)
@@ -253,15 +269,15 @@ async def test_timeout_keeps_the_last_screens(chat: BotChat, client: FakeClient)
 
 async def test_broken_check_keeps_the_screen(chat: BotChat, client: FakeClient) -> None:
     sent = await chat.send("/list")
-    client.put(make_message(21, "Твои документы:"))
+    client.put(make_message(21, "📁 Мои документы · 3"))
     with pytest.raises(IndexError):
         await chat.wait(sent, lambda m: m.raw_text.splitlines()[5], "Каталог")
-    assert steps(chat)[0]["answer"]["messages"] == [{"text": "Твои документы:"}] and steps(chat)[0]["result"] == "fail"
+    assert steps(chat)[0]["answer"]["messages"] == [{"text": "📁 Мои документы · 3"}] and steps(chat)[0]["result"] == "fail"
 
 
 async def test_a_person_in_the_chat_stops_the_run(chat: BotChat, client: FakeClient) -> None:
     sent = await chat.send("/list")
-    screen = client.put(make_message(21, "Твои документы:", buttons=("Другое",)))
+    screen = client.put(make_message(21, "📁 Мои документы · 3", buttons=("Другое",)))
     client.put(make_message(22, "Где мой паспорт?", out=True))
     with pytest.raises(ScenarioFailure, match="кто-то ещё"):
         await chat.wait(sent, lambda m: True, "Каталог")
@@ -273,7 +289,7 @@ async def test_a_person_in_the_chat_stops_the_run(chat: BotChat, client: FakeCli
 async def test_a_person_between_two_steps_is_noticed(chat: BotChat, client: FakeClient) -> None:
     client.put(make_message(15, "Где мой паспорт?", out=True))
     sent = await chat.send("/list")
-    client.put(make_message(21, "Твои документы:"))
+    client.put(make_message(21, "📁 Мои документы · 3"))
     with pytest.raises(ScenarioFailure, match="кто-то ещё"):
         await chat.wait(sent, lambda m: True, "Каталог")
 
@@ -372,29 +388,29 @@ async def test_inline_repeats_until_the_results_match(chat: BotChat, client: Fak
 
 async def test_toast_gets_into_the_dump(chat: BotChat, client: FakeClient) -> None:
     client.toast = "Отправляю…"
-    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
-    await chat.click(screen, "📤 Прислать")
+    screen = client.put(make_message(20, "Карточка", buttons=("Прислать файл",)))
+    await chat.click(screen, "Прислать файл")
     await chat.wait(screen, lambda m: True, "Файл")
     assert steps(chat)[0]["answer"]["toast"] == "Отправляю…"
 
 
 async def test_a_late_answer_to_a_click_is_not_a_failure(chat: BotChat, client: FakeClient) -> None:
-    screen = client.put(make_message(20, "Карточка", buttons=("📤 Прислать",)))
+    screen = client.put(make_message(20, "Карточка", buttons=("Прислать файл",)))
     client.error = BotResponseTimeoutError(None)
-    await chat.click(screen, "📤 Прислать")
+    await chat.click(screen, "Прислать файл")
     client.put(make_message(21, "Готово"))
     await chat.wait(screen, lambda m: m.raw_text == "Готово", "Файл")
     (step,) = steps(chat)
     assert step["answer"] == {"toast_late": True, "messages": [{"text": "Готово"}]} and len(client.pressed) == 1
     client.error = RuntimeError()
     with pytest.raises(ScenarioFailure, match="Нажатие кнопки"):
-        await chat.click(screen, "📤 Прислать")
+        await chat.click(screen, "Прислать файл")
 
 
 async def test_check_never_said(chat: BotChat, client: FakeClient) -> None:
     client.put(make_message(OLD, "Файл остался"))
     since = client.put(make_message(20, "Карточка"))
-    client.put(make_message(21, "Документ удалён 🗑"))
+    client.put(make_message(21, "🗑 Документ удалён из каталога."))
     await chat.check_never_said(since, lambda m: "остался" in m.raw_text, "Файлы удалены")
     client.put(make_message(22, "Файл остался"))
     with pytest.raises(ScenarioFailure, match="Файлы удалены: бот сообщил обратное"):

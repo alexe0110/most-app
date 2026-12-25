@@ -65,10 +65,6 @@ func TestDocuments_lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 
-	notBacked, err := repo.CountNotBackedUp(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, 1, notBacked)
-
 	counts, err := repo.CategoryCounts(ctx, user)
 	require.NoError(t, err)
 	require.Equal(t, []docsbot.CategoryCount{{Category: docsbot.CatPassport, Count: 1}}, counts)
@@ -82,12 +78,6 @@ func TestDocuments_lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Паспорт РК", moved.Title)
 	require.Equal(t, docsbot.CatOther, moved.Category)
-
-	// Mark backed up: it drops out of the not-backed-up count.
-	require.NoError(t, repo.SetBackupStatus(ctx, user, doc.ID, docsbot.BackupBackedUp))
-	notBacked, err = repo.CountNotBackedUp(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, 0, notBacked)
 
 	_, err = repo.DeleteDocument(ctx, user, doc.ID, docsbot.Binding{})
 	require.NoError(t, err)

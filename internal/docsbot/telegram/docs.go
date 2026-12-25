@@ -38,13 +38,13 @@ type docs struct {
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
 	confirms *tg.TTLMap[int64, struct{}]
-	// searches: a user's last search query, for "Назад" from a card opened from the
+	// searches: a user's last search query, for «К списку» of a card opened from the
 	// results. get keeps the entry so repeated presses work.
 	searches *tg.TTLMap[int64, string]
 	// origins: where each card message was opened from, see originKey.
 	origins *tg.TTLMap[originKey, string]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
-	settingsMsgs *tg.TTLMap[int64, int]
+	settingsMsgs *tg.TTLMap[int64, settingsMsg]
 	// albums collects the parts of an album; albumTimer times its end, nil: time.AfterFunc.
 	albums     *tg.Groups[string, albumState]
 	albumTimer tg.AfterFunc
@@ -53,12 +53,14 @@ type docs struct {
 	feedbackChat int64
 	// feedback is the support desk; its mode lives there.
 	feedback *feedback.Desk
-	// driveFolder is the Drive root folder name shown in /start and /settings.
+	// driveFolder is the Drive root folder name, shown on the screen before the consent page.
 	driveFolder string
-	// botUsername is the bot's @username (without @), for the inline-mode hints; may be empty.
+	// botUsername is the bot's @username (without @), for what explains the inline mode; may be empty.
 	botUsername string
 	// privacyURL is the privacy page linked from /help and /settings; empty leaves the line out.
 	privacyURL string
+	// plainEmoji: custom emoji are off, see WithCustomEmoji.
+	plainEmoji bool
 	// albumPDFs makes the "one PDF" offer of an album; set by Register (the
 	// converter owns the PDF work). Nil: albums are always saved one by one.
 	albumPDFs *converter.Converter
@@ -83,7 +85,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		confirms:     tg.NewTTLMap[int64, struct{}](confirmTTL, tg.MaxStoreEntries, time.Now),
 		searches:     tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
-		settingsMsgs: tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now),
+		settingsMsgs: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now),
 
 		driveFolder: gdrive.DefaultRootFolder,
 
@@ -208,6 +210,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onCardBack(ctx, b, p)
 	case actSend:
 		d.onSend(ctx, b, p)
+	case actMore:
+		d.onMore(ctx, b, p)
 	case actRename:
 		d.onRenamePrompt(ctx, b, p)
 	case actRenameCancel:
@@ -278,8 +282,12 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onCheckCopies(ctx, b, p)
 	case actCheckStop:
 		d.onCheckStop(ctx, b, p)
-	case actSettings, actDisconnectNo:
-		d.onSettingsBack(ctx, b, p)
+	case actSettings:
+		d.showSettings(ctx, b, p, p.data.section())
+	case actDisconnectNo:
+		d.showSettings(ctx, b, p, settingsCloud)
+	case actHelp:
+		d.onHelp(ctx, b, p)
 	case actNoop:
 	}
 }
@@ -287,7 +295,11 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // answersItself reports whether the action handler answers the callback query
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
-	return c.action == actRetry || c.action == actRetrySync || c.action == actCheckCopies
+	switch c.action {
+	case actDeleteYes, actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies:
+		return true
+	}
+	return false
 }
 
 // toastFor is the short pop-up shown for an action, "" for none.
@@ -295,14 +307,16 @@ func toastFor(c callbackData) string {
 	switch c.action {
 	case actSend:
 		return toastSending
-	case actSetCategory, actDeleteYes:
+	case actSetCategory:
 		return toastDone
 	}
 	return ""
 }
 
 // out is the one way this handler talks to Telegram's message API.
-func (d *docs) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, d.log) }
+func (d *docs) out(b *bot.Bot) screens {
+	return screens{Sender: tg.NewSender(b, d.log), plain: d.plainEmoji}
+}
 
 // fail logs the real error once and shows the user a generic message.
 func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, err error) {
@@ -311,7 +325,7 @@ func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, 
 	} else {
 		d.log.ErrorContext(ctx, what, "err", err)
 	}
-	d.out(b).Send(ctx, chatID, textError, tg.WithKeyboard(d.problemKeyboard(strings.ReplaceAll(what, " ", "_"))))
+	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
 }
 
 // userID reads the internal user id the ensureUser middleware put in ctx.

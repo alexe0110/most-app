@@ -40,21 +40,26 @@ def summary(dump: Dump) -> str:
 
 
 @pytest.mark.parametrize(("label", "shown"), [
-    ("🗂 Категория", True),
-    ("Работа (12)", True),
+    ("Категория", True),
+    ("Работа · 12", True),
     ("За 30 дней · 01.12.2027", True),
-    ("⏰ до 31.12.2027", True),
+    ("Срок и напоминание", True),
     ("😎", True),
     ("▶", True),
-    (f"☁ 📄 {RUN}-img (2)", True),
+    (f"{RUN}-img (2)", True),
+    (f"⚠ {RUN}-img (2)", True),
     (f"31.12.2027 · {RUN}", True),
-    ("📄 Паспорт Иванова", False),
-    ("☁ 🖼 4500 123456", False),
+    ("Паспорт Иванова", False),
+    ("⚠ Паспорт Иванова", False),
+    ("4500 123456", False),
     ("31.12.2027 · Паспорт Иванова", False),
+    # What tells equal titles apart does not vouch for them.
+    ("Паспорт Иванова · PDF", False),
+    ("Паспорт Иванова · № 2", False),
     ("Какая-то новая кнопка", False),
     # An own title does not vouch for what stands next to it.
-    (f"📄 Паспорт Иванова {RUN}", False),
-    (f"📄 {RUN} Паспорт Иванова", False),
+    (f"Паспорт Иванова {RUN}", False),
+    (f"{RUN} Паспорт Иванова", False),
 ])
 def test_buttons(files: Redactor, label: str, shown: bool) -> None:
     assert files.button(label) == (label if shown else FOREIGN)
@@ -62,35 +67,49 @@ def test_buttons(files: Redactor, label: str, shown: bool) -> None:
 
 @pytest.mark.parametrize(("line", "expected"), [
     # Titles in quotes.
-    (f"Удалить «{RUN}»? Вернуть его будет нельзя.", None),
-    ("Сохранил 3 документа в «Другое».", None),
-    ("Освободи место и нажми «Повторить».", None),
-    ("Удалить «Паспорт Иванова»? Вернуть его будет нельзя.", f"Удалить «{FOREIGN}»? Вернуть его будет нельзя."),
+    (f"🗑 Удалить «{RUN}»?", None),
+    ("Сохранил 3 документа в категории «Другое».", None),
+    ("Повторить загрузку можно в разделе «Облако».", None),
+    ("Ищу по названию и категории. Напиши, например, «билет».", None),
+    ("🗑 Удалить «Паспорт Иванова»?", f"🗑 Удалить «{FOREIGN}»?"),
     ("Удалить «123456»?", f"Удалить «{FOREIGN}»?"),
-    (f"Файл «{RUN}.png» в папке «Другое».", None),
-    (f"Ничего не нашёл по «{RUN}». Ищу по названию и категории: попробуй часть названия, например «паспорт», "
-     "или открой /list.", None),
-    (f"«{RUN}» — срок до 01.12.2027.", None),
-    (f"Файл «{RUN}.png» в папке «Паспорт Иванова».", f"Файл «{FOREIGN}»."),
-    (f"Файл «{RUN}.png» рядом с «Работа».", f"Файл «{FOREIGN}»."),
-    ("Удалить «Договор «Ромашка» 2020»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
-    ("Удалить «Работа» Иванова»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
-    (f"Удалить «{RUN}» Иванова»? Вернуть", f"Удалить «{FOREIGN}»? Вернуть"),
+    (f"🔍 Ничего не нашёл по запросу «{RUN}»", None),
+    (f"Сейчас — «{RUN}». Пришли новое название. Можно до 100 символов.", None),
+    ("Не загрузил «Паспорт Иванова»", f"Не загрузил «{FOREIGN}»"),
+    (f"«{RUN}» рядом с «Работа».", f"«{FOREIGN}»."),
+    ("Удалить «Договор «Ромашка» 2020»? Документ", f"Удалить «{FOREIGN}»? Документ"),
+    ("Удалить «Работа» Иванова»? Документ", f"Удалить «{FOREIGN}»? Документ"),
+    (f"Удалить «{RUN}» Иванова»? Документ", f"Удалить «{FOREIGN}»? Документ"),
     ("Удалить «Иванов» и «Петров»?", f"Удалить «{FOREIGN}»?"),
-    # The first line of a card.
+    # The file of a copy, which has no quotes.
+    (f"Файл {RUN}.png в папке «Другое».", None),
+    (f"Копия может называться {RUN}.png и лежать в папке «Другое».", None),
+    ("Файл Паспорт Иванова.pdf в папке «Другое».", f"Файл {FOREIGN} в папке «Другое»."),
+    ("Копия может называться Паспорт Иванова.pdf и лежать в папке «Другое».",
+     f"Копия может называться {FOREIGN} и лежать в папке «Другое»."),
+    ("Файл Иванов в папке «Работа» 1.pdf в папке «Другое».", f"Файл {FOREIGN} в папке «Другое»."),
+    (f"Файл {RUN}.png в папке «Паспорт Иванова».", f"Файл {RUN}.png в папке «{FOREIGN}»."),
+    ("🗑 Документ удалён. Файл остался на Google Диске — удали его вручную.", None),
+    # The first line of a card and the headings under the same icons.
     (f"📄 {RUN}", None),
-    ("📄 Паспорт Иванова", f"📄 {FOREIGN}"),
-    ("🖼 Паспорт Иванова", f"🖼 {FOREIGN}"),
-    (f"📄 {RUN} Паспорт Иванова", f"📄 {FOREIGN}"),
-    ("🗂 Паспорт и ID · PDF · 3 стр. · 194 КБ", None),
-    # Status lines.
-    (f"• ✅ {RUN} (1)", None),
-    (f"• ⚠ {RUN} — больше 20 МБ", None),
-    (f"• ⚠ {RUN} — копию нужно проверить вручную", None),
-    ("• ✅ Паспорт Иванова", f"• ✅ {FOREIGN}"),
-    ("• ⚠ Паспорт Иванова — доступ отозван", f"• ⚠ {FOREIGN}"),
-    (f"• ⚠ {RUN} — Паспорт Иванова", f"• ⚠ {RUN} — {FOREIGN}"),
-    (f"• ✅ {RUN}, Паспорт Иванова", f"• ✅ {FOREIGN}"),
+    *((f"{icon} {title}", f"{icon} {FOREIGN}")
+      for icon in [*screens_files.CATEGORY_ICONS.values(), "🖼"] for title in ("Паспорт Иванова", "Иванов · 3")),
+    (f"💼 {RUN} Паспорт Иванова", f"💼 {FOREIGN}"),
+    ("📁 Мои документы · 12", None),
+    ("💼 Работа · 3", None),
+    ("🖼 3 фотографии", None),
+    ("🖼 Куда сохранить фотографии?", None),
+    ("Паспорт и ID · PDF · 3 стр. · 194 КБ", None),
+    # Lists: counters and bare titles.
+    (f"• {RUN} (1)", None),
+    ("• На Google Диске — 5", None),
+    ("• Только в Telegram — 7", None),
+    ("• Паспорт Иванова", f"• {FOREIGN}"),
+    ("• Паспорт Иванова — 7", f"• {FOREIGN}"),
+    ("• «Ромашка» и Иванов", f"• {FOREIGN}"),
+    ("• 🚗 Иванов", f"• {FOREIGN}"),
+    (f"• {RUN}, Паспорт Иванова", f"• {FOREIGN}"),
+    ("📅 Действует до 01.12.2027", None),
     # Contacts, links and numbers anywhere.
     ("Данные: https://example.com/privacy?id=1", f"Данные: {HIDDEN}"),
     ("Открой t.me/somebody или www.example.com", f"Открой {HIDDEN} или {HIDDEN}"),
@@ -98,7 +117,7 @@ def test_buttons(files: Redactor, label: str, shown: bool) -> None:
     ("Пиши @ivan_petrov, @Stickers или @most_files_dev_bot", f"Пиши {HIDDEN}, @Stickers или @most_files_dev_bot"),
     ("Телефон +7 (999) 123-45-67", f"Телефон {HIDDEN}"),
     ("Чат -1001234567890", f"Чат -{HIDDEN}"),
-    ("Документов: 5000 на 22.12.2026 в 10:00", None),
+    ("5000 документов на 22.12.2026 в 10:00", None),
     ("e2e-f1-12345678: готово", None),
 ])
 def test_text(files: Redactor, line: str, expected: str | None) -> None:
@@ -129,14 +148,14 @@ def test_captions(files: Redactor, caption: str, expected: str | None) -> None:
 
 @pytest.mark.parametrize("text", [
     # The search echo repeats a query as it was typed, so a pair of quotes may span several lines.
-    "Ничего не нашёл по «пароль\nКарта Иванова\nконец». Ищу по названию и категории.",
+    "🔍 Ничего не нашёл по запросу «пароль\nКарта Иванова\nконец»\nИщу по названию и категории.",
     # Titles keep control characters that are not spaces to the bot; they must not start a new, unguarded line.
-    "📄 Другое\x1cИванов\n🗂 Другое · PDF",
-    "• ✅ Другое\x1cИванов",
+    "📁 Другое\x1cИванов\nДругое · PDF",
+    "• Другое\x1cИванов",
     # A title with quotes of its own, placed so that they pair up into two known words.
-    "Удалить «Работа» Иванов «Другое»? Вернуть его будет нельзя.",
+    "Удалить «Работа» Иванов «Другое»?",
     # Only pack titles of Most Stickers end with a bot name; here it is a part of the title.
-    "📄 Работа @ivanov_bot",
+    "💼 Работа @ivanov_bot",
 ])
 def test_no_part_of_a_foreign_title_survives(files: Redactor, text: str) -> None:
     assert "ivanov" not in files.text(text).lower() and "Иванов" not in files.text(text)
@@ -204,9 +223,9 @@ def test_only_links_of_own_packs_are_shown(dump: Dump) -> None:
 def test_action_and_its_wait_are_one_line(dump: Dump) -> None:
     dump.stage("Сохранение")
     dump.action("upload", text=RUN, files=[Attachment("image/png", 5, f"{RUN}.png")])
-    dump.answer([Screen("В какую категорию сохранить?", ("Другое",))], "Выбор категории", 1.26, "ok")
+    dump.answer([Screen("Куда сохранить документ?", ("Другое",))], "Выбор категории", 1.26, "ok")
     dump.answer([Screen("Готово")], "Карточка", 2, "ok")
-    dump.action("click", button="📤 Прислать")
+    dump.action("click", button="Прислать файл")
     dump.toast("Отправляю…")
     dump.action("send", text="/list")
     first, second, third = steps(dump)
@@ -214,11 +233,11 @@ def test_action_and_its_wait_are_one_line(dump: Dump) -> None:
         "stage": "Сохранение",
         "action": {"type": "upload", "text": RUN,
                    "files": [{"name": f"{RUN}.png", "type": "image/png", "size": 5}]},
-        "answer": {"messages": [{"text": "В какую категорию сохранить?", "buttons": ["Другое"]}]},
+        "answer": {"messages": [{"text": "Куда сохранить документ?", "buttons": ["Другое"]}]},
         "expected": "Выбор категории", "waited_s": 1.3, "result": "ok",
     }
     assert "action" not in second
-    assert third["action"]["button"] == "📤 Прислать" and third["answer"] == {"toast": "Отправляю…"}
+    assert third["action"]["button"] == "Прислать файл" and third["answer"] == {"toast": "Отправляю…"}
 
 
 def test_passed_run(dump: Dump) -> None:

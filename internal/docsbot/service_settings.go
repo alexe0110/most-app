@@ -33,7 +33,6 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, err
 	}
-	active := b.Cloud()
 	counts, err := s.repo.BackupStatusCounts(ctx, user)
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("backup status counts: %w", err)
@@ -42,56 +41,82 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	if err != nil {
 		return SettingsView{}, fmt.Errorf("inline enabled: %w", err)
 	}
-	view := SettingsView{Storage: active, Chosen: b.Provider, InlineEnabled: inline}
+	view := SettingsView{Storage: b.Cloud(), Chosen: b.Provider, AccountUnknown: b.Active && b.Account == "", InlineEnabled: inline}
 	others := map[Provider]int{}
 	for _, c := range counts {
 		view.Total += c.Count
 		switch {
 		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
-			// Legacy independent acknowledgements have no recorded account.
-			if c.Reason == BackupReasonIndependent {
-				c.Provider = ProviderYandex
-			}
-			switch {
-			case active == "":
-			case c.Provider != active:
-				others[c.Provider] += c.Count
-			case b.Classify(c.Provider, c.Account) == CopyOtherAccount:
-				view.OtherAccount += c.Count
-			default:
-				// Own and unverified copies alike: a copy recorded in the active
-				// cloud. An unknown account is not proof that it is gone or
-				// another's; the card or an explicit check settles it.
-				view.InDrive += c.Count
-			}
-		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && active == ProviderYandex:
+			view.addCopies(b, c, others)
+		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && b.Cloud() == ProviderYandex:
 			view.Unknown += c.Count
 		default:
-			view.OnlyTelegram += c.Count
-			if c.Status == BackupFailed {
-				view.Failed += c.Count
-				if active != "" && b.Account != "" {
-					view.Retryable += c.Count
-				}
-			}
+			view.addTelegramOnly(b, c)
 		}
 	}
-	view.OtherClouds = otherClouds(others)
-	// The unknown account only matters to the user while it blocks a retry.
-	view.AccountUnknown = b.Active && b.Account == "" && view.Failed > 0
+	view.OtherClouds = otherClouds(others, b.Provider)
 	return view, nil
 }
 
-// otherClouds lists the non-empty counts sorted by provider, so the screen
-// does not reorder between visits.
-func otherClouds(byProvider map[Provider]int) []CloudCount {
+// addCopies counts documents with a recorded copy: in the active cloud, or, by
+// provider, in others.
+func (v *SettingsView) addCopies(b Binding, c BackupStatusCount, others map[Provider]int) {
+	// Legacy independent acknowledgements have no recorded account.
+	if c.Reason == BackupReasonIndependent {
+		c.Provider = ProviderYandex
+	}
+	if c.Provider != b.Cloud() {
+		others[c.Provider] += c.Count
+		return
+	}
+	if b.Classify(c.Provider, c.Account) == CopyOtherAccount {
+		v.OtherAccount += c.Count
+		return
+	}
+	// Own and unverified copies alike: a copy recorded in the active cloud. An
+	// unknown account is not proof that it is gone or another's; the card or an
+	// explicit check settles it.
+	v.InDrive += c.Count
+}
+
+// addTelegramOnly counts documents without a copy, and those of them on their
+// way to the cloud, failed, or ready to be uploaded.
+func (v *SettingsView) addTelegramOnly(b Binding, c BackupStatusCount) {
+	v.OnlyTelegram += c.Count
+	switch c.Status {
+	case BackupPending, BackupUploading:
+		v.Pending += c.Count
+	case BackupFailed:
+		v.Failed += c.Count
+		if b.CanUpload() {
+			v.Retryable += c.Count
+			v.Uploadable += c.Count
+		}
+	case BackupNone:
+		if b.CanUpload() {
+			v.Uploadable += c.Count
+		}
+	}
+}
+
+// otherClouds lists the non-empty counts, the chosen cloud (without access) first
+// and the rest by provider, so the screen does not reorder between visits.
+func otherClouds(byProvider map[Provider]int, chosen Provider) []CloudCount {
 	var out []CloudCount
 	for p, n := range byProvider {
 		if n > 0 {
 			out = append(out, CloudCount{Provider: p, Count: n})
 		}
 	}
-	slices.SortFunc(out, func(a, b CloudCount) int { return cmp.Compare(a.Provider, b.Provider) })
+	slices.SortFunc(out, func(a, b CloudCount) int {
+		switch chosen {
+		case a.Provider:
+			return -1
+		case b.Provider:
+			return 1
+		}
+		return cmp.Compare(a.Provider, b.Provider)
+	})
 	return out
 }
 

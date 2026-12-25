@@ -13,7 +13,11 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
-// onExport starts a new export from the delete-data prompt.
+// exportFromSettings is the argument of actExport on the settings' button.
+const exportFromSettings = "s"
+
+// onExport starts a new export. The button of the delete-data prompt works once;
+// the one in the settings, d:exp:s, does what /export does and stays.
 func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
 	chatID := p.chatID
 	if !p.hasMsg {
@@ -23,6 +27,10 @@ func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	defer d.finishExport(p.user)
+	if len(p.data.args) > 0 && p.data.args[0] == exportFromSettings {
+		d.export(ctx, b, chatID, p.user, exportProgress{})
+		return
+	}
 	if !p.hasMsg {
 		d.restoreExport(ctx, b, chatID, p.user)
 		return
@@ -274,7 +282,8 @@ func pause(ctx context.Context, d time.Duration) bool {
 // service, so it can outlast a regular handler budget and runs without one.
 func IsExport(u *models.Update) bool {
 	if cb := u.CallbackQuery; cb != nil {
-		return cb.Data == docCB(actExport, "") || strings.HasPrefix(cb.Data, docCB(actExportMore, "")+":") ||
+		return cb.Data == docCB(actExport, "") || cb.Data == docCB(actExport, "", exportFromSettings) ||
+			strings.HasPrefix(cb.Data, docCB(actExportMore, "")+":") ||
 			strings.HasPrefix(cb.Data, docCB(actExportRetry, "")+":") || strings.HasPrefix(cb.Data, docCB(actExportSkip, "")+":")
 	}
 	if m := u.Message; m != nil {

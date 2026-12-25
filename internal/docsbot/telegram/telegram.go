@@ -49,7 +49,7 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	b.RegisterHandler(bot.HandlerTypeMessageText, "help", bot.MatchTypeCommand, d.leavingFeedback(d.help))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "settings", bot.MatchTypeCommand, d.leavingFeedback(d.settings))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "list", bot.MatchTypeCommand, d.leavingFeedback(d.list))
-	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.leavingFeedback(d.exportCmd)) // not in Commands(): reached from the delete-data prompt
+	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.leavingFeedback(d.exportCmd)) // not in Commands(): the settings and the delete-data prompt lead to it
 	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.feedbackCmd)
 	b.RegisterHandlerMatchFunc(d.feedback.Owns, d.feedback.OnMessage) // before the converter: the feedback prompt wins over a live /convert session
 	b.RegisterHandlerMatchFunc(d.feedback.OwnsReply, d.onFeedbackReply)

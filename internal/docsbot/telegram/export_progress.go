@@ -86,7 +86,7 @@ func (d *docs) sendExportProgress(ctx context.Context, b *bot.Bot, chatID int64,
 		return
 	}
 	exp := docsbot.Export{Next: p.after, Remaining: p.pending}
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, p.lastSent, noun, p.pending), tg.WithKeyboard(exportMoreKeyboard(exp)))
+	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, p.lastSent, noun, p.pending), exportMoreKeyboard(exp))
 }
 
 func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, p exportProgress) {
@@ -110,7 +110,7 @@ func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, 
 		msg += textExportLimited
 	}
 	kb := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)}},
+		{iconSend.on(models.InlineKeyboardButton{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)})},
 	}}
 	if p.canSkip() {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{
@@ -118,5 +118,5 @@ func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, 
 		})
 	}
 	kb.InlineKeyboard = append(kb.InlineKeyboard, d.problemKeyboard("export_send").InlineKeyboard...)
-	d.out(b).Send(ctx, chatID, msg, tg.WithKeyboard(kb))
+	d.out(b).Send(ctx, chatID, msg, kb)
 }

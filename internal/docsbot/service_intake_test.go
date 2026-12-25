@@ -357,18 +357,6 @@ func TestService_ChooseCategoryGroup_tooLargeInAlbum(t *testing.T) {
 	require.Equal(t, []docsbot.DocumentID{small.ID}, uploads.Calls)
 }
 
-func TestService_NotBackedUpCount_excludesTooLarge(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone, TgFileUniqueID: "a"})
-	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupTooLarge, TgFileUniqueID: "b"})
-	svc, _ := edgeService(repo, docsbottest.FakeStorage{IsConnected: true})
-
-	n, err := svc.NotBackedUpCount(t.Context(), user)
-
-	require.NoError(t, err)
-	require.Equal(t, 1, n, "a too_large document is not offered for transfer")
-}
-
 func TestService_Receive_duplicateAndDeleteSemantics(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})

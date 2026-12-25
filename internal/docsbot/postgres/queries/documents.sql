@@ -184,14 +184,6 @@ from documents
 where user_id = @user_id
   and status = 'saved';
 
--- name: CountDocumentsNotBackedUp :one
-select count(*)
-from documents
-where documents.user_id = @user_id::uuid
-  and status = 'saved'
-  and backup_status not in ('backed_up', 'too_large')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain');
-
 -- name: DocumentCategoryCounts :many
 select category, count(*) as n
 from documents

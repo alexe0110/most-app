@@ -13,6 +13,7 @@
 | `APP_ENV` | нет | есть | dev \| prod |
 | `CLOUD_WORKERS` | нет | есть | cloud jobs (drive_upload) this process works at once |
 | `CLOUD_WORKERS_PER_OWNER` | нет | есть | cloud jobs of one user running at once across all processes |
+| `CUSTOM_EMOJI` | нет | есть | custom emoji in texts and on buttons; false shows ordinary emoji instead |
 | `DATABASE_URL` | да | есть | Postgres DSN |
 | `DRIVE_ROOT_FOLDER` | нет | есть | Drive root folder name |
 | `FEEDBACK_CHAT_ID` | нет | — | FeedbackChatID is the chat that receives user feedback and where replies are written: a private chat or a group. Zero disables feedback. |

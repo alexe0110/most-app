@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/go-telegram/bot"
 
@@ -11,30 +10,11 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// onRetryAll re-queues every failed cloud upload; the /settings message turns
-// into a transfer status message.
-func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
-	if !p.hasMsg {
-		return
-	}
-	chatID, msgID := p.chatID, p.msgID
-	forgetSettings(d.settingsMsgs, chatID, msgID) // the settings message turns into a status message
-	view, ok, err := d.svc.RetryFailed(ctx, user, chatID, msgID)
-	if err != nil {
-		d.fail(ctx, b, chatID, "retry failed", err)
-		return
-	}
-	if !ok {
-		d.out(b).Edit(ctx, chatID, msgID, textNoFailed, tg.WithKeyboard(nil))
-		return
-	}
-	d.log.InfoContext(ctx, "retry all", "user_id", user, "count", len(view.Lines))
-	d.redrawStatus(ctx, b, user, view)
-}
-
-// onRetry re-queues a failed backup. It answers the callback itself: a quiet
-// toast when the document is no longer failed (double tap, stale button).
+// onRetry re-queues a failed or a lost backup and shows the document's card as
+// uploading: the message becomes the live status of the upload, and the worker
+// redraws it with the outcome. It answers the callback itself: a quiet toast when there is nothing
+// to repeat any more (double tap, stale button), or when the cloud has to be
+// seen to first; the card then loses the button.
 func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
 	toast := ""
@@ -46,18 +26,35 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
-	err := d.svc.RetryBackup(ctx, user, id)
-	if errors.Is(err, docsbot.ErrNotRetryable) {
+	err := d.svc.RetryBackup(ctx, user, id, docsbot.CardMessage{ChatID: p.chatID, MessageID: p.msgID})
+	switch {
+	case errors.Is(err, docsbot.ErrNotRetryable):
 		toast = toastNotRetryable
 		return
-	}
-	if err != nil {
-		d.fail(ctx, b, chatID, "retry backup", err)
+	case errors.Is(err, docsbot.ErrCloudNotReady):
+		toast = toastCloudNotReady
+	case errors.Is(err, docsbot.ErrCopyElsewhere):
+		toast = toastCopyElsewhere
+	case err != nil:
+		d.fail(ctx, b, p.chatID, "retry backup", err)
 		return
 	}
-	text := fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
+	card, ok := d.loadCard(ctx, b, p, id)
+	if !ok {
+		return
+	}
+	if toast == toastCopyElsewhere && card.Unverified {
+		toast = toastCopyUnverified
+	}
+	d.showCard(ctx, b, p.at(), card, "")
+	if toast != "" {
+		return
+	}
+	// The worker stores the outcome before it redraws the message, so a redraw
+	// that came before the one above left it stored by now; a later one stays.
+	if card, ok = d.loadCard(ctx, b, p, id); ok && card.Doc.BackupStatus.Terminal() {
+		d.showCard(ctx, b, p.at(), card, "")
+	}
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It
@@ -92,8 +89,7 @@ func (d *docs) onRetrySync(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "load card", err)
 		return
 	}
-	orig := d.origin(chatID, msgID)
-	d.editCard(ctx, b, chatID, msgID, card, orig)
+	d.showCard(ctx, b, p.at(), card, "")
 }
 
 // refreshStatus redraws the status message the document belongs to. Best-effort:
@@ -111,12 +107,12 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	if !view.Grouped {
 		return
 	}
-	text, kb := renderStatusMessage(view, d.yandexFolder)
+	text, kb := renderStatusMessage(view, d.yandexFolder, d.origin(view.Message.ChatID, view.Message.MessageID))
 	// A redraw replaces a rename prompt shown on this message; the armed rename
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
-	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
 	if view.AllTerminal {
 		if err := d.svc.CloseStatus(ctx, user, view.Message.ID); err != nil {
@@ -126,16 +122,28 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 }
 
 // onRetryBatch re-queues the failed uploads of a status message and redraws it.
+// It answers the callback itself: a stale button with nothing left to repeat, or
+// with no cloud to repeat it to, says so.
 func (d *docs) onRetryBatch(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
+	toast := ""
+	defer func() { d.out(b).Answer(ctx, p.queryID, tg.WithToast(toast)) }()
 	if len(p.data.args) < 1 || p.data.args[0] == "" || !p.hasMsg {
 		return
 	}
-	chatID := p.chatID
 	smID := docsbot.StatusMessageID(p.data.args[0])
-	if _, err := d.svc.RetryStatusFailed(ctx, user, smID); err != nil {
-		d.fail(ctx, b, chatID, "retry status failed", err)
+	n, err := d.svc.RetryStatusFailed(ctx, user, smID)
+	switch {
+	case errors.Is(err, docsbot.ErrNotFound):
+		toast = toastNothingToRetry // a finished batch is forgotten after a while
 		return
+	case errors.Is(err, docsbot.ErrCloudNotReady):
+		toast = toastCloudNotReady
+	case err != nil:
+		d.fail(ctx, b, p.chatID, "retry status failed", err)
+		return
+	case n == 0:
+		toast = toastNothingToRetry
 	}
 	view, err := d.svc.StatusViewByID(ctx, user, smID)
 	if err != nil {

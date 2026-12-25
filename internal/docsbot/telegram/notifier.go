@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"time"
 
@@ -45,7 +46,7 @@ type notificationLocker interface {
 // It satisfies docsbot/jobs.Notifier and the other notifiers of the workers
 // (checked where it is bound to them in cmd).
 type Notifier struct {
-	out     tg.Sender
+	out     screens
 	users   userLookup
 	auth    Authorizer
 	svc     notifierService
@@ -54,6 +55,7 @@ type Notifier struct {
 	history notificationHistory
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
+	origins *tg.TTLMap[originKey, string]  // shared with the docs handlers; nil when not wired
 
 	yandexFolder string // the app folder on Yandex Disk; "" when Yandex is off
 }
@@ -73,7 +75,7 @@ type NotifierDeps struct {
 
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
 func NewNotifier(b *tg.Bot, d NotifierDeps, opts ...NotifierOption) *Notifier {
-	n := &Notifier{out: tg.NewSender(b.Client(), d.Log), users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
+	n := &Notifier{out: screens{Sender: tg.NewSender(b.Client(), d.Log)}, users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
 	for _, opt := range opts {
 		opt(n)
 	}
@@ -88,10 +90,20 @@ func WithNotifierRenames(r *Renames) NotifierOption {
 	return func(n *Notifier) { n.renames = r.m }
 }
 
+// WithNotifierOrigins shares where cards were opened from (see Origins).
+func WithNotifierOrigins(o *Origins) NotifierOption {
+	return func(n *Notifier) { n.origins = o.m }
+}
+
 // WithNotifierYandexFolder sets the app folder on Yandex Disk, so cards of
 // documents stored there link to their category folder.
 func WithNotifierYandexFolder(folder string) NotifierOption {
 	return func(n *Notifier) { n.yandexFolder = folder }
+}
+
+// WithNotifierCustomEmoji is WithCustomEmoji for the Notifier's messages.
+func WithNotifierCustomEmoji(on bool) NotifierOption {
+	return func(n *Notifier) { n.out.plain = !on }
 }
 
 // WithNotifierLocker serializes redraws of the same user's status messages
@@ -127,6 +139,15 @@ func (n *Notifier) dropRename(chat int64, msg int) {
 	}
 }
 
+// origin is where the card on the message was opened from; "" when unknown.
+func (n *Notifier) origin(m docsbot.StatusMessage) string {
+	if n.origins == nil {
+		return ""
+	}
+	orig, _ := n.origins.Get(originKey{m.ChatID, m.MessageID})
+	return orig
+}
+
 // UploadOutcome reflects a document's final upload state: it refreshes the batch
 // status message, or, for a document outside one, sends a single notice. It only
 // returns errors; the worker logs them.
@@ -147,7 +168,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	if !view.Grouped {
 		return n.singleOutcome(ctx, user, view)
 	}
-	text, kb := renderStatusMessage(view, n.yandexFolder)
+	text, kb := renderStatusMessage(view, n.yandexFolder, n.origin(view.Message))
 	if err := n.throttle(ctx, view.Message); err != nil {
 		return err
 	}
@@ -155,13 +176,13 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		return err
 	}
 	n.dropRename(view.Message.ChatID, view.Message.MessageID) // the redraw overwrites a prompt shown here
-	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
 	n.dropRename(view.Message.ChatID, view.Message.MessageID)
 	var errs []error
 	switch err = n.out.IgnoreBlocked(ctx, err); {
 	case err == nil:
 	case tg.IsMessageGone(err):
-		mid, serr := n.out.TrySend(ctx, view.Message.ChatID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+		mid, serr := n.out.TrySend(ctx, view.Message.ChatID, text, kb)
 		if serr = n.out.IgnoreBlocked(ctx, serr); serr != nil {
 			errs = append(errs, fmt.Errorf("resend status message: %w", serr))
 		} else if mid != 0 { // 0: the resend hit a blocked user
@@ -191,18 +212,20 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 	)
 	switch doc.BackupStatus {
 	case docsbot.BackupBackedUp:
-		if (docsbot.Binding{Provider: chosen, Account: view.Account}).Copy(doc) != docsbot.CopyOwn {
+		if view.Binding().Copy(doc) != docsbot.CopyOwn {
 			return nil
 		}
-		text, kb = fmt.Sprintf(textBackedUp, doc.Title, cloud.Loc), openFileKeyboard(doc)
+		text, kb = placeLine(fmt.Sprintf(textBackedUp, html.EscapeString(doc.Title), cloud.Loc)), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		switch {
-		case doc.BackupReason == docsbot.BackupReasonUncertain:
-			text, kb = textStorageUploadUncertain, cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
-		case doc.BackupReason.Manual():
-			text, kb = yandexManualCopyText(doc), cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
-		default:
-			text, kb = fmt.Sprintf(textBackupFailed, doc.Title, cloud.Acc), retryKeyboard(doc.ID)
+		if doc.BackupReason.Manual() {
+			// Nothing to repeat: where the copy is or may be, and the card's own actions.
+			card := docsbot.Card{Doc: doc, Chosen: chosen}
+			text, kb = cardTitle(doc)+"\n\n"+storageLine(card), cardView{card: card, yandexFolder: n.yandexFolder}.keyboard()
+			break
+		}
+		text, kb = troubleLine(fmt.Sprintf(textBackupFailed, html.EscapeString(doc.Title), cloud.Acc)), retryKeyboard(doc.ID)
+		if !view.Binding().CanUpload() {
+			text, kb = text+" "+textRetryNeedsCloud, myDocsKeyboard()
 		}
 	default:
 		return nil
@@ -211,7 +234,7 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	_, err = n.out.TrySend(ctx, chatID, text, tg.WithKeyboard(kb))
+	_, err = n.out.TrySend(ctx, chatID, text, kb)
 	return err
 }
 
@@ -232,21 +255,22 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	var url string
-	if revoked(card.Doc) && !card.OtherAccount && !card.Unverified {
-		var uErr error
-		if url, uErr = n.auth.AuthURL(ctx, string(user), docsbot.BotName); uErr != nil {
+	// The card goes out as a new message: no folder row, it would push the actions down.
+	card.CategoryFolderID = ""
+	v := cardView{card: card, yandexFolder: n.yandexFolder}
+	if v.canReconnect() {
+		url, uErr := n.auth.AuthURL(ctx, string(user), docsbot.BotName)
+		if uErr != nil {
 			n.log.ErrorContext(ctx, "build auth url", "err", uErr)
 			url = ""
 		}
+		v.reconnectURL = url
 	}
-	// The card goes out as a new message: no folder row, it would push the actions down.
-	card.CategoryFolderID = ""
-	kb := cardKeyboardWith(card, "", url, n.yandexFolder)
+	kb := v.keyboard()
 	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
 		return err
 	}
-	_, err = n.out.TrySend(ctx, chatID, cardText(card), tg.WithHTML(), tg.WithKeyboard(kb))
+	_, err = n.out.TrySend(ctx, chatID, cardText(card), kb)
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
@@ -259,7 +283,7 @@ func (n *Notifier) ExpiryReminder(ctx context.Context, user docsbot.UserID, doc 
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	_, err = n.out.TrySend(ctx, chatID, textReminderDue, tg.WithKeyboard(reminderDueKeyboard(doc)))
+	_, err = n.out.TrySend(ctx, chatID, iconBell.tag()+" "+textReminderDue, reminderDueKeyboard(doc))
 	if tg.IsBlocked(err) {
 		return fmt.Errorf("send reminder: %w", docsbot.ErrChatUnreachable)
 	}
@@ -274,7 +298,7 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
 	keyboard := deletedRemoteKeyboard(provider, n.yandexFolder, nil)
-	_, err = n.out.TrySend(ctx, chatID, fmt.Sprintf(textTrashUnconfirmed, cloudOf(provider).Loc), tg.WithKeyboard(keyboard))
+	_, err = n.out.TrySend(ctx, chatID, trashUnconfirmedText(provider), keyboard)
 	return n.out.IgnoreBlocked(ctx, err)
 }
 
@@ -330,7 +354,7 @@ func (n *Notifier) Reconnect(ctx context.Context, user docsbot.UserID) error {
 		n.log.ErrorContext(ctx, "build auth url", "err", uErr)
 		_, err = n.out.TrySend(ctx, chatID, text)
 	} else {
-		_, err = n.out.TrySend(ctx, chatID, text, tg.WithKeyboard(reconnectKeyboard(url)))
+		_, err = n.out.TrySend(ctx, chatID, text, reconnectKeyboard(url))
 	}
 	if err = n.out.IgnoreBlocked(ctx, err); err != nil {
 		return err

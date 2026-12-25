@@ -45,7 +45,7 @@ func TestConvertAlbum_shuffledPhotosMakeOnePDFInOrder(t *testing.T) {
 	}
 	ft.Fire()
 	require.Len(t, h.repo.Docs, 4)
-	require.Contains(t, h.lastText(), "4 изображения")
+	require.Contains(t, h.lastText(), "4 фотографии")
 
 	tok := albumToken.FindStringSubmatch(h.albumMarkup())
 	require.NotNil(t, tok)
@@ -137,34 +137,55 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 	}
 }
 
+// Without a delivered PDF the album stays as it was: the new photos wait for a
+// category, or keep the one chosen meanwhile, and a photo saved before the album
+// is not touched.
 func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
+	creation := func(h *convHarness) { h.serve("img01", []byte("invalid image")) }
 	tests := []struct {
 		name  string
+		save  bool // a category is chosen before the PDF
 		fail  func(h *convHarness)
 		sends int
 	}{
-		{"PDF creation", func(h *convHarness) { h.serve("img01", []byte("invalid image")) }, 0},
-		{"canceled download", func(h *convHarness) { h.downloadErr = context.Canceled }, 0},
-		{"delivery", func(h *convHarness) { h.failDocs = true }, 1},
+		{"PDF creation", false, creation, 0},
+		{"PDF creation, photos saved meanwhile", true, creation, 0},
+		{"canceled download", false, func(h *convHarness) { h.downloadErr = context.Canceled }, 0},
+		{"delivery", false, func(h *convHarness) { h.failDocs = true }, 1},
+		{"delivery, photos saved meanwhile", true, func(h *convHarness) { h.failDocs = true }, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, ft := albumHarness(t)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			for n := 1; n <= 2; n++ {
+			before := h.repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatAuto,
+				Title: "ПТС", TgFileID: "img03", TgFileUniqueID: "u03",
+			})
+			for n := 1; n <= 3; n++ {
 				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
 			}
 			ft.Fire()
 			tok := albumToken.FindStringSubmatch(h.albumMarkup())
 			require.NotNil(t, tok)
+			want := docsbot.StatusPending
+			if tt.save {
+				want = docsbot.StatusSaved
+				pick := regexp.MustCompile(`d:gpk:([^"]+)"`).FindStringSubmatch(h.albumMarkup())
+				require.NotNil(t, pick)
+				h.bot.ProcessUpdate(ctx, callbackUpdate("d:ga:"+pick[1]+":passport"))
+			}
 			tt.fail(h)
 
 			h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
 
 			require.Len(t, h.docs, tt.sends)
-			require.Len(t, h.repo.Docs, 2)
-			for _, original := range h.repo.Docs {
-				require.Equal(t, docsbot.StatusPending, original.Status)
+			require.Len(t, h.repo.Docs, 3)
+			require.Equal(t, before, h.repo.Docs[before.ID])
+			for id, original := range h.repo.Docs {
+				if id != before.ID {
+					require.Equal(t, want, original.Status)
+				}
 			}
 		})
 	}

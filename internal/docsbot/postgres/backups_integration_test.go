@@ -53,10 +53,6 @@ func TestBackups_excludesTooLarge(t *testing.T) {
 	require.NoError(t, repo.SetBackupStatus(ctx, user, large.ID, docsbot.BackupTooLarge))
 	require.NoError(t, repo.SetBackupStatus(ctx, user, failed.ID, docsbot.BackupFailed))
 
-	n, err := repo.CountNotBackedUp(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-
 	require.Equal(t, []docsbot.DocumentID{failed.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp))
 }
 
@@ -161,7 +157,7 @@ func TestBackups_failReason(t *testing.T) {
 	require.Equal(t, docsbot.BackupFailed, got.BackupStatus)
 	require.Equal(t, docsbot.BackupReasonQuota, got.BackupReason)
 
-	claimed, err := repo.RetryUpload(ctx, user, doc.ID)
+	claimed, err := repo.RetryUpload(ctx, user, doc.ID, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.True(t, claimed)
 	require.Empty(t, reason(doc.ID), "a retry clears the reason")
@@ -232,7 +228,7 @@ func TestBackups_independentReservationSurvivesStaleWork(t *testing.T) {
 	require.Equal(t, docsbot.BackupReasonManual, doc.BackupReason)
 	require.Equal(t, locator, doc.RemoteID)
 	require.Equal(t, docsbot.AccountKey("a"), doc.BackupAccount)
-	ok, err = e.repo.RetryUpload(ctx, e.user, id)
+	ok, err = e.repo.RetryUpload(ctx, e.user, id, docsbot.CardMessage{})
 	require.NoError(t, err)
 	require.False(t, ok)
 	deleted, err := e.repo.DeleteDocument(ctx, e.user, id, docsbot.Binding{Provider: docsbot.ProviderYandex, Account: "b", Active: true})

@@ -17,8 +17,8 @@ func TestRegister_routing(t *testing.T) {
 		update   *models.Update
 		wantText string
 	}{
-		{"start", commandUpdate("start"), "Привет! Я Most Files"},
-		{"help", commandUpdate("help"), "умею"},
+		{"start", commandUpdate("start"), "<b>Most Files</b>"},
+		{"help", commandUpdate("help"), "<b>Помощь</b>"},
 		{"unknown command", commandUpdate("foo"), "Такой команды нет"},
 	}
 	for _, tt := range tests {
@@ -40,8 +40,9 @@ func TestCallback_inaccessibleMessageChangesNothing(t *testing.T) {
 	// Telegram stops giving old messages: a press has no message to edit.
 	for _, data := range []string{
 		"d:cat:" + id + ":" + cat, "d:ga:" + id + ":" + cat, "d:gpk:" + id, "d:sc:" + id + ":" + cat,
-		"d:chc:" + id, "d:snd:" + id, "d:rn:" + id, "d:rnc:" + id, "d:del:" + id, "d:dy:" + id, "d:dn:" + id,
+		"d:m:" + id, "d:cb:" + id, "d:chc:" + id, "d:snd:" + id, "d:rn:" + id, "d:rnc:" + id, "d:del:" + id, "d:dy:" + id, "d:dn:" + id,
 		"d:lc:" + cat + ":1", "d:lb", "d:tr", "d:try", "d:trn", "d:rt:" + id, "d:rs:" + id, "d:dc", "d:rta",
+		"d:st", "d:st:c", "d:st:d", "d:st:i", "d:dca", "d:dcn", "d:ck", "d:cks", "d:h", "d:h:exp",
 		"d:dd", "d:rsm:sm", "d:oc:" + id + ":s", "d:sb", "d:inl:0", "d:zzz", "d:",
 	} {
 		t.Run(data, func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -15,7 +16,7 @@ import (
 type FakeUploads struct {
 	mu         sync.Mutex
 	Repo       *FakeRepo
-	Status     *FakeStatus // where StartGroupedUpload opens its message; NewCloudsService sets the service's one
+	Status     *FakeStatus // where StartGroupedUpload and a retry from a card open their message; NewCloudsService sets the service's one
 	Calls      []docsbot.DocumentID
 	Requeued   []docsbot.DocumentID // upload jobs of saved documents: requeued, retried, grouped
 	EnqueueErr error                // returned by SaveChosen for a queued upload before anything changes, like a failed tx
@@ -58,6 +59,10 @@ func (u *FakeUploads) SaveChosen(_ context.Context, c docsbot.SaveChoice) (strin
 		u.Calls = append(u.Calls, c.ID)
 	}
 	u.Repo.Docs[c.ID] = d
+	if u.Repo.Updated == nil {
+		u.Repo.Updated = map[docsbot.DocumentID]time.Time{}
+	}
+	u.Repo.Updated[c.ID] = time.Now()
 	return d.Title, true, nil
 }
 
@@ -69,26 +74,79 @@ func (u *FakeUploads) RequeueUpload(_ context.Context, _ docsbot.UserID, id docs
 	return nil
 }
 
-// RetryUpload mirrors the transaction: the claim and the job, or, on Err, nothing.
-func (u *FakeUploads) RetryUpload(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+// RetryUpload mirrors the transaction: the claim and the job, or, on Err or when
+// the connection is not the one ctx expects any more, nothing. With a card, the
+// document moves to a single status message on it, unless another upload of its
+// present one is running.
+func (u *FakeUploads) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, card docsbot.CardMessage) (bool, error) {
 	if u.Err != nil {
 		return false, u.Err
 	}
+	if err := u.fence(ctx, user); err != nil {
+		return false, err
+	}
 	if !u.Repo.claimFailed(user, id) {
 		return false, nil
+	}
+	if card != (docsbot.CardMessage{}) {
+		if err := u.trackOnCard(ctx, user, id, card); err != nil {
+			return false, err
+		}
 	}
 	u.requeued(id)
 	return true, nil
 }
 
+func (u *FakeUploads) trackOnCard(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, card docsbot.CardMessage) error {
+	if u.Status == nil {
+		return errors.New("FakeUploads.Status is not set")
+	}
+	doc, err := u.Repo.DocumentByID(ctx, user, id)
+	if err != nil {
+		return err
+	}
+	if doc.StatusMessageID != "" {
+		docs, err := u.Status.DocumentsIn(ctx, user, doc.StatusMessageID)
+		if err != nil || docsbot.UploadsRunning(docs, id) {
+			return err
+		}
+	}
+	sm, err := u.Status.Create(ctx, user, card.ChatID, card.MessageID, docsbot.StatusSingle)
+	if err != nil {
+		return err
+	}
+	return u.Status.Attach(ctx, user, id, sm.ID)
+}
+
+// fence fails with ErrBindingChanged when the connection is not the one ctx
+// expects any more.
+func (u *FakeUploads) fence(ctx context.Context, user docsbot.UserID) error {
+	want, ok := docsbot.ExpectedBinding(ctx)
+	if !ok {
+		return nil
+	}
+	got, err := u.Repo.CloudBinding(ctx, user)
+	if err != nil {
+		return err
+	}
+	if !got.Active || got != want {
+		return docsbot.ErrBindingChanged
+	}
+	return nil
+}
+
 // StartGroupedUpload mirrors the transaction: the claim, the transfer status
-// message, the attachments and the jobs, or, on Err, nothing.
+// message, the attachments and the jobs, or, on Err or when the connection is
+// not the one ctx expects any more, nothing.
 func (u *FakeUploads) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpload) (docsbot.StatusMessageID, bool, error) {
 	if u.Err != nil {
 		return "", false, u.Err
 	}
 	if u.Status == nil {
 		return "", false, errors.New("FakeUploads.Status is not set")
+	}
+	if err := u.fence(ctx, g.User); err != nil {
+		return "", false, err
 	}
 	var from []docsbot.BackupStatus
 	switch g.Claim {

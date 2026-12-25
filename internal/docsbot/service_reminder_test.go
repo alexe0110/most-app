@@ -212,6 +212,73 @@ func TestService_DueReminder(t *testing.T) {
 	}
 }
 
+// The card is told whether the expiry is over and the reminder still to come,
+// both by the service clock in the service zone. The reminder is for 7 days
+// before the expiry, at 10:00.
+func TestService_Card_reminderState(t *testing.T) {
+	expires := day(2027, 1, 31)
+	tests := []struct {
+		name        string
+		now         time.Time
+		sent        bool
+		wantExpired bool
+		wantAhead   bool
+	}{
+		{"weeks before", local(2027, 1, 1, 12, 0), false, false, true},
+		{"a minute before the reminder", local(2027, 1, 24, 9, 59), false, false, true},
+		{"the moment of the reminder, not sent yet", local(2027, 1, 24, 10, 0), false, false, false},
+		{"sent", local(2027, 1, 24, 10, 1), true, false, false},
+		{"closed ahead of its time", local(2027, 1, 1, 12, 0), true, false, false},
+		{"expires tomorrow", local(2027, 1, 30, 23, 59), true, false, false},
+		{"expires today, first minute", local(2027, 1, 31, 0, 0), true, false, false},
+		{"expires today, last minute", local(2027, 1, 31, 23, 59), true, false, false},
+		{"expired yesterday", local(2027, 2, 1, 0, 0), true, true, false},
+		{"expired in the zone, not yet in UTC", time.Date(2027, 1, 31, 19, 30, 0, 0, time.UTC), true, true, false},
+		{"expired, never sent", local(2027, 2, 1, 0, 0), false, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReminderEnv(t, local(2026, 12, 22, 12, 0))
+			version := e.set(t, expires, 7).Reminder.Version
+			if tt.sent {
+				require.NoError(t, e.svc.MarkReminderSent(t.Context(), user, e.doc.ID, version))
+			}
+			e.now = tt.now
+
+			card, err := e.svc.Card(t.Context(), user, e.doc.ID)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.wantExpired, card.Reminder.Expired)
+			require.Equal(t, tt.wantAhead, card.Reminder.Ahead)
+		})
+	}
+}
+
+// The date shown as an example is one the user may type as it is.
+func TestService_ExampleExpiry(t *testing.T) {
+	tests := []struct {
+		name string
+		now  time.Time
+		want docsbot.Date
+	}{
+		{"any day", local(2026, 6, 1, 12, 0), day(2027, 12, 31)},
+		{"the last day of a year", local(2026, 12, 31, 23, 59), day(2027, 12, 31)},
+		{"a new year in the zone, not yet in UTC", time.Date(2026, 12, 31, 19, 30, 0, 0, time.UTC), day(2028, 12, 31)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReminderEnv(t, tt.now)
+
+			got := e.svc.ExampleExpiry()
+
+			require.Equal(t, tt.want, got)
+			parsed, err := e.svc.ParseExpiry(fmt.Sprintf("%02d.%02d.%d", got.Day, got.Month, got.Year))
+			require.NoError(t, err)
+			require.Equal(t, got, parsed)
+		})
+	}
+}
+
 // An edit takes a new version and reopens a reminder that already fired.
 func TestService_SetReminder_editReopens(t *testing.T) {
 	e := newReminderEnv(t, local(2026, 12, 22, 12, 0))
@@ -269,6 +336,8 @@ func TestService_UpcomingReminders(t *testing.T) {
 	require.Len(t, list, 10)
 	require.Equal(t, "Паспорт", list[0].Title)
 	require.Equal(t, day(2027, 1, 10), list[0].ExpiresOn)
+	require.True(t, list[0].Ahead)
+	require.False(t, list[0].Expired)
 	for i := 1; i < len(list); i++ {
 		prev, cur := list[i-1], list[i]
 		require.True(t, cur.ExpiresOn.After(prev.ExpiresOn) || (cur.ExpiresOn == prev.ExpiresOn && cur.DocID > prev.DocID), "ordered at %d", i)
@@ -277,6 +346,7 @@ func TestService_UpcomingReminders(t *testing.T) {
 	catalog, err := e.svc.Catalog(t.Context(), user)
 	require.NoError(t, err)
 	require.Equal(t, 12, catalog.Expiries)
+	require.Equal(t, 13, catalog.Total(), "an expiry adds no document")
 }
 
 // A reminder whose instant is exactly now is not ahead: it is refused, so no

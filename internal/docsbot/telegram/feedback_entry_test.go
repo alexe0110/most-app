@@ -19,6 +19,7 @@ func TestFeedback_unavailableWithoutChat(t *testing.T) {
 	}{
 		{"command", func(e *feedbackEnv) { e.send(commandUpdate("feedback")) }},
 		{"settings button", func(e *feedbackEnv) { e.send(dataCallback("d:fb:s")) }},
+		{"help button", func(e *feedbackEnv) { e.send(dataCallback("d:fb:h")) }},
 		{"error button", func(e *feedbackEnv) { e.send(dataCallback("d:fb:e:settings:1795000000")) }},
 	}
 	for _, tt := range tests {
@@ -76,12 +77,12 @@ func TestFeedback_entryPoints(t *testing.T) {
 
 		require.Contains(t, strings.Join(e.sent.markups, "\n"), "d:fb:e:export_send:")
 	})
-	t.Run("help and the menu name the command", func(t *testing.T) {
+	t.Run("help has the button, the menu has the command", func(t *testing.T) {
 		e := newFeedbackEnv(t, feedbackChat)
 
 		e.send(commandUpdate("help"))
 
-		require.Contains(t, e.texts()[0], "/feedback")
+		require.Equal(t, "d:fb:h", last(buttonDatas(t, e.sent.markups[0])))
 		var found bool
 		for _, c := range telegram.Commands() {
 			found = found || c.Command == "feedback"
@@ -98,6 +99,7 @@ func TestFeedback_sourceIsNamedInTheHeader(t *testing.T) {
 		source string
 	}{
 		{"settings", "d:fb:s", "Источник: настройки", "settings"},
+		{"help", "d:fb:h", "Источник: справка", "help"},
 		{"error", "d:fb:e:load_card:1795000000", "Источник: ошибка: load_card, 2026-11-18 11:06:40 UTC\n", "error"},
 		{"error without time", "d:fb:e:load_card", "Источник: ошибка: load_card\n", "error"},
 		{"odd scenario is not shown", "d:fb:e:Bad%20Text:x", "Источник: ошибка: —\n", "error"},

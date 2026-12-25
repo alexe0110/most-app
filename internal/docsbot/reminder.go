@@ -59,8 +59,9 @@ func (d Date) IsZero() bool { return d == Date{} }
 
 // Reminder is a document's expiry reminder. Version identifies this exact
 // setting: every change takes a new one, and a job scheduled for an older one
-// does nothing. RemindAt is in the service zone when the Service returns it;
-// SentAt is zero while the reminder is still to fire.
+// does nothing. SentAt is zero until the reminder is closed. The Service returns
+// RemindAt in its zone and sets Expired and Ahead, so that a channel needs no
+// clock of its own; the repository leaves both false.
 type Reminder struct {
 	DocID     DocumentID
 	ExpiresOn Date
@@ -68,6 +69,11 @@ type Reminder struct {
 	RemindAt  time.Time
 	Version   int64
 	SentAt    time.Time
+	// Expired: the expiry day is over. A document that expires today still holds.
+	Expired bool
+	// Ahead: the reminder is still to come. False once it is closed, sent or
+	// not, and once its time has passed with the job still due.
+	Ahead bool
 }
 
 // ReminderPlan is the reminder to store for a document.

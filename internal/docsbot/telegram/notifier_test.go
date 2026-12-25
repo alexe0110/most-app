@@ -41,6 +41,22 @@ type fakeBotAPI struct {
 	editCode int    // status of that failure, 400 when zero
 	nextID   int    // message_id returned by sendMessage
 	blocked  bool   // when set, sendMessage fails with 403 (user blocked the bot)
+	// messageFaults come before the settings above, see takeFault.
+	messageFaults []string
+	// beforeEdit, when set, runs once as the next editMessageText comes in, before
+	// it is recorded: what it sends reaches the chat first.
+	beforeEdit func()
+}
+
+func (f *fakeBotAPI) takeBeforeEdit(method string) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beforeEdit == nil || method != "editMessageText" {
+		return func() {}
+	}
+	hook := f.beforeEdit
+	f.beforeEdit = nil
+	return hook
 }
 
 func (f *fakeBotAPI) callsOf(method string) []botCall {
@@ -57,6 +73,7 @@ func (f *fakeBotAPI) callsOf(method string) []botCall {
 
 func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	f.takeBeforeEdit(method)()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	call := botCall{
@@ -66,6 +83,9 @@ func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call.hasMarkup, call.markup = true, vals[0]
 	}
 	f.calls = append(f.calls, call)
+	if (method == "sendMessage" || method == "editMessageText") && takeFault(&f.messageFaults, w) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case call.hasMarkup && call.markup == "null":
@@ -201,7 +221,7 @@ func TestNotifier_UploadOutcome_groupedEditsStatusMessage(t *testing.T) {
 	require.Len(t, edits, 1)
 	require.Equal(t, "70", edits[0].messageID)
 	require.Equal(t, "HTML", edits[0].parseMode)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
+	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
 	require.Empty(t, e.api.callsOf("sendMessage"), "no separate Выгружено notice for a batch")
 	require.False(t, e.status.Msgs[sm.ID].Closed, "still has a line in progress")
 }
@@ -215,7 +235,8 @@ func TestNotifier_UploadOutcome_closesWhenAllTerminal(t *testing.T) {
 	require.True(t, e.status.Msgs[sm.ID].Closed)
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
-	require.Contains(t, edits[0].text, "⚠️ Загрузил 1 из 2")
+	require.Contains(t, edits[0].text, "<b>На Google Диске — 1 из 2</b>")
+	require.Contains(t, edits[0].markup, telegram.BtnRetryUpload+" (1)")
 }
 
 func TestNotifier_UploadOutcome_editErrors(t *testing.T) {
@@ -251,7 +272,7 @@ func TestNotifier_UploadOutcome_editErrors(t *testing.T) {
 			}
 			require.Len(t, sends, 1)
 			require.Equal(t, "HTML", sends[0].parseMode)
-			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
+			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
 			require.Equal(t, 500, e.status.Msgs[sm.ID].MessageID, "new message id is stored for later edits")
 		})
 	}
@@ -307,13 +328,16 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 		status   docsbot.BackupStatus
 		uploaded docsbot.Provider // the document's own cloud
 		chosen   docsbot.Provider // "" keeps Google
+		lost     bool             // the access to the chosen cloud is gone
 		wantText string           // empty: nothing is sent
 	}{
 		{name: "backed up", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, wantText: "☁️ «Doc» теперь на Google Диске."},
 		{name: "backed up to yandex", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderYandex, chosen: docsbot.ProviderYandex,
 			wantText: "☁️ «Doc» теперь на Яндекс Диске."},
-		{name: "failed", status: docsbot.BackupFailed, wantText: "Не удалось загрузить «Doc» на Google Диск. Попробовать ещё раз?"},
-		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "Не удалось загрузить «Doc» на Яндекс Диск."},
+		{name: "failed", status: docsbot.BackupFailed, wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте."},
+		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "⚠️ Не удалось загрузить «Doc» на Яндекс Диск. Документ в Telegram на месте."},
+		{name: "failed, the access is lost", status: docsbot.BackupFailed, lost: true,
+			wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте. Чтобы повторить загрузку, проверь облако в /settings."},
 		{name: "too large sends nothing", status: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
@@ -322,6 +346,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			if tt.chosen != "" {
 				e.repo.Chosen = tt.chosen
 			}
+			cloud := docsbottest.FakeStorage{IsConnected: !tt.lost}
+			e.repo.LinkClouds(docsbottest.TwoClouds(cloud, cloud))
 			doc := docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status}
 			if tt.uploaded != "" {
 				doc.RemoteID, doc.BackupProvider = "F1", tt.uploaded
@@ -337,7 +363,9 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 				return
 			}
 			require.Len(t, sends, 1)
-			require.Contains(t, sends[0].text, tt.wantText)
+			require.Equal(t, tt.wantText, telegram.Glyphs(sends[0].text))
+			require.Equal(t, tt.status == docsbot.BackupFailed && !tt.lost, strings.Contains(sends[0].markup, telegram.BtnRetryUpload))
+			require.Equal(t, tt.lost, strings.Contains(sends[0].markup, telegram.BtnMyDocs))
 			require.Equal(t, tt.status == docsbot.BackupBackedUp && tt.uploaded == docsbot.ProviderGoogle,
 				strings.Contains(sends[0].markup, "drive.google.com/file/d/F1"), "a link only where the cloud gives one: %s", sends[0].markup)
 		})
@@ -427,7 +455,7 @@ func TestNotifier_UploadOutcome_transferDoneText(t *testing.T) {
 
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusDone, telegram.CloudGoogleAcc, 3, telegram.PluralDocumentFew))
+	require.Contains(t, edits[0].text, "<b>Загрузил 3 документа на Google Диск</b>")
 }
 
 // The reconnect prompt names the cloud its link leads to; an unknown choice
@@ -505,7 +533,7 @@ func TestNotifier_UploadOutcome_doneWithoutFailuresOffersMyDocs(t *testing.T) {
 
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1, "edit must not be rejected and retried")
-	require.Contains(t, edits[0].text, "✅")
+	require.Contains(t, edits[0].text, "<b>Загрузил 2 документа на Google Диск</b>")
 	require.True(t, edits[0].hasMarkup)
 	require.Contains(t, edits[0].markup, telegram.BtnMyDocs)
 	require.NotContains(t, edits[0].markup, "Повторить")
@@ -587,29 +615,39 @@ func TestNotifier_UploadOutcome_singleStatusYandexOpenFolder(t *testing.T) {
 // button opens the card. A refused chat is the domain's ErrChatUnreachable,
 // so the worker closes the reminder instead of retrying.
 func TestNotifier_ExpiryReminder(t *testing.T) {
+	custom, plain := telegram.TagBell+" "+telegram.TextReminderDue, "🔔 "+telegram.TextReminderDue
 	tests := []struct {
 		name    string
+		opts    []telegram.NotifierOption
+		faults  []string
 		blocked bool
+		want    []string // the text of each call
 		wantErr error
 	}{
-		{"sent", false, nil},
-		{"chat refused", true, docsbot.ErrChatUnreachable},
+		{name: "sent", want: []string{custom}},
+		{name: "custom emoji off", opts: []telegram.NotifierOption{telegram.WithNotifierCustomEmoji(false)}, want: []string{plain}},
+		{name: "custom emoji refused", faults: []string{badEmojiInText}, want: []string{custom, plain}},
+		{name: "chat refused", blocked: true, want: []string{custom}, wantErr: docsbot.ErrChatUnreachable},
+		{name: "chat refused after the emoji", faults: []string{badEmojiInText}, blocked: true, want: []string{custom, plain}, wantErr: docsbot.ErrChatUnreachable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
 			doc := e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "Паспорт СЕКРЕТ"})
-			e.api.blocked = tt.blocked
+			e.api.blocked, e.api.messageFaults = tt.blocked, tt.faults
 
-			err := e.n.ExpiryReminder(t.Context(), docsbottest.TestUserID, doc.ID)
+			err := telegram.NewNotifier(e.bot, e.notifierDeps(), tt.opts...).ExpiryReminder(t.Context(), docsbottest.TestUserID, doc.ID)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			sends := e.api.callsOf("sendMessage")
-			require.Len(t, sends, 1)
-			require.Equal(t, telegram.TextReminderDue, sends[0].text)
-			require.NotContains(t, sends[0].text, "СЕКРЕТ")
-			require.Contains(t, sends[0].markup, telegram.BtnReminderOpenDoc)
-			require.Contains(t, sends[0].markup, `"callback_data":"d:oc:`+string(doc.ID)+`"`)
+			require.Len(t, sends, len(tt.want))
+			for i, send := range sends {
+				require.Equal(t, tt.want[i], send.text)
+				require.Equal(t, "HTML", send.parseMode)
+				require.NotContains(t, send.text, "СЕКРЕТ")
+				require.Contains(t, send.markup, telegram.BtnReminderOpenDoc)
+				require.Contains(t, send.markup, `"callback_data":"d:oc:`+string(doc.ID)+`"`)
+			}
 		})
 	}
 }

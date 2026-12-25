@@ -43,7 +43,10 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 
 // cardOf is the card of doc with its copy placed relative to the binding.
 func cardOf(b Binding, doc Document) Card {
-	return Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
+	return Card{
+		Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount,
+		Unverified: b.Copy(doc) == CopyUnverified, CanUpload: b.CanUpload(),
+	}
 }
 
 // categoryFolder returns the cached id of the category's folder in the chosen
@@ -152,29 +155,17 @@ func (s *Service) Delete(ctx context.Context, user UserID, id DocumentID) (Delet
 	return deleted, nil
 }
 
-// Catalog lists the user's categories with counts. The 📥 banner (NotInDrive)
-// is only meaningful once cloud storage is connected.
+// Catalog lists the user's categories with counts.
 func (s *Service) Catalog(ctx context.Context, user UserID) (Catalog, error) {
 	counts, err := s.repo.CategoryCounts(ctx, user)
 	if err != nil {
 		return Catalog{}, fmt.Errorf("category counts: %w", err)
 	}
-	b, _, err := s.binding(ctx, user)
-	if err != nil {
-		return Catalog{}, err
-	}
-	active := b.Cloud()
-	var notInDrive int
-	if active != "" {
-		if notInDrive, err = s.repo.CountNotBackedUp(ctx, user); err != nil {
-			return Catalog{}, fmt.Errorf("count not backed up: %w", err)
-		}
-	}
 	expiries, err := s.countUpcoming(ctx, user)
 	if err != nil {
 		return Catalog{}, err
 	}
-	out := Catalog{NotInDrive: notInDrive, Expiries: expiries, Storage: active}
+	out := Catalog{Expiries: expiries}
 	for _, cc := range foldCategoryCounts(counts) {
 		if cc.Category == CatInbox {
 			out.Inbox = cc.Count
@@ -214,8 +205,8 @@ func (s *Service) CategoryPage(ctx context.Context, user UserID, cat Category, p
 		return CategoryPage{}, err
 	}
 	return CategoryPage{
-		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total, Storage: b.Cloud(),
-		FolderID: folderID, Chosen: b.Provider, Account: b.Account,
+		Category: cat, Docs: docs, Page: page, Pages: pages, Total: total,
+		FolderID: folderID, Chosen: b.Provider,
 	}, nil
 }
 
@@ -239,14 +230,7 @@ func (s *Service) Search(ctx context.Context, user UserID, query string, page in
 	if err != nil {
 		return Found{}, err
 	}
-	b, _, err := s.binding(ctx, user)
-	if err != nil {
-		return Found{}, err
-	}
-	return Found{
-		Query: query, Docs: docs[:min(len(docs), searchLimit)], Storage: b.Cloud(), Account: b.Account,
-		Page: page, More: len(docs) > searchLimit,
-	}, nil
+	return Found{Query: query, Docs: docs[:min(len(docs), searchLimit)], Page: page, More: len(docs) > searchLimit}, nil
 }
 
 // searchPage reads one page of matches and one more, to tell whether more exist.

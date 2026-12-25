@@ -21,7 +21,7 @@ sequenceDiagram
     else после конца дня срока по Алматы
         S->>DB: sent_at (version-guard), без сообщения
     else да
-        S->>T: «⏰ Подходит срок…» + «Открыть документ»
+        S->>T: «Подходит срок…» + «Открыть документ»
         S->>DB: MarkReminderSent(version)
     end
 ```

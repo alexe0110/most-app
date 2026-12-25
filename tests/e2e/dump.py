@@ -18,10 +18,14 @@ OWN_TITLE = re.compile(r"e2e-[a-z0-9-]+(?: \(\d+\))?(?:\.[a-z0-9]{2,5})?")
 # How Most Stickers ends pack titles without Pro; a long title on a button is cut.
 BOT_SUFFIX = re.compile(r" @\w*(?:bot|…)$", re.IGNORECASE)
 PACK_LINK = re.compile(r"https://t\.me/add(?:stickers|emoji)/\w+")
-# «☁ 📄 title» in lists, «31.12.2030 · title» among the reminders.
+# «⚠ title» in lists, «31.12.2030 · title» among the reminders, «📦 title» among the packs.
 TITLE_BUTTON = re.compile(r"(?:[^\w\s]+ )*(?:\d\d\.\d\d\.\d{4} · )?(.*)", re.DOTALL)
-CARD_LINE = re.compile(r"(\s*[📄🖼] )(.+)")
-STATUS_LINE = re.compile(r"(\s*• [^\w\s«]+ )(.+)")
+# A title stands under the icon of its category or of a new file; so do headings, see BotWords.titles.
+CARD_LINE = re.compile(r"(\s*[🪪📄🛡🏠🧾🚗🩺✈🎓💼📁📥🖼] )(.+)")
+LIST_LINE = re.compile(r"(\s*• )(.+)")
+# The name of a copy is a title too, and it has no quotes around it.
+FILE_LINES = (re.compile(r"(\s*Файл )(.+)( в папке «.*)"),
+              re.compile(r"(\s*Копия может называться )(.+)( и лежать в папке «.*)"))
 # The first alternative keeps run names: their hex part may look like a long number.
 SENSITIVE = re.compile(
     r"(?P<run>e2e-[fs]\d-[0-9a-f]{8})"
@@ -39,11 +43,12 @@ class BotWords:
     Numbers are written as N (see numberless), U+FE0F is left out.
 
     Attributes:
-        titles: Words that may stand where a title stands: categories, default pack titles.
+        titles: Words that may stand where a title stands: categories, headings, default pack titles.
         labels: Buttons of the bot.
         clickable: The part of labels that scenarios press.
         captions: How the bot's own captions start; other captions are read as «title · category».
-        reasons: What may follow a title in a status line.
+        lists_titles: The bot writes bare titles after «• », so any other line there is hidden.
+        list_lines: What else this bot writes there: counters.
         between_titles: What may stand between two «titles» in one text.
         signs_titles: The bot may add its own name to the end of a title.
     """
@@ -52,7 +57,8 @@ class BotWords:
     labels: frozenset[str]
     clickable: frozenset[str]
     captions: tuple[str, ...] = ()
-    reasons: frozenset[str] = frozenset()
+    lists_titles: bool = False
+    list_lines: frozenset[str] = frozenset()
     between_titles: frozenset[str] = frozenset()
     signs_titles: bool = False
 
@@ -146,12 +152,11 @@ class Redactor:
     def _line(self, line: str) -> str:
         if card := CARD_LINE.fullmatch(line):
             return card[1] + self.title(card[2])
-        if status := STATUS_LINE.fullmatch(line):
-            title, dash, reason = status[2].partition(" — ")
-            if not dash or not self._known(title):
-                return status[1] + self.title(title)
-            known = numberless(reason) in self.words.reasons
-            return status[1] + self.title(title) + dash + (reason if known else FOREIGN)
+        if self.words.lists_titles and (listed := LIST_LINE.fullmatch(line)):
+            return line if numberless(listed[2]) in self.words.list_lines else listed[1] + self.title(listed[2])
+        for pattern in FILE_LINES:
+            if file := pattern.fullmatch(line):
+                return file[1] + self.title(file[2]) + file[3]
         return line
 
     def _caption_line(self, line: str) -> str:

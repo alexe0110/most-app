@@ -18,8 +18,9 @@ import (
 
 // RetryUpload moves a failed document (or a backed-up one whose remote file is
 // missing) to pending and queues its upload in the same transaction. It reports
-// false, changing nothing, for any other state or a foreign document.
-func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (queued bool, err error) {
+// false, changing nothing, for any other state or a foreign document. A set card
+// becomes the document's status message, see trackOnCard.
+func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, card docsbot.CardMessage) (queued bool, err error) {
 	docID, uid, err := ids(id, user)
 	if err != nil {
 		return false, err
@@ -39,10 +40,43 @@ func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id doc
 			return nil
 		}
 		queued = true
+		if card != (docsbot.CardMessage{}) {
+			if err := trackOnCard(ctx, q, uid, docID, card); err != nil {
+				return err
+			}
+		}
 		err = r.insertBoundUpload(ctx, q, tx, user, id, uid)
 		return err
 	})
 	return queued && err == nil, err
+}
+
+// trackOnCard opens a single status message on card and moves the document to it,
+// unless its present status message still has another upload running.
+func trackOnCard(ctx context.Context, q *Queries, uid, docID pgtype.UUID, card docsbot.CardMessage) error {
+	doc, err := q.GetDocumentByID(ctx, GetDocumentByIDParams{ID: docID, UserID: uid})
+	if err != nil {
+		return fmt.Errorf("read retried document: %w", err)
+	}
+	if doc.StatusMessageID.Valid {
+		rows, err := q.ListDocumentsByStatusMessage(ctx, ListDocumentsByStatusMessageParams{StatusMessageID: doc.StatusMessageID, UserID: uid})
+		if err != nil {
+			return fmt.Errorf("list status documents: %w", err)
+		}
+		if docsbot.UploadsRunning(toDocuments(rows), docsbot.DocumentID(docID.String())) {
+			return nil
+		}
+	}
+	sm, err := q.InsertStatusMessage(ctx, InsertStatusMessageParams{
+		UserID: uid, ChatID: card.ChatID, MessageID: int64(card.MessageID), Kind: string(docsbot.StatusSingle),
+	})
+	if err != nil {
+		return fmt.Errorf("insert status message: %w", err)
+	}
+	if err := q.AttachDocumentToStatus(ctx, AttachDocumentToStatusParams{ID: docID, UserID: uid, StatusMessageID: sm.ID}); err != nil {
+		return fmt.Errorf("attach document to status: %w", err)
+	}
+	return nil
 }
 
 // StartGroupedUpload claims the documents g.Claim picks, opens a transfer status

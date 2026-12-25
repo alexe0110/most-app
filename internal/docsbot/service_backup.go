@@ -338,24 +338,24 @@ func (s *Service) sweepUpload(ctx context.Context, now time.Time, r StuckUpload,
 
 // TransferSaved moves every saved document not yet backed up to the cloud, tracked by
 // one transfer status message that takes over the given Telegram message. ok is
-// false when there is nothing to transfer.
+// false when there is nothing to transfer. A connection that cannot take the
+// uploads returns ErrCloudNotReady: nothing is claimed then.
 func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
 	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimNotBackedUp})
 }
 
-// NotBackedUpCount reports how many saved documents are not yet in the cloud.
-func (s *Service) NotBackedUpCount(ctx context.Context, user UserID) (int, error) {
-	n, err := s.repo.CountNotBackedUp(ctx, user)
+// RetryBackup re-enqueues the cloud upload of a document that failed or whose
+// file is gone from the cloud. Any other state (done, in flight, already
+// retried) or a foreign document returns ErrNotRetryable; a connection that
+// cannot take the upload returns ErrCloudNotReady; a lost file that was not in
+// the connected account returns ErrCopyElsewhere. card is the message the retry
+// was asked from: it becomes the document's live status (Uploads.RetryUpload).
+func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID, card CardMessage) error {
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
-		return 0, fmt.Errorf("count not backed up: %w", err)
+		return err
 	}
-	return n, nil
-}
-
-// RetryBackup re-enqueues a failed document's cloud upload. Any other state
-// (done, in flight, already retried) or a foreign document returns ErrNotRetryable.
-func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) error {
-	queued, err := s.claimAndRequeue(ctx, user, id)
+	queued, err := s.claimAndRequeue(ctx, user, b, id, card)
 	if err != nil {
 		return err
 	}
@@ -365,9 +365,10 @@ func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) e
 	return nil
 }
 
-// claimAndRequeue atomically moves a failed document to pending and queues its
-// upload. queued is false when the document was not failed (nothing is done).
-func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentID) (queued bool, err error) {
+// claimAndRequeue atomically moves a failed or a lost document to pending and
+// queues its upload under b. queued is false when there is nothing to repeat;
+// nothing is done then, and on ErrCloudNotReady and ErrCopyElsewhere.
+func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, id DocumentID, card CardMessage) (queued bool, err error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -375,17 +376,19 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentI
 	if err != nil {
 		return false, err
 	}
-	if doc.BackupStatus == BackupBackedUp {
-		b, _, err := s.binding(ctx, user)
-		if err != nil {
-			return false, err
-		}
-		if !b.Active || b.Copy(doc) != CopyOwn {
-			return false, nil
-		}
-		ctx = WithBinding(ctx, b)
+	lost := doc.InDrive() && doc.SyncStatus == SyncMissing
+	switch {
+	case !lost && !doc.UploadRetryable():
+		return false, nil
+	case !b.CanUpload():
+		return false, ErrCloudNotReady
+	case lost && b.Copy(doc) != CopyOwn:
+		return false, ErrCopyElsewhere
 	}
-	queued, err = s.uploads.RetryUpload(ctx, user, id)
+	queued, err = s.uploads.RetryUpload(WithBinding(ctx, b), user, id, card)
+	if errors.Is(err, ErrBindingChanged) {
+		return false, ErrCloudNotReady
+	}
 	if err != nil {
 		return false, fmt.Errorf("retry upload: %w", err)
 	}
@@ -393,26 +396,28 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentI
 }
 
 // RetryFailed re-queues every failed cloud upload under one transfer status
-// message that takes over the given Telegram message. ok is false when nothing failed.
+// message that takes over the given Telegram message. ok is false when nothing
+// failed. ErrCloudNotReady is as in TransferSaved.
 func (s *Service) RetryFailed(ctx context.Context, user UserID, chatID int64, messageID int) (StatusView, bool, error) {
-	b, _, err := s.binding(ctx, user)
+	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})
+}
+
+// startGroupedUpload claims, tracks and queues g's documents in one port call,
+// under the connection it has checked, and returns the view to render. ok is
+// false when nothing qualified. Claimed without a cloud to go to, the documents
+// would stay «being uploaded».
+func (s *Service) startGroupedUpload(ctx context.Context, g GroupedUpload) (StatusView, bool, error) {
+	b, _, err := s.binding(ctx, g.User)
 	if err != nil {
 		return StatusView{}, false, err
 	}
-	if !b.Active || b.Account == "" {
-		return StatusView{}, false, nil
+	if !b.CanUpload() {
+		return StatusView{}, false, ErrCloudNotReady
 	}
-	view, ok, err := s.startGroupedUpload(WithBinding(ctx, b), GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})
+	id, ok, err := s.uploads.StartGroupedUpload(WithBinding(ctx, b), g)
 	if errors.Is(err, ErrBindingChanged) {
-		return StatusView{}, false, nil
+		return StatusView{}, false, ErrCloudNotReady
 	}
-	return view, ok, err
-}
-
-// startGroupedUpload claims, tracks and queues g's documents in one port call
-// and returns the view to render. ok is false when nothing qualified.
-func (s *Service) startGroupedUpload(ctx context.Context, g GroupedUpload) (StatusView, bool, error) {
-	id, ok, err := s.uploads.StartGroupedUpload(ctx, g)
 	if err != nil {
 		return StatusView{}, false, fmt.Errorf("start grouped upload: %w", err)
 	}

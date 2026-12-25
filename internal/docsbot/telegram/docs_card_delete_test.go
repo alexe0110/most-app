@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -29,13 +30,13 @@ func TestDeleteYes_returnsToOrigin(t *testing.T) {
 
 	open(first.ID)
 	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(first.ID)))
-	require.True(t, has(sent.edits, "Удалить «Первый»?"), "edits %q", sent.edits)
+	require.Contains(t, last(sent.edits), "Удалить «Первый»?")
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(first.ID)))
-	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextCategoryTitle, docsbot.CatPassport.Label(), 1, telegram.PluralDocumentOne)), "category page: %q", sent.edits)
+	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextCategoryTitle, docsbot.CatPassport.Label(), 1)), "category page: %q", sent.edits)
 
 	open(second.ID)
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(second.ID)))
-	require.True(t, has(sent.edits, "Пока пусто"), "catalog when empty: %q", sent.edits)
+	require.True(t, has(sent.edits, telegram.TextCatalogEmpty), "catalog when empty: %q", sent.edits)
 	require.Empty(t, sent.texts, "everything is edited in place")
 }
 
@@ -50,14 +51,8 @@ func TestDeleteYes_withoutOriginClearsKeyboard(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
 
-	require.True(t, has(sent.edits, "Документ удалён"), "edits %q", sent.edits)
-	last := sent.editMarkups[len(sent.editMarkups)-1]
-	require.NotEmpty(t, last, "reply_markup must be sent to clear the old keyboard")
-	require.Contains(t, last, telegram.BtnMyDocs)
-	require.Contains(t, last, `"d:lb"`)
-	for _, cbData := range []string{"d:snd", "d:rn", "d:sc", "d:del", "d:oc"} {
-		require.NotContains(t, last, cbData, "no card buttons remain")
-	}
+	require.Equal(t, "🗑️ Документ удалён из каталога.", telegram.Glyphs(last(sent.edits)))
+	require.JSONEq(t, `{"inline_keyboard":[[{"text":"`+telegram.BtnMyDocs+`","callback_data":"d:lb"}]]}`, last(sent.editMarkups), "no card buttons remain")
 }
 
 func TestDeleteYes_fromSearchReturnsToSearch(t *testing.T) {
@@ -70,9 +65,87 @@ func TestDeleteYes_fromSearchReturnsToSearch(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(gone.ID)+":s"))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(gone.ID)))
 
-	require.Equal(t, fmt.Sprintf(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), sent.edits[len(sent.edits)-1])
+	require.Equal(t, found(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), telegram.Glyphs(last(sent.edits)))
 	require.NotContains(t, repo.Docs, gone.ID)
 	require.Contains(t, repo.Docs, keep.ID)
+}
+
+func TestDeleteYes_fromDeadlinesReturnsToDeadlines(t *testing.T) {
+	b, sent, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	keep, gone := seedPassport(repo, "Первый", "u1"), seedPassport(repo, "Второй", "u2")
+	expires := serviceToday().AddDate(1, 0, 0).Format("20060102")
+	for _, doc := range []docsbot.Document{keep, gone} {
+		b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires+":0"))
+	}
+	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
+	page := last(sent.edits)
+
+	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(gone.ID)+":u"))
+	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(gone.ID)))
+	require.Contains(t, last(sent.edits), "Документ исчезнет из каталога. Напоминание отменю.")
+	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(gone.ID)))
+
+	require.Equal(t, page, last(sent.edits))
+	require.Equal(t, []string{"d:oc:" + string(keep.ID) + ":u"}, listed(last(sent.editMarkups)))
+}
+
+// A second press of «Да, удалить» finds no document: a toast says so, and what
+// the first one left on the message stays.
+func TestDeleteYes_twice(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  docsbot.Document
+		want string
+	}{
+		{"nothing in a cloud", docsbot.Document{}, "🗑️ Документ удалён из каталога."},
+		{"the cloud file stayed", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "r1"},
+			"Документ удалён. Файл остался на Google Диске — удали его вручную."},
+	}
+	for _, tt := range tests {
+		for name, second := range map[string]func(*models.Update) *models.Update{
+			"parallel press": onPicker,
+			"late press":     func(u *models.Update) *models.Update { return u },
+		} {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				b, sent, repo := newBot(t)
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				tt.doc.UserID, tt.doc.Status, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, "Первый"
+				doc, kept := repo.Seed(tt.doc), seedPassport(repo, "Второй", "u2")
+
+				b.ProcessUpdate(ctx, onPicker(dataCallback("d:dy:"+string(doc.ID))))
+				b.ProcessUpdate(ctx, second(dataCallback("d:dy:"+string(doc.ID))))
+
+				require.Len(t, sent.edits, 1)
+				require.Contains(t, telegram.Glyphs(sent.edits[0]), tt.want)
+				require.Equal(t, []string{telegram.ToastDone, telegram.ToastGone}, sent.answers)
+				require.Empty(t, sent.texts, "no error message")
+				require.Equal(t, map[docsbot.DocumentID]docsbot.Document{kept.ID: kept}, repo.Docs)
+			})
+		}
+	}
+}
+
+// An old question about a document that is gone, or is another user's: the toast
+// says where the rest is, and «Отмена» still leads out of the message.
+func TestDeleteYes_nothingToDelete(t *testing.T) {
+	b, sent, repo := newBot(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	foreign := repo.Seed(docsbot.Document{UserID: "22222222-2222-2222-2222-222222222222", Status: docsbot.StatusSaved, Title: "Чужой паспорт"})
+	for _, id := range []string{"missing", string(foreign.ID)} {
+		sent.answers, sent.edits = nil, nil
+
+		b.ProcessUpdate(ctx, onPicker(dataCallback("d:dy:"+id)))
+
+		require.Equal(t, []string{telegram.ToastGone}, sent.answers)
+		require.Empty(t, sent.edits)
+		require.Equal(t, foreign, repo.Docs[foreign.ID])
+
+		b.ProcessUpdate(ctx, onPicker(dataCallback("d:dn:"+id)))
+
+		require.Equal(t, []string{telegram.TextGone}, sent.edits)
+		require.Contains(t, last(sent.editMarkups), telegram.BtnMyDocs)
+	}
 }
 
 func TestDeleteNo_restoresCardAndStaleIsGone(t *testing.T) {
@@ -80,8 +153,11 @@ func TestDeleteNo_restoresCardAndStaleIsGone(t *testing.T) {
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	doc := seedPassport(repo, "Паспорт РК", "u1")
 
+	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))
+	sent.edits = nil
 	b.ProcessUpdate(ctx, dataCallback("d:dn:"+string(doc.ID)))
-	require.Contains(t, sent.edits[0], "🗂 ")
+	require.Equal(t, "🪪 <b>Паспорт РК</b>\nПаспорт и ID\n\n☁️ Telegram", telegram.Glyphs(sent.edits[0]))
+	require.Equal(t, doc, repo.Docs[doc.ID], "nothing changed")
 
 	b.ProcessUpdate(ctx, dataCallback("d:dn:missing"))
 	require.True(t, has(sent.edits, telegram.TextGone), "edits %q", sent.edits)
@@ -99,35 +175,38 @@ func TestDeleteYes_forgetsTheOriginOfTheMessage(t *testing.T) {
 	// it): it must not inherit the way back of the card that was deleted.
 	b.ProcessUpdate(ctx, dataCallback("d:dn:"+string(kept.ID)))
 
-	last := sent.editMarkups[len(sent.editMarkups)-1]
-	require.Contains(t, last, "d:snd:"+string(kept.ID), "the card is drawn")
-	require.NotContains(t, last, telegram.BtnBack, "no way back to a list the deleted card came from")
+	require.Contains(t, last(sent.editMarkups), "d:snd:"+string(kept.ID), "the card is drawn")
+	require.NotContains(t, last(sent.editMarkups), telegram.BtnToList, "no way back to a list the deleted card came from")
 }
 
-// The confirmation warns that the remote file goes to the trash only when it will:
-// the document is in the active cloud and its account (or the copy is
-// unverified: the trash job proves its owner first); the 30 days are promised
-// only where the trash keeps files that long. A file left in a cloud is named
-// after the deletion.
-func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
+// What the question promised about the cloud file is what the deletion then does
+// (docsbottest.FakeSyncs mirrors the repository). A file that stays is named
+// afterwards, too.
+func TestDelete_theQuestionMatchesTheOutcome(t *testing.T) {
+	const (
+		trash   = "Попробую отправить файл в корзину Google Диска. Там он хранится 30\u00a0дней."
+		notMine = "Файл на Яндекс Диске я не меняю."
+	)
 	tests := []struct {
 		name      string
 		chosen    docsbot.Provider
 		connected bool
 		provider  docsbot.Provider
-		wantTrash bool
-		want30    bool
-		wantKept  string             // the note after the deletion; empty: back to the card's origin
 		account   docsbot.AccountKey // the copy's account: "" the connection's, "?" unverified
+		ask       string
+		kept      string // the note after the deletion; empty: back to the card's origin
 	}{
-		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, "", ""},
-		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске", ""},
-		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, false, false, "Файл на Яндекс Диске не менял", ""},
-		{"active Yandex promises no remote change", docsbot.ProviderYandex, true, docsbot.ProviderYandex, false, false, "", ""},
-		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, false, false, "Файл остался на Google Диске", ""},
-		{"in another account of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, false, false,
-			"Файл остался на Google Диске в другом аккаунте", "account-b"},
-		{"unverified copy in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, true, true, "", "?"},
+		{"in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, "", trash, ""},
+		{"cloud not connected", docsbot.ProviderGoogle, false, docsbot.ProviderGoogle, "",
+			"Файл на Google Диске останется: это облако не подключено.", "Файл остался на Google Диске — удали его вручную."},
+		{"in another cloud", docsbot.ProviderGoogle, true, docsbot.ProviderYandex, "", notMine, "Файл на Яндекс Диске не менял."},
+		{"active Yandex: the job only looks whether the file is there", docsbot.ProviderYandex, true, docsbot.ProviderYandex, "", notMine, ""},
+		{"google file after switching to yandex", docsbot.ProviderYandex, true, docsbot.ProviderGoogle, "",
+			"Файл на Google Диске останется: это облако не подключено.", "Файл остался на Google Диске — удали его вручную."},
+		{"in another account of the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, "account-b",
+			"Файл на Google Диске останется: он в другом аккаунте.", "Файл остался на Google Диске в другом аккаунте — удали его вручную."},
+		{"unverified copy in the active cloud", docsbot.ProviderGoogle, true, docsbot.ProviderGoogle, "?",
+			"Если подтвердится аккаунт копии, попробую отправить файл в корзину Google Диска.", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,16 +227,19 @@ func TestDeleteAsk_warnsAboutTheTrashOnlyForTheActiveCloud(t *testing.T) {
 
 			b.ProcessUpdate(ctx, dataCallback("d:del:"+string(doc.ID)))
 
-			require.True(t, has(sent.edits, "Удалить «Паспорт»"), "edits %q", sent.edits)
-			require.Equal(t, tt.wantTrash, has(sent.edits, "попадёт в корзину"), "edits %q", sent.edits)
-			require.Equal(t, tt.want30, has(sent.edits, "30 дней"), "edits %q", sent.edits)
+			require.Contains(t, last(sent.edits), "<b>Удалить «Паспорт»?</b>")
+			require.Contains(t, last(sent.edits), tt.ask)
+			require.Contains(t, repo.Docs, doc.ID, "asking deletes nothing")
 
 			b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(doc.ID)))
 
-			require.Equal(t, tt.wantKept != "", has(sent.edits, "удали его вручную") || has(sent.edits, "Файл на Яндекс Диске не менял"), "edits %q", sent.edits)
-			if tt.wantKept != "" {
-				require.True(t, has(sent.edits, tt.wantKept), "edits %q", sent.edits)
+			require.NotContains(t, repo.Docs, doc.ID)
+			if tt.kept == "" {
+				require.Contains(t, last(sent.edits), "Документ удалён из каталога.")
+				require.NotContains(t, last(sent.edits), "Файл")
+				return
 			}
+			require.Contains(t, last(sent.edits), tt.kept)
 		})
 	}
 }

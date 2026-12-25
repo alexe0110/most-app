@@ -1,23 +1,61 @@
 package telegram
 
+import (
+	"encoding/json"
+	"log/slog"
+	"slices"
+	"testing"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+)
+
 // Texts shared with the external tests: they assert on the same constants the bot
 // renders, so a rewording does not break them.
 const (
-	BtnBack                  = btnBack
 	BtnCancel                = btnCancel
+	BtnCloud                 = btnCloud
+	BtnDeleteData            = btnDeleteData
+	BtnHowItWorks            = btnHowItWorks
+	BtnTurnInlineOff         = btnTurnInlineOff
+	BtnTurnInlineOn          = btnTurnInlineOn
+	BtnToCloud               = btnToCloud
+	BtnToHelp                = btnToHelp
+	BtnToSettings            = btnToSettings
+	BtnUploadAll             = btnUploadAll
+	TextCloudAccountUnknown  = textCloudAccountUnknown
+	TextCloudConnect         = textCloudConnect
+	TextCloudNoAccess        = textCloudNoAccess
+	TextCloudOff             = textCloudOff
+	TextCloudOn              = textCloudOn
+	TextCloudRenew           = textCloudRenew
+	TextFirstDoc             = textFirstDoc
+	TextInlineOff            = textInlineOff
+	TextInlineOn             = textInlineOn
+	TextInlineWho            = textInlineWho
+	TextMyData               = textMyData
+	TextSettings             = textSettings
+	ToastCopyElsewhere       = toastCopyElsewhere
+	ToastCopyUnverified      = toastCopyUnverified
+	ToastNothingToTransfer   = toastNothingToTransfer
 	BtnConnectCloud          = btnConnectCloud
 	BtnDisconnect            = btnDisconnect
 	BtnExportAll             = btnExportAll
-	BtnInlineOff             = btnInlineOff
-	BtnInlineOn              = btnInlineOn
 	BtnMyDocs                = btnMyDocs
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
 	BtnCardOpenFolder        = btnCardOpenFolder
-	BtnChangeCat             = btnChangeCat
-	BtnSortInbox             = btnSortInbox
+	BtnPickCategory          = btnPickCategory
+	BtnCardSend              = btnCardSend
+	BtnCardMore              = btnCardMore
+	BtnToList                = btnToList
+	BtnToCard                = btnToCard
+	BtnRetryUpload           = btnRetryUpload
+	BtnRetrySync             = btnRetrySync
 	BtnToInbox               = btnToInbox
-	BtnRetryBackup           = btnRetryBackup
 	BtnCheckCopies           = btnCheckCopies
 	BtnCheckMore             = btnCheckMore
 	BtnCheckRestart          = btnCheckRestart
@@ -29,7 +67,6 @@ const (
 	TextCheckRunning         = textCheckRunning
 	TextCheckUnknownHint     = textCheckUnknownHint
 	ToastCheckRunning        = toastCheckRunning
-	PluralDocumentFew        = pluralDocumentFew
 	PluralDocumentMany       = pluralDocumentMany
 	PluralDocumentOne        = pluralDocumentOne
 	TextFeedbackAnswer       = textFeedbackAnswer
@@ -48,47 +85,46 @@ const (
 	BtnReportProblem         = btnReportProblem
 	TextAlbumDuplicates      = textAlbumDuplicates
 	TextCatalogEmpty         = textCatalogEmpty
+	TextCatalogCount         = textCatalogCount
 	TextCatalogTitle         = textCatalogTitle
+	TextCategoryEmpty        = textCategoryEmpty
 	TextCategoryTitle        = textCategoryTitle
 	TextConnectIntro         = textConnectIntro
 	TextConnectLater         = textConnectLater
 	TextDeletedRemoteKept    = textDeletedRemoteKept
 	TextDeleteExpired        = textDeleteExpired
 	TextDeleteWrongWord      = textDeleteWrongWord
-	TextDriveConnected       = textDriveConnected
 	TextFoundTitle           = textFoundTitle
 	TextFoundMore            = textFoundMore
 	TextFoundRange           = textFoundRange
 	TextGone                 = textGone
-	TextNoFailed             = textNoFailed
-	TextNothingToTransfer    = textNothingToTransfer
-	TextPrivacy              = textPrivacy
 	TextRenamePrompt         = textRenamePrompt
-	TextRetryQueued          = textRetryQueued
-	TextSettingsOn           = textSettingsOn
 	TextSettingsTotal        = textSettingsTotal
-	TextStatusDone           = textStatusDone
 	TextStatusProgress       = textStatusProgress
+	TextStatusRunning        = textStatusRunning
 	TextSendFailed           = textSendFailed
 	TextStorageMissing       = textStorageMissing
-	TextStoragePending       = textStoragePending
 	TextStorageSyncing       = textStorageSyncing
-	TextStorageSyncFailed    = textStorageSyncFailed
-	TextStorageSyncRevoked   = textStorageSyncRevoked
 	TextStorageTooLarge      = textStorageTooLarge
 	TextUnsupported          = textUnsupported
 	ToastNotRetryable        = toastNotRetryable
+	ToastGone                = toastGone
+	ToastDone                = toastDone
+	ToastNothingToRetry      = toastNothingToRetry
+	ToastCloudNotReady       = toastCloudNotReady
 	BtnReminderAdd           = btnReminderAdd
-	BtnReminderUntil         = btnReminderUntil
+	BtnReminderEdit          = btnReminderEdit
 	BtnReminderOpenDoc       = btnReminderOpenDoc
 	TextExpiryPrompt         = textExpiryPrompt
 	TextExpiryFormat         = textExpiryFormat
 	TextExpiryNoSuchDate     = textExpiryNoSuchDate
 	TextExpiryPast           = textExpiryPast
+	TextExpiryTooFar         = textExpiryTooFar
 	TextReminderLeadGone     = textReminderLeadGone
 	TextReminderDue          = textReminderDue
+	TextUpcomingEmpty        = textUpcomingEmpty
 	TextUpcomingTitle        = textUpcomingTitle
-	TextUpcomingCount        = textUpcomingCount
+	TextUpcoming             = textUpcoming
 )
 
 // Cloud names by case, for the texts that take one through %s.
@@ -100,6 +136,33 @@ const (
 	CloudYandexAcc = cloudYandexAcc
 	CloudYandexLoc = cloudYandexLoc
 )
+
+// IconChatID and TagBell are icons as a screen carries them: the id on a button
+// and the tag in a text.
+var (
+	IconChatID = mostEmoji[iconChat].id
+	TagBell    = iconBell.tag()
+)
+
+// Screens is the adapter's way out on its own.
+type Screens = screens
+
+// NewScreens makes one over b.
+func NewScreens(b *bot.Bot, log *slog.Logger, customEmoji bool) Screens {
+	return screens{Sender: tg.NewSender(b, log), plain: !customEmoji}
+}
+
+// Glyphs is a screen's text with ordinary emoji in place of the custom ones.
+func Glyphs(text string) string { return glyphs(text) }
+
+// Labels are the button texts of a sent keyboard, with ordinary emoji in place
+// of the custom ones.
+func Labels(t *testing.T, markup string) []string {
+	t.Helper()
+	var kb models.InlineKeyboardMarkup
+	require.NoError(t, json.Unmarshal([]byte(markup), &kb))
+	return slices.Concat(labels(&kb)...)
+}
 
 // TextError is the generic error text.
 const TextError = textError

@@ -45,8 +45,6 @@ type Repo interface {
 	FinishIndependent(ctx context.Context, user UserID, id DocumentID, result IndependentResult) error
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
-	// CountNotBackedUp counts saved documents not yet in the cloud.
-	CountNotBackedUp(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
 	ListByCategory(ctx context.Context, user UserID, cat Category, limit, offset int) ([]Document, error)
 	// Search lists one page of the user's saved documents matching q, best
@@ -298,13 +296,22 @@ type Uploads interface {
 	// RetryUpload moves a failed document to pending and queues its upload in the
 	// same transaction; a backed-up document whose remote file is missing is
 	// taken too and loses its file id. queued is false, changing nothing, for any
-	// other state or a foreign document.
-	RetryUpload(ctx context.Context, user UserID, id DocumentID) (queued bool, err error)
+	// other state or a foreign document. With card set, the same transaction also
+	// opens a single status message there and moves the document to it, so that
+	// the outcome redraws the card; a document of a status message where another
+	// upload is still running (UploadsRunning) stays in it.
+	RetryUpload(ctx context.Context, user UserID, id DocumentID, card CardMessage) (queued bool, err error)
 	// StartGroupedUpload, in one transaction, moves the documents g.Claim picks to
 	// pending, opens a transfer status message on g's Telegram message, attaches
 	// them to it and queues their uploads. ok is false, changing nothing, when no
 	// document qualifies. Concurrent callers never take the same document.
 	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
+}
+
+// CardMessage is the Telegram message a document's card is on; zero for none.
+type CardMessage struct {
+	ChatID    int64
+	MessageID int
 }
 
 // GroupedUpload is a bulk upload tracked by one transfer status message that

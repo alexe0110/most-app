@@ -178,6 +178,15 @@ type Document struct {
 	UpdatedAt       time.Time
 }
 
+// UploadRetryable reports that the document's upload failed and may be repeated:
+// not when its outcome is unknown or it left a separate copy, a blind repeat
+// would make another file. ClaimFailedForRetry has the same rule in SQL and
+// decides at the moment of the retry; it also takes a backed-up document whose
+// file is gone, which is no failed upload and is repeated from its card.
+func (d Document) UploadRetryable() bool {
+	return d.BackupStatus == BackupFailed && !d.BackupReason.Manual()
+}
+
 // StatusMessage is the single Telegram message that tracks a batch of uploads.
 type StatusMessage struct {
 	ID         StatusMessageID

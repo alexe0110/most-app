@@ -43,6 +43,7 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 			},
 		},
 		{
@@ -57,6 +58,7 @@ func TestLoad(t *testing.T) {
 				"DRIVE_ROOT_FOLDER": "Most Docs Test",
 				"FEEDBACK_CHAT_ID":  "-1001234567890",
 				"PROCESS_ROLE":      "worker", "CLOUD_WORKERS": "4", "CLOUD_WORKERS_PER_OWNER": "2",
+				"CUSTOM_EMOJI": "false",
 			},
 			want: Config{
 				MigrateOnStart: false,
@@ -88,6 +90,7 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 			},
 		},
 		{
@@ -108,9 +111,11 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 			},
 		},
 		{name: "invalid migration flag", env: with(map[string]string{"MIGRATE_ON_START": "maybe"}), wantErr: "MIGRATE_ON_START"},
+		{name: "invalid custom emoji switch", env: with(map[string]string{"CUSTOM_EMOJI": "off"}), wantErr: "CUSTOM_EMOJI: not true or false"},
 		{name: "unknown process role", env: with(map[string]string{"PROCESS_ROLE": "intake"}), wantErr: "PROCESS_ROLE: unknown value"},
 		{name: "worker must not migrate", env: with(map[string]string{"PROCESS_ROLE": "worker", "MIGRATE_ON_START": "true"}), wantErr: "MIGRATE_ON_START: must be false when PROCESS_ROLE=worker"},
 		{name: "no cloud workers", env: with(map[string]string{"CLOUD_WORKERS": "0"}), wantErr: "CLOUD_WORKERS: must be 1..4"},
@@ -144,6 +149,7 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 			},
 		},
 		{
@@ -171,6 +177,7 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 				YandexClientID:     "yid",
 				YandexClientSecret: "ysecret",
 			},
@@ -191,6 +198,7 @@ func TestLoad(t *testing.T) {
 				GoogleClientSecret: "gsecret",
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs",
+				CustomEmoji:        true,
 			},
 		},
 		{

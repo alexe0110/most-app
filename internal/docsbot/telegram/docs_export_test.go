@@ -28,6 +28,7 @@ func TestIsExport(t *testing.T) {
 		{"command", textUpdate("/export"), true},
 		{"command with bot name", textUpdate("/export@most_bot"), true},
 		{"export button", dataCallback("d:exp"), true},
+		{"export button of the settings", dataCallback("d:exp:s"), true},
 		{"retry button", dataCallback("d:exr:token"), true},
 		{"skip button", dataCallback("d:exs:token"), true},
 		{"resume command", textUpdate("/export resume"), true},
@@ -215,6 +216,28 @@ func TestExport_spentButtonKeyboardIsClearedWithEmptyArray(t *testing.T) {
 	require.NotContains(t, edits[0], `"inline_keyboard":null`, "Telegram rejects a null inline_keyboard")
 }
 
+// The data section stays as it is: its button works any number of times, like
+// the command, also when Telegram no longer gives the message.
+func TestExport_fromSettingsKeepsTheScreen(t *testing.T) {
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithExportPace(0, 0))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedExport(repo, docsbot.KindDocument, 1, "d", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	b.ProcessUpdate(ctx, dataCallback("d:st:d"))
+	require.Equal(t, []string{"d:exp:s", "d:dd", "d:st"}, buttonDatas(t, sent.editMarkups[0]))
+
+	for _, press := range []*models.Update{dataCallback("d:exp:s"), dataCallback("d:exp:s"), inaccessible(dataCallback("d:exp:s"))} {
+		b.ProcessUpdate(ctx, press)
+	}
+
+	require.Equal(t, []string{"file-d0", "file-d0", "file-d0"}, sent.exportAttempts)
+	require.Empty(t, sent.markupEdits, "the keyboard is not cleared")
+	require.Len(t, sent.edits, 1, "the message is not redrawn")
+
+	b.ProcessUpdate(ctx, dataCallback("d:exp")) // the one-time button of the same message
+	require.Len(t, sent.exportAttempts, 4, "nor marked as spent")
+	require.Len(t, sent.markupEdits, 1)
+}
+
 func TestExport_doneTextAgreesWithTheCount(t *testing.T) {
 	tests := []struct {
 		n    int
@@ -254,11 +277,11 @@ func TestExport_pages(t *testing.T) {
 		{"one page", 3, false, "Готово — прислал 3 документа.", "", "", 0},
 		{"exactly one page", 50, false, "Готово — прислал 50 документов.", "", "", 0},
 		{"one more than a page", 51, false, "Прислал 50 документов. Осталось ещё 1 — пришлю следующие по кнопке ниже.",
-			"📤 Прислать ещё 1", "Готово — прислал 1 документ.", 1},
+			"Прислать ещё 1", "Готово — прислал 1 документ.", 1},
 		{"more than two pages", 120, false, "Прислал 50 документов. Осталось ещё 70 — пришлю следующие по кнопке ниже.",
-			"📤 Прислать ещё 50", "Прислал 50 документов. Осталось ещё 20 — пришлю следующие по кнопке ниже.", 50},
+			"Прислать ещё 50", "Прислал 50 документов. Осталось ещё 20 — пришлю следующие по кнопке ниже.", 50},
 		{"the rest was deleted before the tap", 51, true, "Прислал 50 документов. Осталось ещё 1 — пришлю следующие по кнопке ниже.",
-			"📤 Прислать ещё 1", "Больше присылать нечего — остальные документы уже удалены.", 0},
+			"Прислать ещё 1", "Больше присылать нечего — остальные документы уже удалены.", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -279,6 +302,7 @@ func TestExport_pages(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(sent.markups[last]), &kb))
 			more := kb.InlineKeyboard[0][0]
 			require.Equal(t, tt.wantButton, more.Text)
+			require.Equal(t, "📤 "+tt.wantButton, telegram.Labels(t, sent.markups[last])[0])
 			require.LessOrEqual(t, len(more.CallbackData), 64)
 			require.True(t, telegram.IsExport(dataCallback(more.CallbackData)), "the next page runs without a handler budget")
 			if tt.deleteRest {

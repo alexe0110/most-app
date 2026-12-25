@@ -24,8 +24,9 @@ const (
 	actGroupPick      = "gpk" // album choice -> category picker: d:gpk:<docID>
 	actSetCategory    = "sc"  // change an existing document's category
 	actChangeCat      = "chc" // show the category picker for a card
-	actCardBack       = "cb"  // close the category picker, back to the card: d:cb:<docID>
+	actCardBack       = "cb"  // back to the card from a screen in its place: d:cb:<docID>
 	actSend           = "snd" // resend the original file
+	actMore           = "m"   // the card's «Ещё»: d:m:<docID>
 	actRename         = "rn"  // ask for a new title: the card message becomes the prompt
 	actRenameCancel   = "rnc" // cancel the text prompt (title or expiry date): d:rnc:<docID>
 	actDeleteAsk      = "del" // ask to confirm deletion
@@ -44,7 +45,7 @@ const (
 	actConnectAsk     = "cna" // show the screen before a cloud's consent page: d:cna:<provider>
 	actConnectNo      = "cnc" // decline that screen
 	actRetryAll       = "rta" // retry every failed backup
-	actExport         = "exp" // resend all documents from Telegram
+	actExport         = "exp" // resend all documents: d:exp from the delete-data prompt, d:exp:s from the settings
 	actExportRetry    = "exr" // retry from the stored checkpoint
 	actExportSkip     = "exs" // skip the definitively rejected document
 	actExportMore     = "exm" // resend the next page: d:exm:<docID>:<created_at, unix µs, base36>
@@ -60,11 +61,12 @@ const (
 	actUpcoming       = "rmu" // the upcoming expiries page
 	actSearchBack     = "sb"  // re-run the last search at a page: d:sb[:<page>]
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
-	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
+	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:h from the help, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode
 	actCheckCopies    = "ck"  // check cloud copies: d:ck from the start, d:ck:<uuid64>:<µs>:<provider>:<generation> after
 	actCheckStop      = "cks" // stop the running copy check
-	actSettings       = "st"  // show the settings screen in place of the message
+	actSettings       = "st"  // show the settings in place of the message: d:st, or a section d:st:<c|d|i>
+	actHelp           = "h"   // show the help in place of the message: d:h, or a topic d:h:<topic>
 	actNoop           = "noop"
 )
 
@@ -82,7 +84,7 @@ type callbackData struct {
 func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
-		actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
+		actMore, actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
 		actRetry, actRetrySync, actExportMore, actCheckCopies,
 		actReminder, actReminderDate, actReminderLeads, actReminderSet, actReminderDelete:
 		return true
@@ -125,13 +127,25 @@ func (c callbackData) String() string {
 	return sb.String()
 }
 
-// category reads the category slug that follows the document id in the data of
-// "d:<action>:<docID>:<slug>".
+// category reads the category slug, the first argument of the data; false when it
+// is missing or names no category.
 func (c callbackData) category() (docsbot.Category, bool) {
 	if len(c.args) < 1 {
 		return "", false
 	}
 	return docsbot.ParseCategory(c.args[0])
+}
+
+// section reads the settings section, the first argument of the data; anything
+// else is the first screen.
+func (c callbackData) section() settingsSection {
+	if len(c.args) > 0 {
+		switch s := settingsSection(c.args[0]); s {
+		case settingsCloud, settingsData, settingsInline:
+			return s
+		}
+	}
+	return settingsMain
 }
 
 // press is one inline-button press, read once from the update so that handlers
@@ -158,6 +172,25 @@ func newPress(ctx context.Context, q *models.CallbackQuery) press {
 		p.chatID, p.msgID, p.hasMsg, p.msg = m.Chat.ID, m.ID, true, m
 	}
 	return p
+}
+
+// at is the message the button is on, as the key of where its card was opened from.
+func (p press) at() originKey { return originKey{p.chatID, p.msgID} }
+
+// onButton reports that the message had the pressed button when Telegram took
+// the press. A client may press a button the message has lost since.
+func (p press) onButton() bool {
+	if p.msg == nil || p.msg.ReplyMarkup == nil {
+		return false
+	}
+	for _, row := range p.msg.ReplyMarkup.InlineKeyboard {
+		for _, btn := range row {
+			if data, ok := parseCallback(btn.CallbackData); ok && data.String() == p.data.String() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // docCB builds the data of a docs button; id is "" for an action without one.
@@ -201,7 +234,7 @@ func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
 // never goes into button data.
 func searchCB(page int) string { return docCB(actSearchBack, "", strconv.Itoa(page)) }
 
-// backFromOrig is the callback of the card's "Назад" button for an origin token:
+// backFromOrig is the callback of the card's «К списку» button for an origin token:
 // the category page for "l:<cat>:<page>", the last search's page for
 // "s:<page>" (the first for a bare "s" of an older card), the upcoming
 // expiries for "u", "" otherwise.

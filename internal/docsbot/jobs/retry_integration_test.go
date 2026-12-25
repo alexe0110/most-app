@@ -30,7 +30,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[i] = svc.RetryBackup(t.Context(), user, id)
+			errs[i] = svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 		}()
 	}
 	wg.Wait()
@@ -55,7 +55,7 @@ func TestRetryBackup_simultaneousTapsUploadOnce(t *testing.T) {
 	require.Equal(t, 1, storage.count())
 
 	// A stale button on the now backed-up document is a quiet no-op.
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, id), docsbot.ErrNotRetryable)
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
 	status, _ := backupState(t, pool, id)
 	require.Equal(t, "backed_up", status)
 }
@@ -66,7 +66,7 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 		run  func(*testing.T, *docsbot.Service, docsbot.UserID, docsbot.DocumentID) bool
 	}{
 		{"document retry", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, id docsbot.DocumentID) bool {
-			err := svc.RetryBackup(t.Context(), user, id)
+			err := svc.RetryBackup(t.Context(), user, id, docsbot.CardMessage{})
 			if err != nil {
 				require.ErrorIs(t, err, docsbot.ErrNotRetryable)
 			}
@@ -74,12 +74,16 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 		}},
 		{"retry failed uploads", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
 			_, queued, err := svc.RetryFailed(t.Context(), user, 100, 42)
-			require.NoError(t, err)
+			if err != nil { // Yandex Disk is chosen but not connected here
+				require.ErrorIs(t, err, docsbot.ErrCloudNotReady)
+			}
 			return queued
 		}},
 		{"transfer saved documents", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
 			_, queued, err := svc.TransferSaved(t.Context(), user, 100, 42)
-			require.NoError(t, err)
+			if err != nil { // Yandex Disk is chosen but not connected here
+				require.ErrorIs(t, err, docsbot.ErrCloudNotReady)
+			}
 			return queued
 		}},
 	}
@@ -96,18 +100,18 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 				svc := e.service(t, e.jq, true)
 				before := e.snapshot(t, id)
 
-				count, err := svc.NotBackedUpCount(ctx, e.user)
+				view, err := svc.Settings(ctx, e.user)
 				require.NoError(t, err)
-				require.Zero(t, count)
+				require.Zero(t, view.Uploadable)
 				require.False(t, tt.run(t, svc, e.user, id))
 				require.Equal(t, before, e.snapshot(t, id))
 				require.Zero(t, e.jobCount(t, ""))
 
 				_, err = e.pool.Exec(ctx, `update docs_settings set storage_provider = 'google' where user_id = $1::uuid`, string(e.user))
 				require.NoError(t, err)
-				count, err = svc.NotBackedUpCount(ctx, e.user)
+				view, err = svc.Settings(ctx, e.user)
 				require.NoError(t, err)
-				require.Zero(t, count)
+				require.Zero(t, view.Uploadable)
 				require.False(t, tt.run(t, svc, e.user, id))
 				require.Equal(t, before, e.snapshot(t, id))
 				require.Zero(t, e.jobCount(t, jobs.UploadDocumentArgs{}.Kind()))

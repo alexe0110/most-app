@@ -8,7 +8,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // list shows the catalog of categories.
@@ -23,7 +22,7 @@ func (d *docs) list(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Send(ctx, u.Message.Chat.ID, text, tg.WithKeyboard(kb))
+	d.out(b).Send(ctx, u.Message.Chat.ID, text, kb)
 }
 
 // runSearch answers a typed query. It records the search here, not in Service.Search:
@@ -40,24 +39,22 @@ func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user doc
 		d.svc.Track(ctx, user, docsbot.EventSearch, docsbot.EventProps{Empty: &empty})
 	}
 	text, kb := renderFound(found)
-	d.out(b).Send(ctx, chatID, text, tg.WithKeyboard(kb))
+	d.out(b).Send(ctx, chatID, text, kb)
 }
 
 // onInlineSwitch applies the wanted inline-mode state from d:inl:<1|0> and
-// redraws the settings message in place.
+// shows its section of the settings in place of the message.
 func (d *docs) onInlineSwitch(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
 	if !p.hasMsg || len(p.data.args) < 1 || (p.data.args[0] != "1" && p.data.args[0] != "0") {
 		return // the callback is already answered; a malformed payload changes nothing
 	}
-	chatID, msgID := p.chatID, p.msgID
 	on := p.data.args[0] == "1"
-	if err := d.svc.SetInlineEnabled(ctx, user, on); err != nil {
-		d.fail(ctx, b, chatID, "set inline enabled", err)
+	if err := d.svc.SetInlineEnabled(ctx, p.user, on); err != nil {
+		d.fail(ctx, b, p.chatID, "set inline enabled", err)
 		return
 	}
-	d.log.InfoContext(ctx, "inline mode switched", "user_id", user, "enabled", on)
-	d.editSettings(ctx, b, user, chatID, msgID)
+	d.log.InfoContext(ctx, "inline mode switched", "user_id", p.user, "enabled", on)
+	d.showSettings(ctx, b, p, settingsInline)
 }
 
 // myDocsKeyboard is a single "Мои документы" button back to the catalog.
@@ -75,31 +72,31 @@ func (d *docs) editCatalog(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 // onListCat opens (or pages) a category, editing the list message in place.
 func (d *docs) onListCat(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
-	if len(p.data.args) < 2 {
-		return
-	}
-	cat, ok := docsbot.ParseCategory(p.data.args[0])
-	if !ok {
-		return
-	}
-	page, _ := strconv.Atoi(p.data.args[1])
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
+	user, chatID, msgID := p.user, p.chatID, p.msgID
+	cat, ok := p.data.category()
+	if !ok { // a retired category or a garbled button
+		d.editCatalog(ctx, b, user, chatID, msgID)
+		return
+	}
+	page := 1
+	if len(p.data.args) > 1 {
+		page, _ = strconv.Atoi(p.data.args[1]) // garbled: CategoryPage shows the first page
+	}
 	cp, err := d.svc.CategoryPage(ctx, user, cat, page)
 	if err != nil {
 		d.fail(ctx, b, chatID, "category page", err)
 		return
 	}
 	text, kb := renderCategoryPage(cp)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
@@ -114,11 +111,11 @@ func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 // onSearchBack shows a page of the user's last search in place of the message:
-// the pager of the results and "Назад" of a card opened from them.
+// the pager of the results and «К списку» of a card opened from them.
 func (d *docs) onSearchBack(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
@@ -144,5 +141,5 @@ func (d *docs) editSearch(ctx context.Context, b *bot.Bot, p press, page int) {
 		return
 	}
 	text, kb := renderFound(found)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }

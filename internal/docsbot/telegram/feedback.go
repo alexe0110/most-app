@@ -20,6 +20,7 @@ import (
 // Second segment of the feedback button data: where the request starts.
 const (
 	fbSettings = "s" // d:fb:s
+	fbHelp     = "h" // d:fb:h
 	fbError    = "e" // d:fb:e:<scenario>:<unix time of the error>
 )
 
@@ -115,12 +116,22 @@ func (d *docs) feedbackCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 	d.startFeedback(ctx, b, u.Message.Chat.ID, u.Message.From.ID, entry)
 }
 
-// onFeedbackButton starts feedback from the settings button or the button under
-// an error: d:fb:s or d:fb:e:<scenario>:<unix>.
+// feedbackButton starts feedback from a screen: fbSettings or fbHelp.
+func feedbackButton(from string) models.InlineKeyboardButton {
+	return iconChat.on(models.InlineKeyboardButton{Text: btnFeedback, CallbackData: docCB(actFeedback, "", from)})
+}
+
+// onFeedbackButton starts feedback from the button of the settings or the help,
+// or from the one under an error: d:fb:s, d:fb:h or d:fb:e:<scenario>:<unix>.
 func (d *docs) onFeedbackButton(ctx context.Context, b *bot.Bot, p press) {
 	entry := feedback.Entry{Source: string(docsbot.FeedbackSettings), Context: textFeedbackFromSettings}
-	if args := p.data.args; len(args) > 0 && args[0] == fbError {
-		entry = errorEntry(args[1:])
+	if args := p.data.args; len(args) > 0 {
+		switch args[0] {
+		case fbHelp:
+			entry = feedback.Entry{Source: string(docsbot.FeedbackHelp), Context: textFeedbackFromHelp}
+		case fbError:
+			entry = errorEntry(args[1:])
+		}
 	}
 	// The chat of a private conversation has the id of its user.
 	d.startFeedback(ctx, b, p.tgUser, p.tgUser, entry)
@@ -150,7 +161,7 @@ func (d *docs) startFeedback(ctx context.Context, b *bot.Bot, chatID, tgUser int
 		d.confirms.Delete(tgUser)
 		user, known := userID(ctx)
 		if e, ok := d.renames.Take(tgUser); ok && known {
-			d.restoreCard(ctx, b, user, e.chat, e.msg, e.id)
+			d.restoreCard(ctx, b, user, e.at(), e.id)
 		}
 	}
 	d.feedback.Start(ctx, b, chatID, tgUser, entry)

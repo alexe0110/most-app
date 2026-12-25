@@ -348,22 +348,6 @@ func (q *Queries) CountCopiesToCheck(ctx context.Context, arg CountCopiesToCheck
 	return i, err
 }
 
-const countDocumentsNotBackedUp = `-- name: CountDocumentsNotBackedUp :one
-select count(*)
-from documents
-where documents.user_id = $1::uuid
-  and status = 'saved'
-  and backup_status not in ('backed_up', 'too_large')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
-`
-
-func (q *Queries) CountDocumentsNotBackedUp(ctx context.Context, userID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countDocumentsNotBackedUp, userID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countSavedDocuments = `-- name: CountSavedDocuments :one
 select count(*)
 from documents

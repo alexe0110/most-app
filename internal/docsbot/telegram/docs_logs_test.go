@@ -50,7 +50,7 @@ func TestLogs_traceDocumentWithoutLeaks(t *testing.T) {
 func TestLogs_editFlowWithoutLeaks(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, _, repo := newBotWithLog(t, log)
+	b, sent, repo := newBotWithLog(t, log)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	recv := func() {
@@ -70,10 +70,12 @@ func TestLogs_editFlowWithoutLeaks(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:cat:"+string(id)+":"+string(docsbot.CatOther)))
 	b.ProcessUpdate(ctx, dataCallback("d:rn:"+string(id)))
 	b.ProcessUpdate(ctx, textUpdate("НовоеИмяСекрет"))
+	sent.script(badEmojiInText) // the fallback is logged without the screen it was on
+	b.ProcessUpdate(ctx, dataCallback("d:m:"+string(id)))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(id)))
 
 	out := buf.String()
-	for _, ev := range []string{"document received", "document renamed", "document deleted"} {
+	for _, ev := range []string{"document received", "document renamed", "custom emoji refused", "document deleted"} {
 		require.Contains(t, out, ev)
 	}
 	require.Contains(t, out, `"doc_id":"`+string(id)+`"`)
@@ -85,7 +87,7 @@ func TestLogs_editFlowWithoutLeaks(t *testing.T) {
 func TestSettingsActions_logEventsWithoutLeaks(t *testing.T) {
 	var sink lockedBuffer
 	log := slog.New(slog.NewJSONHandler(&sink, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, _, repo := newBotWithLog(t, log)
+	b, _, repo := newBotWith(t, log, docsbottest.FakeStorage{IsConnected: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "ПаспортSECRET"})
 

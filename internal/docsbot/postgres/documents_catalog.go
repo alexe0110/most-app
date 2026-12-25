@@ -25,19 +25,6 @@ func (r *Documents) CountSaved(ctx context.Context, user docsbot.UserID) (int, e
 	return int(n), nil
 }
 
-// CountNotBackedUp counts saved documents not yet in the cloud.
-func (r *Documents) CountNotBackedUp(ctx context.Context, user docsbot.UserID) (int, error) {
-	uid, err := parseUUID(string(user))
-	if err != nil {
-		return 0, err
-	}
-	n, err := r.q.CountDocumentsNotBackedUp(ctx, uid)
-	if err != nil {
-		return 0, fmt.Errorf("count documents not backed up: %w", err)
-	}
-	return int(n), nil
-}
-
 // CategoryCounts returns per-category saved-document counts.
 func (r *Documents) CategoryCounts(ctx context.Context, user docsbot.UserID) ([]docsbot.CategoryCount, error) {
 	uid, err := parseUUID(string(user))

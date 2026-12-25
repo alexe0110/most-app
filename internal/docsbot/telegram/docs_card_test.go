@@ -1,7 +1,9 @@
 package telegram_test
 
 import (
+	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,10 +79,9 @@ func TestOpenCard_editsMessageWithBack(t *testing.T) {
 
 			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+tt.suffix))
 
-			require.True(t, has(sent.edits, "🗂 "), "edits %q", sent.edits)
-			require.True(t, has(sent.edits, "📄"), "edits %q", sent.edits)
-			require.True(t, has(sent.editMarkups, telegram.BtnBack), "markups %q", sent.editMarkups)
-			require.True(t, has(sent.editMarkups, tt.wantBack), "markups %q", sent.editMarkups)
+			require.Equal(t, "🪪 <b>Паспорт РК</b>\nПаспорт и ID\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
+			require.Contains(t, last(sent.editMarkups), telegram.BtnToList)
+			require.Contains(t, last(sent.editMarkups), `"`+tt.wantBack+`"`)
 			require.Empty(t, sent.texts, "no file or message is sent")
 		})
 	}
@@ -108,10 +109,8 @@ func TestSetCategory_editsCardInPlace(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(doc.ID)+":"+string(docsbot.CatOther)))
 
 	require.Len(t, sent.edits, 2)
-	last := sent.edits[len(sent.edits)-1]
-	require.Contains(t, last, "🗂 ")
-	require.Contains(t, last, docsbot.CatOther.Label())
-	require.True(t, has(sent.editMarkups, "d:lc:"+string(docsbot.CatPassport)+":1"), "origin kept: %q", sent.editMarkups)
+	require.Equal(t, "📁 <b>Паспорт РК</b>\nДругое\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
+	require.Contains(t, last(sent.editMarkups), "d:lc:"+string(docsbot.CatPassport)+":1", "origin kept")
 	require.Empty(t, sent.texts, "no new card is sent")
 }
 
@@ -135,8 +134,8 @@ func TestOpenCard_detectsFileDeletedInDrive(t *testing.T) {
 		wantRetry bool
 		wantOpen  bool
 	}{
-		{"file deleted", true, "Файла нет на Google Диске, копия осталась в Telegram", true, false},
-		{"file there", false, "Google Диск · копия в Telegram", false, true},
+		{"file deleted", true, "Файла нет на Google Диске. Документ остался в Telegram.", true, false},
+		{"file there", false, "Telegram · Google Диск", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -185,59 +184,18 @@ func TestCard_isAlwaysSentAsHTML(t *testing.T) {
 	require.Equal(t, []string{"HTML"}, sent.sendModes, "the already-saved card")
 }
 
-func TestCard_convertRowOnlyForConvertible(t *testing.T) {
-	tests := []struct {
-		name string
-		doc  docsbot.Document
-		want bool
-	}{
-		{"photo", docsbot.Document{Kind: docsbot.KindPhoto}, true},
-		{"png file", docsbot.Document{Kind: docsbot.KindDocument, MIME: "image/png"}, true},
-		{"pdf file", docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf"}, true},
-		{"word file", docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/msword"}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBot(t)
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			tt.doc.UserID, tt.doc.Status, tt.doc.Category = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther
-			tt.doc.Title, tt.doc.TgFileID, tt.doc.TgFileUniqueID = "Файл", "f", "u"
-			doc := repo.Seed(tt.doc)
-
-			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":s"))
-
-			require.Len(t, sent.editMarkups, 1)
-			require.Equal(t, tt.want, strings.Contains(sent.editMarkups[0], "conv:doc:"+string(doc.ID)), "%q", sent.editMarkups[0])
-		})
-	}
-}
-
-func TestCard_noConvertRowForHEIC(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	doc := repo.Seed(docsbot.Document{
-		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, MIME: "image/heic",
-		Category: docsbot.CatOther, Title: "IMG.heic", TgFileID: "x", TgFileUniqueID: "heic-uniq",
-	})
-
-	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":s"))
-
-	require.Len(t, sent.editMarkups, 1)
-	require.NotContains(t, sent.editMarkups[0], "conv:doc:")
-}
-
 func TestChangeCategory_pickerAndBack(t *testing.T) {
 	tests := []struct {
 		name     string
 		cat      docsbot.Category
 		suffix   string // origin token the card was opened with
-		wantBack string // callback of the card's own "Назад", "" for none
-		wantBtn  string // the card's button that opens the picker
+		wantBack string // callback of the card's own «К списку», "" for none
+		icon     string // the document's category in the picker
 	}{
-		{"opened from a list", docsbot.CatPassport, ":l:" + string(docsbot.CatPassport) + ":2", "d:lc:" + string(docsbot.CatPassport) + ":2", telegram.BtnChangeCat},
-		{"opened from a search", docsbot.CatPassport, ":s", "d:sb", telegram.BtnChangeCat},
-		{"no origin", docsbot.CatPassport, "", "", telegram.BtnChangeCat},
-		{"Inbox document is sorted out of it", docsbot.CatInbox, ":l:" + string(docsbot.CatInbox) + ":1", "d:lc:" + string(docsbot.CatInbox) + ":1", telegram.BtnSortInbox},
+		{"opened from a list", docsbot.CatPassport, ":l:" + string(docsbot.CatPassport) + ":2", "d:lc:" + string(docsbot.CatPassport) + ":2", "🪪"},
+		{"opened from a search", docsbot.CatPassport, ":s", "d:sb", "🪪"},
+		{"no origin", docsbot.CatPassport, "", "", "🪪"},
+		{"Inbox document is sorted out of it", docsbot.CatInbox, ":l:" + string(docsbot.CatInbox) + ":1", "d:lc:" + string(docsbot.CatInbox) + ":1", "📥"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -254,27 +212,26 @@ func TestChangeCategory_pickerAndBack(t *testing.T) {
 			b.ProcessUpdate(ctx, dataCallback("d:chc:"+id))
 
 			picker := sent.edits[len(sent.edits)-1]
-			require.Equal(t, "Новая категория для «Паспорт <РК> & Ко»:", picker, "the picker names the document")
-			require.Empty(t, sent.editModes[len(sent.editModes)-1], "plain text: the title needs no escaping")
+			require.Equal(t, tt.icon+" <b>Паспорт &lt;РК&gt; &amp; Ко</b>\n\nВ какую категорию перенести?", telegram.Glyphs(picker), "the picker names the document")
+			require.Equal(t, "HTML", sent.editModes[len(sent.editModes)-1])
 			pickerKB := sent.editMarkups[len(sent.editMarkups)-1]
 			for _, cat := range docsbot.AllCategories {
 				require.Contains(t, pickerKB, "d:sc:"+id+":"+string(cat))
 			}
 			require.NotContains(t, pickerKB, ":inbox", "a card is sorted out of Inbox, never into it")
 			require.Contains(t, pickerKB, "d:cb:"+id, "a way back")
-			require.Contains(t, pickerKB, telegram.BtnBack)
+			require.Contains(t, pickerKB, telegram.BtnToCard)
 
 			b.ProcessUpdate(ctx, dataCallback("d:cb:"+id))
 
 			require.Equal(t, card, sent.edits[len(sent.edits)-1], "the card comes back as it was")
 			require.Equal(t, "HTML", sent.editModes[len(sent.editModes)-1])
-			cardKB := sent.editMarkups[len(sent.editMarkups)-1]
-			require.Contains(t, cardKB, "d:chc:"+id)
-			require.Contains(t, cardKB, tt.wantBtn)
+			cardKB := last(sent.editMarkups)
+			require.Equal(t, tt.cat == docsbot.CatInbox, strings.Contains(cardKB, "d:chc:"+id), "sorting out is one press away in Inbox only")
+			require.Contains(t, cardKB, "d:m:"+id)
 			require.NotContains(t, cardKB, "d:sc:", "the category buttons are gone")
-			if tt.wantBack != "" {
-				require.Contains(t, cardKB, tt.wantBack, "the card keeps where it was opened from")
-			}
+			require.Equal(t, tt.wantBack != "", strings.Contains(cardKB, telegram.BtnToList))
+			require.Contains(t, cardKB, tt.wantBack, "the card keeps where it was opened from")
 			require.Equal(t, tt.cat, repo.Docs[doc.ID].Category, "going back changes nothing")
 			require.Empty(t, sent.texts, "everything is edited in place")
 		})
@@ -294,6 +251,9 @@ func TestChangeCategory_staleButtons(t *testing.T) {
 		{"picker without a document id", "d:chc", nil, ""},
 		{"back on a message Telegram no longer gives", "d:cb:missing", inaccessible, ""},
 		{"picker on a message Telegram no longer gives", "d:chc:missing", inaccessible, ""},
+		{"«Ещё» of a deleted document", "d:m:missing", nil, "Этого документа уже нет."},
+		{"«Ещё» without a document id", "d:m", nil, ""},
+		{"«Ещё» on a message Telegram no longer gives", "d:m:missing", inaccessible, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,8 +289,10 @@ func TestChangeCategory_backOnLiveStatusMessageKeepsStatus(t *testing.T) {
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Загружаю на Google Диск", "the live upload card is restored, not a plain card")
 }
 
-func TestChangeCategory_anotherUsersDocumentIsGone(t *testing.T) {
-	for _, data := range []string{"d:chc:", "d:cb:"} {
+// Whatever button carries another user's document id, the message says that there
+// is no such document and nothing of it changes or shows.
+func TestCard_anotherUsersDocumentIsGone(t *testing.T) {
+	for _, data := range []string{"d:oc:%s:s", "d:m:%s", "d:chc:%s", "d:cb:%s", "d:sc:%s:auto", "d:rn:%s", "d:rnc:%s", "d:rm:%s", "d:rmx:%s", "d:del:%s", "d:dn:%s"} {
 		t.Run(data, func(t *testing.T) {
 			b, sent, repo := newBot(t)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -339,11 +301,12 @@ func TestChangeCategory_anotherUsersDocumentIsGone(t *testing.T) {
 				Category: docsbot.CatPassport, Title: "Чужой паспорт", TgFileID: "f", TgFileUniqueID: "u",
 			})
 
-			b.ProcessUpdate(ctx, dataCallback(data+string(foreign.ID)))
+			b.ProcessUpdate(ctx, dataCallback(fmt.Sprintf(data, foreign.ID)))
 
 			require.Equal(t, telegram.TextGone, sent.edits[len(sent.edits)-1])
 			require.NotContains(t, strings.Join(sent.snapshot(&sent.edits), "\n"), "Чужой паспорт")
-			require.Equal(t, docsbot.CatPassport, repo.Docs[foreign.ID].Category)
+			require.Contains(t, last(sent.editMarkups), telegram.BtnMyDocs)
+			require.Equal(t, foreign, repo.Docs[foreign.ID])
 		})
 	}
 }
@@ -361,4 +324,23 @@ func TestSetCategory_staleInboxButtonKeepsSortedDocument(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(doc.ID)+":"+string(docsbot.CatInbox)))
 
 	require.Equal(t, docsbot.CatPassport, repo.Docs[doc.ID].Category)
+}
+
+// Without the custom emoji the card says the same with ordinary ones.
+func TestCard_iconsOnAndOff(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(strconv.FormatBool(on), func(t *testing.T) {
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithCustomEmoji(on))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Паспорт", "u1")
+
+			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)))
+
+			require.Equal(t, "🪪 <b>Паспорт</b>\nПаспорт и ID\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
+			require.Equal(t, on, strings.Contains(last(sent.edits), "<tg-emoji"))
+			require.Equal(t, on, strings.Contains(last(sent.editMarkups), "icon_custom_emoji_id"))
+			require.Contains(t, last(sent.editMarkups), telegram.BtnCardSend)
+			require.Contains(t, last(sent.editMarkups), `"style":"primary"`)
+		})
+	}
 }

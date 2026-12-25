@@ -19,7 +19,8 @@ type Saved struct {
 	Doc        Document
 	OfferDrive bool
 	// Already is true when the document was saved before this call (double tap,
-	// parallel tap): nothing new happened and callers must not track or redraw it.
+	// parallel tap): nothing new happened, callers must not track it again, and
+	// that call may still be drawing its result.
 	Already bool
 	// First is true when this is the user's only saved document: the channel tells
 	// how to find it. Deleting everything and saving again repeats it.
@@ -99,22 +100,31 @@ type Card struct {
 	OtherAccount bool
 	// Unverified means ownership of the copy could not be confirmed.
 	Unverified bool
+	// CanUpload means a failed upload or a lost file can be uploaded again under
+	// the user's connection now (Binding.CanUpload).
+	CanUpload bool
 	// Reminder is the document's expiry reminder, nil when it has none.
 	Reminder *Reminder
 }
 
-// Catalog lists categories with their saved-document counts. NotInDrive and
-// Storage drive the 📥 banner, shown only once cloud storage is connected.
+// Catalog lists categories with their saved-document counts.
 type Catalog struct {
 	// Counts holds the regular categories (AllCategories) that have documents.
 	Counts []CategoryCount
 	// Inbox counts the saved documents in CatInbox, shown apart from Counts.
-	Inbox      int
-	NotInDrive int
-	// Expiries counts the user's reminders whose expiry is today or later.
+	Inbox int
+	// Expiries counts the user's reminders whose expiry is today or later. They
+	// are a view: their documents are in Counts and Inbox already.
 	Expiries int
-	// Storage is the user's active cloud, "" when none is connected.
-	Storage Provider
+}
+
+// Total counts the user's saved documents, each once.
+func (c Catalog) Total() int {
+	n := c.Inbox
+	for _, cc := range c.Counts {
+		n += cc.Count
+	}
+	return n
 }
 
 // CategoryPage is one page of a category's documents.
@@ -124,27 +134,17 @@ type CategoryPage struct {
 	Page     int // 1-based
 	Pages    int
 	Total    int
-	// Storage is the user's active cloud, "" when none is connected.
-	Storage  Provider
 	FolderID string // the category's folder in the chosen cloud; empty if not created yet
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where FolderID is.
 	Chosen Provider
-	// Account is the chosen cloud's account ("" unknown): a copy there in
-	// another account is marked as elsewhere.
-	Account AccountKey
 }
 
 // Found holds search results for a query. BlankQuery is set when the query was
 // empty after trimming: nothing was searched and the channel shows a hint.
-// Storage is the user's active cloud ("" when none is connected): the channel
-// marks each document's place (this cloud, another one, Telegram only) against it.
 type Found struct {
 	Query      string
 	Docs       []Document
 	BlankQuery bool
-	Storage    Provider
-	// Account is the active cloud's account, like CategoryPage.Account.
-	Account AccountKey
 	// Page is the 1-based page of matches Docs are, searchLimit per page; More
 	// reports matches after it. The total is not counted: only that more exist.
 	Page int
@@ -167,20 +167,27 @@ type SettingsView struct {
 	// its account or one not known yet; 0 without one. A recorded copy, not a
 	// live check: the file may have gone since.
 	InDrive int
-	// OtherClouds is saved documents backed up to clouds other than the active
-	// one, by provider, without empty entries; nil without an active cloud.
+	// OtherClouds is saved documents with a copy recorded in clouds other than
+	// the active one, without empty entries; without an active cloud that is every
+	// recorded copy, the chosen cloud's first.
 	OtherClouds []CloudCount
 	// OtherAccount is saved documents backed up to the active cloud, but in
 	// another account than the connection's; 0 without an active cloud.
 	OtherAccount int
-	// AccountUnknown means the chosen grant works but its account is unknown,
-	// and failed uploads wait on it: their retry needs the account.
+	// AccountUnknown means the chosen grant works but its account is unknown:
+	// nothing can be uploaded again until it is known (Binding.CanUpload).
 	AccountUnknown bool
-	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud copy.
+	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud
+	// copy. Pending (queued or being uploaded) and Failed are among them.
 	OnlyTelegram int
+	Pending      int
 	Failed       int
-	Retryable    int
-	Unknown      int
+	// Retryable is what RetryFailed would take now, Uploadable what TransferSaved
+	// would: the same documents and those never sent to a cloud.
+	Retryable  int
+	Uploadable int
+	// Unknown counts documents whose upload ended without a known outcome.
+	Unknown int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
 }
@@ -290,15 +297,23 @@ type StatusView struct {
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where
 	// the uploads go and FolderByCat's folders are.
 	Chosen Provider
+	// Active means the connection to Chosen works.
+	Active bool
 	// Account is the verified account of the selected cloud.
 	Account AccountKey
 }
 
+// Binding is the connection the view was read under, without its generation:
+// enough to show documents, not to write under it.
+func (v StatusView) Binding() Binding {
+	return Binding{Provider: v.Chosen, Active: v.Active, Account: v.Account}
+}
+
 // Card returns a status document with its account-aware card fields.
 func (v StatusView) Card(doc Document) Card {
-	b := Binding{Provider: v.Chosen, Account: v.Account}
-	class := b.Copy(doc)
-	card := Card{Doc: doc, Reminder: v.Reminder, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
+	card := cardOf(v.Binding(), doc)
+	card.Reminder = v.Reminder
+	class := v.Binding().Copy(doc)
 	if !doc.BackupReason.Manual() && (class == CopyOwn || class == CopyNone) {
 		card.CategoryFolderID = v.FolderByCat[doc.Category]
 	}

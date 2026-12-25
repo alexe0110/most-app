@@ -233,7 +233,7 @@ func TestConvert_commandResultAsksCategoryOnTap(t *testing.T) {
 		require.Equal(t, "res-uniq-0", d.TgFileUniqueID)
 		require.Equal(t, "фото-сжатый", d.Title)
 	}
-	require.Contains(t, h.allTexts(), "В какую категорию сохранить?")
+	require.Contains(t, h.allTexts(), "<b>фото-сжатый</b>\nJPG · 64×48 · 2\u00a0КБ\n\nКуда сохранить документ?")
 	require.Contains(t, strings.Join(h.markupBodies, "\n"), "d:cat:", "the usual category picker")
 	require.Contains(t, h.lastText(), converter.TextConvertResultOld, "the second tap is stale")
 	require.Equal(t, editsBefore+1, h.edits, "the buttons of the result are removed once")

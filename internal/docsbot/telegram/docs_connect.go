@@ -3,13 +3,14 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/url"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // ConnectClouds are the clouds a user can connect, in the order of their
@@ -29,13 +30,12 @@ func (d *docs) connectClouds() []docsbot.Provider {
 // offerDrive nudges the user to connect cloud storage: a button per cloud opens
 // the screen that explains what that cloud will ask.
 func (d *docs) offerDrive(ctx context.Context, b *bot.Bot, chatID int64) {
-	d.out(b).Send(ctx, chatID, textOfferDrive, tg.WithKeyboard(connectAskKeyboard(d.connectClouds())))
+	d.out(b).Send(ctx, chatID, textOfferDrive, connectAskKeyboard(d.connectClouds()))
 }
 
 // onConnectAsk sends the screen before the consent page of the pressed cloud
-// with the link to it, or just confirms the connection when a cloud is already
-// linked. The button names its cloud; an old one without it means Google Drive,
-// the only cloud there was.
+// with the link to it, or says which cloud is already linked. The button names
+// its cloud; an old one without it means Google Drive, the only cloud there was.
 func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	provider := docsbot.ProviderGoogle
 	if len(p.data.args) > 0 {
@@ -46,27 +46,29 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		return // a cloud this build does not offer (Yandex turned off since): nothing to explain
 	}
 	// A stale button of an old offer: a cloud is already linked, nothing to explain.
-	active, err := d.svc.ActiveStorage(ctx, p.user)
+	view, err := d.svc.Settings(ctx, p.user)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "storage status", err)
 		return
 	}
-	if active != "" {
-		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Title))
+	if view.Storage != "" {
+		d.out(b).Send(ctx, p.chatID, cloudHead(view), &models.InlineKeyboardMarkup{
+			InlineKeyboard: [][]models.InlineKeyboardButton{{settingsButton(btnCloud, settingsCloud)}},
+		})
 		return
 	}
 	link, ok := d.authURL(ctx, auth, p.user)
 	if !ok {
-		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
+		d.out(b).Send(ctx, p.chatID, textError, d.problemKeyboard("connect_link"))
 		return
 	}
 	parsed, err := url.Parse(link)
 	if err != nil {
-		d.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(d.problemKeyboard("connect_link")))
+		d.out(b).Send(ctx, p.chatID, textError, d.problemKeyboard("connect_link"))
 		return
 	}
 	id := oauth.CancellationID(parsed.Query().Get("state"))
-	d.out(b).Send(ctx, p.chatID, intro, tg.WithKeyboard(connectIntroKeyboard(link, provider, id)))
+	d.out(b).Send(ctx, p.chatID, intro, connectIntroKeyboard(link, provider, id))
 }
 
 // connectScreen is the authorizer and the text of the screen before provider's
@@ -74,9 +76,9 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 func (d *docs) connectScreen(provider docsbot.Provider) (Authorizer, string, bool) {
 	switch {
 	case provider == docsbot.ProviderGoogle:
-		return d.connectAuth, fmt.Sprintf(textConnectIntro, d.driveFolder), true
+		return d.connectAuth, fmt.Sprintf(textConnectIntro, html.EscapeString(d.driveFolder)), true
 	case provider == docsbot.ProviderYandex && d.yandexAuth != nil:
-		return d.yandexAuth, fmt.Sprintf(textConnectIntroYandex, yandexAppsDir, d.yandexFolder), true
+		return d.yandexAuth, fmt.Sprintf(textConnectIntroYandex, yandexAppsDir, html.EscapeString(d.yandexFolder)), true
 	}
 	return nil, "", false
 }
@@ -101,7 +103,7 @@ func (d *docs) onConnectNo(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textConnectLater, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, textConnectLater, nil)
 }
 
 // connectURL builds the reconnect consent URL (the user's chosen cloud, Google

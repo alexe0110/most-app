@@ -127,16 +127,13 @@ func TestDocuments_purgeStalePending(t *testing.T) {
 	require.Equal(t, docsbot.CatInbox, backupOf(t, repo, a, inbox.ID).Category)
 }
 
-func TestDocuments_notBackedUpExcludesTooLarge(t *testing.T) {
+func TestDocuments_transferExcludesTooLarge(t *testing.T) {
 	repo, user, _ := claimUsers(t)
 	ctx := t.Context()
 	plain := titled(t, repo, user, "plain", "plain")
 	big := titled(t, repo, user, "big", "big")
 	require.NoError(t, repo.SetBackupStatus(ctx, user, big.ID, docsbot.BackupTooLarge))
 
-	n, err := repo.CountNotBackedUp(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
 	require.Equal(t, []docsbot.DocumentID{plain.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp), "a too_large document is never claimed for transfer")
 }
 

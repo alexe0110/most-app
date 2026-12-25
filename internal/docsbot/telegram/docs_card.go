@@ -43,17 +43,20 @@ func (d *docs) onSetCategory(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	d.log.InfoContext(ctx, "document recategorized", "user_id", user, "doc_id", card.Doc.ID, "category", cat)
-	orig := d.origin(chatID, msgID)
-	if card.Doc.BackupReason.Manual() {
-		d.editCardText(ctx, b, chatID, msgID, cardText(card)+"\n"+textIndependentEdit, d.cardKB(ctx, card, orig), orig)
-		return
+	note := manualEditNote(card.Doc)
+	if note == "" && card.FileInOldFolder {
+		note = fmt.Sprintf(textDriveFileStayed, cloudOf(docCloud(card.Doc, card.Chosen)).Loc)
 	}
-	if card.FileInOldFolder {
-		stayed := fmt.Sprintf(textDriveFileStayed, cloudOf(docCloud(card.Doc, card.Chosen)).Loc)
-		d.editCardText(ctx, b, chatID, msgID, cardText(card)+"\n"+stayed, d.cardKB(ctx, card, orig), orig)
-		return
+	d.showCard(ctx, b, p.at(), card, note)
+}
+
+// manualEditNote says that a change stays in Telegram when the bot does not
+// follow it on the document's cloud copy; "" when it does or there is none.
+func manualEditNote(doc docsbot.Document) string {
+	if !doc.BackupReason.Manual() {
+		return ""
 	}
-	d.editCard(ctx, b, chatID, msgID, card, orig)
+	return fmt.Sprintf(textIndependentEdit, cloudOf(docCloud(doc, "")).Loc)
 }
 
 // loadCard loads the card a handler needs. It reports false when the handler must
@@ -72,6 +75,20 @@ func (d *docs) loadCard(ctx context.Context, b *bot.Bot, p press, id docsbot.Doc
 	return card, true
 }
 
+// onMore turns the card into the screen with everything else that can be done
+// with the document. The message keeps where the card was opened from.
+func (d *docs) onMore(ctx context.Context, b *bot.Bot, p press) {
+	if p.data.docID == "" || !p.hasMsg {
+		return
+	}
+	card, ok := d.loadCard(ctx, b, p, p.data.docID)
+	if !ok {
+		return
+	}
+	text, kb := renderMore(card)
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
+}
+
 // onChangeCat turns the card into the category picker.
 func (d *docs) onChangeCat(ctx context.Context, b *bot.Bot, p press) {
 	id := p.data.docID
@@ -86,16 +103,17 @@ func (d *docs) onChangeCat(ctx context.Context, b *bot.Bot, p press) {
 	if !ok {
 		return
 	}
-	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textChangeCategory, card.Doc.Title), tg.WithKeyboard(categoryPickerKeyboard(id)))
+	d.out(b).Edit(ctx, chatID, msgID, cardTitle(card.Doc)+"\n\n"+textChangeCategory, categoryPickerKeyboard(id))
 }
 
-// onCardBack closes the category picker: the card comes back, keeping where it was opened from.
+// onCardBack closes a screen shown in place of the card (the category picker,
+// «Ещё», the reminder): the card comes back, keeping where it was opened from.
 func (d *docs) onCardBack(ctx context.Context, b *bot.Bot, p press) {
 	id := p.data.docID
 	if id == "" || !p.hasMsg {
 		return
 	}
-	d.restoreCard(ctx, b, p.user, p.chatID, p.msgID, id)
+	d.restoreCard(ctx, b, p.user, p.at(), id)
 }
 
 // onSend resends the original file from Telegram by its file_id.
@@ -139,7 +157,7 @@ func (d *docs) onRenamePrompt(ctx context.Context, b *bot.Bot, p press) {
 	}
 	d.renames.Set(p.tgUser, renameEntry{id: id, chat: chatID, msg: msgID})
 	prompt := fmt.Sprintf(textRenamePrompt, html.EscapeString(card.Doc.Title), docsbot.MaxTitleRunes)
-	d.out(b).Edit(ctx, chatID, msgID, prompt, tg.WithHTML(), tg.WithKeyboard(renameCancelKeyboard(id)))
+	d.out(b).Edit(ctx, chatID, msgID, prompt, renameCancelKeyboard(id))
 }
 
 // onRenameCancel drops the rename armed on this message, if any, and puts the
@@ -155,7 +173,7 @@ func (d *docs) onRenameCancel(ctx context.Context, b *bot.Bot, p press) {
 	}
 	chatID, msgID := p.chatID, p.msgID
 	dropRename(d.renames, p.tgUser, chatID, msgID)
-	d.restoreCard(ctx, b, user, chatID, msgID, id)
+	d.restoreCard(ctx, b, user, p.at(), id)
 }
 
 // releaseRename ends the user's armed rename when they press a button on another
@@ -168,36 +186,55 @@ func (d *docs) releaseRename(ctx context.Context, b *bot.Bot, p press) {
 	if p.hasMsg && e.chat == p.chatID && e.msg == p.msgID {
 		return
 	}
-	d.restoreCard(ctx, b, p.user, e.chat, e.msg, e.id)
+	d.restoreCard(ctx, b, p.user, e.at(), e.id)
 }
 
 // restoreCard redraws a message as the document's card, keeping where it was
 // opened from. A vanished document turns the message into the "gone" note.
-func (d *docs) restoreCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int, id docsbot.DocumentID) {
+func (d *docs) restoreCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, at originKey, id docsbot.DocumentID) {
 	card, err := d.svc.Card(ctx, user, id)
 	if errors.Is(err, docsbot.ErrNotFound) {
-		d.gone(ctx, b, chatID, msgID)
+		d.gone(ctx, b, at.chat, at.msg)
 		return
 	}
 	if err != nil {
 		d.log.ErrorContext(ctx, "restore card", "err", err, "user_id", user)
 		return
 	}
-	orig := d.origin(chatID, msgID)
-	d.showCard(ctx, b, user, chatID, msgID, card, orig)
+	d.showCard(ctx, b, at, card, "")
 }
 
-// showCard puts a document's card on a message. A message that is the live status
-// message of the document gets the status rendering instead, so its retry row and
-// storage line stay; anything else gets the plain card.
-func (d *docs) showCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int, card docsbot.Card, orig string) {
-	if view, err := d.svc.StatusView(ctx, user, card.Doc.ID); err == nil && view.Grouped &&
-		view.Message.ChatID == chatID && view.Message.MessageID == msgID {
-		text, kb := renderStatusMessage(view, d.yandexFolder)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
-		return
+// showCard puts a document's card on a message, with note (HTML) under it unless
+// empty, and keeps where the card was opened from for longer. On the document's
+// own live status message the card stays that status, with its retry and folder.
+func (d *docs) showCard(ctx context.Context, b *bot.Bot, at originKey, card docsbot.Card, note string) {
+	v := cardView{card: card, orig: d.origin(at.chat, at.msg)}
+	if view, ok := d.statusAt(ctx, at, card.Doc); ok {
+		v.card, v.status = view.Card(card.Doc), view.Message.ID
 	}
-	d.editCard(ctx, b, chatID, msgID, card, orig)
+	text := cardText(v.card)
+	if note != "" {
+		text += "\n\n" + note
+	}
+	d.out(b).Edit(ctx, at.chat, at.msg, text, d.cardKeyboard(ctx, v))
+	d.origins.Set(at, v.orig)
+}
+
+// statusAt is the status message of the document if it is the message at and
+// about this document alone. A card on a batch status message was opened from
+// the list that replaced the batch, and stays a card.
+func (d *docs) statusAt(ctx context.Context, at originKey, doc docsbot.Document) (docsbot.StatusView, bool) {
+	if doc.StatusMessageID == "" {
+		return docsbot.StatusView{}, false
+	}
+	view, err := d.svc.StatusViewByID(ctx, doc.UserID, doc.StatusMessageID)
+	if err != nil {
+		// The plain card is still right, only without the retry.
+		d.log.WarnContext(ctx, "load status view", "err", err, "user_id", doc.UserID, "doc_id", doc.ID)
+		return docsbot.StatusView{}, false
+	}
+	m := view.Message
+	return view, m.Kind == docsbot.StatusSingle && len(view.Lines) == 1 && m.ChatID == at.chat && m.MessageID == at.msg
 }
 
 // applyRename takes the typed name: the user's message is removed (the chat stays
@@ -219,26 +256,21 @@ func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 		d.fail(ctx, b, e.chat, "rename", err)
 	default:
 		d.log.InfoContext(ctx, "document renamed", "user_id", user, "doc_id", e.id)
-		orig := d.origin(e.chat, e.msg)
-		if card.Doc.BackupReason.Manual() {
-			d.editCardText(ctx, b, e.chat, e.msg, cardText(card)+"\n"+textIndependentEdit, d.cardKB(ctx, card, orig), orig)
-			return
-		}
-		d.showCard(ctx, b, user, e.chat, e.msg, card, orig)
+		d.showCard(ctx, b, e.at(), card, manualEditNote(card.Doc))
 	}
 }
 
 // renameHint re-arms the rename and tells, in the prompt message itself, what was wrong.
 func (d *docs) renameHint(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, hint string) {
 	d.renames.Set(tgUser, e)
-	d.out(b).Edit(ctx, e.chat, e.msg, hint, tg.WithHTML(), tg.WithKeyboard(renameCancelKeyboard(e.id)))
+	d.out(b).Edit(ctx, e.chat, e.msg, hint, renameCancelKeyboard(e.id))
 }
 
 // sendFile resends a stored file from its card.
 func (d *docs) sendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document) {
 	budget := maxRetryAfter
 	if err := d.trySendFile(ctx, b, chatID, doc, &budget); err != nil {
-		d.out(b).Send(ctx, chatID, textSendFailed, tg.WithKeyboard(d.problemKeyboard("send_file")))
+		d.out(b).Send(ctx, chatID, textSendFailed, d.problemKeyboard("send_file"))
 	}
 }
 
@@ -273,43 +305,33 @@ func (d *docs) trySendFile(ctx context.Context, b *bot.Bot, chatID int64, doc do
 	return nil
 }
 
+// sendCard sends a document's card as a new message, under header (HTML) unless
+// empty.
 func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docsbot.Card, header string) {
 	text := cardText(card)
 	if header != "" {
 		text = header + "\n\n" + text
 	}
-	d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(d.cardKB(ctx, card, "")))
+	d.out(b).Send(ctx, chatID, text, d.cardKeyboard(ctx, cardView{card: card}))
 }
 
-// editCard replaces a message with a document's card and remembers where the
-// card was opened from (orig) so "Назад" and returns survive later edits.
-func (d *docs) editCard(ctx context.Context, b *bot.Bot, chatID int64, msgID int, card docsbot.Card, orig string) {
-	d.editCardText(ctx, b, chatID, msgID, cardText(card), d.cardKB(ctx, card, orig), orig)
-}
-
-// editCardText is editCard with a prepared HTML text (the card plus a note).
-func (d *docs) editCardText(ctx context.Context, b *bot.Bot, chatID int64, msgID int, text string, kb *models.InlineKeyboardMarkup, orig string) {
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
-	d.origins.Set(originKey{chatID, msgID}, orig)
-}
-
-// cardKB is the card keyboard; a card whose sync failed on revoked access gets a
-// reconnect link in place of "Повторить".
-func (d *docs) cardKB(ctx context.Context, card docsbot.Card, orig string) *models.InlineKeyboardMarkup {
-	if !revoked(card.Doc) {
-		return cardKeyboard(card, orig, d.yandexFolder)
+// cardKeyboard is the card's keyboard with what the bot knows: the app folder on
+// Yandex Disk and, when it can give back lost access to the copy, the consent link.
+func (d *docs) cardKeyboard(ctx context.Context, v cardView) *models.InlineKeyboardMarkup {
+	v.yandexFolder = d.yandexFolder
+	if v.canReconnect() {
+		v.reconnectURL, _ = d.connectURL(ctx, v.card.Doc.UserID) // "" when it failed, logged there
 	}
-	url, _ := d.connectURL(ctx, card.Doc.UserID)
-	return cardKeyboardWith(card, orig, url, d.yandexFolder)
+	return v.keyboard()
 }
 
 // gone replaces a message about a vanished document with a way back to the catalog.
 func (d *docs) gone(ctx context.Context, b *bot.Bot, chatID int64, msgID int) {
-	d.out(b).Edit(ctx, chatID, msgID, textGone, tg.WithKeyboard(myDocsKeyboard()))
+	d.out(b).Edit(ctx, chatID, msgID, textGone, myDocsKeyboard())
 }
 
 // onOpenCard renders a document's card in place of the list/search message, with
-// a "Назад" button back to where it was opened from.
+// «К списку» back to where it was opened from.
 func (d *docs) onOpenCard(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
 	id := p.data.docID
@@ -333,5 +355,6 @@ func (d *docs) onOpenCard(ctx context.Context, b *bot.Bot, p press) {
 		// The remote check failed on our side; the card read so far is still right to show.
 		d.log.ErrorContext(ctx, "open card", "err", err, "user_id", user)
 	}
-	d.editCard(ctx, b, chatID, msgID, card, strings.Join(p.data.args, ":"))
+	d.origins.Set(p.at(), strings.Join(p.data.args, ":"))
+	d.showCard(ctx, b, p.at(), card, "")
 }

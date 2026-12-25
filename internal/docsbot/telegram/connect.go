@@ -16,25 +16,27 @@ type userLookup interface {
 	TgUserID(ctx context.Context, userID string) (int64, error)
 }
 
-// settingsReader is the part of docsbot.Service that redraws the /settings
-// screen once cloud storage is connected.
+// settingsReader is the part of docsbot.Service that redraws the settings once
+// cloud storage is connected.
 type settingsReader interface {
 	Settings(ctx context.Context, user docsbot.UserID) (docsbot.SettingsView, error)
 }
 
 // connectSettings is what NotifyConnected needs to turn the user's /settings
-// message into the connected screen.
+// message into the screen of a connected cloud.
 type connectSettings struct {
 	msgs *SettingsMessages
 	svc  settingsReader
 	info screenInfo
+	// plainEmoji: custom emoji are off, see WithConnectCustomEmoji.
+	plainEmoji bool
 }
 
 // ConnectOption tunes NotifyConnected.
 type ConnectOption func(*connectSettings)
 
 // WithConnectSettings makes NotifyConnected also redraw the /settings message the
-// user came from (remembered in msgs by the docs handlers) as the connected screen.
+// user came from (remembered in msgs by the docs handlers) in the section it shows.
 func WithConnectSettings(msgs *SettingsMessages, svc settingsReader) ConnectOption {
 	return func(c *connectSettings) { c.msgs, c.svc = msgs, svc }
 }
@@ -49,6 +51,11 @@ func WithConnectBot(username, privacyURL string, clouds []docsbot.Provider) Conn
 	}
 }
 
+// WithConnectCustomEmoji is WithCustomEmoji for the messages of NotifyConnected.
+func WithConnectCustomEmoji(on bool) ConnectOption {
+	return func(c *connectSettings) { c.plainEmoji = !on }
+}
+
 // NotifyConnected reports the committed outcome, checking the current grant
 // again before each Telegram operation.
 func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slog.Logger, opts ...ConnectOption) oauth.OnConnected {
@@ -56,7 +63,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 	for _, opt := range opts {
 		opt(&cs)
 	}
-	out := tg.NewSender(b.Client(), log)
+	out := screens{Sender: tg.NewSender(b.Client(), log), plain: cs.plainEmoji}
 	return func(ctx context.Context, notice oauth.Notice) error {
 		chatID, err := users.TgUserID(ctx, notice.UserID)
 		if err != nil {
@@ -68,7 +75,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 		cloud := cloudOf(docsbot.Provider(notice.Provider))
 		if notice.OtherAccount {
 			text := fmt.Sprintf(textStorageOtherAccount, cloud.Nom, cloud.Nom)
-			_, err := out.TrySend(ctx, chatID, text, tg.WithKeyboard(disconnectAskKeyboard(docsbot.Provider(notice.Provider))))
+			_, err := out.TrySend(ctx, chatID, text, disconnectAskKeyboard(docsbot.Provider(notice.Provider)))
 			return out.IgnoreBlocked(ctx, err)
 		}
 		if notice.Busy {
@@ -78,11 +85,12 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 			return out.IgnoreBlocked(ctx, err)
 		}
 		if notice.AccountUnknown {
-			_, err := out.TrySend(ctx, chatID, fmt.Sprintf(textStorageAccountUnknown, cloud.Nom), tg.WithKeyboard(disconnectAskKeyboard(docsbot.Provider(notice.Provider))))
+			text := troubleLine(fmt.Sprintf(textCloudAccountUnknown, cloud.Gen)) + "\n" + textCloudRenew
+			_, err := out.TrySend(ctx, chatID, text, disconnectAskKeyboard(docsbot.Provider(notice.Provider)))
 			cs.refresh(ctx, out, chatID, notice)
 			return out.IgnoreBlocked(ctx, err)
 		}
-		text := fmt.Sprintf(textDriveConnected, cloud.Title)
+		text := placeLine(fmt.Sprintf(textCloudOn, cloud.Title))
 		if notice.AccountChanged {
 			text += "\n\n" + textAccountChanged
 		}
@@ -91,27 +99,28 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", notice.UserID, "provider", notice.Provider)
 		cs.refresh(ctx, out, chatID, notice)
-		n, err := svc.NotBackedUpCount(ctx, docsbot.UserID(notice.UserID))
+		view, err := svc.Settings(ctx, docsbot.UserID(notice.UserID))
 		if err != nil {
-			return fmt.Errorf("count not backed up: %w", err)
+			return fmt.Errorf("count uploadable documents: %w", err)
 		}
+		n := view.Uploadable // what a press on the offer uploads
 		if n == 0 {
 			return nil
 		}
 		if current, err := notice.Current(ctx); err != nil || !current {
 			return err
 		}
-		_, err = out.TrySend(ctx, chatID, fmt.Sprintf(textTransferOffer, cloud.Acc, n, plural(n, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), tg.WithKeyboard(transferOfferKeyboard()))
+		_, err = out.TrySend(ctx, chatID, fmt.Sprintf(textTransferOffer, cloud.Acc, n, plural(n, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)), transferOfferKeyboard())
 		return out.IgnoreBlocked(ctx, err)
 	}
 }
 
 // refresh edits a remembered /settings message only while its grant is current.
-func (c connectSettings) refresh(ctx context.Context, out tg.Sender, chatID int64, notice oauth.Notice) {
+func (c connectSettings) refresh(ctx context.Context, out screens, chatID int64, notice oauth.Notice) {
 	if c.msgs == nil || c.svc == nil {
 		return
 	}
-	msgID, ok := c.msgs.m.Get(chatID)
+	msg, ok := c.msgs.m.Get(chatID)
 	if !ok {
 		return
 	}
@@ -126,7 +135,7 @@ func (c connectSettings) refresh(ctx context.Context, out tg.Sender, chatID int6
 	}
 	// A connected screen needs no new consent URL. Creating one here would
 	// let a stale callback initiate consent in a newer user lifecycle.
-	text, kb := renderSettings(view, "", false, c.info)
-	err = out.TryEdit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	text, kb := renderSettings(msg.section, view, "", c.info)
+	err = out.TryEdit(ctx, chatID, msg.id, text, kb)
 	out.LogFailure(ctx, slog.LevelWarn, "edit settings after connect", err, "user_id", notice.UserID)
 }

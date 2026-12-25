@@ -3,6 +3,7 @@ package docsbot
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // StatusTarget returns the user's open status message if it is still inside the
@@ -28,6 +29,11 @@ func (s *Service) OpenStatus(ctx context.Context, user UserID, chatID int64, mes
 		return StatusMessage{}, fmt.Errorf("attach document: %w", err)
 	}
 	return sm, nil
+}
+
+// UploadsRunning reports that an upload of docs other than except is not over yet.
+func UploadsRunning(docs []Document, except DocumentID) bool {
+	return slices.ContainsFunc(docs, func(d Document) bool { return d.ID != except && !d.BackupStatus.Terminal() })
 }
 
 // AttachStatus adds the document to an existing status message.
@@ -58,7 +64,7 @@ func (s *Service) StatusView(ctx context.Context, user UserID, doc DocumentID) (
 		if err != nil {
 			return StatusView{}, err
 		}
-		return StatusView{Doc: d, Chosen: b.Provider, Account: b.Account}, nil
+		return StatusView{Doc: d, Chosen: b.Provider, Active: b.Active, Account: b.Account}, nil
 	}
 	v, err := s.StatusViewByID(ctx, user, d.StatusMessageID)
 	if err != nil {
@@ -109,7 +115,10 @@ func (s *Service) StatusViewByID(ctx context.Context, user UserID, id StatusMess
 			folders[l.Category] = fid
 		}
 	}
-	v := StatusView{Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal, Chosen: b.Provider, Account: b.Account}
+	v := StatusView{
+		Grouped: true, Message: sm, Lines: lines, FolderByCat: folders, AllTerminal: allTerminal,
+		Chosen: b.Provider, Active: b.Active, Account: b.Account,
+	}
 	if sm.Kind == StatusSingle && len(lines) == 1 {
 		if v.Reminder, err = s.cardReminder(ctx, user, lines[0].ID); err != nil {
 			return StatusView{}, err
@@ -127,19 +136,27 @@ func (s *Service) SetStatusMessageID(ctx context.Context, user UserID, id Status
 	return nil
 }
 
-// RetryStatusFailed re-queues every failed upload of the user's status message
-// and returns how many were queued.
+// RetryStatusFailed re-queues every upload of the user's status message that may
+// be repeated and returns how many were queued. ErrCloudNotReady when there are
+// some, but the connection cannot take them.
 func (s *Service) RetryStatusFailed(ctx context.Context, user UserID, id StatusMessageID) (int, error) {
-	v, err := s.StatusViewByID(ctx, user, id)
+	if _, err := s.status.ByID(ctx, user, id); err != nil {
+		return 0, fmt.Errorf("load status message: %w", err)
+	}
+	docs, err := s.status.DocumentsIn(ctx, user, id)
+	if err != nil {
+		return 0, fmt.Errorf("list status documents: %w", err)
+	}
+	b, _, err := s.binding(ctx, user)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	for _, d := range v.Lines {
-		if d.BackupStatus != BackupFailed {
+	for _, d := range docs {
+		if !d.UploadRetryable() {
 			continue
 		}
-		queued, err := s.claimAndRequeue(ctx, user, d.ID)
+		queued, err := s.claimAndRequeue(ctx, user, b, d.ID, CardMessage{})
 		if err != nil {
 			return n, err
 		}

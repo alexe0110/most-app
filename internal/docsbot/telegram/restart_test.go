@@ -60,13 +60,20 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	doc := seedPassport(repo, "Паспорт", "u1")
 	id := string(doc.ID)
 
-	// origins are lost: the card opens and goes back to the catalog.
-	b.ProcessUpdate(ctx, dataCallback("d:dn:"+id))
-	require.Contains(t, sent.edits[len(sent.edits)-1], "🗂 ")
+	// origins are lost: the card and «Ещё» still open, only without a way back
+	// to the page the card came from.
+	b.ProcessUpdate(ctx, dataCallback("d:m:"+id))
+	require.Contains(t, last(sent.edits), "Сохранён")
+	for _, back := range []string{"d:cb:", "d:rnc:", "d:dn:"} {
+		b.ProcessUpdate(ctx, dataCallback(back+id))
+		require.Contains(t, last(sent.edits), "<b>Паспорт</b>")
+		require.Contains(t, last(sent.editMarkups), telegram.BtnCardMore)
+		require.NotContains(t, last(sent.editMarkups), telegram.BtnToList)
+	}
 
 	// searches are lost: "back to search" falls back to the catalog.
 	b.ProcessUpdate(ctx, dataCallback("d:sb"))
-	require.Contains(t, sent.edits[len(sent.edits)-1], "Твои документы")
+	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextCatalogTitle, 1))
 
 	// an album picker pressed after restart for an album that no longer exists.
 	b.ProcessUpdate(ctx, dataCallback("d:ga:missing:"+string(docsbot.CatPassport)))
@@ -81,15 +88,50 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	expires := time.Now().AddDate(1, 0, 0).Format("20060102")
 	b.ProcessUpdate(ctx, dataCallback("d:rms:"+id+":"+expires+":0"))
 	require.Len(t, repo.Reminders.Scheduled(), 1)
-	require.Contains(t, sent.edits[len(sent.edits)-1], "⏰ Напомню ")
+	require.Contains(t, sent.edits[len(sent.edits)-1], "Напомню ")
 
 	// the copy check died with the old process: its «Остановить» shows the
-	// settings again, and a new check is not refused as already running.
+	// cloud section again, and a new check is not refused as already running.
 	b.ProcessUpdate(ctx, dataCallback("d:cks"))
-	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextSettingsTotal, 1))
+	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextCloudNoAccess, "к Google Диску"))
+	require.Contains(t, last(sent.editMarkups), "d:dca")
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
 	require.NotContains(t, sent.answers, telegram.ToastCheckRunning)
 	require.Contains(t, sent.edits[len(sent.edits)-1], telegram.TextCheckNotConnected)
+}
+
+// The bot no longer knows which message shows the settings: its buttons work as
+// before, and the first press makes the message known to the OAuth return again.
+func TestRestart_settingsMessageIsForgotten(t *testing.T) {
+	tests := []struct {
+		name  string
+		press string // on the settings sent before the restart, then the OAuth return
+		want  string // the message redrawn on the return; "" for none
+	}{
+		{"straight from OAuth", "", ""},
+		{"after a press", "d:st:c", "7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := telegram.NewSettingsMessages()
+			if tt.press != "" {
+				b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
+				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(tt.press))
+				require.Equal(t, []int{7}, sent.editIDs)
+			}
+			e := newNotifierEnv(t)
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithConnectSettings(msgs, e.svc))
+
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
+
+			require.Len(t, e.api.callsOf("sendMessage"), 1, "the user learns of the connection anyway")
+			var redrawn string
+			for _, edit := range e.api.callsOf("editMessageText") {
+				redrawn += edit.messageID
+			}
+			require.Equal(t, tt.want, redrawn)
+		})
+	}
 }
 
 func TestRestart_deleteWordWithoutArmedConfirmationIsASearch(t *testing.T) {

@@ -53,10 +53,13 @@ func reminderBot(t *testing.T) (*bot.Bot, *capture, *docsbottest.FakeRepo, docsb
 	return b, sent, repo, doc
 }
 
-// The whole path: ⏰ asks for the date, wrong dates get their hint and the
-// prompt keeps waiting, a good one offers the leads, a lead saves the reminder
-// and the card shows it; the card's ⏰ then opens the reminder screen, where
-// the lead and the date can change and the reminder can go.
+// exampleDate is the date the prompts show the format with.
+func exampleDate() string { return fmt.Sprintf("31.12.%d", serviceToday().Year()+1) }
+
+// The whole path: «Указать срок» asks for the date, wrong dates get their hint
+// and the prompt keeps waiting, a good one offers the leads, a lead saves the
+// reminder and the card shows it; «Срок и напоминание» then opens the reminder
+// screen, where the lead and the date can change and the reminder can go.
 func TestReminder_addInspectChangeRemove(t *testing.T) {
 	b, sent, repo, doc := reminderBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -65,20 +68,21 @@ func TestReminder_addInspectChangeRemove(t *testing.T) {
 	leap, common := leapAhead()
 	leapDay := fmt.Sprintf("29.02.%d", leap)
 
-	b.ProcessUpdate(ctx, dataCallback("d:oc:"+id))
+	b.ProcessUpdate(ctx, dataCallback("d:m:"+id))
 	require.Contains(t, last(sent.editMarkups), telegram.BtnReminderAdd)
 	require.Contains(t, last(sent.editMarkups), "d:rm:"+id)
 
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+id))
-	require.Equal(t, telegram.TextExpiryPrompt, last(sent.edits))
+	require.Equal(t, fmt.Sprintf(telegram.TextExpiryPrompt, exampleDate()), last(sent.edits))
 	require.Contains(t, last(sent.editMarkups), "d:rnc:"+id, "«Отмена»")
 
 	for _, tt := range []struct{ text, hint string }{
-		{"завтра", telegram.TextExpiryFormat},
+		{"завтра", fmt.Sprintf(telegram.TextExpiryFormat, exampleDate())},
 		{fmt.Sprintf("31.02.%d", common), telegram.TextExpiryNoSuchDate},
 		{fmt.Sprintf("29.02.%d", common), telegram.TextExpiryNoSuchDate},
 		{today.Format("02.01.2006"), telegram.TextExpiryPast},
 		{today.AddDate(0, 0, -1).Format("02.01.2006"), telegram.TextExpiryPast},
+		{today.AddDate(docsbot.MaxExpiryYears, 0, 1).Format("02.01.2006"), fmt.Sprintf(telegram.TextExpiryTooFar, docsbot.MaxExpiryYears)},
 	} {
 		b.ProcessUpdate(ctx, textUpdateID(50, tt.text))
 		require.Equal(t, tt.hint, last(sent.edits), tt.text)
@@ -87,21 +91,23 @@ func TestReminder_addInspectChangeRemove(t *testing.T) {
 	require.Empty(t, repo.Reminders.Scheduled(), "nothing saved yet")
 
 	b.ProcessUpdate(ctx, textUpdateID(51, leapDay))
-	require.Contains(t, last(sent.edits), "Срок: "+leapDay+". Когда напомнить? Время — 10:00 по ")
+	require.Equal(t, "🔔 <b>Когда напомнить?</b>\nСрок действия — "+leapDay+"\nНапомню в 10:00 по Алматы.", telegram.Glyphs(last(sent.edits)))
 	leads := last(sent.editMarkups)
 	require.Contains(t, leads, fmt.Sprintf("За 30 дней · 30.01.%d", leap))
 	require.Contains(t, leads, "В день срока · "+leapDay)
 	require.Contains(t, leads, fmt.Sprintf("d:rms:%s:%d0229:30", id, leap))
 
 	b.ProcessUpdate(ctx, dataCallback(fmt.Sprintf("d:rms:%s:%d0229:30", id, leap)))
-	require.Contains(t, last(sent.edits), fmt.Sprintf("⏰ Напомню 30.01.%d в 10:00 (", leap))
-	require.Contains(t, last(sent.editMarkups), telegram.BtnReminderUntil+leapDay)
+	quote := "<blockquote>📅 <b>Действует до " + leapDay + "</b>\n🔔 Напомню %s в 10:00 (Алматы)</blockquote>"
+	require.Equal(t, "🪪 <b>Паспорт</b>\nПаспорт и ID\n\n"+fmt.Sprintf(quote, fmt.Sprintf("30.01.%d", leap))+"\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
 	first, ok := repo.Reminders.Get(doc.ID)
 	require.True(t, ok)
 	require.Equal(t, 30, first.LeadDays)
 
+	b.ProcessUpdate(ctx, dataCallback("d:m:"+id))
+	require.Contains(t, last(sent.editMarkups), telegram.BtnReminderEdit)
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+id))
-	require.Contains(t, last(sent.edits), "«Паспорт» — срок до "+leapDay+".")
+	require.Equal(t, "🪪 <b>Паспорт</b>\n\n"+fmt.Sprintf(quote, fmt.Sprintf("30.01.%d", leap)), telegram.Glyphs(last(sent.edits)))
 	screen := last(sent.editMarkups)
 	for _, data := range []string{"d:rmd:" + id, fmt.Sprintf("d:rml:%s:%d0229", id, leap), "d:rmx:" + id, "d:cb:" + id} {
 		require.Contains(t, screen, data)
@@ -109,19 +115,18 @@ func TestReminder_addInspectChangeRemove(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback(fmt.Sprintf("d:rml:%s:%d0229", id, leap)))
 	b.ProcessUpdate(ctx, dataCallback(fmt.Sprintf("d:rms:%s:%d0229:7", id, leap)))
-	require.Contains(t, last(sent.edits), fmt.Sprintf("⏰ Напомню 22.02.%d в 10:00", leap))
+	require.Contains(t, telegram.Glyphs(last(sent.edits)), fmt.Sprintf(quote, fmt.Sprintf("22.02.%d", leap)))
 	second, _ := repo.Reminders.Get(doc.ID)
 	require.Greater(t, second.Version, first.Version, "an edit is a new version")
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmd:"+id))
-	require.Equal(t, telegram.TextExpiryPrompt, last(sent.edits))
+	require.Equal(t, fmt.Sprintf(telegram.TextExpiryPrompt, exampleDate()), last(sent.edits))
 	b.ProcessUpdate(ctx, textUpdateID(52, fmt.Sprintf("31.12.%d", leap)))
 	b.ProcessUpdate(ctx, dataCallback("d:cb:"+id)) // «Отмена» on the leads
-	require.Contains(t, last(sent.edits), fmt.Sprintf("⏰ Напомню 22.02.%d", leap), "cancel keeps the reminder")
+	require.Contains(t, telegram.Glyphs(last(sent.edits)), fmt.Sprintf(quote, fmt.Sprintf("22.02.%d", leap)), "cancel keeps the reminder")
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmx:"+id))
-	require.NotContains(t, last(sent.edits), "⏰")
-	require.Contains(t, last(sent.editMarkups), telegram.BtnReminderAdd)
+	require.Equal(t, "🪪 <b>Паспорт</b>\nПаспорт и ID\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
 	_, ok = repo.Reminders.Get(doc.ID)
 	require.False(t, ok)
 }
@@ -133,7 +138,7 @@ func TestReminder_cancelPrompt(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
 	b.ProcessUpdate(ctx, dataCallback("d:rnc:"+string(doc.ID)))
-	require.Contains(t, last(sent.edits), "🗂 ")
+	require.Equal(t, "🪪 <b>Паспорт</b>\nПаспорт и ID\n\n☁️ Telegram", telegram.Glyphs(last(sent.edits)))
 
 	b.ProcessUpdate(ctx, textUpdate(fmt.Sprintf("31.12.%d", serviceToday().Year()+1)))
 	require.Empty(t, repo.Reminders.Scheduled())
@@ -212,7 +217,7 @@ func TestReminder_staleButtons(t *testing.T) {
 	}
 }
 
-// /list shows «⏰ Сроки (N)»; the page lists the expiries with their dates and
+// /list shows «Сроки · N»; the page lists the expiries with their dates and
 // opens a card that leads back to it.
 func TestReminder_upcomingList(t *testing.T) {
 	b, sent, repo, doc := reminderBot(t)
@@ -221,15 +226,18 @@ func TestReminder_upcomingList(t *testing.T) {
 
 	b.ProcessUpdate(ctx, commandUpdate("list"))
 	require.NotContains(t, last(sent.markups), "d:rmu", "no expiries, no row")
+	b.ProcessUpdate(ctx, dataCallback("d:rmu")) // the button of an older catalog
+	require.Contains(t, last(sent.edits), telegram.TextUpcomingEmpty)
+	require.Equal(t, []string{"d:lb"}, buttonDatas(t, last(sent.editMarkups)))
 
 	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires.Format("20060102")+":0"))
 	require.Len(t, repo.Reminders.Scheduled(), 1)
 	b.ProcessUpdate(ctx, commandUpdate("list"))
-	require.Contains(t, last(sent.markups), fmt.Sprintf(telegram.TextUpcomingCount, 1))
+	require.Contains(t, last(sent.markups), fmt.Sprintf(telegram.TextCatalogCount, telegram.TextUpcoming, 1))
 	require.Contains(t, last(sent.markups), "d:rmu")
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
-	require.Equal(t, telegram.TextUpcomingTitle, last(sent.edits))
+	require.Equal(t, "📅 "+telegram.TextUpcomingTitle, telegram.Glyphs(last(sent.edits)))
 	require.Contains(t, last(sent.editMarkups), expires.Format("02.01.2006")+" · Паспорт")
 	require.Contains(t, last(sent.editMarkups), "d:oc:"+string(doc.ID)+":u")
 
@@ -249,14 +257,16 @@ func TestReminder_closedDoesNotClaimDelivery(t *testing.T) {
 	require.True(t, closed)
 
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
-	require.Contains(t, last(sent.edits), "Новых напоминаний пока нет.")
+	require.Contains(t, last(sent.edits), "Время напоминания прошло.")
 	require.Contains(t, last(sent.editMarkups), "d:rml:"+string(doc.ID))
+
+	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
+	require.Equal(t, []string{"d:oc:" + string(doc.ID) + ":u"}, listed(last(sent.editMarkups)), "its expiry is still ahead")
 }
 
-// A title is user text: it reaches the reminder screen as plain text, with no
-// parse mode that could read its tags, and the upcoming list shows it as a
-// bounded button label.
-func TestReminder_titleWithMarkupStaysPlain(t *testing.T) {
+// A title is user text: the reminder screen escapes it, so its tags are not
+// read, and the upcoming list shows it as a bounded button label.
+func TestReminder_titleWithMarkupIsEscaped(t *testing.T) {
 	b, sent, repo := newBot(t)
 	title := "<b>Паспорт</b> & <i>\x07" + strings.Repeat("я", 300)
 	doc := seedPassport(repo, title, "u1")
@@ -265,14 +275,14 @@ func TestReminder_titleWithMarkupStaysPlain(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires.Format("20060102")+":0"))
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
-	require.Contains(t, last(sent.edits), "<b>Паспорт</b>")
-	require.Empty(t, last(sent.editModes), "plain text: tags are not parsed")
+	require.Contains(t, last(sent.edits), "<b>&lt;b&gt;Паспорт&lt;/b&gt; &amp; &lt;i&gt;")
+	require.Equal(t, "HTML", last(sent.editModes))
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
 	var kb models.InlineKeyboardMarkup
 	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))
-	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 64)
-	require.Empty(t, last(sent.editModes))
+	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 35)
+	require.True(t, strings.Contains(kb.InlineKeyboard[0][0].Text, "<b>Паспорт"), "a label is plain text")
 }
 
 // Pressing a leads button twice, or one for a document deleted meanwhile,

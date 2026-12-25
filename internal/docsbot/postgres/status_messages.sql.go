@@ -64,8 +64,8 @@ where closed_at < $1
 
 // Global TTL purge: status messages closed before @older_than. Documents keep
 // living: documents.status_message_id is on delete set null. A message with a
-// retryable failed upload stays: its «Повторить» button looks the row up, and without it
-// the user would get a generic error.
+// retryable failed upload stays: its «Повторить загрузку» button finds the uploads to
+// repeat by the row, and without it would only answer that there is nothing to repeat.
 func (q *Queries) DeleteClosedStatusMessages(ctx context.Context, olderThan pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteClosedStatusMessages, olderThan)
 	if err != nil {

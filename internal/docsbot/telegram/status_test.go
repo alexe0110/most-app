@@ -17,13 +17,16 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
+// batchRunning heads a batch status message while uploads to Google Drive run.
+var batchRunning = fmt.Sprintf(telegram.TextStatusRunning, telegram.CloudGoogleAcc)
+
 // statusEdits keeps only edits of the batch status message.
 func statusEdits(c *capture) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []string
 	for _, e := range c.edits {
-		if strings.Contains(e, "Загружаю на Google Диск ·") {
+		if strings.Contains(e, batchRunning) {
 			out = append(out, e)
 		}
 	}
@@ -55,10 +58,9 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	pick(ctx, b, id, 11)
 
 	require.Len(t, sent.texts, 1, "the picker is edited, only the first-document hint is new")
-	require.Contains(t, sent.texts[0], "Чтобы найти его потом")
+	require.Contains(t, sent.texts[0], telegram.TextFirstDoc)
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], "🗂 ")
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStoragePending, telegram.CloudGoogleAcc))
+	require.Equal(t, "📁 <b>file0.pdf</b>\nДругое\n\n☁️ Загружаю на Google Диск…", telegram.Glyphs(sent.edits[0]))
 	require.NotEmpty(t, repo.Docs[id].StatusMessageID)
 	sm, err := repo.Status.ByID(t.Context(), docsbottest.TestUserID, repo.Docs[id].StatusMessageID)
 	require.NoError(t, err)
@@ -68,7 +70,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	expires := serviceToday().AddDate(1, 0, 0)
 	b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rms:"+string(id)+":"+expires.Format("20060102")+":0"))
 	require.Contains(t, last(sent.edits), "Напомню "+expires.Format("02.01.2006"))
-	require.Contains(t, last(sent.editMarkups), expires.Format("02.01.2006"))
+	require.Contains(t, last(sent.edits), "Загружаю на Google Диск…", "still the live status")
 }
 
 func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
@@ -86,12 +88,12 @@ func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
 	first, err := repo.Status.ByID(t.Context(), docsbottest.TestUserID, repo.Docs[ids[0]].StatusMessageID)
 	require.NoError(t, err)
 	require.Equal(t, docsbot.StatusSingle, first.Kind, "the first card stays a card")
-	require.False(t, has(sent.edits[:1], "Загружаю на Google Диск ·"))
+	require.False(t, has(sent.edits[:1], batchRunning))
 
 	batches := statusEdits(sent)
 	require.Len(t, batches, 4, "file 2 opens the batch, files 3..5 refresh it")
 	last := batches[len(batches)-1]
-	require.Contains(t, last, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 4))
+	require.Contains(t, last, "<b>Сохранил 4 документа в категории «Другое».</b>\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 4))
 
 	smIDs := map[docsbot.StatusMessageID]bool{}
 	for _, d := range repo.Docs {
@@ -126,13 +128,12 @@ func TestChooseCategory_driveOff_pickerBecomesCard(t *testing.T) {
 	}
 
 	require.Len(t, sent.edits, 3)
-	for _, e := range sent.edits {
-		require.Contains(t, e, "🗂 ")
-		require.NotContains(t, e, "✅")
+	for i, e := range sent.edits {
+		require.Equal(t, fmt.Sprintf("📁 <b>file%d.pdf</b>\nДругое\n\n☁️ Telegram", i), telegram.Glyphs(e))
 	}
 	hints := 0
 	for _, text := range sent.texts {
-		if strings.Contains(text, "Чтобы найти его потом") {
+		if strings.Contains(text, telegram.TextFirstDoc) {
 			hints++
 		}
 	}
@@ -143,9 +144,10 @@ func TestChooseCategory_driveOff_pickerBecomesCard(t *testing.T) {
 	}
 }
 
-func newSM(t *testing.T, repo *docsbottest.FakeRepo, owner docsbot.UserID) docsbot.StatusMessageID {
+// newSM opens a batch status message of the test user.
+func newSM(t *testing.T, repo *docsbottest.FakeRepo) docsbot.StatusMessageID {
 	t.Helper()
-	sm, err := repo.Status.Create(t.Context(), owner, 100, 70, docsbot.StatusBatch)
+	sm, err := repo.Status.Create(t.Context(), docsbottest.TestUserID, 100, 70, docsbot.StatusBatch)
 	require.NoError(t, err)
 	return sm.ID
 }
@@ -163,7 +165,7 @@ func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-	sm := newSM(t, repo, docsbottest.TestUserID)
+	sm := newSM(t, repo)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "bad.pdf", BackupStatus: docsbot.BackupFailed, StatusMessageID: sm})
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "ok.pdf", BackupStatus: docsbot.BackupBackedUp, RemoteID: "F", StatusMessageID: sm})
 
@@ -172,21 +174,114 @@ func TestRetryBatch_requeuesFailedAndRedraws(t *testing.T) {
 	edits := statusEdits(sent)
 	require.Len(t, edits, 1)
 	require.Contains(t, edits[0], "ok.pdf", "the transferred document stays listed")
-	require.NotContains(t, edits[0], "Не перенёс", "the failed document is back in progress")
-	require.Contains(t, edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
+	require.NotContains(t, edits[0], "bad.pdf", "the failed document is back in progress")
+	require.Contains(t, edits[0], fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
+	require.Equal(t, []string{""}, sent.answers, "no toast for a successful retry")
 }
 
-func TestRetryBatch_foreignMessageIsIgnored(t *testing.T) {
+// The number on the retry button is how many uploads the press repeats.
+func TestRetryBatch_countIsWhatItRepeats(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), "99999999-9999-9999-9999-999999999999")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	sm := newSM(t, repo)
+	failed := func(reason docsbot.BackupReason) docsbot.Document {
+		return docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: reason}
+	}
+	for _, doc := range []docsbot.Document{
+		failed(""), failed(docsbot.BackupReasonQuota), failed(docsbot.BackupReasonRevoked), failed(docsbot.BackupReasonUnavailable),
+		failed(docsbot.BackupReasonUncertain), failed(docsbot.BackupReasonManual), failed(docsbot.BackupReasonIndependent),
+		{BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1"}, {BackupStatus: docsbot.BackupBackedUp, RemoteID: "F2", SyncStatus: docsbot.SyncMissing},
+		{BackupStatus: docsbot.BackupTooLarge}, {BackupStatus: docsbot.BackupNone}, {BackupStatus: docsbot.BackupUploading},
+	} {
+		doc.UserID, doc.Status, doc.Category, doc.StatusMessageID = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther, sm
+		repo.Seed(doc)
+	}
+	elsewhere := failed(docsbot.BackupReasonQuota)
+	elsewhere.UserID, elsewhere.Status = docsbottest.TestUserID, docsbot.StatusSaved
+	elsewhere = repo.Seed(elsewhere)
+	pick(ctx, b, seedPending(repo, 1)[0], 11) // joins the open batch, which draws it
 
-	sm := newSM(t, repo, docsbottest.TestUserID)
-	bad := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "bad.pdf", BackupStatus: docsbot.BackupFailed, StatusMessageID: sm})
+	require.Equal(t, []string{"Повторить загрузку (4)"}, telegram.Labels(t, last(sent.editMarkups)))
+	before := map[docsbot.DocumentID]docsbot.Document{}
+	for id, doc := range repo.Docs {
+		before[id] = doc
+	}
 
 	b.ProcessUpdate(ctx, retryUpdate(sm))
 
-	require.Empty(t, statusEdits(sent), "someone else's batch is never redrawn")
-	require.Equal(t, docsbot.BackupFailed, repo.Docs[bad.ID].BackupStatus, "and never re-queued")
+	repeated := 0
+	for id, doc := range repo.Docs {
+		if doc.BackupStatus == before[id].BackupStatus {
+			require.False(t, id != elsewhere.ID && doc.UploadRetryable(), "left behind: %+v", doc)
+			continue
+		}
+		require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
+		require.True(t, before[id].UploadRetryable(), "%+v", before[id])
+		repeated++
+	}
+	require.Equal(t, 4, repeated)
+	require.Equal(t, docsbot.BackupFailed, repo.Docs[elsewhere.ID].BackupStatus, "another message's upload")
+	require.NotContains(t, last(sent.editMarkups), "d:rsm:", "nothing is left to repeat")
+}
+
+// A button that has outlived its failures repeats nothing: the message is drawn
+// as it is now, and the answer says so.
+func TestRetryBatch_nothingLeft(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  docsbot.Document
+		want string // the redrawn message
+	}{
+		{"uploaded meanwhile", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1"}, "<b>Загрузил 1 документ на Google Диск</b>"},
+		{"already repeated", docsbot.Document{BackupStatus: docsbot.BackupPending}, batchRunning},
+		{"the outcome is unknown", docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain}, "Не удалось проверить загрузку: «Акт»"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+			sm := newSM(t, repo)
+			tt.doc.UserID, tt.doc.Status, tt.doc.Title, tt.doc.StatusMessageID = docsbottest.TestUserID, docsbot.StatusSaved, "Акт", sm
+			doc := repo.Seed(tt.doc)
+
+			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), retryUpdate(sm))
+
+			require.Equal(t, []string{telegram.ToastNothingToRetry}, sent.answers)
+			require.Len(t, sent.edits, 1)
+			require.Contains(t, sent.edits[0], tt.want)
+			require.NotContains(t, sent.editMarkups[0], "d:rsm:")
+			require.Empty(t, sent.texts)
+			require.Equal(t, tt.doc.BackupStatus, repo.Docs[doc.ID].BackupStatus)
+		})
+	}
+}
+
+// Someone else's status message, or one the bot has forgotten since, is neither
+// redrawn nor retried.
+func TestRetryBatch_unknownMessageIsIgnored(t *testing.T) {
+	tests := []struct {
+		name, user string
+		forgotten  bool
+	}{
+		{"someone else's", "99999999-9999-9999-9999-999999999999", false},
+		{"forgotten", docsbottest.TestUserID, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+			sm := newSM(t, repo)
+			bad := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Title: "bad.pdf", BackupStatus: docsbot.BackupFailed, StatusMessageID: sm})
+			if tt.forgotten {
+				sm = "forgotten"
+			}
+
+			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), tt.user), retryUpdate(sm))
+
+			require.Empty(t, sent.edits)
+			require.Empty(t, sent.texts)
+			require.Equal(t, []string{telegram.ToastNothingToRetry}, sent.answers)
+			require.Equal(t, docsbot.BackupFailed, repo.Docs[bad.ID].BackupStatus)
+		})
+	}
 }
 
 func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
@@ -200,17 +295,7 @@ func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
 
 	require.Empty(t, sent.texts, "no per-document or extra message")
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 3))
-}
-
-func TestTransfer_nothingToTransfer(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
-
-	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
+	require.Contains(t, sent.edits[0], batchRunning+"\n\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 3))
 }
 
 func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
@@ -221,7 +306,7 @@ func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(22, "d:rta"))
 
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 1))
+	require.Contains(t, sent.edits[0], batchRunning+"\n\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 1))
 }
 
 // nudges counts the connect-Drive offers among sent messages.
@@ -275,7 +360,7 @@ func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
 
 	require.Empty(t, sent.texts, "one status message, no per-document notices")
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 0, 7))
+	require.Contains(t, sent.edits[0], batchRunning+"\n\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 7))
 	smIDs := map[docsbot.StatusMessageID]bool{}
 	for _, id := range seeded {
 		require.NotEmpty(t, repo.Docs[id].StatusMessageID)
@@ -288,18 +373,6 @@ func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
 	require.Equal(t, 21, sm.MessageID)
 }
 
-func TestRetryAll_nothingFailed(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp, Title: "x"})
-
-	b.ProcessUpdate(ctx, dataCallbackMsg(22, "d:rta"))
-
-	require.Empty(t, sent.texts)
-	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], telegram.TextNoFailed)
-}
-
 func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -308,7 +381,7 @@ func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
 
 	require.Empty(t, repo.Docs[other.ID].StatusMessageID)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
+	require.Equal(t, []string{telegram.ToastNothingToTransfer}, sent.answers)
 }
 
 func TestLogs_retryAllAndUploadStartWithoutLeaks(t *testing.T) {

@@ -60,6 +60,66 @@ type capture struct {
 	blockedChat    string              // sendMessage/copyMessage to this chat_id answer 403
 	copyDown       bool                // copyMessage(s) fail with 400
 	filesDown      bool                // sendDocument/sendPhoto fail with 400
+	messageFaults  []string            // see script
+	tries          []url.Values        // see attempts
+}
+
+// faultDropped is a scripted fault: the connection closes without an answer.
+const faultDropped = "dropped connection"
+
+// takeFault answers a sendMessage or editMessageText call with the next scripted
+// fault, an API response body or faultDropped, and reports whether it did. An
+// empty fault lets one call through, and so does an empty script.
+func takeFault(faults *[]string, w http.ResponseWriter) bool {
+	if len(*faults) == 0 {
+		return false
+	}
+	fault := (*faults)[0]
+	*faults = (*faults)[1:]
+	switch fault {
+	case "":
+		return false
+	case faultDropped:
+		panic(http.ErrAbortHandler)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, fault)
+	return true
+}
+
+// apiFault is the response body of a failed Bot API call.
+func apiFault(code int, description string) string {
+	body, _ := json.Marshal(map[string]any{"ok": false, "error_code": code, "description": description})
+	return string(body)
+}
+
+// script sets the faults of the next message calls, see takeFault. It and
+// attempts lock: a dropped connection gives the test no other order of events.
+func (c *capture) script(faults ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.messageFaults = faults
+}
+
+// attempts are the sendMessage and editMessageText requests so far, refused
+// ones included.
+func (c *capture) attempts() []url.Values {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.tries)
+}
+
+// tryMessage records a sendMessage or editMessageText request and answers it
+// with the next scripted fault, if any.
+func (c *capture) tryMessage(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasSuffix(r.URL.Path, "/sendMessage") && !strings.HasSuffix(r.URL.Path, "/editMessageText") {
+		return false
+	}
+	_ = r.ParseMultipartForm(1 << 20)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tries = append(c.tries, r.Form)
+	return takeFault(&c.messageFaults, w)
 }
 
 // messageMethods are the calls a blocked user makes Telegram refuse.
@@ -154,7 +214,7 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 	sent := &capture{}
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sent.refuse(w, r) || sent.scriptExport(w, r) {
+		if sent.tryMessage(w, r) || sent.refuse(w, r) || sent.scriptExport(w, r) {
 			return
 		}
 		switch {
@@ -307,6 +367,15 @@ func dataCallbackMsg(msgID int, data string) *models.Update {
 			Message: &models.Message{ID: msgID, Chat: models.Chat{ID: chatID, Type: models.ChatTypePrivate}},
 		},
 	}}
+}
+
+// onPicker gives the pressed message the keyboard the press came from, as
+// Telegram reports it.
+func onPicker(u *models.Update) *models.Update {
+	u.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+		{{Text: "other", CallbackData: "d:x"}, {Text: "pressed", CallbackData: u.CallbackQuery.Data}},
+	}}
+	return u
 }
 
 // inaccessible is a press on a message Telegram no longer gives (too old).

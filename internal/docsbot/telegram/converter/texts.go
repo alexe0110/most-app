@@ -61,7 +61,7 @@ const (
 	textResultSwapped  = "Подменил файл. Категорию выбери в сообщении выше."
 	textReplaceConfirm = "Заменить оригинал этим файлом? Старую версию вернуть будет нельзя."
 	textReplaceBusy    = "Подожди, файл ещё сохраняется."
-	textReplaceMissing = "Файла нет %s. Сначала нажми «☁️ Загрузить заново» в карточке документа." // cloudLoc
+	textReplaceMissing = "Файла нет %s. Сначала нажми «Загрузить заново» в карточке документа." // cloudLoc
 
 	textAlbumTooMany = "В один PDF помещается не больше %d страниц. Сохрани фото по одному."
 	textAlbumTooBig  = "Фото в альбоме больше %d\u00A0МБ вместе — в один PDF не поместятся. Сохрани их по одному."
@@ -319,7 +319,7 @@ const (
 	btnReplaceNo         = "Отмена"
 
 	// btnInfo is the picker's «О файле» button; the docs adapter shows it.
-	btnInfo         = "ℹ️ О файле"
+	btnInfo         = "О файле"
 	btnClean        = "🧹 Очистить"
 	btnInfoBack     = "← Назад"
 	btnKeepClean    = "♻️ Заменить очищенным"

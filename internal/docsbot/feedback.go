@@ -4,11 +4,12 @@ package docsbot
 // feedback_sent event.
 type FeedbackSource string
 
-// Feedback sources: the /feedback command, the /settings button and the
-// «Сообщить о проблеме» button under an error.
+// Feedback sources: the /feedback command, the /settings and /help buttons and
+// the «Сообщить о проблеме» button under an error.
 const (
 	FeedbackCommand  FeedbackSource = "command"
 	FeedbackSettings FeedbackSource = "settings"
+	FeedbackHelp     FeedbackSource = "help"
 	FeedbackError    FeedbackSource = "error"
 )
 

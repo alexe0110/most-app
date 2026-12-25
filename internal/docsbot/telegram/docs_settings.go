@@ -13,35 +13,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// start greets the user. The button over inline results sends ?start=inline:
-// with inline mode off, the user lands on the settings screen to turn it on;
-// with it on, the user is told how to use it.
-func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
-	chatID := u.Message.Chat.ID
-	payload := startPayload(u.Message.Text)
-	if user, ok := userID(ctx); ok {
-		d.svc.Start(ctx, user, sourcePayload(payload))
-	}
-	if user, ok := userID(ctx); ok && payload == startInline {
-		view, err := d.svc.Settings(ctx, user)
-		if err != nil {
-			d.fail(ctx, b, chatID, "settings", err)
-			return
-		}
-		if !view.InlineEnabled {
-			d.sendSettings(ctx, b, chatID, user, view)
-			return
-		}
-		if d.botUsername != "" {
-			d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartInline, d.botUsername))
-			return
-		}
-	}
-	d.out(b).Send(ctx, chatID, textStart)
-}
-
-// settings shows the storage connection state, document counts, and the data
-// controls: connect, disconnect/reconnect, retry failed, export and delete.
+// settings shows the settings: the cloud, the documents and the sections.
 func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 	user, ok := userID(ctx)
 	if !ok {
@@ -53,69 +25,60 @@ func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.fail(ctx, b, chatID, "settings", err)
 		return
 	}
-	d.sendSettings(ctx, b, chatID, user, view)
+	d.sendSettings(ctx, b, chatID, settingsMain, view)
 }
 
-// sendSettings sends the /settings screen for view.
-func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, view docsbot.SettingsView) {
-	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
-	if id := d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(kb)); id != 0 {
-		d.settingsMsgs.Set(chatID, id)
+// sendSettings sends a section of the settings and remembers the message for the
+// OAuth return. It builds no consent link: the cloud section, which needs one, is
+// only opened in place (showSettings).
+func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, section settingsSection, view docsbot.SettingsView) {
+	text, kb := renderSettings(section, view, "", d.screenInfo())
+	if id := d.out(b).Send(ctx, chatID, text, kb); id != 0 {
+		d.settingsMsgs.Set(chatID, settingsMsg{id: id, section: section})
 	}
 }
 
-func (d *docs) help(ctx context.Context, b *bot.Bot, u *models.Update) {
-	d.out(b).Send(ctx, u.Message.Chat.ID, d.helpText())
-}
-
-// helpText is /help; the inline-mode line is there only when the bot username is known.
-func (d *docs) helpText() string {
-	text := textHelp
-	if d.botUsername != "" {
-		text += fmt.Sprintf(textHelpInline, d.botUsername)
-	}
-	text += textHelpFeedback + textHelpTail
-	if d.privacyURL != "" {
-		text += "\n\n" + fmt.Sprintf(textPrivacy, d.privacyURL)
-	}
-	return text
-}
-
-// screenInfo is the deployment-specific part of the settings texts.
+// screenInfo is the deployment-specific part of the help and settings texts.
 func (d *docs) screenInfo() screenInfo {
 	return screenInfo{botUsername: d.botUsername, privacyURL: d.privacyURL, clouds: d.connectClouds()}
 }
 
-// onDisconnectAsk turns the settings message into the confirmation of a disconnect.
+// showSettings puts a section of the settings in place of the pressed message
+// and remembers it for the OAuth return.
+func (d *docs) showSettings(ctx context.Context, b *bot.Bot, p press, section settingsSection) {
+	if !p.hasMsg {
+		return
+	}
+	view, err := d.svc.Settings(ctx, p.user)
+	if err != nil {
+		d.fail(ctx, b, p.chatID, "settings", err)
+		return
+	}
+	url := ""
+	if section == settingsCloud && view.Chosen != "" {
+		url, _ = d.connectURL(ctx, p.user) // logged there; the button is left out
+	}
+	text, kb := renderSettings(section, view, url, d.screenInfo())
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
+	d.settingsMsgs.Set(p.chatID, settingsMsg{id: p.msgID, section: section})
+}
+
+// onDisconnectAsk turns the settings message into the confirmation of a
+// disconnect; an old button with no cloud left to disconnect shows the section.
 func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	text := fmt.Sprintf(textDisconnectConfirm, cloudOf(d.chosenCloud(ctx, p.user)).Nom)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(disconnectConfirmKeyboard()))
-}
-
-// onSettingsBack puts the settings screen back in place of the message: a
-// declined disconnect, a copy check's result.
-func (d *docs) onSettingsBack(ctx context.Context, b *bot.Bot, p press) {
-	if !p.hasMsg {
-		return
-	}
-	d.editSettings(ctx, b, p.user, p.chatID, p.msgID)
-}
-
-// editSettings redraws a message as the /settings screen and remembers it for the OAuth return.
-func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID, chatID int64, msgID int) {
-	view, err := d.svc.Settings(ctx, user)
+	chosen, err := d.svc.ChosenStorage(ctx, p.user)
 	if err != nil {
-		d.fail(ctx, b, chatID, "settings", err)
+		d.fail(ctx, b, p.chatID, "chosen storage", err)
 		return
 	}
-	url, haveURL := d.connectURL(ctx, user)
-	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
-	d.settingsMsgs.Set(chatID, msgID)
+	if chosen == "" {
+		d.showSettings(ctx, b, p, settingsCloud)
+		return
+	}
+	d.out(b).Edit(ctx, p.chatID, p.msgID, fmt.Sprintf(textDisconnectConfirm, cloudOf(chosen).Nom), disconnectConfirmKeyboard())
 }
 
 // onDisconnect turns cloud storage off and stops pending uploads, leaving stored
@@ -137,7 +100,7 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 	}
 	d.log.InfoContext(ctx, "storage disconnected", "user_id", user, "provider", provider)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
-	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloudOf(provider).Nom), tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloudOf(provider).Nom), nil)
 }
 
 // onDeleteData arms the "type УДАЛИТЬ" confirmation and explains what is removed.
@@ -150,7 +113,7 @@ func (d *docs) onDeleteData(ctx context.Context, b *bot.Bot, p press) {
 		d.log.InfoContext(ctx, "delete data requested", "user_id", p.user)
 	}
 	d.confirms.Set(p.tgUser, struct{}{})
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textDeleteDataPrompt, confirmWord), tg.WithKeyboard(deleteDataKeyboard()))
+	d.out(b).Send(ctx, chatID, iconTrash.tag()+" "+fmt.Sprintf(textDeleteDataPrompt, confirmWord), deleteDataKeyboard())
 }
 
 // onDeleteDataNo drops the armed confirmation and turns its prompt into the cancel
@@ -165,7 +128,7 @@ func (d *docs) onDeleteDataNo(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textDeleteWrongWord, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, textDeleteWrongWord, nil)
 }
 
 // onDeleteConfirm deletes everything once the user typed the exact word.
@@ -186,26 +149,75 @@ func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, us
 	d.out(b).Send(ctx, chatID, textDataDeleted)
 }
 
-// onTransfer moves every not-yet-backed-up document to the cloud; the offer message
+// onTransfer uploads every document that is not in the cloud yet; the message
 // turns into a transfer status message.
 func (d *docs) onTransfer(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
 	if !p.hasMsg {
+		d.out(b).Answer(ctx, p.queryID)
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
-	view, ok, err := d.svc.TransferSaved(ctx, user, chatID, msgID)
+	view, ok, err := d.svc.TransferSaved(ctx, p.user, p.chatID, p.msgID)
+	if ok {
+		d.log.InfoContext(ctx, "transfer started", "user_id", p.user, "count", len(view.Lines))
+	}
+	d.showGrouped(ctx, b, p, groupedOutcome{view: view, ok: ok, err: err, what: "transfer", nothing: toastNothingToTransfer})
+}
+
+// onRetryAll re-queues every failed cloud upload, as onTransfer does.
+func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
+	if !p.hasMsg {
+		d.out(b).Answer(ctx, p.queryID)
+		return
+	}
+	view, ok, err := d.svc.RetryFailed(ctx, p.user, p.chatID, p.msgID)
+	if ok {
+		d.log.InfoContext(ctx, "retry all", "user_id", p.user, "count", len(view.Lines))
+	}
+	d.showGrouped(ctx, b, p, groupedOutcome{view: view, ok: ok, err: err, what: "retry failed", nothing: toastNothingToRetry})
+}
+
+// groupedOutcome is what came of starting a grouped upload.
+type groupedOutcome struct {
+	view    docsbot.StatusView
+	ok      bool
+	err     error
+	what    string // the action in the log and in the problem report
+	nothing string // the toast when there was nothing to upload
+}
+
+// showGrouped draws the status of a started upload and answers the callback.
+// When nothing was queued, a toast says why, and the message shows the cloud
+// section: what can be done now. It is left alone when it may be the status of
+// the uploads a first press has started: it lost the button, or some are on
+// their way. The presses of a double tap are handled in parallel, so the message
+// may still have had the button when the second one was made.
+func (d *docs) showGrouped(ctx context.Context, b *bot.Bot, p press, res groupedOutcome) {
+	toast := ""
+	defer func() { d.out(b).Answer(ctx, p.queryID, tg.WithToast(toast)) }()
+	switch {
+	case errors.Is(res.err, docsbot.ErrCloudNotReady):
+		toast = toastCloudNotReady
+	case res.err != nil:
+		d.fail(ctx, b, p.chatID, res.what, res.err)
+		return
+	case res.ok:
+		forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
+		d.redrawStatus(ctx, b, p.user, res.view)
+		return
+	default:
+		toast = res.nothing
+	}
+	if !p.onButton() {
+		return
+	}
+	view, err := d.svc.Settings(ctx, p.user)
 	if err != nil {
-		d.fail(ctx, b, chatID, "transfer", err)
+		d.fail(ctx, b, p.chatID, "settings", err)
 		return
 	}
-	if !ok {
-		text := fmt.Sprintf(textNothingToTransfer, cloudOf(d.chosenCloud(ctx, user)).Loc)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
-		return
+	if view.Pending == 0 {
+		d.showSettings(ctx, b, p, settingsCloud)
 	}
-	d.log.InfoContext(ctx, "transfer started", "user_id", user, "count", len(view.Lines))
-	d.redrawStatus(ctx, b, user, view)
 }
 
 func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
@@ -213,25 +225,7 @@ func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
-	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, tg.WithKeyboard(nil))
-}
-
-// startInline is the /start deep-link payload of the button over inline results.
-const startInline = "inline"
-
-// startPayload returns the argument of /start (?start=<payload>), "" if none.
-func startPayload(text string) string {
-	_, arg, _ := strings.Cut(text, " ")
-	return strings.TrimSpace(arg)
-}
-
-// sourcePayload is the /start argument as an acquisition source: the payload
-// the bot sends itself is navigation, not a campaign, so it carries no source.
-func sourcePayload(payload string) string {
-	if payload == startInline {
-		return ""
-	}
-	return payload
+	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, nil)
 }
 
 // isConfirmWord reports whether text is the confirmation word, in any letter case.

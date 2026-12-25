@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
-	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -17,6 +16,244 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
+
+// The sections take the place of the message and lead back to the main screen,
+// whose first form is the one of the command.
+func TestSettings_sections(t *testing.T) {
+	yandexOn := telegram.WithYandex(yandexAuth{}, "Most Files")
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true}, yandexOn)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "p", TgFileUniqueID: "u1"})
+	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "o", TgFileUniqueID: "u2", BackupStatus: docsbot.BackupPending})
+
+	b.ProcessUpdate(ctx, commandUpdate("settings"))
+	require.Equal(t, "⚙️ <b>Настройки</b>\n\n☁️ <b>Google Диск подключён</b>\nОтправка в другие чаты выключена\n\n"+
+		"<b>2 документа</b>\n• Только в Telegram — 2\n\nВ очереди на загрузку — 1", telegram.Glyphs(sent.texts[0]))
+	require.NotContains(t, sent.markups[0], "auth.example", "a consent link is built where it is offered")
+
+	tests := []struct {
+		data     string
+		want     string // how the text begins
+		wantData []string
+	}{
+		{"d:st:c", "☁️ <b>Google Диск подключён</b>", []string{"d:tr", "", "d:dca", "d:st"}}, // the link has no data
+		{"d:st:d", "📁 <b>Мои данные</b>", []string{"d:exp:s", "d:dd", "d:st"}},
+		{"d:st:i", "📤 <b>Отправка в другие чаты выключена</b>", []string{"d:inl:1", "d:st"}},
+		{"d:st", telegram.Glyphs(sent.texts[0]), buttonDatas(t, sent.markups[0])},
+		{"d:st:zzz", telegram.Glyphs(sent.texts[0]), buttonDatas(t, sent.markups[0])},
+	}
+	for _, tt := range tests {
+		t.Run(tt.data, func(t *testing.T) {
+			b.ProcessUpdate(ctx, dataCallback(tt.data))
+
+			require.True(t, strings.HasPrefix(telegram.Glyphs(last(sent.edits)), tt.want), last(sent.edits))
+			require.Equal(t, tt.wantData, buttonDatas(t, last(sent.editMarkups)))
+			require.Len(t, sent.texts, 1, "the message is edited in place")
+		})
+	}
+}
+
+// Every screen of the settings and the help is drawn whole without custom emoji.
+func TestSettingsAndHelp_iconsOff(t *testing.T) {
+	b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true},
+		telegram.WithCustomEmoji(false), telegram.WithBotUsername("most_files_bot"))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	b.ProcessUpdate(ctx, commandUpdate("start"))
+	seedPassport(repo, "Паспорт", "u1")
+	b.ProcessUpdate(ctx, commandUpdate("help"))
+	b.ProcessUpdate(ctx, commandUpdate("settings"))
+	presses := []string{"d:h:exp", "d:h:cloud", "d:h:pdf", "d:h:chats", "d:st:c", "d:st:d", "d:st:i", "d:dd", "d:ck"}
+	for _, data := range presses {
+		b.ProcessUpdate(ctx, dataCallback(data))
+	}
+
+	tries := sent.attempts()
+	require.Len(t, tries, 3+len(presses)+1, "the copy check draws two screens")
+	for _, try := range tries {
+		require.NotContains(t, try.Get("text"), "tg-emoji")
+		require.Equal(t, telegram.Glyphs(try.Get("text")), try.Get("text"))
+		require.NotContains(t, try.Get("reply_markup"), "icon_custom_emoji_id")
+	}
+}
+
+// A press that starts no upload says why, claims nothing and shows the cloud
+// section, where the user sees what can be done; the same button works as soon
+// as the cloud does.
+func TestGroupedUpload_cloudNotReady(t *testing.T) {
+	saved := docsbot.Document{BackupStatus: docsbot.BackupNone}
+	failed := docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}
+	tests := []struct {
+		data string
+		doc  docsbot.Document
+	}{
+		{"d:try", saved}, {"d:tr", saved}, {"d:try", failed}, {"d:rta", failed},
+	}
+	wantScreen := map[string]string{
+		"disconnected":    "☁️ <b>Облако не подключено</b>",
+		"access lost":     "⚠️ <b>Нет доступа к Google Диску</b>",
+		"account unknown": "⚠️ <b>Не удалось проверить аккаунт Google Диска</b>",
+	}
+	for _, tt := range tests {
+		for _, cloud := range docsbottest.UnreadyClouds() {
+			t.Run(tt.data+"/"+string(tt.doc.BackupStatus)+"/"+cloud.Name, func(t *testing.T) {
+				b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				tt.doc.UserID, tt.doc.Status, tt.doc.Category, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther, "Полис"
+				doc := repo.Seed(tt.doc)
+				cloud.Set(repo)
+
+				b.ProcessUpdate(ctx, onPicker(dataCallback(tt.data)))
+
+				require.Equal(t, doc, repo.Docs[doc.ID], "nothing is claimed")
+				require.Equal(t, []string{telegram.ToastCloudNotReady}, sent.answers)
+				require.Empty(t, sent.texts)
+				require.Len(t, sent.edits, 1)
+				require.True(t, strings.HasPrefix(telegram.Glyphs(sent.edits[0]), wantScreen[cloud.Name]), sent.edits[0])
+				require.Equal(t, "d:st", last(buttonDatas(t, sent.editMarkups[0])))
+				require.NotContains(t, sent.editMarkups[0], `"`+tt.data+`"`, "no button that would do nothing")
+
+				repo.Reconnect()
+				b.ProcessUpdate(ctx, dataCallback(tt.data))
+
+				require.Equal(t, "", last(sent.answers))
+				require.Contains(t, last(sent.edits), batchRunning)
+				require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
+			})
+		}
+	}
+}
+
+// The number on an upload button of the cloud section is what its press
+// claims, whatever else the library holds.
+func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	docs := []docsbot.Document{
+		{BackupStatus: docsbot.BackupNone},
+		{BackupStatus: docsbot.BackupNone},
+		{BackupStatus: docsbot.BackupPending},
+		{BackupStatus: docsbot.BackupUploading},
+		{BackupStatus: docsbot.BackupTooLarge},
+		{BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, RemoteID: "r1"},
+		{BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, RemoteID: "r2", SyncStatus: docsbot.SyncMissing},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent, BackupProvider: yandex, RemoteID: "app:/a"},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonManual},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonRevoked},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUnavailable},
+		{BackupStatus: docsbot.BackupFailed},
+	}
+	buttons := []struct {
+		label, data string
+		want        int
+	}{
+		{telegram.BtnRetryUpload, "d:rta", 4},
+		{telegram.BtnUploadAll, "d:tr", 6},
+	}
+	for _, chosen := range []docsbot.Provider{google, yandex} {
+		for _, button := range buttons {
+			t.Run(string(chosen)+"/"+button.data, func(t *testing.T) {
+				cloud := docsbottest.FakeStorage{IsConnected: true}
+				b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud))
+				repo.Chosen = chosen
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				for i, doc := range docs {
+					doc.UserID, doc.Status, doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, fmt.Sprint("d", i)
+					repo.Seed(doc)
+				}
+				before := maps.Clone(repo.Docs)
+
+				b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+				require.Contains(t, telegram.Labels(t, last(sent.editMarkups)), fmt.Sprintf("%s (%d)", button.label, button.want))
+				b.ProcessUpdate(ctx, dataCallback(button.data))
+
+				claimed := 0
+				for id, doc := range repo.Docs {
+					if doc.BackupStatus != before[id].BackupStatus {
+						require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
+						claimed++
+					}
+				}
+				require.Equal(t, button.want, claimed)
+				require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, button.want))
+			})
+		}
+	}
+}
+
+// A press that finds nothing to upload says so. The message shows the cloud
+// section only when it cannot be the status of uploads started from it.
+func TestGroupedUpload_nothingToDo(t *testing.T) {
+	const none, pending, done = docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupBackedUp
+	tests := []struct {
+		name       string
+		data       string
+		status     docsbot.BackupStatus
+		lostButton bool
+		wantToast  string
+		wantScreen bool
+	}{
+		{"stale offer", "d:try", done, false, telegram.ToastNothingToTransfer, true},
+		{"stale upload button", "d:tr", done, false, telegram.ToastNothingToTransfer, true},
+		{"stale retry button", "d:rta", done, false, telegram.ToastNothingToRetry, true},
+		{"nothing failed", "d:rta", none, false, telegram.ToastNothingToRetry, true},
+		{"offer, uploads on their way", "d:try", pending, false, telegram.ToastNothingToTransfer, false},
+		{"upload button, uploads on their way", "d:tr", pending, false, telegram.ToastNothingToTransfer, false},
+		{"retry button, uploads on their way", "d:rta", pending, false, telegram.ToastNothingToRetry, false},
+		{"the message became a status, all uploaded", "d:tr", done, true, telegram.ToastNothingToTransfer, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: tt.status, Title: "x"})
+			press := dataCallback(tt.data)
+			if !tt.lostButton {
+				press = onPicker(press)
+			}
+
+			b.ProcessUpdate(ctx, press)
+
+			require.Equal(t, doc, repo.Docs[doc.ID])
+			require.Equal(t, []string{tt.wantToast}, sent.answers)
+			require.Empty(t, sent.texts)
+			if !tt.wantScreen {
+				require.Empty(t, sent.edits)
+				return
+			}
+			require.Len(t, sent.edits, 1)
+			require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextCloudOn, telegram.CloudGoogleNom))
+		})
+	}
+}
+
+// The second press of a double tap leaves the live status the first one drew,
+// and the return from the consent page does not take it for the settings.
+func TestGroupedUpload_doubleTap(t *testing.T) {
+	for _, data := range []string{"d:try", "d:tr", "d:rta"} {
+		t.Run(data, func(t *testing.T) {
+			msgs := telegram.NewSettingsMessages()
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true}, telegram.WithSettingsMessages(msgs))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for range 2 {
+				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, Title: "x"})
+			}
+			b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+
+			b.ProcessUpdate(ctx, onPicker(dataCallback(data)))
+			b.ProcessUpdate(ctx, onPicker(dataCallback(data)))
+
+			require.Len(t, sent.edits, 2, "the section, then the status")
+			require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, 2))
+			require.Contains(t, []string{telegram.ToastNothingToTransfer, telegram.ToastNothingToRetry}, last(sent.answers))
+
+			e := newNotifierEnv(t)
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithConnectSettings(msgs, e.svc))
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
+			require.Empty(t, e.api.callsOf("editMessageText"))
+		})
+	}
+}
 
 func TestDeleteData_revokeFailureStillConfirms(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{RevokeErr: errors.New("google down"), DisconnectErr: errors.New("google down")})
@@ -59,19 +296,6 @@ func TestConnectIntro_driveFolder(t *testing.T) {
 	require.True(t, has(sent.texts, "«Most Docs Test»"), "sent %q", sent.texts)
 }
 
-func TestSettings_showsCountsAndControls(t *testing.T) {
-	b, sent, repo := newBot(t)
-	repo.Chosen = ""
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, Title: "p", TgFileUniqueID: "u1"})
-	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "o", TgFileUniqueID: "u2"})
-
-	b.ProcessUpdate(ctx, commandUpdate("settings"))
-
-	require.True(t, has(sent.texts, "Облако: не подключено"), "sent %q", sent.texts)
-	require.True(t, has(sent.texts, fmt.Sprintf(telegram.TextSettingsTotal, 2)), "sent %q", sent.texts)
-}
-
 func TestDeleteData_confirmation(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -93,61 +317,22 @@ func TestDeleteData_confirmation(t *testing.T) {
 	require.Empty(t, repo.Docs, "data deleted after the exact word")
 }
 
-func TestDeleteData_promptOffersExportFirst(t *testing.T) {
+// The prompt says what goes and what stays, before the word is typed.
+func TestDeleteData_prompt(t *testing.T) {
 	b, sent, _ := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
 	b.ProcessUpdate(ctx, dataCallback("d:dd"))
 
 	require.Len(t, sent.texts, 1)
-	require.Contains(t, sent.texts[0], "УДАЛИТЬ")
-	require.Contains(t, sent.texts[0], "/export")
-	require.Contains(t, sent.markups[0], "d:exp")
-	require.Contains(t, sent.markups[0], telegram.BtnExportAll)
-	require.Equal(t, "📤 Прислать все документы", telegram.BtnExportAll, "export uses the same icon as the other export buttons")
-}
-
-func startUpdate(payload string) *models.Update {
-	u := textUpdate("/start " + payload)
-	u.Message.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Offset: 0, Length: len("/start")}}
-	return u
-}
-
-func TestStart_recordsSource(t *testing.T) {
-	yes := true
-	const greeting = "Привет! Я Most Files"
-	tests := []struct {
-		name     string
-		payload  string
-		chosen   docsbot.Provider
-		want     docsbot.EventProps
-		wantText string
-	}{
-		{"campaign", "ad_1", docsbot.ProviderGoogle, docsbot.EventProps{Source: "ad_1", New: &yes}, greeting},
-		{"no payload", "", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
-		{"malformed payload", "Ad-1", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, greeting},
-		{"inline button is navigation: a new user gets the switch", "inline", docsbot.ProviderGoogle, docsbot.EventProps{New: &yes}, "Документов: 0"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{}))
-			repo.Chosen = tt.chosen
-
-			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate(tt.payload))
-
-			require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventStart, Props: tt.want}}, repo.Events)
-			require.True(t, has(sent.texts, tt.wantText), "sent %q", sent.texts)
-		})
-	}
-}
-
-func TestStart_eventFailureStillGreets(t *testing.T) {
-	b, sent, repo := newBot(t)
-	repo.EventsErr = errors.New("db down")
-
-	b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), startUpdate("ad_1"))
-
-	require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
+	require.Equal(t, "🗑️ <b>Удалить все твои данные?</b>\n"+
+		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n"+
+		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n"+
+		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n"+
+		"Чтобы подтвердить, пришли слово <b>УДАЛИТЬ</b>. Любой другой текст отменит удаление.", telegram.Glyphs(sent.texts[0]))
+	require.Equal(t, []string{"HTML"}, sent.sendModes)
+	require.Equal(t, []string{"📤 " + telegram.BtnExportAll, telegram.BtnCancel}, telegram.Labels(t, sent.markups[0]))
+	require.Equal(t, []string{"d:exp", "d:ddn"}, buttonDatas(t, sent.markups[0]))
 }
 
 func TestDeleteData_confirmWordIgnoresCaseAndSpaces(t *testing.T) {
@@ -185,6 +370,25 @@ func TestDeleteData_confirmWordIgnoresCaseAndSpaces(t *testing.T) {
 			}
 			require.Len(t, repo.Docs, 1, "data intact")
 			require.False(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
+		})
+	}
+}
+
+// The confirmation word goes to the deletion asked for last, not to a prompt
+// armed before it.
+func TestDeleteData_wordGoesBeforeAnArmedPrompt(t *testing.T) {
+	for name, arm := range map[string]string{"rename": "d:rn:", "expiry date": "d:rm:"} {
+		t.Run(name, func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Паспорт", "u1")
+			b.ProcessUpdate(ctx, dataCallback(arm+string(doc.ID)))
+			b.ProcessUpdate(ctx, dataCallback("d:dd"))
+
+			b.ProcessUpdate(ctx, textUpdate("УДАЛИТЬ"))
+
+			require.NotContains(t, repo.Docs, doc.ID)
+			require.True(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
 		})
 	}
 }
@@ -233,7 +437,9 @@ func TestDeleteData_otherWordWithoutPromptIsASearch(t *testing.T) {
 
 	b.ProcessUpdate(ctx, textUpdate("удалить после"))
 
-	require.Equal(t, []string{fmt.Sprintf(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne)}, sent.snapshot(&sent.texts))
+	texts := sent.snapshot(&sent.texts)
+	require.Len(t, texts, 1)
+	require.Equal(t, found(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), telegram.Glyphs(texts[0]))
 }
 
 func TestDeleteData_cancelButton(t *testing.T) {
@@ -283,114 +489,4 @@ func TestDeleteData_cancelButtonAfterDeletionDoesNotPromiseTheData(t *testing.T)
 	b.ProcessUpdate(ctx, dataCallback("d:ddn"))
 
 	require.NotContains(t, strings.Join(sent.snapshot(&sent.edits), "\n"), "данные на месте")
-}
-
-func TestHelp_optionalLines(t *testing.T) {
-	tests := []struct {
-		name        string
-		opts        []telegram.Option
-		wantInline  bool
-		wantPrivacy bool
-	}{
-		{"no options", nil, false, false},
-		{"empty username and url", []telegram.Option{telegram.WithBotUsername(""), telegram.WithPrivacyURL("")}, false, false},
-		{"username", []telegram.Option{telegram.WithBotUsername("most_files_bot")}, true, false},
-		{"privacy url", []telegram.Option{telegram.WithPrivacyURL("https://most.example/privacy")}, false, true},
-		{"both", []telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithPrivacyURL("https://most.example/privacy")}, true, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
-
-			b.ProcessUpdate(t.Context(), commandUpdate("help"))
-
-			require.Len(t, sent.texts, 1)
-			text := sent.texts[0]
-			require.Equal(t, tt.wantInline, strings.Contains(text, "@most_files_bot"), text)
-			require.Equal(t, tt.wantPrivacy, strings.Contains(text, fmt.Sprintf(telegram.TextPrivacy, "https://most.example/privacy")), text)
-			require.NotContains(t, text, "%!", "no broken format verbs")
-			require.NotContains(t, text, "%s")
-			require.NotContains(t, text, "@\n", "no empty username")
-			require.LessOrEqual(t, utf8.RuneCountInString(text), 4096, "fits one Telegram message")
-			require.True(t, strings.HasSuffix(text, "ещё и там.") || tt.wantPrivacy, "the closing line stays last without a privacy url")
-		})
-	}
-}
-
-func TestSettings_optionalLinesAndEscaping(t *testing.T) {
-	tests := []struct {
-		name     string
-		opts     []telegram.Option
-		contains []string
-		absent   []string
-	}{
-		{
-			"no options", nil,
-			[]string{"Документов: 0"},
-			[]string{"@", "Как я обращаюсь с данными"},
-		},
-		{
-			"username and url",
-			[]telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithPrivacyURL("https://most.example/privacy")},
-			[]string{
-				"🔗 Отправка из любого чата: набери @most_files_bot и слово из названия — список документов видишь только ты.",
-				"Выбранный документ уйдёт в этот чат, и его увидят все участники.",
-				"Поиск здесь, в чате с ботом, работает и без этого.",
-				"Как я обращаюсь с данными: https://most.example/privacy",
-			},
-			nil,
-		},
-		{
-			"url with a query string is escaped for HTML",
-			[]telegram.Option{telegram.WithPrivacyURL("https://most.example/privacy?a=1&b=<2>")},
-			[]string{"https://most.example/privacy?a=1&amp;b=&lt;2&gt;"},
-			[]string{"b=<2>"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-			b.ProcessUpdate(ctx, commandUpdate("settings"))
-
-			require.Len(t, sent.texts, 1)
-			text := sent.texts[0]
-			require.Equal(t, "HTML", sent.sendModes[0])
-			for _, want := range tt.contains {
-				require.Contains(t, text, want, text)
-			}
-			for _, no := range tt.absent {
-				require.NotContains(t, text, no)
-			}
-			require.LessOrEqual(t, utf8.RuneCountInString(text), 4096)
-		})
-	}
-}
-
-func TestStart_inlineHintNeedsTheBotUsername(t *testing.T) {
-	start := func(text string) *models.Update {
-		u := textUpdate(text)
-		u.Message.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Offset: 0, Length: len("/start")}}
-		return u
-	}
-	tests := []struct {
-		name string
-		opts []telegram.Option
-		want string
-	}{
-		{"with username", []telegram.Option{telegram.WithBotUsername("most_files_bot")}, "Набери @most_files_bot и слово из названия"},
-		{"without username the plain greeting", nil, "Привет! Я Most Files"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
-			inlineOn(repo)
-
-			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
-
-			require.Len(t, sent.texts, 1)
-			require.Contains(t, sent.texts[0], tt.want)
-		})
-	}
 }
