@@ -208,7 +208,7 @@ func reconnectKeyboard(url string) *models.InlineKeyboardMarkup {
 // or cancel.
 func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: btnExportAll, CallbackData: docCB(actExport, "")}},
+		{iconSend.on(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "")})},
 		{{Text: btnCancel, CallbackData: docCB(actDeleteDataNo, "")}},
 	}}
 }
@@ -216,15 +216,6 @@ func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 // exportMoreKeyboard continues the export from where this page ended.
 func exportMoreKeyboard(exp docsbot.Export) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: fmt.Sprintf(btnExportMore, exp.NextPage()), CallbackData: exportMoreCB(exp.Next)},
+		iconSend.on(models.InlineKeyboardButton{Text: fmt.Sprintf(btnExportMore, exp.NextPage()), CallbackData: exportMoreCB(exp.Next)}),
 	}}}
-}
-
-// inlineToggleRow is the «send from any chat» switch: it shows the current state,
-// a tap asks for the opposite one.
-func inlineToggleRow(enabled bool) []models.InlineKeyboardButton {
-	if enabled {
-		return []models.InlineKeyboardButton{{Text: btnInlineOn, CallbackData: docCB(actInline, "", "0")}}
-	}
-	return []models.InlineKeyboardButton{{Text: btnInlineOff, CallbackData: docCB(actInline, "", "1")}}
 }

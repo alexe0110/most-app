@@ -91,12 +91,47 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Напомню ")
 
 	// the copy check died with the old process: its «Остановить» shows the
-	// settings again, and a new check is not refused as already running.
+	// cloud section again, and a new check is not refused as already running.
 	b.ProcessUpdate(ctx, dataCallback("d:cks"))
-	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextSettingsTotal, 1))
+	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextCloudNoAccess, "к Google Диску"))
+	require.Contains(t, last(sent.editMarkups), "d:dca")
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
 	require.NotContains(t, sent.answers, telegram.ToastCheckRunning)
 	require.Contains(t, sent.edits[len(sent.edits)-1], telegram.TextCheckNotConnected)
+}
+
+// The bot no longer knows which message shows the settings: its buttons work as
+// before, and the first press makes the message known to the OAuth return again.
+func TestRestart_settingsMessageIsForgotten(t *testing.T) {
+	tests := []struct {
+		name  string
+		press string // on the settings sent before the restart, then the OAuth return
+		want  string // the message redrawn on the return; "" for none
+	}{
+		{"straight from OAuth", "", ""},
+		{"after a press", "d:st:c", "7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := telegram.NewSettingsMessages()
+			if tt.press != "" {
+				b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
+				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(tt.press))
+				require.Equal(t, []int{7}, sent.editIDs)
+			}
+			e := newNotifierEnv(t)
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler), telegram.WithConnectSettings(msgs, e.svc))
+
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
+
+			require.Len(t, e.api.callsOf("sendMessage"), 1, "the user learns of the connection anyway")
+			var redrawn string
+			for _, edit := range e.api.callsOf("editMessageText") {
+				redrawn += edit.messageID
+			}
+			require.Equal(t, tt.want, redrawn)
+		})
+	}
 }
 
 func TestRestart_deleteWordWithoutArmedConfirmationIsASearch(t *testing.T) {

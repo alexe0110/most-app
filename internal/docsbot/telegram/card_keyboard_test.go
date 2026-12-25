@@ -97,6 +97,10 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {btnReupload}, {more}}},
 		{"file gone, no cloud to upload it to", in(google, docsbot.SyncMissing, ""), "", func(v *cardView) { v.card.CanUpload = false },
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram. Чтобы повторить загрузку, проверь облако в /settings.", [][]string{{send}, {more}}},
+		{"file gone from Google while Yandex is chosen", in(google, docsbot.SyncMissing, ""), yandex, nil,
+			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {more}}},
+		{"file gone from Google, no access to the chosen Yandex", in(google, docsbot.SyncMissing, ""), yandex, func(v *cardView) { v.card.CanUpload = false },
+			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {more}}},
 
 		{"another account", in(google, docsbot.SyncOK, ""), google, func(v *cardView) { v.card.OtherAccount = true },
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
@@ -300,4 +304,15 @@ func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
 			require.Empty(t, row[0].CallbackData)
 		})
 	}
+}
+
+// buttonTargets are where the buttons lead, per row: the callback data or the URL.
+func buttonTargets(kb *models.InlineKeyboardMarkup) [][]string {
+	out := make([][]string, len(kb.InlineKeyboard))
+	for i, row := range kb.InlineKeyboard {
+		for _, btn := range row {
+			out[i] = append(out[i], btn.CallbackData+btn.URL)
+		}
+	}
+	return out
 }

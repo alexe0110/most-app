@@ -35,6 +35,9 @@ var (
 	// no cloud is connected, its access is lost, its account is not known
 	// (Binding.CanUpload), or the connection has just changed. Nothing was queued.
 	ErrCloudNotReady = errors.New("cloud connection not ready for uploads")
+	// ErrCopyElsewhere means a lost file was not in the account connected now, or
+	// it is not known whose it was: it is not uploaded again under this connection.
+	ErrCopyElsewhere = errors.New("copy is not of the connected account")
 	// ErrBindingChanged means the cloud connection got a new consent while work
 	// under the old one was in flight: its outcome is not recorded, and the work
 	// runs again under the new connection.

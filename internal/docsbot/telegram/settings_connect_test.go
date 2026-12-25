@@ -23,24 +23,46 @@ func (failingSettings) Settings(context.Context, docsbot.UserID) (docsbot.Settin
 	return docsbot.SettingsView{}, errors.New("boom")
 }
 
-// After OAuth the /settings message the user came from becomes the connected
-// screen; a message the bot does not remember (restart, expired) is left alone.
+// openSettings is what the bot remembers of the settings after presses on
+// message 777, the one /settings sends.
+func openSettings(t *testing.T, presses ...string) *telegram.SettingsMessages {
+	t.Helper()
+	msgs := telegram.NewSettingsMessages()
+	b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	b.ProcessUpdate(ctx, commandUpdate("settings"))
+	for _, data := range presses {
+		b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, data))
+	}
+	return msgs
+}
+
+// After OAuth the settings message the user came from shows its section again; a
+// message the bot does not remember (restart, expired) is left alone.
 func TestNotifyConnected_settingsMessage(t *testing.T) {
+	const connected = "☁️ <b>Google Диск подключён</b>"
 	tests := []struct {
 		name     string
-		openFrom bool // the user opened /settings before connecting
-		wantEdit bool
+		msgs     func(*testing.T) *telegram.SettingsMessages
+		want     string // in the redrawn message; "" for none
+		wantData []string
 	}{
-		{"known settings message is edited", true, true},
-		{"unknown settings message is skipped silently", false, false},
+		{"main screen", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t) },
+			"⚙️ <b>Настройки</b>\n\n" + connected, []string{"d:st:c", "d:st:d", "d:st:i", "d:fb:s"}},
+		{"cloud section", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:c") },
+			connected, []string{"d:dca", "d:st"}},
+		{"data section", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:d") },
+			"📁 <b>Мои данные</b>", []string{"d:dd", "d:st"}},
+		{"inline section", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:i") },
+			"📤 <b>Отправка в другие чаты выключена</b>", []string{"d:inl:1", "d:st"}},
+		{"back on the main screen", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:st:c", "d:st") },
+			"⚙️ <b>Настройки</b>\n\n" + connected, []string{"d:st:c", "d:st:d", "d:st:i", "d:fb:s"}},
+		{"the message is not the settings any more", func(t *testing.T) *telegram.SettingsMessages { return openSettings(t, "d:dc") }, "", nil},
+		{"unknown message is skipped silently", func(*testing.T) *telegram.SettingsMessages { return telegram.NewSettingsMessages() }, "", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs := telegram.NewSettingsMessages()
-			if tt.openFrom {
-				b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
-				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
-			}
+			msgs := tt.msgs(t)
 			e := newNotifierEnv(t)
 			var logs lockedBuffer
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.NewJSONHandler(&logs, nil)),
@@ -51,16 +73,16 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
-			require.Equal(t, "Google Диск подключён ✅", sends[0].text)
+			require.Equal(t, connected, telegram.Glyphs(sends[0].text))
 			edits := e.api.callsOf("editMessageText")
-			if !tt.wantEdit {
+			if tt.want == "" {
 				require.Empty(t, edits)
 				return
 			}
 			require.Len(t, edits, 1)
 			require.Equal(t, "777", edits[0].messageID)
-			require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextSettingsOn, telegram.CloudGoogleNom))
-			require.Contains(t, edits[0].markup, fmt.Sprintf(telegram.BtnDisconnect, telegram.CloudGoogleNom))
+			require.True(t, strings.HasPrefix(telegram.Glyphs(edits[0].text), tt.want), edits[0].text)
+			require.Equal(t, tt.wantData, buttonDatas(t, edits[0].markup))
 		})
 	}
 }
@@ -83,9 +105,7 @@ func TestNotifyConnected_settingsMessageCustomEmoji(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs := telegram.NewSettingsMessages()
-			b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
-			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
+			msgs := openSettings(t)
 			e := newNotifierEnv(t)
 			if tt.fault != "" {
 				e.api.messageFaults = []string{accept, tt.fault}
@@ -106,15 +126,8 @@ func TestNotifyConnected_settingsMessageCustomEmoji(t *testing.T) {
 }
 
 func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
-	remember := func(t *testing.T) *telegram.SettingsMessages {
-		msgs := telegram.NewSettingsMessages()
-		b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
-		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
-		return msgs
-	}
-
 	t.Run("edit fails", func(t *testing.T) {
-		msgs := remember(t)
+		msgs := openSettings(t)
 		e := newNotifierEnv(t)
 		e.api.editErr = "Bad Request: message to edit not found"
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
@@ -125,7 +138,7 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 	})
 
 	t.Run("settings cannot be loaded", func(t *testing.T) {
-		msgs := remember(t)
+		msgs := openSettings(t)
 		e := newNotifierEnv(t)
 		notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
 			telegram.WithConnectSettings(msgs, failingSettings{}))
@@ -199,12 +212,12 @@ func TestNotifyConnected_outcomeText(t *testing.T) {
 			notice: func(n *oauth.Notice) { n.Busy, n.OtherAccount = true, true },
 			want: "Не подключил Google Диск: не удалось подтвердить, что это тот же аккаунт. " +
 				"Чтобы сменить аккаунт, сначала отключи Google Диск — файлы в прежнем аккаунте останутся.",
-			wantMarkup: `"text":"🔌 Отключить Google Диск","callback_data":"d:dca"`},
+			wantMarkup: `"text":"Отключить Google Диск","callback_data":"d:dca"`},
 		{name: "another account was connected", provider: "google", current: false,
 			notice: func(n *oauth.Notice) { n.Busy, n.OtherAccount = true, true }},
 		{name: "connected another account", provider: "yandex", current: true,
 			notice: func(n *oauth.Notice) { n.AccountChanged = true },
-			want: "Яндекс Диск подключён ✅\n\nЭто другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
+			want: "☁️ <b>Яндекс Диск подключён</b>\n\nЭто другой аккаунт. Копии в прежнем, если они там есть, остаются на месте: " +
 				"правки и удаление в боте их не затронут."},
 	}
 	for _, tt := range tests {
@@ -224,7 +237,7 @@ func TestNotifyConnected_outcomeText(t *testing.T) {
 			if notice.Busy {
 				require.Len(t, sends, 1, "a refusal is the only message")
 			}
-			require.Equal(t, tt.want, sends[0].text)
+			require.Equal(t, tt.want, telegram.Glyphs(sends[0].text))
 			if tt.wantMarkup != "" {
 				require.Contains(t, sends[0].markup, tt.wantMarkup)
 			}
@@ -239,7 +252,7 @@ func (yandexAuth) AuthURL(context.Context, string, string) (string, error) {
 	return "https://oauth.yandex.ru/authorize?client_id=y", nil
 }
 
-// /settings by the state of the chosen cloud: with none, a button per cloud
+// The cloud section by the state of the chosen cloud: with none, a button per cloud
 // that can be connected; with one, only that cloud (disconnect, reconnect),
 // whether it is connected or lost its access.
 func TestSettings_cloudChoice(t *testing.T) {
@@ -253,22 +266,22 @@ func TestSettings_cloudChoice(t *testing.T) {
 		not       []string
 	}{
 		{"no cloud, yandex off: one button", nil, "", false,
-			[]string{"Облако: не подключено", `"text":"☁️ Подключить Google Диск","callback_data":"d:cna:google"`},
-			[]string{"Яндекс", "d:dca", "другое облако"}},
+			[]string{telegram.TextCloudOff, `"text":"Подключить Google Диск","callback_data":"d:cna:google"`},
+			[]string{"Яндекс", "d:dca", "сменить облако"}},
 		{"no cloud, yandex on: two buttons", yandexOn, "", false,
-			[]string{`"callback_data":"d:cna:google"}],[{"text":"☁️ Подключить Яндекс Диск","callback_data":"d:cna:yandex"`},
+			[]string{`"callback_data":"d:cna:google"}],[{"text":"Подключить Яндекс Диск","callback_data":"d:cna:yandex"`},
 			[]string{"d:dca", "oauth.yandex.ru"}},
 		{"google connected", yandexOn, docsbot.ProviderGoogle, true,
-			[]string{"Google Диск: подключён ✅", "Чтобы перейти на другое облако, отключи текущее.", "🔌 Отключить Google Диск"},
+			[]string{"<b>Google Диск подключён</b>", "Чтобы сменить облако, отключи текущее.", "Отключить Google Диск", "https://auth.example/consent"},
 			[]string{"d:cna", "Яндекс"}},
 		{"yandex connected", yandexOn, docsbot.ProviderYandex, true,
-			[]string{"Яндекс Диск: подключён ✅", "🔌 Отключить Яндекс Диск"},
+			[]string{"<b>Яндекс Диск подключён</b>", "Отключить Яндекс Диск"},
 			[]string{"d:cna", "Google"}},
 		{"google connected, yandex off: no switch hint", nil, docsbot.ProviderGoogle, true,
-			[]string{"Google Диск: подключён ✅"},
-			[]string{"другое облако"}},
+			[]string{"<b>Google Диск подключён</b>"},
+			[]string{"сменить облако"}},
 		{"chosen yandex revoked: reconnect it, no other cloud", yandexOn, docsbot.ProviderYandex, false,
-			[]string{"Яндекс Диск: нет доступа ⚠️", `"text":"🔌 Отключить Яндекс Диск","callback_data":"d:dca"}],[{"text":"` + telegram.BtnReconnect + `","url":"https://auth.example/consent"`},
+			[]string{"<b>Нет доступа к Яндекс Диску</b>", `"text":"` + telegram.BtnReconnect + `","style":"primary","url":"https://auth.example/consent"}],[{"text":"Отключить Яндекс Диск","callback_data":"d:dca"`},
 			[]string{"d:cna", "Google", "подключён"}},
 	}
 	for _, tt := range tests {
@@ -278,10 +291,10 @@ func TestSettings_cloudChoice(t *testing.T) {
 			repo.Chosen = tt.chosen
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
-			b.ProcessUpdate(ctx, commandUpdate("settings"))
+			b.ProcessUpdate(ctx, dataCallback("d:st:c"))
 
-			require.Len(t, sent.markups, 1)
-			screen := sent.texts[0] + "\n" + sent.markups[0]
+			require.Len(t, sent.editMarkups, 1)
+			screen := sent.edits[0] + "\n" + sent.editMarkups[0]
 			for _, w := range tt.want {
 				require.Contains(t, screen, w)
 			}

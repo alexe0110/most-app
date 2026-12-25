@@ -74,12 +74,16 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 		}},
 		{"retry failed uploads", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
 			_, queued, err := svc.RetryFailed(t.Context(), user, 100, 42)
-			require.NoError(t, err)
+			if err != nil { // Yandex Disk is chosen but not connected here
+				require.ErrorIs(t, err, docsbot.ErrCloudNotReady)
+			}
 			return queued
 		}},
 		{"transfer saved documents", func(t *testing.T, svc *docsbot.Service, user docsbot.UserID, _ docsbot.DocumentID) bool {
 			_, queued, err := svc.TransferSaved(t.Context(), user, 100, 42)
-			require.NoError(t, err)
+			if err != nil { // Yandex Disk is chosen but not connected here
+				require.ErrorIs(t, err, docsbot.ErrCloudNotReady)
+			}
 			return queued
 		}},
 	}

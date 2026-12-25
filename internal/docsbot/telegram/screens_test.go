@@ -215,6 +215,37 @@ func TestSettings_customEmojiOnAndOff(t *testing.T) {
 	}
 }
 
+// A link in a screen brings no preview of its page; other messages are sent as
+// before.
+func TestScreens_linkPreviewIsOff(t *testing.T) {
+	privacy := telegram.WithPrivacyURL("https://most.example/privacy")
+	tests := []struct {
+		name string
+		opts []telegram.Option
+		cmd  string
+		want string
+	}{
+		{"help with a link", []telegram.Option{privacy}, "help", `{"is_disabled":true}`},
+		{"settings with a link", []telegram.Option{privacy}, "settings", `{"is_disabled":true}`},
+		{"no custom emoji", []telegram.Option{privacy, telegram.WithCustomEmoji(false)}, "help", `{"is_disabled":true}`},
+		{"no link", nil, "help", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, tt.opts...)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+			b.ProcessUpdate(ctx, commandUpdate(tt.cmd))
+			b.ProcessUpdate(ctx, dataCallback(map[string]string{"help": "d:h", "settings": "d:st"}[tt.cmd]))
+
+			require.Len(t, sent.attempts(), 2)
+			for _, try := range sent.attempts() {
+				require.Equal(t, tt.want, try.Get("link_preview_options"))
+			}
+		})
+	}
+}
+
 // The second call repeats the message only, never what the user asked for.
 func TestScreens_plainRetryDoesNotRepeatTheAction(t *testing.T) {
 	type docID = docsbot.DocumentID
@@ -409,8 +440,11 @@ func TestScreens_configuredTextIsEscapedOnce(t *testing.T) {
 		update *models.Update
 		times  int
 	}{
-		{"help", commandUpdate("help"), 2},
-		{"settings", commandUpdate("settings"), 2},
+		{"help", commandUpdate("help"), 1},
+		{"help about other chats", dataCallback("d:h:chats"), 1},
+		{"settings", commandUpdate("settings"), 1},
+		{"data section", dataCallback("d:st:d"), 1},
+		{"inline section", dataCallback("d:st:i"), 1},
 		{"start from the inline mode", textUpdate("/start inline"), 1},
 		{"before Google's consent", dataCallback("d:cna:google"), 1},
 		{"before Yandex's consent", dataCallback("d:cna:yandex"), 1},

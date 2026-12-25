@@ -1,8 +1,11 @@
 package telegram
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -126,11 +130,55 @@ func listKeyboards() keyboardList {
 	return kbs
 }
 
+// settingsKeyboards is every keyboard of the settings and what they lead to.
+func settingsKeyboards() keyboardList {
+	var kbs keyboardList
+	const url = "https://example.com/connect"
+	info := screenInfo{botUsername: "most_files_bot", clouds: ConnectClouds(true)}
+	for _, p := range info.clouds {
+		for _, v := range []docsbot.SettingsView{
+			{},
+			{Storage: p, Chosen: p, Total: 5000, InDrive: 5000, Failed: 5000, Retryable: 4999, Uploadable: 5000, InlineEnabled: true},
+			{Storage: p, Chosen: p, AccountUnknown: true},
+			{Chosen: p},
+		} {
+			for _, section := range []settingsSection{settingsMain, settingsCloud, settingsData, settingsInline} {
+				kbs.addRender(renderSettings(section, v, url, info))
+			}
+		}
+		kbs.add(connectIntroKeyboard(url, p, oauth.CancellationID("state")))
+		kbs.add(disconnectAskKeyboard(p))
+		next := docsbot.CopyCursor{ExportCursor: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1)}, Target: docsbot.CloudTarget{Provider: p, Generation: math.MaxInt64}}
+		for _, stop := range []docsbot.CopyCheckStop{docsbot.CopyCheckDone, docsbot.CopyCheckNotConnected, docsbot.CopyCheckUnavailable, docsbot.CopyCheckRevoked, docsbot.CopyCheckChanged} {
+			kbs.addRender(renderCopyCheck(docsbot.CopyCheck{Provider: p, Stop: stop, Missing: 1, Next: next, Total: 5000, Remaining: 4999,
+				MissingDocs: []docsbot.Document{{ID: uuidDoc, Title: strings.Repeat("Ж", docsbot.MaxTitleRunes)}}}, url, true))
+		}
+	}
+	kbs.add(checkStopKeyboard())
+	kbs.add(disconnectConfirmKeyboard())
+	kbs.add(deleteDataKeyboard())
+	return kbs
+}
+
+// helpKeyboards is every keyboard of the greeting and the help.
+func helpKeyboards() keyboardList {
+	var kbs keyboardList
+	info := screenInfo{botUsername: "most_files_bot", clouds: ConnectClouds(true)}
+	kbs.addRender(renderStart())
+	kbs.addRender(renderHelp(info))
+	kbs.addRender(renderHelp(screenInfo{}))
+	kbs.addRender(renderHelpExpiry(docsbot.Date{}, []docsbot.ReminderOption{{LeadDays: 0}}))
+	kbs.addRender(renderHelpCloud(info))
+	kbs.addRender(renderHelpPDF())
+	kbs.addRender(renderHelpChats(info))
+	return kbs
+}
+
 // builtKeyboards is every inline keyboard the bot renders, with the worst-case
 // values the limits care about.
 func builtKeyboards() keyboardList {
 	token := tg.NewToken()
-	kbs := append(cardKeyboards(), listKeyboards()...)
+	kbs := slices.Concat(cardKeyboards(), listKeyboards(), settingsKeyboards(), helpKeyboards())
 
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
 		kbs.add(categoryKeyboard(action, uuidDoc))
@@ -138,19 +186,13 @@ func builtKeyboards() keyboardList {
 	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindPhoto}))
 	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/heic"}))
 	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf"}))
-	kbs.add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
 	kbs.add(albumChoiceKeyboard(token, uuidDoc))
 	kbs.add(transferOfferKeyboard())
-	kbs.add(deleteDataKeyboard())
+	kbs.add(exportMoreKeyboard(docsbot.Export{Next: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1)}, Remaining: 5000}))
 	// The feedback desk draws the prompt's cancel button from this data.
 	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnCancel, CallbackData: feedbackCancelData}}}})
 	kbs.add((&docs{}).problemKeyboard("choose_album_category")) // the longest scenario a docs error names
 	kbs.add(statusKeyboard(docsbot.StatusMessageID(uuidDoc), statusTally{total: 5000, finished: 5000, retryable: 5000}))
-	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
-
-	kbs.addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
-	kbs.addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
-	kbs.addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
 	return kbs
 }
 
@@ -220,8 +262,8 @@ func TestKeyboards_labelsFitTheirRow(t *testing.T) {
 			for _, btn := range row {
 				limit := limits[len(row)]
 				switch data, _ := parseCallback(btn.CallbackData); {
-				case data.action != actOpenCard || len(data.args) == 0:
-				case data.args[0] == "u":
+				case data.action != actOpenCard || btn.Text == btnReminderOpenDoc:
+				case len(data.args) > 0 && data.args[0] == "u":
 					limit = upcomingRunes
 				default:
 					limit = listTitleRunes

@@ -80,14 +80,8 @@ func (u *FakeUploads) RetryUpload(ctx context.Context, user docsbot.UserID, id d
 	if u.Err != nil {
 		return false, u.Err
 	}
-	if want, ok := docsbot.ExpectedBinding(ctx); ok {
-		got, err := u.Repo.CloudBinding(ctx, user)
-		if err != nil {
-			return false, err
-		}
-		if !got.Active || got != want {
-			return false, docsbot.ErrBindingChanged
-		}
+	if err := u.fence(ctx, user); err != nil {
+		return false, err
 	}
 	if !u.Repo.claimFailed(user, id) {
 		return false, nil
@@ -96,14 +90,35 @@ func (u *FakeUploads) RetryUpload(ctx context.Context, user docsbot.UserID, id d
 	return true, nil
 }
 
+// fence fails with ErrBindingChanged when the connection is not the one ctx
+// expects any more.
+func (u *FakeUploads) fence(ctx context.Context, user docsbot.UserID) error {
+	want, ok := docsbot.ExpectedBinding(ctx)
+	if !ok {
+		return nil
+	}
+	got, err := u.Repo.CloudBinding(ctx, user)
+	if err != nil {
+		return err
+	}
+	if !got.Active || got != want {
+		return docsbot.ErrBindingChanged
+	}
+	return nil
+}
+
 // StartGroupedUpload mirrors the transaction: the claim, the transfer status
-// message, the attachments and the jobs, or, on Err, nothing.
+// message, the attachments and the jobs, or, on Err or when the connection is
+// not the one ctx expects any more, nothing.
 func (u *FakeUploads) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpload) (docsbot.StatusMessageID, bool, error) {
 	if u.Err != nil {
 		return "", false, u.Err
 	}
 	if u.Status == nil {
 		return "", false, errors.New("FakeUploads.Status is not set")
+	}
+	if err := u.fence(ctx, g.User); err != nil {
+		return "", false, err
 	}
 	var from []docsbot.BackupStatus
 	switch g.Claim {

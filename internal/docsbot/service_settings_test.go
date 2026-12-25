@@ -37,7 +37,8 @@ func TestService_DeleteAllData_revokeFailureDoesNotBlockDeletion(t *testing.T) {
 
 // Settings and ChosenStorage name the chosen cloud whether it is connected or
 // not; Storage is set only while it is connected. InDrive counts the active
-// cloud only, OtherClouds the rest; a document in any cloud is not Telegram-only.
+// cloud only, OtherClouds the rest, every copy without one; a document in any
+// cloud is not Telegram-only.
 func TestService_Settings(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -51,8 +52,9 @@ func TestService_Settings(t *testing.T) {
 	}{
 		{"google connected", docsbot.ProviderGoogle, true, 2, 0, docsbot.ProviderGoogle, 2, nil},
 		{"yandex connected", docsbot.ProviderYandex, true, 0, 2, docsbot.ProviderYandex, 2, nil},
-		{"google revoked", docsbot.ProviderGoogle, false, 2, 0, "", 0, nil},
-		{"no cloud chosen", "", false, 2, 0, "", 0, nil},
+		{"google revoked", docsbot.ProviderGoogle, false, 2, 0, "", 0, []docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 2}}},
+		{"no cloud chosen", "", false, 0, 2, "", 0, []docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}}},
+		{"no cloud chosen, no copies", "", false, 0, 0, "", 0, nil},
 		{
 			"yandex active, most documents in google", docsbot.ProviderYandex, true, 79, 1, docsbot.ProviderYandex, 1,
 			[]docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 79}},
@@ -61,8 +63,14 @@ func TestService_Settings(t *testing.T) {
 			"google active, some in yandex", docsbot.ProviderGoogle, true, 1, 2, docsbot.ProviderGoogle, 1,
 			[]docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}},
 		},
-		{"documents in two clouds, none active", docsbot.ProviderGoogle, false, 1, 1, "", 0, nil},
-		{"no cloud chosen, documents in two clouds", "", false, 3, 2, "", 0, nil},
+		{
+			"no cloud chosen, documents in two clouds", "", false, 3, 2, "", 0,
+			[]docsbot.CloudCount{{Provider: docsbot.ProviderGoogle, Count: 3}, {Provider: docsbot.ProviderYandex, Count: 2}},
+		},
+		{
+			"documents in two clouds, access to the chosen one lost", docsbot.ProviderYandex, false, 3, 2, "", 0,
+			[]docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: 2}, {Provider: docsbot.ProviderGoogle, Count: 3}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,20 +85,23 @@ func TestService_Settings(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupNone})
 			}
+			for range 2 {
+				repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupPending})
+			}
 			cloud := docsbottest.FakeStorage{IsConnected: tt.connected}
 			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(cloud, cloud), docsbottest.Ports{
 				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
 			})
 
 			view, err := svc.Settings(t.Context(), user)
-			retryable := 0
+			retryable, uploadable := 0, 0
 			if tt.connected {
-				retryable = 1
+				retryable, uploadable = 1, 4
 			}
 			require.NoError(t, err)
 			require.Equal(t, docsbot.SettingsView{
-				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 4, InDrive: tt.wantInDrive,
-				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 4, Failed: 1, Retryable: retryable,
+				Storage: tt.wantStorage, Chosen: tt.chosen, Total: tt.inGoogle + tt.inYandex + 6, InDrive: tt.wantInDrive,
+				OtherClouds: tt.wantOtherClouds, OnlyTelegram: 6, Pending: 2, Failed: 1, Retryable: retryable, Uploadable: uploadable,
 			}, view)
 
 			chosen, err := svc.ChosenStorage(t.Context(), user)
@@ -279,6 +290,16 @@ func TestService_Settings_yandexOutcomes(t *testing.T) {
 			require.Equal(t, tt.failed, view.OnlyTelegram)
 			require.Equal(t, tt.failed, view.Retryable)
 			require.Equal(t, tt.unknown, view.Unknown)
+
+			repo.Chosen = ""
+			view, err = svc.Settings(t.Context(), user)
+			require.NoError(t, err)
+			var separate []docsbot.CloudCount
+			if tt.independent > 0 {
+				separate = []docsbot.CloudCount{{Provider: docsbot.ProviderYandex, Count: tt.independent}}
+			}
+			require.Equal(t, separate, view.OtherClouds, "separate copies are on Yandex Disk, connected or not")
+			require.Equal(t, tt.unknown, view.Unknown)
 		})
 	}
 }
@@ -296,8 +317,9 @@ func TestService_Settings_retryUnavailableWithUnknownAccount(t *testing.T) {
 			require.True(t, view.AccountUnknown)
 			require.Equal(t, 1, view.Failed)
 			require.Zero(t, view.Retryable)
+			require.Zero(t, view.Uploadable)
 			_, ok, err := svc.RetryFailed(t.Context(), user, 1, 2)
-			require.NoError(t, err)
+			require.ErrorIs(t, err, docsbot.ErrCloudNotReady)
 			require.False(t, ok)
 			require.Empty(t, uploads.Requeued)
 		})
@@ -329,10 +351,10 @@ func TestService_Settings_recordedCopies(t *testing.T) {
 		{"another cloud is counted apart", google, docsbottest.AccountA, copies{own: 1, otherCloud: 2}, 1, 0,
 			[]docsbot.CloudCount{{Provider: yandex, Count: 2}}, false},
 		{"yandex: own, unverified and independent copies", yandex, docsbottest.AccountA, copies{own: 2, unverified: 3, independent: 2}, 7, 0, nil, false},
-		{"unknown connection account without failed uploads: no hint", google, "", copies{own: 2}, 2, 0, nil, false},
-		{"unknown connection account blocks a retry: hint", google, "", copies{own: 2, failed: 1}, 2, 0, nil, true},
+		{"unknown connection account", google, "", copies{own: 2}, 2, 0, nil, true},
+		{"unknown connection account with failed uploads", google, "", copies{own: 2, failed: 1}, 2, 0, nil, true},
 		{"too large and pending copies are not in the cloud count", google, docsbottest.AccountA, copies{own: 1, tooLarge: 2, pending: 3}, 1, 0, nil, false},
-		{"known account with failed uploads: no hint", google, docsbottest.AccountA, copies{failed: 1}, 0, 0, nil, false},
+		{"known account with failed uploads", google, docsbottest.AccountA, copies{failed: 1}, 0, 0, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -379,6 +401,7 @@ func TestService_Settings_recordedCopies(t *testing.T) {
 			require.Equal(t, tt.wantClouds, view.OtherClouds)
 			require.Equal(t, tt.wantUnknownAcc, view.AccountUnknown)
 			require.Equal(t, tt.seed.failed, view.Failed)
+			require.Equal(t, tt.seed.pending, view.Pending)
 			require.Equal(t, view.Total, view.InDrive+view.OtherAccount+view.OnlyTelegram+view.Unknown+tt.seed.otherCloud, "each document once")
 			require.Empty(t, calls, "settings never calls the cloud")
 			require.Zero(t, exists+uploads)

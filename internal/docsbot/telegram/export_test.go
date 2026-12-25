@@ -16,13 +16,34 @@ import (
 // Texts shared with the external tests: they assert on the same constants the bot
 // renders, so a rewording does not break them.
 const (
-	BtnBack                  = btnBack
 	BtnCancel                = btnCancel
+	BtnCloud                 = btnCloud
+	BtnDeleteData            = btnDeleteData
+	BtnHowItWorks            = btnHowItWorks
+	BtnTurnInlineOff         = btnTurnInlineOff
+	BtnTurnInlineOn          = btnTurnInlineOn
+	BtnToCloud               = btnToCloud
+	BtnToHelp                = btnToHelp
+	BtnToSettings            = btnToSettings
+	BtnUploadAll             = btnUploadAll
+	TextCloudAccountUnknown  = textCloudAccountUnknown
+	TextCloudConnect         = textCloudConnect
+	TextCloudNoAccess        = textCloudNoAccess
+	TextCloudOff             = textCloudOff
+	TextCloudOn              = textCloudOn
+	TextCloudRenew           = textCloudRenew
+	TextFirstDoc             = textFirstDoc
+	TextInlineOff            = textInlineOff
+	TextInlineOn             = textInlineOn
+	TextInlineWho            = textInlineWho
+	TextMyData               = textMyData
+	TextSettings             = textSettings
+	ToastCopyElsewhere       = toastCopyElsewhere
+	ToastCopyUnverified      = toastCopyUnverified
+	ToastNothingToTransfer   = toastNothingToTransfer
 	BtnConnectCloud          = btnConnectCloud
 	BtnDisconnect            = btnDisconnect
 	BtnExportAll             = btnExportAll
-	BtnInlineOff             = btnInlineOff
-	BtnInlineOn              = btnInlineOn
 	BtnMyDocs                = btnMyDocs
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
@@ -73,16 +94,11 @@ const (
 	TextDeletedRemoteKept    = textDeletedRemoteKept
 	TextDeleteExpired        = textDeleteExpired
 	TextDeleteWrongWord      = textDeleteWrongWord
-	TextDriveConnected       = textDriveConnected
 	TextFoundTitle           = textFoundTitle
 	TextFoundMore            = textFoundMore
 	TextFoundRange           = textFoundRange
 	TextGone                 = textGone
-	TextNoFailed             = textNoFailed
-	TextNothingToTransfer    = textNothingToTransfer
-	TextPrivacy              = textPrivacy
 	TextRenamePrompt         = textRenamePrompt
-	TextSettingsOn           = textSettingsOn
 	TextSettingsTotal        = textSettingsTotal
 	TextStatusProgress       = textStatusProgress
 	TextStatusRunning        = textStatusRunning

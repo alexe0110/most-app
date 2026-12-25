@@ -140,6 +140,41 @@ func TestRetry_notFailedShowsQuietToast(t *testing.T) {
 	}
 }
 
+// A lost file of another cloud or account is not uploaded again; the old button
+// says so, and the card, redrawn, has none.
+func TestRetry_lostCopyElsewhere(t *testing.T) {
+	tests := []struct {
+		name      string
+		provider  docsbot.Provider
+		account   docsbot.AccountKey // "" for a copy made before accounts were known
+		wantToast string
+	}{
+		{"another cloud", docsbot.ProviderYandex, docsbottest.AccountA, telegram.ToastCopyElsewhere},
+		{"another account", docsbot.ProviderGoogle, "account-b", telegram.ToastCopyElsewhere},
+		{"nobody knows whose", docsbot.ProviderGoogle, "", telegram.ToastCopyUnverified},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := repo.SeedUnverified(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Полис",
+				BackupStatus: docsbot.BackupBackedUp, BackupProvider: tt.provider, RemoteID: "f1", SyncStatus: docsbot.SyncMissing,
+			})
+			doc.BackupAccount = tt.account
+			repo.Docs[doc.ID] = doc
+
+			b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(doc.ID)))
+
+			require.Equal(t, doc, repo.Docs[doc.ID], "nothing is claimed")
+			require.Equal(t, []string{tt.wantToast}, sent.answers)
+			require.Empty(t, sent.texts)
+			require.Len(t, sent.edits, 1)
+			require.NotContains(t, sent.editMarkups[0], "d:rt:")
+		})
+	}
+}
+
 func TestRetry_foreignDocumentIsIgnored(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), "99999999-9999-9999-9999-999999999999")

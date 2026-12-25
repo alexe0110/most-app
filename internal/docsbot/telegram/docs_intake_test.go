@@ -246,7 +246,7 @@ func TestChooseCategory_savesAndShowsCard(t *testing.T) {
 			b.ProcessUpdate(ctx, update)
 
 			require.Len(t, sent.texts, 2, "the first-document hint and the Drive nudge: %q", sent.texts)
-			require.Contains(t, sent.texts[0], "Чтобы найти его потом", "the hint comes before the nudge")
+			require.Contains(t, sent.texts[0], telegram.TextFirstDoc, "the hint comes before the nudge")
 			require.Equal(t, tt.want, telegram.Glyphs(last(sent.edits)))
 			require.Equal(t, tt.wantPicker, has(sent.editMarkups, telegram.BtnPickCategory), "markups %q", sent.editMarkups)
 			require.True(t, has(sent.editMarkups, telegram.BtnCardMore), "markups %q", sent.editMarkups)
@@ -294,7 +294,7 @@ func TestReceive_pdfPickerOffersActions(t *testing.T) {
 func firstDocHints(c *capture) int {
 	n := 0
 	for _, text := range c.snapshot(&c.texts) {
-		if strings.Contains(text, "Чтобы найти его потом") {
+		if strings.Contains(text, telegram.TextFirstDoc) {
 			n++
 		}
 	}
@@ -331,8 +331,7 @@ func TestChooseCategory_firstDocHint(t *testing.T) {
 
 			require.Equal(t, tt.want, firstDocHints(sent), "texts %q", sent.texts)
 			if tt.want > 0 {
-				want := "Сохранил. Чтобы найти его потом, напиши слово из названия — или открой /list."
-				require.Contains(t, sent.texts, want)
+				require.Contains(t, sent.texts, "Чтобы найти документ, напиши слово из названия или открой /list.")
 			}
 		})
 	}

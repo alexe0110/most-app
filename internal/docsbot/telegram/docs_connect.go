@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
@@ -33,9 +34,8 @@ func (d *docs) offerDrive(ctx context.Context, b *bot.Bot, chatID int64) {
 }
 
 // onConnectAsk sends the screen before the consent page of the pressed cloud
-// with the link to it, or just confirms the connection when a cloud is already
-// linked. The button names its cloud; an old one without it means Google Drive,
-// the only cloud there was.
+// with the link to it, or says which cloud is already linked. The button names
+// its cloud; an old one without it means Google Drive, the only cloud there was.
 func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 	provider := docsbot.ProviderGoogle
 	if len(p.data.args) > 0 {
@@ -46,13 +46,15 @@ func (d *docs) onConnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		return // a cloud this build does not offer (Yandex turned off since): nothing to explain
 	}
 	// A stale button of an old offer: a cloud is already linked, nothing to explain.
-	active, err := d.svc.ActiveStorage(ctx, p.user)
+	view, err := d.svc.Settings(ctx, p.user)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "storage status", err)
 		return
 	}
-	if active != "" {
-		d.out(b).Send(ctx, p.chatID, fmt.Sprintf(textDriveConnected, cloudOf(active).Title))
+	if view.Storage != "" {
+		d.out(b).Send(ctx, p.chatID, cloudHead(view), &models.InlineKeyboardMarkup{
+			InlineKeyboard: [][]models.InlineKeyboardButton{{settingsButton(btnCloud, settingsCloud)}},
+		})
 		return
 	}
 	link, ok := d.authURL(ctx, auth, p.user)

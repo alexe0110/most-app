@@ -92,9 +92,9 @@ func storageLine(card docsbot.Card) string {
 
 // retryNote goes after a storage line about a failed upload or a lost file: what
 // to do first when the connection cannot take it again. It is "" when it can, and
-// for a file of another account, which is not uploaded again at all.
+// for a file of another account or cloud: seeing to the chosen one won't help it.
 func retryNote(card docsbot.Card) string {
-	if card.CanUpload || card.OtherAccount {
+	if card.CanUpload || card.OtherAccount || copyElsewhere(card) {
 		return ""
 	}
 	return " " + textRetryNeedsCloud

@@ -39,8 +39,8 @@ func (e renameEntry) at() originKey { return originKey{e.chat, e.msg} }
 
 // copyCheckRun is a user's running copy check: its stop and the token that
 // tells it from a later check of the same user. Losing it on restart is
-// harmless: the check died with the process, and a stale «Остановить» redraws
-// the settings screen.
+// harmless: the check died with the process, and a stale «Остановить» shows the
+// cloud section of the settings.
 type copyCheckRun struct {
 	stop  func()
 	token string
@@ -66,10 +66,18 @@ func dropRename(m *tg.TTLMap[int64, renameEntry], user, chat int64, msg int) {
 	m.DeleteFunc(func(u int64, e renameEntry) bool { return u == user && e.chat == chat && e.msg == msg })
 }
 
+// settingsMsg is a chat's settings message and the section it shows, so that the
+// return from the consent page redraws what the user was looking at. Losing it on
+// restart is harmless: the message stays as it is, and its buttons work.
+type settingsMsg struct {
+	id      int
+	section settingsSection
+}
+
 // forgetSettings drops the chat's settings message if it is msg: that message
 // stopped being the settings screen. A newer settings message is left alone.
-func forgetSettings(m *tg.TTLMap[int64, int], chat int64, msg int) {
-	m.DeleteFunc(func(c int64, id int) bool { return c == chat && id == msg })
+func forgetSettings(m *tg.TTLMap[int64, settingsMsg], chat int64, msg int) {
+	m.DeleteFunc(func(c int64, s settingsMsg) bool { return c == chat && s.id == msg })
 }
 
 // Renames is the rename state shared by the docs handlers and the Notifier: the
@@ -86,12 +94,14 @@ func NewRenames() *Renames {
 
 // SettingsMessages is the settings-message memory shared by the docs handlers
 // (which record the message) and NotifyConnected (which edits it).
-type SettingsMessages struct{ m *tg.TTLMap[int64, int] }
+type SettingsMessages struct {
+	m *tg.TTLMap[int64, settingsMsg]
+}
 
 // NewSettingsMessages makes the shared memory; pass it to Register
 // (WithSettingsMessages) and to NotifyConnected (WithConnectSettings).
 func NewSettingsMessages() *SettingsMessages {
-	return &SettingsMessages{m: tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now)}
+	return &SettingsMessages{m: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now)}
 }
 
 // WithSettingsMessages makes the docs handlers record their /settings messages

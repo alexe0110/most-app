@@ -275,52 +275,34 @@ func TestInline_chosenResultRecordsInlineSent(t *testing.T) {
 	}
 }
 
+// The button names what it does, so a repeated press changes nothing.
 func TestSettings_inlineToggle(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-	b.ProcessUpdate(ctx, commandUpdate("settings"))
-	require.True(t, has(sent.markups, telegram.BtnInlineOff), "off for a new user: markups %q", sent.markups)
-	require.True(t, has(sent.markups, "d:inl:1"), "markups %q", sent.markups)
-
-	b.ProcessUpdate(ctx, dataCallback("d:inl:1"))
-	require.True(t, repo.InlineOn[docsbottest.TestUserID])
-	require.True(t, has(sent.editMarkups, telegram.BtnInlineOn), "edits %q", sent.editMarkups)
-	require.True(t, has(sent.editMarkups, "d:inl:0"), "edits %q", sent.editMarkups)
-	require.Equal(t, []int{7}, sent.editIDs, "settings message is edited in place")
-
-	b.ProcessUpdate(ctx, dataCallback("d:inl:0"))
-	require.False(t, repo.InlineOn[docsbottest.TestUserID])
-	require.True(t, has(sent.editMarkups, telegram.BtnInlineOff))
-}
-
-func TestStart_inlinePayload(t *testing.T) {
-	start := func(text string) *models.Update {
-		u := textUpdate(text)
-		u.Message.Entities = []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Offset: 0, Length: len("/start")}}
-		return u
+	steps := []struct {
+		press  string
+		wantOn bool
+	}{
+		{"d:st:i", false}, // off for a new user
+		{"d:inl:1", true},
+		{"d:inl:1", true},
+		{"d:inl:0", false},
+		{"d:inl:0", false},
 	}
+	for i, step := range steps {
+		b.ProcessUpdate(ctx, dataCallback(step.press))
 
-	t.Run("enabled: normal start", func(t *testing.T) {
-		b, sent, repo := newBot(t)
-		inlineOn(repo)
-		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
-		require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
-		require.False(t, has(sent.texts, "Облако:"), "sent %q", sent.texts)
-	})
-
-	t.Run("disabled by default: settings screen", func(t *testing.T) {
-		b, sent, _ := newBot(t)
-		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start inline"))
-		require.True(t, has(sent.texts, "Google Диск: нет доступа"), "sent %q", sent.texts)
-		require.True(t, has(sent.markups, telegram.BtnInlineOff), "markups %q", sent.markups)
-	})
-
-	t.Run("plain start unaffected when disabled", func(t *testing.T) {
-		b, sent, _ := newBot(t)
-		b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), start("/start"))
-		require.True(t, has(sent.texts, "Привет! Я Most Files"), "sent %q", sent.texts)
-	})
+		require.Equal(t, step.wantOn, repo.InlineOn[docsbottest.TestUserID], "step %d", i)
+		wantText, wantButton, wantData := telegram.TextInlineOff, telegram.BtnTurnInlineOn, "d:inl:1"
+		if step.wantOn {
+			wantText, wantButton, wantData = telegram.TextInlineOn, telegram.BtnTurnInlineOff, "d:inl:0"
+		}
+		require.Contains(t, last(sent.edits), "<b>"+wantText+"</b>", "step %d", i)
+		require.Contains(t, last(sent.edits), telegram.TextInlineWho, "step %d", i)
+		require.Equal(t, []string{wantButton, telegram.BtnToSettings}, telegram.Labels(t, last(sent.editMarkups)), "step %d", i)
+		require.Equal(t, []string{wantData, "d:st"}, buttonDatas(t, last(sent.editMarkups)), "step %d", i)
+	}
+	require.Empty(t, sent.texts, "the message is edited in place")
 }
 
 func TestInline_disabledUserWithDocumentsGetsNothing(t *testing.T) {

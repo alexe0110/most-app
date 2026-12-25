@@ -110,7 +110,7 @@ func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, 
 		msg += textExportLimited
 	}
 	kb := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)}},
+		{iconSend.on(models.InlineKeyboardButton{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)})},
 	}}
 	if p.canSkip() {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{

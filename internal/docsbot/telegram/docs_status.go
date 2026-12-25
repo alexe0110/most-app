@@ -10,28 +10,6 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// onRetryAll re-queues every failed cloud upload; the /settings message turns
-// into a transfer status message.
-func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
-	if !p.hasMsg {
-		return
-	}
-	chatID, msgID := p.chatID, p.msgID
-	forgetSettings(d.settingsMsgs, chatID, msgID) // the settings message turns into a status message
-	view, ok, err := d.svc.RetryFailed(ctx, user, chatID, msgID)
-	if err != nil {
-		d.fail(ctx, b, chatID, "retry failed", err)
-		return
-	}
-	if !ok {
-		d.out(b).Edit(ctx, chatID, msgID, textNoFailed, nil)
-		return
-	}
-	d.log.InfoContext(ctx, "retry all", "user_id", user, "count", len(view.Lines))
-	d.redrawStatus(ctx, b, user, view)
-}
-
 // onRetry re-queues a failed or a lost backup and shows the document's card as
 // uploading. It answers the callback itself: a quiet toast when there is nothing
 // to repeat any more (double tap, stale button), or when the cloud has to be
@@ -54,13 +32,20 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 		return
 	case errors.Is(err, docsbot.ErrCloudNotReady):
 		toast = toastCloudNotReady
+	case errors.Is(err, docsbot.ErrCopyElsewhere):
+		toast = toastCopyElsewhere
 	case err != nil:
 		d.fail(ctx, b, p.chatID, "retry backup", err)
 		return
 	}
-	if card, ok := d.loadCard(ctx, b, p, id); ok {
-		d.showCard(ctx, b, p.at(), card, "")
+	card, ok := d.loadCard(ctx, b, p, id)
+	if !ok {
+		return
 	}
+	if toast == toastCopyElsewhere && card.Unverified {
+		toast = toastCopyUnverified
+	}
+	d.showCard(ctx, b, p.at(), card, "")
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It

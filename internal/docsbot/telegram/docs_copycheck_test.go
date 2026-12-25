@@ -79,20 +79,23 @@ func last(s []string) string { return s[len(s)-1] }
 func TestCheckCopies_rendersExactCounts(t *testing.T) {
 	b, sent, ctx, docs := checkBot(t, &checkCloud{gone: map[string]bool{"r1": true}}, 3)
 
-	b.ProcessUpdate(ctx, commandUpdate("settings"))
-	require.Equal(t, "d:ck", buttonData(t, last(sent.markups), telegram.BtnCheckCopies), "settings offer the check")
+	b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+	require.Equal(t, "d:ck", buttonData(t, last(sent.editMarkups), telegram.BtnCheckCopies), "the cloud section offers the check")
+	sent.edits = nil
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
 
 	edits := sent.snapshot(&sent.edits)
 	require.Len(t, edits, 2)
-	require.Equal(t, telegram.TextCheckRunning, edits[0])
-	require.Regexp(t, `^🔎 Проверил 3 копии на Google Диске в \d\d:\d\d\.\nНа месте: 2\nНет в облаке: 1\n\n`+telegram.TextCheckAllDone, edits[1])
+	edits[1] = telegram.Glyphs(edits[1])
+	require.Equal(t, "🔍 "+telegram.TextCheckRunning, telegram.Glyphs(edits[0]))
+	require.Regexp(t, `^🔍 <b>Проверил 3 копии на Google Диске в \d\d:\d\d</b>\n• На месте — 2\n• Нет в облаке — 1\n\n`+telegram.TextCheckAllDone, edits[1])
 	require.NotContains(t, edits[1], "Не удалось проверить")
 	require.Contains(t, edits[1], "Это проверка на момент нажатия.")
 
 	// The missing document's button opens its card, which offers the re-upload.
 	missing := "d:oc:" + string(docs[1].ID)
-	require.Equal(t, missing, buttonData(t, last(sent.editMarkups), "📥 📄 Документ 1"))
+	require.Equal(t, missing, buttonData(t, last(sent.editMarkups), "Документ 1"))
+	require.Equal(t, []string{"⚠️ Документ 1", telegram.BtnToCloud}, telegram.Labels(t, last(sent.editMarkups)), "marked as in the lists")
 	b.ProcessUpdate(ctx, dataCallback(missing))
 	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStorageMissing, telegram.CloudGoogleLoc))
 	require.NotEmpty(t, buttonData(t, last(sent.editMarkups), telegram.BtnReupload))
@@ -102,17 +105,17 @@ func TestCheckCopies_moreContinuesFromTheCursor(t *testing.T) {
 	b, sent, ctx, _ := checkBot(t, &checkCloud{}, 7)
 
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
-	require.Contains(t, last(sent.edits), "🔎 Проверил 5 копий")
+	require.Contains(t, last(sent.edits), "<b>Проверил 5 копий")
 	require.Contains(t, last(sent.edits), "Осталось проверить: 2 из 7.")
 	more := buttonData(t, last(sent.editMarkups), fmt.Sprintf(telegram.BtnCheckMore, 2))
 	require.Contains(t, more, ":google:")
 	require.LessOrEqual(t, len(more), 64)
 
 	b.ProcessUpdate(ctx, dataCallback(more))
-	require.Contains(t, last(sent.edits), "🔎 Проверил 2 копии")
-	require.Contains(t, last(sent.edits), "На месте: 2\n\n"+telegram.TextCheckAllDone)
+	require.Contains(t, last(sent.edits), "<b>Проверил 2 копии")
+	require.Contains(t, last(sent.edits), "• На месте — 2\n\n"+telegram.TextCheckAllDone)
 	require.Empty(t, buttonData(t, last(sent.editMarkups), fmt.Sprintf(telegram.BtnCheckMore, 2)))
-	require.Equal(t, "d:st", buttonData(t, last(sent.editMarkups), telegram.BtnBack))
+	require.Equal(t, "d:st:c", buttonData(t, last(sent.editMarkups), telegram.BtnToCloud))
 }
 
 // Updates are handled concurrently: a second press while the check runs only
@@ -166,7 +169,7 @@ func TestCheckCopies_stopsForTheRightReason(t *testing.T) {
 			b.ProcessUpdate(ctx, dataCallback("d:ck"))
 
 			result := last(sent.edits)
-			require.Contains(t, result, "Не удалось проверить: 1")
+			require.Contains(t, result, "• Не удалось проверить — 1")
 			require.NotContains(t, result, "Нет в облаке")
 			require.Contains(t, result, tt.wantText)
 			data := buttonData(t, last(sent.editMarkups), tt.wantButton)
@@ -193,7 +196,7 @@ func TestCheckCopies_garbledCursorStartsOver(t *testing.T) {
 
 			b.ProcessUpdate(ctx, dataCallback(tt.data))
 
-			require.Contains(t, last(sent.edits), "🔎 Проверил")
+			require.Contains(t, last(sent.edits), "<b>Проверил")
 			require.NotContains(t, last(sent.edits), "Осталось")
 		})
 	}
@@ -215,7 +218,7 @@ func TestCheckCopies_missingDocumentTitleIsPlainButtonText(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:ck"))
 
-	require.Contains(t, last(sent.edits), "Нет в облаке: 1")
+	require.Contains(t, last(sent.edits), "• Нет в облаке — 1")
 	require.NotContains(t, last(sent.edits), "Паспорт", "the title is not in the body")
 	var kb models.InlineKeyboardMarkup
 	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))

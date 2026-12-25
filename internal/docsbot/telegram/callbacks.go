@@ -45,7 +45,7 @@ const (
 	actConnectAsk     = "cna" // show the screen before a cloud's consent page: d:cna:<provider>
 	actConnectNo      = "cnc" // decline that screen
 	actRetryAll       = "rta" // retry every failed backup
-	actExport         = "exp" // resend all documents from Telegram
+	actExport         = "exp" // resend all documents: d:exp from the delete-data prompt, d:exp:s from the settings
 	actExportRetry    = "exr" // retry from the stored checkpoint
 	actExportSkip     = "exs" // skip the definitively rejected document
 	actExportMore     = "exm" // resend the next page: d:exm:<docID>:<created_at, unix µs, base36>
@@ -61,11 +61,12 @@ const (
 	actUpcoming       = "rmu" // the upcoming expiries page
 	actSearchBack     = "sb"  // re-run the last search at a page: d:sb[:<page>]
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
-	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:e:<scenario>:<unix> under an error
+	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:h from the help, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode
 	actCheckCopies    = "ck"  // check cloud copies: d:ck from the start, d:ck:<uuid64>:<µs>:<provider>:<generation> after
 	actCheckStop      = "cks" // stop the running copy check
-	actSettings       = "st"  // show the settings screen in place of the message
+	actSettings       = "st"  // show the settings in place of the message: d:st, or a section d:st:<c|d|i>
+	actHelp           = "h"   // show the help in place of the message: d:h, or a topic d:h:<topic>
 	actNoop           = "noop"
 )
 
@@ -133,6 +134,18 @@ func (c callbackData) category() (docsbot.Category, bool) {
 		return "", false
 	}
 	return docsbot.ParseCategory(c.args[0])
+}
+
+// section reads the settings section, the first argument of the data; anything
+// else is the first screen.
+func (c callbackData) section() settingsSection {
+	if len(c.args) > 0 {
+		switch s := settingsSection(c.args[0]); s {
+		case settingsCloud, settingsData, settingsInline:
+			return s
+		}
+	}
+	return settingsMain
 }
 
 // press is one inline-button press, read once from the update so that handlers

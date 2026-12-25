@@ -65,10 +65,14 @@ func (s screens) draw(ctx context.Context, text string, kb []*models.InlineKeybo
 		markup = kb[0]
 	}
 	opts := func(markup *models.InlineKeyboardMarkup) []tg.MsgOpt {
-		if len(kb) == 0 {
-			return []tg.MsgOpt{tg.WithHTML()}
+		opts := []tg.MsgOpt{tg.WithHTML()}
+		if strings.Contains(text, linkTag) {
+			opts = append(opts, tg.WithoutPreview())
 		}
-		return []tg.MsgOpt{tg.WithHTML(), tg.WithKeyboard(markup)}
+		if len(kb) > 0 {
+			opts = append(opts, tg.WithKeyboard(markup))
+		}
+		return opts
 	}
 	if !s.plain {
 		err := call(text, opts(markup))
@@ -80,6 +84,11 @@ func (s screens) draw(ctx context.Context, text string, kb []*models.InlineKeybo
 	text, markup = plainForm(text, markup)
 	return call(text, opts(markup))
 }
+
+// linkTag starts a link in the text of a screen. Its links lead to the user's
+// folders and to the bot's own pages: a preview of the page would only take
+// room. Escaped text has no "<", so no title or query can match.
+const linkTag = "<a href="
 
 // emojiRefused reports Telegram's refusal of a message because of a custom
 // emoji. The Bot API has no error code for it, only the description: a bad id in

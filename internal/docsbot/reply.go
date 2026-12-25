@@ -167,20 +167,27 @@ type SettingsView struct {
 	// its account or one not known yet; 0 without one. A recorded copy, not a
 	// live check: the file may have gone since.
 	InDrive int
-	// OtherClouds is saved documents backed up to clouds other than the active
-	// one, by provider, without empty entries; nil without an active cloud.
+	// OtherClouds is saved documents with a copy recorded in clouds other than
+	// the active one, without empty entries; without an active cloud that is every
+	// recorded copy, the chosen cloud's first.
 	OtherClouds []CloudCount
 	// OtherAccount is saved documents backed up to the active cloud, but in
 	// another account than the connection's; 0 without an active cloud.
 	OtherAccount int
-	// AccountUnknown means the chosen grant works but its account is unknown,
-	// and failed uploads wait on it: their retry needs the account.
+	// AccountUnknown means the chosen grant works but its account is unknown:
+	// nothing can be uploaded again until it is known (Binding.CanUpload).
 	AccountUnknown bool
-	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud copy.
+	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud
+	// copy. Pending (queued or being uploaded) and Failed are among them.
 	OnlyTelegram int
+	Pending      int
 	Failed       int
-	Retryable    int
-	Unknown      int
+	// Retryable is what RetryFailed would take now, Uploadable what TransferSaved
+	// would: the same documents and those never sent to a cloud.
+	Retryable  int
+	Uploadable int
+	// Unknown counts documents whose upload ended without a known outcome.
+	Unknown int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
 }

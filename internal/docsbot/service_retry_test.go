@@ -132,6 +132,16 @@ func TestService_retryNeedsACloud(t *testing.T) {
 			require.Equal(t, 3, n)
 			return nil
 		}},
+		{"every failed upload", []docsbot.Document{failed, failed}, func(svc *docsbot.Service, _ docsbot.DocumentID, _ docsbot.StatusMessageID) error {
+			_, ok, err := svc.RetryFailed(t.Context(), user, 5, 50)
+			require.Equal(t, err == nil, ok)
+			return err
+		}},
+		{"every document not uploaded yet", []docsbot.Document{failed, {}, {}}, func(svc *docsbot.Service, _ docsbot.DocumentID, _ docsbot.StatusMessageID) error {
+			_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
+			require.Equal(t, err == nil, ok)
+			return err
+		}},
 	}
 	for _, retry := range retries {
 		setup := func(t *testing.T) (*bindingReads, *docsbottest.FakeUploads, func() error) {
@@ -170,6 +180,47 @@ func TestService_retryNeedsACloud(t *testing.T) {
 
 			require.ErrorIs(t, press(), docsbot.ErrCloudNotReady)
 			require.Equal(t, before, repo.Docs)
+			require.Empty(t, uploads.Requeued)
+		})
+	}
+}
+
+// A lost file is uploaded again only to the account it was in. Whose it was is
+// asked last: a connection that takes no upload has to be seen to first.
+func TestService_RetryBackup_lostFile(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	tests := []struct {
+		name      string
+		cloud     docsbot.Provider
+		account   docsbot.AccountKey // the copy's, "" unknown
+		connected bool
+		want      error
+	}{
+		{"in the connected account", google, docsbottest.AccountA, true, nil},
+		{"in another cloud", yandex, docsbottest.AccountA, true, docsbot.ErrCopyElsewhere},
+		{"in another account", google, accountB, true, docsbot.ErrCopyElsewhere},
+		{"in an account not known", google, "", true, docsbot.ErrCopyElsewhere},
+		{"in another cloud, access lost", yandex, docsbottest.AccountA, false, docsbot.ErrCloudNotReady},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			doc := repo.SeedUnverified(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp,
+				SyncStatus: docsbot.SyncMissing, RemoteID: "f1", BackupProvider: tt.cloud})
+			doc.BackupAccount = tt.account
+			repo.Docs[doc.ID] = doc
+			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
+
+			err := svc.RetryBackup(t.Context(), user, doc.ID)
+
+			if tt.want == nil {
+				require.NoError(t, err)
+				require.Equal(t, []docsbot.DocumentID{doc.ID}, uploads.Requeued)
+				return
+			}
+			require.ErrorIs(t, err, tt.want)
+			require.NotErrorIs(t, err, docsbot.ErrNotRetryable)
+			require.Equal(t, doc, repo.Docs[doc.ID])
 			require.Empty(t, uploads.Requeued)
 		})
 	}
@@ -328,7 +379,7 @@ func TestService_TransferSaved(t *testing.T) {
 	b := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther, BackupStatus: docsbot.BackupFailed})
 	repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending})
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	view, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -344,7 +395,7 @@ func TestService_TransferSaved(t *testing.T) {
 func TestService_TransferSaved_nothingToDo(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	uploads := &docsbottest.FakeUploads{Repo: repo}
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, ok, err := svc.TransferSaved(t.Context(), user, 5, 50)
 	require.NoError(t, err)
@@ -370,7 +421,7 @@ func TestService_RetryFailed(t *testing.T) {
 	require.Equal(t, []docsbot.DocumentID{a.ID, b.ID}, uploads.Requeued)
 
 	empty := docsbottest.NewFakeRepo()
-	_, ok, err = docsbottest.NewService(empty, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: empty}, empty, docsbottest.NewFakeStatus(empty), &docsbottest.FakeSyncs{Repo: empty}).
+	_, ok, err = docsbottest.NewService(empty, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: empty}, empty, docsbottest.NewFakeStatus(empty), &docsbottest.FakeSyncs{Repo: empty}).
 		RetryFailed(t.Context(), user, 5, 50)
 	require.NoError(t, err)
 	require.False(t, ok)

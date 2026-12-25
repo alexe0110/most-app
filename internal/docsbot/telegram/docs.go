@@ -44,7 +44,7 @@ type docs struct {
 	// origins: where each card message was opened from, see originKey.
 	origins *tg.TTLMap[originKey, string]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
-	settingsMsgs *tg.TTLMap[int64, int]
+	settingsMsgs *tg.TTLMap[int64, settingsMsg]
 	// albums collects the parts of an album; albumTimer times its end, nil: time.AfterFunc.
 	albums     *tg.Groups[string, albumState]
 	albumTimer tg.AfterFunc
@@ -55,7 +55,7 @@ type docs struct {
 	feedback *feedback.Desk
 	// driveFolder is the Drive root folder name shown in /start and /settings.
 	driveFolder string
-	// botUsername is the bot's @username (without @), for the inline-mode hints; may be empty.
+	// botUsername is the bot's @username (without @), for what explains the inline mode; may be empty.
 	botUsername string
 	// privacyURL is the privacy page linked from /help and /settings; empty leaves the line out.
 	privacyURL string
@@ -85,7 +85,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		confirms:     tg.NewTTLMap[int64, struct{}](confirmTTL, tg.MaxStoreEntries, time.Now),
 		searches:     tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
-		settingsMsgs: tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now),
+		settingsMsgs: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now),
 
 		driveFolder: gdrive.DefaultRootFolder,
 
@@ -282,8 +282,12 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onCheckCopies(ctx, b, p)
 	case actCheckStop:
 		d.onCheckStop(ctx, b, p)
-	case actSettings, actDisconnectNo:
-		d.onSettingsBack(ctx, b, p)
+	case actSettings:
+		d.showSettings(ctx, b, p, p.data.section())
+	case actDisconnectNo:
+		d.showSettings(ctx, b, p, settingsCloud)
+	case actHelp:
+		d.onHelp(ctx, b, p)
 	case actNoop:
 	}
 }
@@ -292,7 +296,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
 	switch c.action {
-	case actRetry, actRetrySync, actRetryBatch, actCheckCopies:
+	case actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies:
 		return true
 	}
 	return false

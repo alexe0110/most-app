@@ -85,7 +85,7 @@ func TestLogs_editFlowWithoutLeaks(t *testing.T) {
 func TestSettingsActions_logEventsWithoutLeaks(t *testing.T) {
 	var sink lockedBuffer
 	log := slog.New(slog.NewJSONHandler(&sink, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, _, repo := newBotWithLog(t, log)
+	b, _, repo := newBotWith(t, log, docsbottest.FakeStorage{IsConnected: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "ПаспортSECRET"})
 

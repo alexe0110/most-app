@@ -16,14 +16,14 @@ type userLookup interface {
 	TgUserID(ctx context.Context, userID string) (int64, error)
 }
 
-// settingsReader is the part of docsbot.Service that redraws the /settings
-// screen once cloud storage is connected.
+// settingsReader is the part of docsbot.Service that redraws the settings once
+// cloud storage is connected.
 type settingsReader interface {
 	Settings(ctx context.Context, user docsbot.UserID) (docsbot.SettingsView, error)
 }
 
 // connectSettings is what NotifyConnected needs to turn the user's /settings
-// message into the connected screen.
+// message into the screen of a connected cloud.
 type connectSettings struct {
 	msgs *SettingsMessages
 	svc  settingsReader
@@ -36,7 +36,7 @@ type connectSettings struct {
 type ConnectOption func(*connectSettings)
 
 // WithConnectSettings makes NotifyConnected also redraw the /settings message the
-// user came from (remembered in msgs by the docs handlers) as the connected screen.
+// user came from (remembered in msgs by the docs handlers) in the section it shows.
 func WithConnectSettings(msgs *SettingsMessages, svc settingsReader) ConnectOption {
 	return func(c *connectSettings) { c.msgs, c.svc = msgs, svc }
 }
@@ -85,11 +85,12 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 			return out.IgnoreBlocked(ctx, err)
 		}
 		if notice.AccountUnknown {
-			_, err := out.TrySend(ctx, chatID, fmt.Sprintf(textStorageAccountUnknown, cloud.Nom), disconnectAskKeyboard(docsbot.Provider(notice.Provider)))
+			text := troubleLine(fmt.Sprintf(textCloudAccountUnknown, cloud.Gen)) + "\n" + textCloudRenew
+			_, err := out.TrySend(ctx, chatID, text, disconnectAskKeyboard(docsbot.Provider(notice.Provider)))
 			cs.refresh(ctx, out, chatID, notice)
 			return out.IgnoreBlocked(ctx, err)
 		}
-		text := fmt.Sprintf(textDriveConnected, cloud.Title)
+		text := placeLine(fmt.Sprintf(textCloudOn, cloud.Title))
 		if notice.AccountChanged {
 			text += "\n\n" + textAccountChanged
 		}
@@ -118,7 +119,7 @@ func (c connectSettings) refresh(ctx context.Context, out screens, chatID int64,
 	if c.msgs == nil || c.svc == nil {
 		return
 	}
-	msgID, ok := c.msgs.m.Get(chatID)
+	msg, ok := c.msgs.m.Get(chatID)
 	if !ok {
 		return
 	}
@@ -133,7 +134,7 @@ func (c connectSettings) refresh(ctx context.Context, out screens, chatID int64,
 	}
 	// A connected screen needs no new consent URL. Creating one here would
 	// let a stale callback initiate consent in a newer user lifecycle.
-	text, kb := renderSettings(view, "", false, c.info)
-	err = out.TryEdit(ctx, chatID, msgID, text, kb)
+	text, kb := renderSettings(msg.section, view, "", c.info)
+	err = out.TryEdit(ctx, chatID, msg.id, text, kb)
 	out.LogFailure(ctx, slog.LevelWarn, "edit settings after connect", err, "user_id", notice.UserID)
 }

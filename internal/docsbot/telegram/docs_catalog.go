@@ -43,20 +43,18 @@ func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user doc
 }
 
 // onInlineSwitch applies the wanted inline-mode state from d:inl:<1|0> and
-// redraws the settings message in place.
+// shows its section of the settings in place of the message.
 func (d *docs) onInlineSwitch(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
 	if !p.hasMsg || len(p.data.args) < 1 || (p.data.args[0] != "1" && p.data.args[0] != "0") {
 		return // the callback is already answered; a malformed payload changes nothing
 	}
-	chatID, msgID := p.chatID, p.msgID
 	on := p.data.args[0] == "1"
-	if err := d.svc.SetInlineEnabled(ctx, user, on); err != nil {
-		d.fail(ctx, b, chatID, "set inline enabled", err)
+	if err := d.svc.SetInlineEnabled(ctx, p.user, on); err != nil {
+		d.fail(ctx, b, p.chatID, "set inline enabled", err)
 		return
 	}
-	d.log.InfoContext(ctx, "inline mode switched", "user_id", user, "enabled", on)
-	d.editSettings(ctx, b, user, chatID, msgID)
+	d.log.InfoContext(ctx, "inline mode switched", "user_id", p.user, "enabled", on)
+	d.showSettings(ctx, b, p, settingsInline)
 }
 
 // myDocsKeyboard is a single "Мои документы" button back to the catalog.

@@ -85,13 +85,13 @@ func TestRenames_dropOnMessageForgetsEveryUser(t *testing.T) {
 func TestSettingsMessages_chatsAreIsolatedAndConcurrentUseIsSafe(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
-	s := tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, func() time.Time { mu.Lock(); defer mu.Unlock(); return now })
+	s := tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, func() time.Time { mu.Lock(); defer mu.Unlock(); return now })
 
-	s.Set(1, 10)
-	s.Set(2, 20)
+	s.Set(1, settingsMsg{id: 10})
+	s.Set(2, settingsMsg{id: 20})
 	m1, _ := s.Get(1)
 	m2, _ := s.Get(2)
-	require.Equal(t, []int{10, 20}, []int{m1, m2}, "chats do not see each other")
+	require.Equal(t, []int{10, 20}, []int{m1.id, m2.id}, "chats do not see each other")
 
 	mu.Lock()
 	now = now.Add(settingsTTL) // exactly the TTL: still valid
@@ -104,7 +104,7 @@ func TestSettingsMessages_chatsAreIsolatedAndConcurrentUseIsSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.Set(int64(i%5), i)
+			s.Set(int64(i%5), settingsMsg{id: i})
 			s.Get(int64(i % 5))
 		}()
 	}
@@ -113,42 +113,46 @@ func TestSettingsMessages_chatsAreIsolatedAndConcurrentUseIsSafe(t *testing.T) {
 
 func TestSettingsMessages_expireAndLatestWins(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
-	s := tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, func() time.Time { return now })
+	s := tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, func() time.Time { return now })
 
 	_, ok := s.Get(1)
 	require.False(t, ok, "unknown chat")
 
-	s.Set(1, 10)
-	s.Set(2, 20)
+	s.Set(1, settingsMsg{id: 10})
+	s.Set(2, settingsMsg{id: 20})
 	msg, ok := s.Get(1)
 	require.True(t, ok)
-	require.Equal(t, 10, msg)
+	require.Equal(t, settingsMsg{id: 10}, msg)
 
-	s.Set(1, 11)
+	s.Set(1, settingsMsg{id: 10, section: settingsCloud})
 	msg, _ = s.Get(1)
-	require.Equal(t, 11, msg, "the latest settings message wins")
+	require.Equal(t, settingsCloud, msg.section, "the message now shows a section")
+	s.Set(1, settingsMsg{id: 11})
+	msg, _ = s.Get(1)
+	require.Equal(t, settingsMsg{id: 11}, msg, "the latest settings message wins")
 
 	now = now.Add(settingsTTL + time.Minute)
 	_, ok = s.Get(1)
 	require.False(t, ok, "expired")
 
-	s.Set(3, 30) // drops the expired chat 2
+	s.Set(3, settingsMsg{id: 30}) // drops the expired chat 2
 	require.Equal(t, 1, s.Len())
 }
 
 func TestSettingsMessages_forgetOnlyTheSameMessage(t *testing.T) {
-	s := tg.NewTTLMap[int64, int](settingsTTL, tg.MaxStoreEntries, time.Now)
-	s.Set(1, 10)
+	s := tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now)
+	s.Set(1, settingsMsg{id: 10})
 
 	forgetSettings(s, 1, 99) // a different message: the entry stays
 	_, ok := s.Get(1)
 	require.True(t, ok)
 
-	forgetSettings(s, 1, 10)
+	s.Set(1, settingsMsg{id: 10, section: settingsData})
+	forgetSettings(s, 1, 10) // whatever section it shows
 	_, ok = s.Get(1)
 	require.False(t, ok, "the message left the settings screen")
 
-	s.Set(2, 20)
+	s.Set(2, settingsMsg{id: 20})
 	s.Delete(2)
 	_, ok = s.Get(2)
 	require.False(t, ok)

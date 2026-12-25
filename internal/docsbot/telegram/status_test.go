@@ -58,7 +58,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	pick(ctx, b, id, 11)
 
 	require.Len(t, sent.texts, 1, "the picker is edited, only the first-document hint is new")
-	require.Contains(t, sent.texts[0], "Чтобы найти его потом")
+	require.Contains(t, sent.texts[0], telegram.TextFirstDoc)
 	require.Len(t, sent.edits, 1)
 	require.Equal(t, "📁 <b>file0.pdf</b>\nДругое\n\n☁️ Загружаю на Google Диск…", telegram.Glyphs(sent.edits[0]))
 	require.NotEmpty(t, repo.Docs[id].StatusMessageID)
@@ -133,7 +133,7 @@ func TestChooseCategory_driveOff_pickerBecomesCard(t *testing.T) {
 	}
 	hints := 0
 	for _, text := range sent.texts {
-		if strings.Contains(text, "Чтобы найти его потом") {
+		if strings.Contains(text, telegram.TextFirstDoc) {
 			hints++
 		}
 	}
@@ -298,16 +298,6 @@ func TestTransfer_editsOfferIntoStatusMessage(t *testing.T) {
 	require.Contains(t, sent.edits[0], batchRunning+"\n\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 3))
 }
 
-func TestTransfer_nothingToTransfer(t *testing.T) {
-	b, sent, _ := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
-
-	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
-}
-
 func TestRetryAll_editsSettingsIntoStatusMessage(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -383,18 +373,6 @@ func TestTransfer_manyDocsShareOneStatusMessage(t *testing.T) {
 	require.Equal(t, 21, sm.MessageID)
 }
 
-func TestRetryAll_nothingFailed(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupBackedUp, Title: "x"})
-
-	b.ProcessUpdate(ctx, dataCallbackMsg(22, "d:rta"))
-
-	require.Empty(t, sent.texts)
-	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], telegram.TextNoFailed)
-}
-
 func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
@@ -403,7 +381,7 @@ func TestTransfer_otherUsersDocsAreNotTouched(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallbackMsg(21, "d:try"))
 
 	require.Empty(t, repo.Docs[other.ID].StatusMessageID)
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextNothingToTransfer, telegram.CloudGoogleLoc))
+	require.Equal(t, []string{telegram.ToastNothingToTransfer}, sent.answers)
 }
 
 func TestLogs_retryAllAndUploadStartWithoutLeaks(t *testing.T) {

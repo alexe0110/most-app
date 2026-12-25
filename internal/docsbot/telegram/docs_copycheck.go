@@ -19,7 +19,7 @@ import (
 const checkTimeLayout = "15:04"
 
 // onCheckCopies runs one page of the explicit copy check in place of the
-// message: «Проверяю копии…» with «⏹ Остановить», then the result. A user has
+// message: «Проверяю копии…» with «Остановить», then the result. A user has
 // one check at a time; another press while it runs only answers «Уже
 // проверяю». Updates are handled concurrently, so «Остановить» reaches the
 // running check through copyChecks.
@@ -39,7 +39,7 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Answer(ctx, p.queryID)
 	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 	after := p.data.copyCursor()
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textCheckRunning, checkStopKeyboard())
+	d.out(b).Edit(ctx, p.chatID, p.msgID, iconSearch.tag()+" "+textCheckRunning, checkStopKeyboard())
 	res, err := d.svc.CheckCopies(checkCtx, p.user, after)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "check copies", err)
@@ -103,13 +103,13 @@ func (d *docs) claimCopyCheck(user int64, stop context.CancelFunc) (string, bool
 
 // onCheckStop stops the user's running copy check; its handler then shows
 // what it checked so far. With none running (it ended, or the bot restarted
-// and the check died with it), the message goes back to the settings screen.
+// and the check died with it), the message goes back to the cloud section.
 func (d *docs) onCheckStop(ctx context.Context, b *bot.Bot, p press) {
 	if run, ok := d.copyChecks.Get(p.tgUser); ok {
 		run.stop()
 		return
 	}
-	d.onSettingsBack(ctx, b, p)
+	d.showSettings(ctx, b, p, settingsCloud)
 }
 
 func checkStopKeyboard() *models.InlineKeyboardMarkup {
@@ -121,15 +121,15 @@ func checkStopKeyboard() *models.InlineKeyboardMarkup {
 // renderCopyCheck draws a page of the copy check: how many copies it checked
 // and when, the outcomes that occurred, why it stopped, and the ways on: the
 // cards of the missing documents, the next page, reconnecting or starting
-// over, and back to the settings. reconnectURL is used only when haveURL.
+// over, and back to the cloud section. reconnectURL is used only when haveURL.
 func renderCopyCheck(res docsbot.CopyCheck, reconnectURL string, haveURL bool) (string, *models.InlineKeyboardMarkup) {
-	return copyCheckText(res), copyCheckKeyboard(res, reconnectURL, haveURL)
+	if res.Stop == docsbot.CopyCheckNotConnected {
+		return placeLine(textCheckNotConnected), copyCheckKeyboard(res, reconnectURL, haveURL)
+	}
+	return iconSearch.tag() + " " + copyCheckText(res), copyCheckKeyboard(res, reconnectURL, haveURL)
 }
 
 func copyCheckText(res docsbot.CopyCheck) string {
-	if res.Stop == docsbot.CopyCheckNotConnected {
-		return textCheckNotConnected
-	}
 	cloud := cloudOf(res.Provider)
 	b := &strings.Builder{}
 	n := res.Checked()
@@ -202,12 +202,7 @@ func paragraph(b *strings.Builder, s string) {
 }
 
 func copyCheckKeyboard(res docsbot.CopyCheck, reconnectURL string, haveURL bool) *models.InlineKeyboardMarkup {
-	var rows [][]models.InlineKeyboardButton
-	for _, doc := range res.MissingDocs {
-		// 📥: the file is not in the cloud, the document is in Telegram.
-		label := "📥 " + typeIcon(doc) + " " + truncateMiddle(doc.Title, listTitleRunes)
-		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: docCB(actOpenCard, doc.ID)}})
-	}
+	rows := documentRows(res.MissingDocs)
 	switch {
 	case continues(res.Stop) && res.Remaining > 0:
 		data := docCB(actCheckCopies, "")
@@ -225,6 +220,6 @@ func copyCheckKeyboard(res docsbot.CopyCheck, reconnectURL string, haveURL bool)
 	case res.Stop == docsbot.CopyCheckChanged:
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnCheckRestart, CallbackData: docCB(actCheckCopies, "")}})
 	}
-	rows = append(rows, []models.InlineKeyboardButton{{Text: btnBack, CallbackData: docCB(actSettings, "")}})
+	rows = append(rows, []models.InlineKeyboardButton{settingsButton(btnToCloud, settingsCloud)})
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
