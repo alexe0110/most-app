@@ -53,10 +53,6 @@ func TestBackups_excludesTooLarge(t *testing.T) {
 	require.NoError(t, repo.SetBackupStatus(ctx, user, large.ID, docsbot.BackupTooLarge))
 	require.NoError(t, repo.SetBackupStatus(ctx, user, failed.ID, docsbot.BackupFailed))
 
-	n, err := repo.CountNotBackedUp(ctx, user)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-
 	require.Equal(t, []docsbot.DocumentID{failed.ID}, mustStartGrouped(t, repo, user, docsbot.ClaimNotBackedUp))
 }
 

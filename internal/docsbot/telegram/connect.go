@@ -99,10 +99,11 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 		}
 		log.InfoContext(ctx, "storage connected", "user_id", notice.UserID, "provider", notice.Provider)
 		cs.refresh(ctx, out, chatID, notice)
-		n, err := svc.NotBackedUpCount(ctx, docsbot.UserID(notice.UserID))
+		view, err := svc.Settings(ctx, docsbot.UserID(notice.UserID))
 		if err != nil {
-			return fmt.Errorf("count not backed up: %w", err)
+			return fmt.Errorf("count uploadable documents: %w", err)
 		}
+		n := view.Uploadable // what a press on the offer uploads
 		if n == 0 {
 			return nil
 		}

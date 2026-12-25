@@ -344,15 +344,6 @@ func (s *Service) TransferSaved(ctx context.Context, user UserID, chatID int64, 
 	return s.startGroupedUpload(ctx, GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimNotBackedUp})
 }
 
-// NotBackedUpCount reports how many saved documents are not yet in the cloud.
-func (s *Service) NotBackedUpCount(ctx context.Context, user UserID) (int, error) {
-	n, err := s.repo.CountNotBackedUp(ctx, user)
-	if err != nil {
-		return 0, fmt.Errorf("count not backed up: %w", err)
-	}
-	return n, nil
-}
-
 // RetryBackup re-enqueues the cloud upload of a document that failed or whose
 // file is gone from the cloud. Any other state (done, in flight, already
 // retried) or a foreign document returns ErrNotRetryable; a connection that

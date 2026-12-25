@@ -53,7 +53,7 @@ type docs struct {
 	feedbackChat int64
 	// feedback is the support desk; its mode lives there.
 	feedback *feedback.Desk
-	// driveFolder is the Drive root folder name shown in /start and /settings.
+	// driveFolder is the Drive root folder name, shown on the screen before the consent page.
 	driveFolder string
 	// botUsername is the bot's @username (without @), for what explains the inline mode; may be empty.
 	botUsername string

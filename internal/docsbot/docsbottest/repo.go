@@ -363,19 +363,6 @@ func (r *FakeRepo) CountSaved(_ context.Context, user docsbot.UserID) (int, erro
 	return len(r.SavedFor(user)), nil
 }
 
-func (r *FakeRepo) CountNotBackedUp(_ context.Context, user docsbot.UserID) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n := 0
-	for _, d := range r.SavedFor(user) {
-		if !d.InDrive() && d.BackupStatus != docsbot.BackupTooLarge &&
-			!d.BackupReason.Manual() {
-			n++
-		}
-	}
-	return n, nil
-}
-
 func (r *FakeRepo) CategoryCounts(_ context.Context, user docsbot.UserID) ([]docsbot.CategoryCount, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

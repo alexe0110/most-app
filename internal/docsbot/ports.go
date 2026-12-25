@@ -45,8 +45,6 @@ type Repo interface {
 	FinishIndependent(ctx context.Context, user UserID, id DocumentID, result IndependentResult) error
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
-	// CountNotBackedUp counts saved documents not yet in the cloud.
-	CountNotBackedUp(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
 	ListByCategory(ctx context.Context, user UserID, cat Category, limit, offset int) ([]Document, error)
 	// Search lists one page of the user's saved documents matching q, best

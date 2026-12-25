@@ -179,7 +179,7 @@ func TestTexts_folderNameIsNotHardcoded(t *testing.T) {
 }
 
 // Every button label fits its row (docs/texts.md): one button per row up to 25
-// characters, two per row up to 15. A label naming a cloud is checked with every
+// characters, two per row up to 16. A label naming a cloud is checked with every
 // cloud's name.
 func TestTexts_buttonsFitTheirRow(t *testing.T) {
 	// The case a cloud-naming label takes, and its row limit.

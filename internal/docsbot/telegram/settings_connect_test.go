@@ -148,12 +148,12 @@ func TestNotifyConnected_settingsFailuresDoNotFailTheCallback(t *testing.T) {
 	})
 }
 
-func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
+func TestNotifyConnected_transferOfferCountsWhatThePressUploads(t *testing.T) {
 	tests := []struct {
 		n    int
 		want string
 	}{
-		{0, ""},
+		{0, ""}, // the uploads in flight alone are no reason to ask
 		{1, "Загрузить на Google Диск 1 документ из Telegram?"},
 		{2, "Загрузить на Google Диск 2 документа из Telegram?"},
 		{5, "Загрузить на Google Диск 5 документов из Telegram?"},
@@ -169,13 +169,18 @@ func TestNotifyConnected_transferOfferAgreesWithTheCount(t *testing.T) {
 					UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: fmt.Sprint("d", i), TgFileUniqueID: fmt.Sprint("u", i),
 				})
 			}
+			for _, s := range []docsbot.BackupStatus{docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupBackedUp, docsbot.BackupTooLarge} {
+				e.repo.Seed(docsbot.Document{
+					UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: string(s), TgFileUniqueID: string(s), BackupStatus: s,
+				})
+			}
 			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler))
 
 			require.NoError(t, notify(t.Context(), currentNotice("google")))
 
 			sends := e.api.callsOf("sendMessage")
 			if tt.want == "" {
-				require.Len(t, sends, 1, "only the connected note when everything is already in Drive")
+				require.Len(t, sends, 1, "only the connected note when there is nothing to upload")
 				return
 			}
 			require.Len(t, sends, 2)
