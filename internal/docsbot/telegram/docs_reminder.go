@@ -23,7 +23,7 @@ func (d *docs) onReminder(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if card.Reminder == nil {
-		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), textExpiryPrompt)
+		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
 		return
 	}
 	text, kb := renderReminder(card)
@@ -35,7 +35,7 @@ func (d *docs) onReminderDate(ctx context.Context, b *bot.Bot, p press) {
 	if p.data.docID == "" || !p.hasMsg {
 		return
 	}
-	d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), textExpiryPrompt)
+	d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
 }
 
 // onReminderLeads offers the leads for the date in the button.
@@ -57,18 +57,19 @@ func (d *docs) onReminderSet(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	card, err := d.svc.SetReminder(ctx, p.user, p.data.docID, date, lead)
+	hint := d.expiryHint(err)
 	switch {
 	case errors.Is(err, docsbot.ErrNotFound):
 		d.gone(ctx, b, p.chatID, p.msgID)
 	case errors.Is(err, docsbot.ErrLeadUnavailable):
 		d.showLeads(ctx, b, p.tgUser, expiryEntry(p), date, textReminderLeadGone)
-	case expiryHint(err) != "":
-		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), expiryHint(err))
+	case hint != "":
+		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), hint)
 	case err != nil:
 		d.fail(ctx, b, p.chatID, "set reminder", err)
 	default:
 		d.log.InfoContext(ctx, "reminder set", "user_id", p.user, "doc_id", p.data.docID, "lead_days", lead)
-		d.showCard(ctx, b, p.user, p.chatID, p.msgID, card, d.origin(p.chatID, p.msgID))
+		d.showCard(ctx, b, p.at(), card, "")
 	}
 }
 
@@ -85,11 +86,11 @@ func (d *docs) onReminderDelete(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, p.chatID, "delete reminder", err)
 	default:
 		d.log.InfoContext(ctx, "reminder deleted", "user_id", p.user, "doc_id", p.data.docID)
-		d.showCard(ctx, b, p.user, p.chatID, p.msgID, card, d.origin(p.chatID, p.msgID))
+		d.showCard(ctx, b, p.at(), card, "")
 	}
 }
 
-// onUpcoming shows the upcoming expiries in place of the catalog.
+// onUpcoming shows the upcoming expiries in place of the message.
 func (d *docs) onUpcoming(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
@@ -111,7 +112,7 @@ func (d *docs) applyExpiry(ctx context.Context, b *bot.Bot, e renameEntry, m *mo
 	out := d.out(b)
 	out.LogFailure(ctx, slog.LevelWarn, "delete user message", out.TryDelete(ctx, m.Chat.ID, m.ID))
 	date, err := d.svc.ParseExpiry(m.Text)
-	if hint := expiryHint(err); hint != "" {
+	if hint := d.expiryHint(err); hint != "" {
 		d.askExpiry(ctx, b, m.From.ID, e, hint)
 		return
 	}
@@ -123,7 +124,7 @@ func (d *docs) applyExpiry(ctx context.Context, b *bot.Bot, e renameEntry, m *mo
 // for another.
 func (d *docs) showLeads(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, date docsbot.Date, note string) {
 	opts, err := d.svc.ReminderOptions(date)
-	if hint := expiryHint(err); hint != "" || len(opts) == 0 {
+	if hint := d.expiryHint(err); hint != "" || len(opts) == 0 {
 		if hint == "" {
 			hint = textExpiryPast
 		}
@@ -149,12 +150,17 @@ func expiryEntry(p press) renameEntry {
 	return renameEntry{id: p.data.docID, chat: p.chatID, msg: p.msgID, expiry: true}
 }
 
+// expiryPrompt asks for an expiry date, with an example the parser takes.
+func (d *docs) expiryPrompt() string {
+	return fmt.Sprintf(textExpiryPrompt, formatDay(d.svc.ExampleExpiry()))
+}
+
 // expiryHint is what to tell about an unusable expiry date, "" for any other
 // error or none.
-func expiryHint(err error) string {
+func (d *docs) expiryHint(err error) string {
 	switch {
 	case errors.Is(err, docsbot.ErrExpiryFormat):
-		return textExpiryFormat
+		return fmt.Sprintf(textExpiryFormat, formatDay(d.svc.ExampleExpiry()))
 	case errors.Is(err, docsbot.ErrExpiryNoSuchDate):
 		return textExpiryNoSuchDate
 	case errors.Is(err, docsbot.ErrExpiryPast):

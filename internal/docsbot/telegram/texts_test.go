@@ -216,6 +216,7 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 	acc := func(c cloudName) string { return c.Acc }
 	dat := func(c cloudName) string { return c.Dat }
 	nom := func(c cloudName) string { return c.Nom }
+	gen := func(c cloudName) string { return c.Gen }
 	title := func(c cloudName) string { return c.Title }
 	tests := []struct {
 		name     string
@@ -223,11 +224,26 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		phrase   func(cloudName) string
 		want     [3]string // google, yandex, no cloud
 	}{
-		{"storage pending", textStoragePending, acc, [3]string{"⏳ Загружаю на Google Диск…", "⏳ Загружаю на Яндекс Диск…", "⏳ Загружаю в облако…"}},
-		{"storage in cloud", textStorageInDrive, title, [3]string{"☁️ Google Диск · копия в Telegram", "☁️ Яндекс Диск · копия в Telegram", "☁️ Облако · копия в Telegram"}},
-		{"storage failed", textStorageFailed, acc, [3]string{"⚠️ Не удалось загрузить на Google Диск", "⚠️ Не удалось загрузить на Яндекс Диск", "⚠️ Не удалось загрузить в облако"}},
-		{"storage missing", textStorageMissing, loc, [3]string{"📥 Файла нет на Google Диске, копия осталась в Telegram", "📥 Файла нет на Яндекс Диске, копия осталась в Telegram", "📥 Файла нет в облаке, копия осталась в Telegram"}},
+		{"storage pending", textStoragePending, acc, [3]string{"Загружаю на Google Диск…", "Загружаю на Яндекс Диск…", "Загружаю в облако…"}},
+		{"storage syncing", textStorageSyncing, loc, [3]string{"Обновляю на Google Диске…", "Обновляю на Яндекс Диске…", "Обновляю в облаке…"}},
+		{"storage in cloud", textStorageInDrive, title, [3]string{"Telegram · Google Диск", "Telegram · Яндекс Диск", "Telegram · Облако"}},
+		{"storage failed", textStorageFailed, acc, [3]string{"Не удалось загрузить на Google Диск.", "Не удалось загрузить на Яндекс Диск.", "Не удалось загрузить в облако."}},
+		{"storage sync failed", textStorageSyncFailed, loc, [3]string{"обновить файл на Google Диске.", "обновить файл на Яндекс Диске.", "обновить файл в облаке."}},
+		{"storage access lost", textStorageSyncRevoked, dat, [3]string{"Нет доступа к Google Диску.", "Нет доступа к Яндекс Диску.", "Нет доступа к облаку."}},
+		{"storage account not verified", textStorageUnverified, loc, [3]string{"аккаунт копии на Google Диске.", "аккаунт копии на Яндекс Диске.", "аккаунт копии в облаке."}},
+		{"storage upload unknown", textStorageUploadUnknown, loc, [3]string{"Проверь папку на Google Диске.", "Проверь папку на Яндекс Диске.", "Проверь папку в облаке."}},
+		{"storage sync unknown", textStorageSyncUnknown, loc, [3]string{"изменение файла на Google Диске.", "изменение файла на Яндекс Диске.", "изменение файла в облаке."}},
+		{"storage sync manual", textStorageSyncManual, loc, [3]string{"Файл на Google Диске не менял.", "Файл на Яндекс Диске не менял.", "Файл в облаке не менял."}},
+		{"change stays in Telegram", textIndependentEdit, loc, [3]string{"Если копия есть на Google Диске, измени", "Если копия есть на Яндекс Диске, измени", "Если копия есть в облаке, измени"}},
+		{"storage missing", textStorageMissing, loc, [3]string{"Файла нет на Google Диске. Документ", "Файла нет на Яндекс Диске. Документ", "Файла нет в облаке. Документ"}},
 		{"file stayed", textDriveFileStayed, loc, [3]string{"Файл остался на Google Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался на Яндекс Диске в прежней папке — перенеси его вручную, если нужно.", "Файл остался в облаке в прежней папке — перенеси его вручную, если нужно."}},
+		{"delete to trash", textDeleteTrash, gen, [3]string{"в корзину Google Диска.", "в корзину Яндекс Диска.", "в корзину облака."}},
+		{"delete to trash, account not verified", textDeleteTrashUnverified, gen, [3]string{"в корзину Google Диска.", "в корзину Яндекс Диска.", "в корзину облака."}},
+		{"delete, another account", textDeleteOtherAccount, loc, [3]string{"Файл на Google Диске останется:", "Файл на Яндекс Диске останется:", "Файл в облаке останется:"}},
+		{"delete, not connected", textDeleteNotConnected, loc, [3]string{"Файл на Google Диске останется:", "Файл на Яндекс Диске останется:", "Файл в облаке останется:"}},
+		{"delete, file not touched", textDeleteUnchanged, loc, [3]string{"Файл на Google Диске я не меняю.", "Файл на Яндекс Диске я не меняю.", "Файл в облаке я не меняю."}},
+		{"delete, outcome unknown", textDeleteUnknown, loc, [3]string{"операция с файлом на Google Диске не", "операция с файлом на Яндекс Диске не", "операция с файлом в облаке не"}},
+		{"delete, connection not read", textDeleteUnchecked, dat, [3]string{"подключение к Google Диску,", "подключение к Яндекс Диску,", "подключение к облаку,"}},
 		{"delete kept", textDeletedRemoteKept, loc, [3]string{"Документ удалён. Файл остался на Google Диске — удали его вручную.", "Документ удалён. Файл остался на Яндекс Диске — удали его вручную.", "Документ удалён. Файл остался в облаке — удали его вручную."}},
 		{"nothing to transfer", textNothingToTransfer, loc, [3]string{"Всё уже на Google Диске.", "Всё уже на Яндекс Диске.", "Всё уже в облаке."}},
 		{"retry queued", textRetryQueued, acc, [3]string{"Повторяю загрузку на Google Диск.", "Повторяю загрузку на Яндекс Диск.", "Повторяю загрузку в облако."}},
@@ -242,7 +258,7 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"reconnect", textReconnect, dat, [3]string{"потерял доступ к Google Диску", "потерял доступ к Яндекс Диску", "потерял доступ к облаку"}},
 		{"settings in other cloud", textSettingsInOtherCloud, loc, [3]string{"⛅ Ещё на Google Диске: 2", "⛅ Ещё на Яндекс Диске: 2", "⛅ Ещё в облаке: 2"}},
 		{"settings in other account", textSettingsInOtherAccount, loc, [3]string{"⛅ Ещё на Google Диске, в другом аккаунте: 2", "⛅ Ещё на Яндекс Диске, в другом аккаунте: 2", "⛅ Ещё в облаке, в другом аккаунте: 2"}},
-		{"storage in other account", textStorageInOtherAcc, title, [3]string{"⛅ Google Диск, другой аккаунт · копия в Telegram", "⛅ Яндекс Диск, другой аккаунт · копия в Telegram", "⛅ Облако, другой аккаунт · копия в Telegram"}},
+		{"storage in other account", textStorageInOtherAcc, loc, [3]string{"Копия на Google Диске в другом аккаунте,", "Копия на Яндекс Диске в другом аккаунте,", "Копия в облаке в другом аккаунте,"}},
 		{"check none", textCheckNone, loc, [3]string{"Копий на Google Диске для проверки нет.", "Копий на Яндекс Диске для проверки нет.", "Копий в облаке для проверки нет."}},
 		{"check unavailable", textCheckUnavailable, title, [3]string{"Google Диск не отвечает.", "Яндекс Диск не отвечает.", "Облако не отвечает."}},
 		{"check revoked", textCheckRevoked, dat, [3]string{"потерял доступ к Google Диску.", "потерял доступ к Яндекс Диску.", "потерял доступ к облаку."}},

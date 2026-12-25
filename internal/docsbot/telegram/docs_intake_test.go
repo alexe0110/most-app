@@ -81,11 +81,12 @@ func TestReceive_duplicateBackedUpLinksFileOnly(t *testing.T) {
 
 func TestChooseCategory_savesAndShowsCard(t *testing.T) {
 	tests := []struct {
-		cat     docsbot.Category
-		wantBtn string // the card's button that opens the category picker
+		cat        docsbot.Category
+		want       string
+		wantPicker bool // the card sorts the document out right away
 	}{
-		{docsbot.CatOther, telegram.BtnChangeCat},
-		{docsbot.CatInbox, telegram.BtnSortInbox},
+		{docsbot.CatOther, "📁 <b>Паспорт</b>\nДругое\n\n☁️ Telegram", false},
+		{docsbot.CatInbox, "📥 <b>Паспорт</b>\nВходящие\n\n☁️ Telegram", true},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.cat), func(t *testing.T) {
@@ -108,9 +109,9 @@ func TestChooseCategory_savesAndShowsCard(t *testing.T) {
 
 			require.Len(t, sent.texts, 2, "the first-document hint and the Drive nudge: %q", sent.texts)
 			require.Contains(t, sent.texts[0], "Чтобы найти его потом", "the hint comes before the nudge")
-			require.True(t, has(sent.edits, "🗂 "+tt.cat.Label()), "edits %q", sent.edits)
-			require.False(t, has(sent.edits, "✅"), "edits %q", sent.edits)
-			require.True(t, has(sent.editMarkups, tt.wantBtn), "markups %q", sent.editMarkups)
+			require.Equal(t, tt.want, telegram.Glyphs(last(sent.edits)))
+			require.Equal(t, tt.wantPicker, has(sent.editMarkups, telegram.BtnPickCategory), "markups %q", sent.editMarkups)
+			require.True(t, has(sent.editMarkups, telegram.BtnCardMore), "markups %q", sent.editMarkups)
 			require.Equal(t, docsbot.StatusSaved, repo.Docs[doc.ID].Status)
 			require.Equal(t, tt.cat, repo.Docs[doc.ID].Category)
 		})

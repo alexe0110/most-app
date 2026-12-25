@@ -24,8 +24,9 @@ const (
 	actGroupPick      = "gpk" // album choice -> category picker: d:gpk:<docID>
 	actSetCategory    = "sc"  // change an existing document's category
 	actChangeCat      = "chc" // show the category picker for a card
-	actCardBack       = "cb"  // close the category picker, back to the card: d:cb:<docID>
+	actCardBack       = "cb"  // back to the card from a screen in its place: d:cb:<docID>
 	actSend           = "snd" // resend the original file
+	actMore           = "m"   // the card's «Ещё»: d:m:<docID>
 	actRename         = "rn"  // ask for a new title: the card message becomes the prompt
 	actRenameCancel   = "rnc" // cancel the text prompt (title or expiry date): d:rnc:<docID>
 	actDeleteAsk      = "del" // ask to confirm deletion
@@ -82,7 +83,7 @@ type callbackData struct {
 func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
-		actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
+		actMore, actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
 		actRetry, actRetrySync, actExportMore, actCheckCopies,
 		actReminder, actReminderDate, actReminderLeads, actReminderSet, actReminderDelete:
 		return true
@@ -160,6 +161,9 @@ func newPress(ctx context.Context, q *models.CallbackQuery) press {
 	return p
 }
 
+// at is the message the button is on, as the key of where its card was opened from.
+func (p press) at() originKey { return originKey{p.chatID, p.msgID} }
+
 // docCB builds the data of a docs button; id is "" for an action without one.
 func docCB(action string, id docsbot.DocumentID, args ...string) string {
 	return callbackData{action: action, docID: id, args: args}.String()
@@ -201,7 +205,7 @@ func (c callbackData) exportCursor() (docsbot.ExportCursor, bool) {
 // never goes into button data.
 func searchCB(page int) string { return docCB(actSearchBack, "", strconv.Itoa(page)) }
 
-// backFromOrig is the callback of the card's "Назад" button for an origin token:
+// backFromOrig is the callback of the card's «К списку» button for an origin token:
 // the category page for "l:<cat>:<page>", the last search's page for
 // "s:<page>" (the first for a bare "s" of an older card), the upcoming
 // expiries for "u", "" otherwise.

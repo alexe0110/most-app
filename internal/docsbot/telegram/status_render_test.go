@@ -15,39 +15,59 @@ func statusDoc(title string, st docsbot.BackupStatus) docsbot.Document {
 	return docsbot.Document{ID: "d", Title: title, Category: docsbot.CatPassport, BackupStatus: st, RemoteID: "F1", BackupProvider: docsbot.ProviderGoogle, BackupAccount: "a"}
 }
 
+// A single upload is a card with a live storage line; only its status message can
+// repeat it, so the retry is there and nowhere else.
 func TestRenderStatusMessage_single(t *testing.T) {
-	sm := docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
+	const head = "🪪 <b>&lt;a&gt;.pdf</b>\nПаспорт и ID\n\n"
+	folders := map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}
+	inYandex := func(d *docsbot.Document) {
+		d.BackupStatus, d.BackupProvider, d.RemoteID = docsbot.BackupBackedUp, docsbot.ProviderYandex, "app:/Паспорт и ID/a.pdf"
+	}
+	tests := []struct {
+		name         string
+		mod          func(*docsbot.Document) // changes to a queued upload
+		view         docsbot.StatusView
+		yandexFolder string
+		want         string
+		rows         [][]string
+	}{
+		{"queued", func(*docsbot.Document) {}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle}, "",
+			head + "☁️ Загружаю на Google Диск…", [][]string{{"📤 Прислать файл"}, {btnCardMore}}},
+		{"uploaded, the folder is known", func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupBackedUp },
+			docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Account: "a", FolderByCat: folders}, "",
+			head + "☁️ Telegram · Google Диск", [][]string{{"📤 Прислать файл"}, {"Google Диск", btnCardMore}, {"📁 " + googleFolderBtn()}}},
+		{"failed", func(d *docsbot.Document) {
+			d.BackupStatus, d.BackupReason, d.BackupProvider, d.RemoteID = docsbot.BackupFailed, docsbot.BackupReasonQuota, "", ""
+		}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Account: "a"}, "",
+			head + "⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.",
+			[][]string{{"📤 Прислать файл"}, {btnRetryUpload}, {btnCardMore}}},
+		{"in Yandex while it is not configured: no links", inYandex,
+			docsbot.StatusView{Chosen: docsbot.ProviderYandex, Account: "a", FolderByCat: folders}, "",
+			head + "☁️ Telegram · Яндекс Диск", [][]string{{"📤 Прислать файл"}, {btnCardMore}}},
+		{"in Yandex", inYandex, docsbot.StatusView{Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files",
+			head + "☁️ Telegram · Яндекс Диск", [][]string{{"📤 Прислать файл"}, {btnCardOpenFolder, btnCardMore}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := statusDoc("<a>.pdf", docsbot.BackupPending)
+			tt.mod(&doc)
+			tt.view.Message = docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
+			tt.view.Lines = []docsbot.Document{doc}
 
-	text, kb := renderGoogleStatus(sm, []docsbot.Document{statusDoc("<a>.pdf", docsbot.BackupPending)}, nil)
-	require.Contains(t, text, "📄 <b>&lt;a&gt;.pdf</b>")
-	require.Contains(t, text, "🗂 Паспорт и ID")
-	require.Contains(t, text, fmt.Sprintf(textStoragePending, cloudGoogleAcc))
-	require.Equal(t, docCB(actSend, "d"), kb.InlineKeyboard[0][0].CallbackData)
-	require.Len(t, kb.InlineKeyboard, 4, "card buttons only")
+			text, kb := renderStatusMessage(tt.view, tt.yandexFolder)
 
-	text, kb = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)},
-		map[docsbot.Category]string{docsbot.CatPassport: "FOLD"})
-	require.Contains(t, text, fmt.Sprintf(textStorageInDrive, cloudGoogleNom))
-	require.Equal(t, btnCardOpen, kb.InlineKeyboard[0][1].Text)
-	require.Equal(t, googleFolderBtn(), kb.InlineKeyboard[1][0].Text)
+			require.Equal(t, tt.want, glyphs(text))
+			require.Equal(t, tt.rows, labels(kb))
+			for _, row := range kb.InlineKeyboard {
+				if row[0].Text == btnRetryUpload {
+					require.Equal(t, "d:rsm:sm", row[0].CallbackData)
+				}
+			}
+		})
+	}
 
-	_, kb = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupFailed)}, nil)
-	last := kb.InlineKeyboard[len(kb.InlineKeyboard)-1]
-	require.Equal(t, btnRetryBackup, last[0].Text)
-	require.Equal(t, "d:rsm:sm", last[0].CallbackData)
-
-	yandexDoc := statusDoc("a.pdf", docsbot.BackupBackedUp)
-	yandexDoc.BackupProvider, yandexDoc.RemoteID = docsbot.ProviderYandex, "app:/Паспорт и ID/a.pdf"
-	text, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc},
-		FolderByCat: map[docsbot.Category]string{docsbot.CatPassport: "FOLD"}, Chosen: docsbot.ProviderYandex, Account: "a"}, "")
-	require.Contains(t, text, "☁️ Яндекс Диск · копия в Telegram")
-	require.Equal(t, [][]string{{btnCardSend}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnDelete}}, buttonTexts(kb.InlineKeyboard), "no links into Yandex Disk while it is not configured")
-
-	_, kb = renderStatusMessage(docsbot.StatusView{Message: sm, Lines: []docsbot.Document{yandexDoc}, Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files")
-	require.Equal(t, [][]string{{btnCardSend, btnCardOpenFolder}, {btnRename, btnChangeCat}, {btnReminderAdd}, {btnDelete}}, buttonTexts(kb.InlineKeyboard))
-	require.Equal(t, yandexPassportURL, kb.InlineKeyboard[0][1].URL)
-
-	text, _ = renderGoogleStatus(sm, []docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
+	text, _ := renderGoogleStatus(docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle},
+		[]docsbot.Document{statusDoc("a", docsbot.BackupPending), statusDoc("b", docsbot.BackupPending)}, nil)
 	require.True(t, strings.HasPrefix(text, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 2)), "more than one line falls back to a batch")
 }
 
@@ -415,14 +435,6 @@ func TestRenderStatusMessage_emptyDoesNotPanic(t *testing.T) {
 	text, kb := renderGoogleStatus(batchMsg, nil, nil)
 	require.Equal(t, fmt.Sprintf(textStatusProgress, cloudGoogleAcc, 0, 0)+"\n▱▱▱▱▱▱▱", text)
 	require.Nil(t, kb)
-}
-
-func TestRenderStatusMessage_singleKeepsCard(t *testing.T) {
-	sm := docsbot.StatusMessage{ID: "sm", Kind: docsbot.StatusSingle}
-	text, kb := renderGoogleStatus(sm, []docsbot.Document{statusDoc("a.pdf", docsbot.BackupBackedUp)}, nil)
-	require.Contains(t, text, fmt.Sprintf(textStorageInDrive, cloudGoogleNom))
-	require.NotNil(t, kb)
-	require.NotContains(t, text, "Загружаю")
 }
 
 func buttonTexts(rows [][]models.InlineKeyboardButton) [][]string {

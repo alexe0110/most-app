@@ -34,6 +34,9 @@ type renameEntry struct {
 	expiry bool
 }
 
+// at is the message with the prompt.
+func (e renameEntry) at() originKey { return originKey{e.chat, e.msg} }
+
 // copyCheckRun is a user's running copy check: its stop and the token that
 // tells it from a later check of the same user. Losing it on restart is
 // harmless: the check died with the process, and a stale «Остановить» redraws
@@ -45,7 +48,7 @@ type copyCheckRun struct {
 
 // originKey is a card message; its origin is where the card was opened from (a
 // list page "l:<cat>:<page>", the search "s", or nowhere ""), so edits of the card
-// keep its "Назад". Losing it after originTTL only loses the way back.
+// keep its «К списку». Losing it after originTTL only loses the way back.
 type originKey struct {
 	chat int64
 	msg  int

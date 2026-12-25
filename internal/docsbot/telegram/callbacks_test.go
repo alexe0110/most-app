@@ -54,6 +54,7 @@ func callbackCases() []struct {
 		{"ga", "d:ga:" + string(uuidDoc) + ":" + slug, d(actCategoryGroup, uuidDoc, slug)},
 		{"sc", "d:sc:" + string(uuidDoc) + ":" + slug, d(actSetCategory, uuidDoc, slug)},
 		{"gpk", "d:gpk:" + string(uuidDoc), d(actGroupPick, uuidDoc)},
+		{"m", "d:m:" + string(uuidDoc), d(actMore, uuidDoc)},
 		{"chc", "d:chc:" + string(uuidDoc), d(actChangeCat, uuidDoc)},
 		{"snd", "d:snd:" + string(uuidDoc), d(actSend, uuidDoc)},
 		{"rn", "d:rn:" + string(uuidDoc), d(actRename, uuidDoc)},

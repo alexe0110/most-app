@@ -4,12 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ParseExpiry reads an expiry date the user typed, checked against today in the
 // service zone (ParseExpiry).
 func (s *Service) ParseExpiry(text string) (Date, error) {
 	return ParseExpiry(text, s.now(), s.loc)
+}
+
+// ExampleExpiry is a date ParseExpiry accepts, to show the format with: the last
+// day of the next year in the service zone.
+func (s *Service) ExampleExpiry() Date {
+	return Date{Year: s.today().Year + 1, Month: time.December, Day: 31}
 }
 
 // ReminderOptions lists the leads the user can choose for an expiry date,
@@ -67,7 +74,7 @@ func (s *Service) UpcomingReminders(ctx context.Context, user UserID) ([]Upcomin
 		return nil, fmt.Errorf("upcoming reminders: %w", err)
 	}
 	for i := range list {
-		list[i].RemindAt = list[i].RemindAt.In(s.loc)
+		list[i].Reminder = s.readReminder(list[i].Reminder)
 	}
 	return list, nil
 }
@@ -103,8 +110,7 @@ func (s *Service) MarkReminderSent(ctx context.Context, user UserID, id Document
 	return nil
 }
 
-// cardReminder is the document's reminder for its card, RemindAt in the
-// service zone; nil when it has none.
+// cardReminder is the document's reminder for its card; nil when it has none.
 func (s *Service) cardReminder(ctx context.Context, user UserID, id DocumentID) (*Reminder, error) {
 	r, ok, err := s.remind.Reminder(ctx, user, id)
 	if err != nil {
@@ -113,8 +119,17 @@ func (s *Service) cardReminder(ctx context.Context, user UserID, id DocumentID) 
 	if !ok {
 		return nil, nil
 	}
-	r.RemindAt = r.RemindAt.In(s.loc)
+	r = s.readReminder(r)
 	return &r, nil
+}
+
+// readReminder is a stored reminder as of now: RemindAt in the service zone,
+// Expired and Ahead set.
+func (s *Service) readReminder(r Reminder) Reminder {
+	r.RemindAt = r.RemindAt.In(s.loc)
+	r.Expired = s.today().After(r.ExpiresOn)
+	r.Ahead = r.SentAt.IsZero() && r.RemindAt.After(s.now())
+	return r
 }
 
 // countUpcoming counts the reminders UpcomingReminders goes through.

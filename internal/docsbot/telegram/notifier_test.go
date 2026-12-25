@@ -317,8 +317,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 		{name: "backed up", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, wantText: "☁️ «Doc» теперь на Google Диске."},
 		{name: "backed up to yandex", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderYandex, chosen: docsbot.ProviderYandex,
 			wantText: "☁️ «Doc» теперь на Яндекс Диске."},
-		{name: "failed", status: docsbot.BackupFailed, wantText: "Не удалось загрузить «Doc» на Google Диск. Попробовать ещё раз?"},
-		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "Не удалось загрузить «Doc» на Яндекс Диск."},
+		{name: "failed", status: docsbot.BackupFailed, wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте."},
+		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "⚠️ Не удалось загрузить «Doc» на Яндекс Диск. Документ в Telegram на месте."},
 		{name: "too large sends nothing", status: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
@@ -342,7 +342,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 				return
 			}
 			require.Len(t, sends, 1)
-			require.Contains(t, sends[0].text, tt.wantText)
+			require.Equal(t, tt.wantText, telegram.Glyphs(sends[0].text))
+			require.Equal(t, tt.status == docsbot.BackupFailed, strings.Contains(sends[0].markup, telegram.BtnRetryUpload))
 			require.Equal(t, tt.status == docsbot.BackupBackedUp && tt.uploaded == docsbot.ProviderGoogle,
 				strings.Contains(sends[0].markup, "drive.google.com/file/d/F1"), "a link only where the cloud gives one: %s", sends[0].markup)
 		})

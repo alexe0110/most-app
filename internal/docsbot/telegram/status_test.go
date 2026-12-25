@@ -57,8 +57,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	require.Len(t, sent.texts, 1, "the picker is edited, only the first-document hint is new")
 	require.Contains(t, sent.texts[0], "Чтобы найти его потом")
 	require.Len(t, sent.edits, 1)
-	require.Contains(t, sent.edits[0], "🗂 ")
-	require.Contains(t, sent.edits[0], fmt.Sprintf(telegram.TextStoragePending, telegram.CloudGoogleAcc))
+	require.Equal(t, "📁 <b>file0.pdf</b>\nДругое\n\n☁️ Загружаю на Google Диск…", telegram.Glyphs(sent.edits[0]))
 	require.NotEmpty(t, repo.Docs[id].StatusMessageID)
 	sm, err := repo.Status.ByID(t.Context(), docsbottest.TestUserID, repo.Docs[id].StatusMessageID)
 	require.NoError(t, err)
@@ -68,7 +67,7 @@ func TestChooseCategory_driveOn_oneFileBecomesLiveCard(t *testing.T) {
 	expires := serviceToday().AddDate(1, 0, 0)
 	b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rms:"+string(id)+":"+expires.Format("20060102")+":0"))
 	require.Contains(t, last(sent.edits), "Напомню "+expires.Format("02.01.2006"))
-	require.Contains(t, last(sent.editMarkups), expires.Format("02.01.2006"))
+	require.Contains(t, last(sent.edits), "Загружаю на Google Диск…", "still the live status")
 }
 
 func TestChooseCategory_driveOn_manyFilesShareOneBatch(t *testing.T) {
@@ -126,9 +125,8 @@ func TestChooseCategory_driveOff_pickerBecomesCard(t *testing.T) {
 	}
 
 	require.Len(t, sent.edits, 3)
-	for _, e := range sent.edits {
-		require.Contains(t, e, "🗂 ")
-		require.NotContains(t, e, "✅")
+	for i, e := range sent.edits {
+		require.Equal(t, fmt.Sprintf("📁 <b>file%d.pdf</b>\nДругое\n\n☁️ Telegram", i), telegram.Glyphs(e))
 	}
 	hints := 0
 	for _, text := range sent.texts {

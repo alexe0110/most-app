@@ -153,7 +153,7 @@ func TestConvertReplace_refusals(t *testing.T) {
 		}, "ещё сохраняется"},
 		{"drive file missing", func(d *docsbot.Document) {
 			d.BackupStatus, d.SyncStatus, d.BackupProvider = docsbot.BackupBackedUp, docsbot.SyncMissing, docsbot.ProviderGoogle
-		}, "Файла нет на Google Диске. Сначала нажми «☁️ Загрузить заново»"},
+		}, "Файла нет на Google Диске. Сначала нажми «Загрузить заново» в карточке документа."},
 		{"yandex file missing", func(d *docsbot.Document) {
 			d.BackupStatus, d.SyncStatus, d.BackupProvider = docsbot.BackupBackedUp, docsbot.SyncMissing, docsbot.ProviderYandex
 		}, "Файла нет на Яндекс Диске"},

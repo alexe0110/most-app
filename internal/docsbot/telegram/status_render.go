@@ -246,19 +246,9 @@ func statusKeyboard(id docsbot.StatusMessageID, st statusTally) *models.InlineKe
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 // renderSingleStatus draws the one uploading document of v as a card with a live
-// storage line; yandexFolder is as in cardKeyboard.
+// storage line and, once the upload failed, its retry; yandexFolder is as in
+// cardView.
 func renderSingleStatus(v docsbot.StatusView, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
-	doc := v.Lines[0]
-	card := v.Card(doc)
-	kb := cardKeyboard(card, "", yandexFolder)
-	if doc.BackupStatus == docsbot.BackupFailed && !doc.BackupReason.Manual() {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, retryBatchKeyboard(v.Message.ID).InlineKeyboard...)
-	}
-	return cardText(card), kb
-}
-
-func retryBatchKeyboard(id docsbot.StatusMessageID) *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnRetryBackup, CallbackData: docCB(actRetryBatch, "", string(id))},
-	}}}
+	card := v.Card(v.Lines[0])
+	return cardText(card), cardView{card: card, status: v.Message.ID, yandexFolder: yandexFolder}.keyboard()
 }

@@ -200,16 +200,15 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 		if (docsbot.Binding{Provider: chosen, Account: view.Account}).Copy(doc) != docsbot.CopyOwn {
 			return nil
 		}
-		text, kb = fmt.Sprintf(textBackedUp, html.EscapeString(doc.Title), cloud.Loc), openFileKeyboard(doc)
+		text, kb = placeLine(fmt.Sprintf(textBackedUp, html.EscapeString(doc.Title), cloud.Loc)), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		switch {
-		case doc.BackupReason == docsbot.BackupReasonUncertain:
-			text, kb = textStorageUploadUncertain, cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
-		case doc.BackupReason.Manual():
-			text, kb = html.EscapeString(yandexManualCopyText(doc)), cardKeyboard(docsbot.Card{Doc: doc, Chosen: chosen}, "", n.yandexFolder)
-		default:
-			text, kb = fmt.Sprintf(textBackupFailed, html.EscapeString(doc.Title), cloud.Acc), retryKeyboard(doc.ID)
+		if doc.BackupReason.Manual() {
+			// Nothing to repeat: where the copy is or may be, and the card's own actions.
+			card := docsbot.Card{Doc: doc, Chosen: chosen}
+			text, kb = cardTitle(doc)+"\n\n"+storageLine(card), cardView{card: card, yandexFolder: n.yandexFolder}.keyboard()
+			break
 		}
+		text, kb = troubleLine(fmt.Sprintf(textBackupFailed, html.EscapeString(doc.Title), cloud.Acc)), retryKeyboard(doc.ID)
 	default:
 		return nil
 	}
@@ -248,7 +247,7 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	}
 	// The card goes out as a new message: no folder row, it would push the actions down.
 	card.CategoryFolderID = ""
-	kb := cardKeyboardWith(card, "", url, n.yandexFolder)
+	kb := cardView{card: card, reconnectURL: url, yandexFolder: n.yandexFolder}.keyboard()
 	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
 		return err
 	}
@@ -280,7 +279,7 @@ func (n *Notifier) RemoteKept(ctx context.Context, user docsbot.UserID, provider
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
 	keyboard := deletedRemoteKeyboard(provider, n.yandexFolder, nil)
-	_, err = n.out.TrySend(ctx, chatID, fmt.Sprintf(textTrashUnconfirmed, cloudOf(provider).Loc), keyboard)
+	_, err = n.out.TrySend(ctx, chatID, trashUnconfirmedText(provider), keyboard)
 	return n.out.IgnoreBlocked(ctx, err)
 }
 

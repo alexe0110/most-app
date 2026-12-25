@@ -38,7 +38,7 @@ type docs struct {
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
 	confirms *tg.TTLMap[int64, struct{}]
-	// searches: a user's last search query, for "Назад" from a card opened from the
+	// searches: a user's last search query, for «К списку» of a card opened from the
 	// results. get keeps the entry so repeated presses work.
 	searches *tg.TTLMap[int64, string]
 	// origins: where each card message was opened from, see originKey.
@@ -210,6 +210,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onCardBack(ctx, b, p)
 	case actSend:
 		d.onSend(ctx, b, p)
+	case actMore:
+		d.onMore(ctx, b, p)
 	case actRename:
 		d.onRenamePrompt(ctx, b, p)
 	case actRenameCancel:

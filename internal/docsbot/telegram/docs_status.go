@@ -56,7 +56,7 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "retry backup", err)
 		return
 	}
-	text := fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc)
+	text := placeLine(fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc))
 	d.out(b).Edit(ctx, chatID, msgID, text, nil)
 }
 
@@ -92,8 +92,7 @@ func (d *docs) onRetrySync(ctx context.Context, b *bot.Bot, p press) {
 		d.fail(ctx, b, chatID, "load card", err)
 		return
 	}
-	orig := d.origin(chatID, msgID)
-	d.editCard(ctx, b, chatID, msgID, card, orig)
+	d.showCard(ctx, b, p.at(), card, "")
 }
 
 // refreshStatus redraws the status message the document belongs to. Best-effort:

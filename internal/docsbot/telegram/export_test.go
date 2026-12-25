@@ -22,10 +22,14 @@ const (
 	BtnReconnect             = btnReconnect
 	BtnReupload              = btnReupload
 	BtnCardOpenFolder        = btnCardOpenFolder
-	BtnChangeCat             = btnChangeCat
-	BtnSortInbox             = btnSortInbox
+	BtnPickCategory          = btnPickCategory
+	BtnCardSend              = btnCardSend
+	BtnCardMore              = btnCardMore
+	BtnToList                = btnToList
+	BtnToCard                = btnToCard
+	BtnRetryUpload           = btnRetryUpload
+	BtnRetrySync             = btnRetrySync
 	BtnToInbox               = btnToInbox
-	BtnRetryBackup           = btnRetryBackup
 	BtnCheckCopies           = btnCheckCopies
 	BtnCheckMore             = btnCheckMore
 	BtnCheckRestart          = btnCheckRestart
@@ -79,15 +83,12 @@ const (
 	TextStatusProgress       = textStatusProgress
 	TextSendFailed           = textSendFailed
 	TextStorageMissing       = textStorageMissing
-	TextStoragePending       = textStoragePending
 	TextStorageSyncing       = textStorageSyncing
-	TextStorageSyncFailed    = textStorageSyncFailed
-	TextStorageSyncRevoked   = textStorageSyncRevoked
 	TextStorageTooLarge      = textStorageTooLarge
 	TextUnsupported          = textUnsupported
 	ToastNotRetryable        = toastNotRetryable
 	BtnReminderAdd           = btnReminderAdd
-	BtnReminderUntil         = btnReminderUntil
+	BtnReminderEdit          = btnReminderEdit
 	BtnReminderOpenDoc       = btnReminderOpenDoc
 	TextExpiryPrompt         = textExpiryPrompt
 	TextExpiryFormat         = textExpiryFormat
@@ -123,6 +124,9 @@ type Screens = screens
 func NewScreens(b *bot.Bot, log *slog.Logger, customEmoji bool) Screens {
 	return screens{Sender: tg.NewSender(b, log), plain: !customEmoji}
 }
+
+// Glyphs is a screen's text with ordinary emoji in place of the custom ones.
+func Glyphs(text string) string { return glyphs(text) }
 
 // TextError is the generic error text.
 const TextError = textError

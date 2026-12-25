@@ -326,7 +326,7 @@ func TestSettings_switchCloud(t *testing.T) {
 	require.Contains(t, list, "📥 📄 Чек")
 
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(inGoogle.ID)+":s"))
-	require.Contains(t, sent.edits[len(sent.edits)-1], "☁️ Google Диск · копия в Telegram")
+	require.Contains(t, telegram.Glyphs(last(sent.edits)), "☁️ Telegram · Google Диск")
 
 	b.ProcessUpdate(ctx, dataCallback("d:sc:"+string(inGoogle.ID)+":auto"))
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл остался на Google Диске в прежней папке")

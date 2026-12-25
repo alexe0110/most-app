@@ -3,6 +3,7 @@ package converter_test
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -204,15 +205,18 @@ func TestInfoFlow_keepCleanedRecordsWhatTheCopyIs(t *testing.T) {
 	}
 }
 
+// leadingIcon is the custom emoji a message starts with.
+var leadingIcon = regexp.MustCompile(`^<tg-emoji [^>]*>[^<]*</tg-emoji> `)
+
 func TestInfoFlow_keepOriginalLeavesTheFile(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
 		status docsbot.Status
-		want   string // the start of the message shown after the choice
+		want   string // the start of the message shown after the choice, its icon aside
 	}{
 		{"waiting for a category: the picker", docsbot.StatusPending, "В какую категорию сохранить?"},
-		{"saved: the plain card, no duplicate header", docsbot.StatusSaved, "🖼 <b>Квартира</b>"},
+		{"saved: the plain card, no duplicate header", docsbot.StatusSaved, "<b>Квартира</b>\nДругое"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -231,7 +235,7 @@ func TestInfoFlow_keepOriginalLeavesTheFile(t *testing.T) {
 			h.bot.ProcessUpdate(ctx, callbackOn("conv:ko:"+tok, 60))
 
 			require.Equal(t, "file-Квартира", h.repo.Docs[infoDocID].TgFileID)
-			require.True(t, strings.HasPrefix(h.lastShown(), tt.want), "shown %q", h.lastShown())
+			require.True(t, strings.HasPrefix(leadingIcon.ReplaceAllString(h.lastShown(), ""), tt.want), "shown %q", h.lastShown())
 			require.NotContains(t, h.lastShown(), "уже есть")
 
 			h.bot.ProcessUpdate(ctx, callbackOn("conv:kc:"+tok, 60))

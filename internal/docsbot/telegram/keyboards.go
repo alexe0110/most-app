@@ -144,7 +144,7 @@ func disconnectConfirmKeyboard() *models.InlineKeyboardMarkup {
 // categoryPickerKeyboard is the category grid of a card with a way back to the card.
 func categoryPickerKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	kb := categoryKeyboard(actSetCategory, id)
-	kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{{Text: btnBack, CallbackData: docCB(actCardBack, id)}})
+	kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{{Text: btnToCard, CallbackData: docCB(actCardBack, id)}})
 	return kb
 }
 
@@ -157,7 +157,7 @@ func transferOfferKeyboard() *models.InlineKeyboardMarkup {
 
 func retryKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnRetryBackup, CallbackData: docCB(actRetry, id)},
+		{Text: btnRetryUpload, CallbackData: docCB(actRetry, id)},
 	}}}
 }
 
@@ -169,7 +169,7 @@ func openFileKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
 		return nil
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnCardOpen, URL: url},
+		{Text: cloudOf(doc.BackupProvider).Title, URL: url},
 	}}}
 }
 

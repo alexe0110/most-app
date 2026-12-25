@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/url"
 	"strings"
 
@@ -20,6 +21,9 @@ type cloudName struct {
 	Acc   string // «на Google Диск»: where to (загрузить …)
 	Loc   string // «на Google Диске»: where (лежит …)
 	Dat   string // «к Google Диску»: towards (доступ …)
+	Gen   string // «Google Диска»: of (корзина …), no preposition
+	// Account is «аккаунт Google», what the cloud is connected to.
+	Account string
 }
 
 // cloudOf names provider; an empty or unknown one is the plain «облако», for
@@ -27,11 +31,20 @@ type cloudName struct {
 func cloudOf(p docsbot.Provider) cloudName {
 	switch p {
 	case docsbot.ProviderGoogle:
-		return cloudName{Title: cloudGoogleNom, Nom: cloudGoogleNom, Acc: cloudGoogleAcc, Loc: cloudGoogleLoc, Dat: cloudGoogleDat}
+		return cloudName{
+			Title: cloudGoogleNom, Nom: cloudGoogleNom, Acc: cloudGoogleAcc, Loc: cloudGoogleLoc,
+			Dat: cloudGoogleDat, Gen: cloudGoogleGen, Account: cloudGoogleAccount,
+		}
 	case docsbot.ProviderYandex:
-		return cloudName{Title: cloudYandexNom, Nom: cloudYandexNom, Acc: cloudYandexAcc, Loc: cloudYandexLoc, Dat: cloudYandexDat}
+		return cloudName{
+			Title: cloudYandexNom, Nom: cloudYandexNom, Acc: cloudYandexAcc, Loc: cloudYandexLoc,
+			Dat: cloudYandexDat, Gen: cloudYandexGen, Account: cloudYandexAccount,
+		}
 	}
-	return cloudName{Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc, Dat: cloudAnyDat}
+	return cloudName{
+		Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc,
+		Dat: cloudAnyDat, Gen: cloudAnyGen, Account: cloudAnyAccount,
+	}
 }
 
 // cloudLinks reports whether the bot can link to a file or a folder in p by its
@@ -85,32 +98,44 @@ func yandexURL(appFolder string, folders ...string) string {
 	return "https://disk.yandex.ru/client/disk/" + strings.Join(segs, "/")
 }
 
-func yandexManualCopyText(doc docsbot.Document) string {
-	if folder, ok := yadisk.FolderOf(doc.RemoteID); ok {
-		name := strings.TrimPrefix(doc.RemoteID, "app:/"+folder+"/")
-		if doc.BackupReason == docsbot.BackupReasonIndependent {
-			return fmt.Sprintf(textIndependentCopy, name, folder)
-		}
-		return fmt.Sprintf(textUnconfirmedPath, name, folder)
+// yandexFile is a line (HTML) naming the file on Yandex Disk to look for, in full
+// so that it can be copied, and its folder; "" for a copy elsewhere or one the
+// bot has no name of. An upload that recorded no path may have used the
+// document's id for a name.
+func yandexFile(doc docsbot.Document) string {
+	if docCloud(doc, "") != docsbot.ProviderYandex {
+		return ""
 	}
-	if doc.BackupReason == docsbot.BackupReasonIndependent {
-		return fmt.Sprintf(textIndependentCopy, doc.ID, yadisk.CopiesFolder)
+	text, name, folder := textYandexFile, string(doc.ID), yadisk.CopiesFolder
+	if dir, ok := yadisk.FolderOf(doc.RemoteID); ok {
+		name, folder = strings.TrimPrefix(doc.RemoteID, "app:/"+dir+"/"), dir
+	} else if doc.BackupReason == docsbot.BackupReasonManual {
+		text = textYandexFileMaybe
+	} else if doc.BackupReason != docsbot.BackupReasonIndependent {
+		return ""
 	}
-	return fmt.Sprintf(textUnconfirmedCopy, yadisk.CopiesFolder, doc.ID)
+	return "\n" + fmt.Sprintf(text, html.EscapeString(name), html.EscapeString(folder))
 }
 
-// deletedRemoteText tells where a deleted document's file stayed. A Yandex
-// file is never changed, whoever holds it.
+// deletedRemoteText (HTML) tells where a deleted document's file stayed. A
+// Yandex file is never changed, whoever holds it.
 func deletedRemoteText(d docsbot.Deleted) string {
+	text := fmt.Sprintf(textDeletedRemoteKept, cloudOf(d.Provider).Loc)
 	switch {
 	case d.Unconfirmed:
-		return fmt.Sprintf(textTrashUnconfirmed, cloudOf(d.Provider).Loc)
+		return trashUnconfirmedText(d.Provider)
 	case d.Provider == docsbot.ProviderYandex:
-		return textDeletedYandex
+		text = textDeletedYandex
 	case d.OtherAccount:
-		return fmt.Sprintf(textDeletedOtherAccount, cloudOf(d.Provider).Loc)
+		text = fmt.Sprintf(textDeletedOtherAccount, cloudOf(d.Provider).Loc)
 	}
-	return fmt.Sprintf(textDeletedRemoteKept, cloudOf(d.Provider).Loc)
+	return iconTrash.tag() + " " + text
+}
+
+// trashUnconfirmedText (HTML) is about a file in p that may still be there after
+// its document was deleted.
+func trashUnconfirmedText(p docsbot.Provider) string {
+	return iconWarn.tag() + " " + fmt.Sprintf(textTrashUnconfirmed, cloudOf(p).Loc)
 }
 
 func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard *models.InlineKeyboardMarkup) *models.InlineKeyboardMarkup {
@@ -126,12 +151,13 @@ func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard
 }
 
 // docCloud is the cloud a document is about: the one its file was uploaded to,
-// else chosen, where its upload goes.
+// else chosen, where its upload goes. An upload of unknown outcome that did not
+// record its cloud has none: the user may have chosen another one since.
 func docCloud(doc docsbot.Document, chosen docsbot.Provider) docsbot.Provider {
-	if doc.BackupReason.Manual() {
+	switch {
+	case doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonIndependent:
 		return docsbot.ProviderYandex
-	}
-	if doc.BackupProvider != "" {
+	case doc.BackupProvider != "" || doc.BackupReason == docsbot.BackupReasonUncertain:
 		return doc.BackupProvider
 	}
 	return chosen

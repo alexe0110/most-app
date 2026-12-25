@@ -130,7 +130,7 @@ func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user 
 	d.log.InfoContext(ctx, "original replaced", "user_id", user, "doc_id", id)
 	caption := textReplacedDone
 	if card.Doc.BackupReason.Manual() {
-		caption += "\n" + textIndependentEdit
+		caption += "\n" + manualEditNote(card.Doc)
 	}
 	d.sendCard(ctx, b, chatID, card, caption)
 }
@@ -198,7 +198,7 @@ func (d *docs) RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID 
 		}
 		return
 	}
-	d.editCard(ctx, b, chatID, msgID, docsbot.Card{Doc: saved.Doc}, "")
+	d.showCard(ctx, b, originKey{chatID, msgID}, docsbot.Card{Doc: saved.Doc}, "")
 	if saved.First {
 		d.hintFirstDoc(ctx, b, chatID)
 	}
@@ -259,7 +259,7 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 		}
 		d.trackGroupUpload(ctx, b, chatID, user, tracked, msgID)
 	case len(group.Docs) == 1:
-		d.editCard(ctx, b, chatID, msgID, docsbot.Card{Doc: group.Docs[0]}, "")
+		d.showCard(ctx, b, p.at(), docsbot.Card{Doc: group.Docs[0]}, "")
 	default:
 		text := fmt.Sprintf(textGroupSaved, len(group.Docs), plural(len(group.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), html.EscapeString(cat.Label()))
 		if tooLarge > 0 {

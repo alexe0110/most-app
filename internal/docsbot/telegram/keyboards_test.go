@@ -3,6 +3,7 @@ package telegram
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -48,74 +49,100 @@ func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
 	}
 }
 
-// builtButtons is the callback data of every inline keyboard the bot renders,
-// with the worst-case values the limits care about.
-func builtButtons() []string {
+// keyboardList collects the keyboards of screens; nil is a keyboard with nothing
+// to offer, like a file link the cloud cannot give.
+type keyboardList []*models.InlineKeyboardMarkup
+
+func (l *keyboardList) add(kb *models.InlineKeyboardMarkup) {
+	if kb != nil {
+		*l = append(*l, kb)
+	}
+}
+
+func (l *keyboardList) addRender(_ string, kb *models.InlineKeyboardMarkup) { l.add(kb) }
+
+// cardKeyboards is every keyboard of a document's card and its actions.
+func cardKeyboards() keyboardList {
+	var kbs keyboardList
 	slug := docsbot.Category(longestSlug())
-	token := tg.NewToken()
-	statusID := docsbot.StatusMessageID(uuidDoc)
-
-	var kbs []*models.InlineKeyboardMarkup
-	add := func(kb *models.InlineKeyboardMarkup) {
-		if kb != nil { // a keyboard with nothing to offer here, like a file link the cloud cannot give
-			kbs = append(kbs, kb)
-		}
-	}
-	addRender := func(_ string, kb *models.InlineKeyboardMarkup) { add(kb) }
-
-	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
-		add(categoryKeyboard(action, uuidDoc))
-	}
 	for _, doc := range []docsbot.Document{
 		{ID: uuidDoc, Kind: docsbot.KindPhoto, Category: slug},
 		{ID: uuidDoc, Kind: docsbot.KindPhoto, Category: docsbot.CatInbox},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/webp", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonRevoked},
+		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "f1"},
 	} {
-		add(pickerKeyboard(doc))
 		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999", "l:" + string(docsbot.CatInbox) + ":999"} {
-			add(cardKeyboard(googleCard(doc, "folder"), orig, ""))
-			add(cardKeyboardWith(googleCard(doc, "folder"), orig, "https://example.com/connect", ""))
+			kbs.add(cardView{card: googleCard(doc, "folder"), orig: orig}.keyboard())
+			kbs.add(cardView{card: googleCard(doc, "folder"), orig: orig, reconnectURL: "https://example.com/connect"}.keyboard())
 		}
-		add(openFileKeyboard(doc))
+		kbs.addRender(renderMore(googleCard(doc, "")))
+		kbs.addRender(renderDeleteConfirm(googleCard(doc, ""), cloudState{}, ""))
 	}
-	add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
-	add(albumChoiceKeyboard(token, uuidDoc))
-	add(renameCancelKeyboard(uuidDoc))
-	add(transferOfferKeyboard())
-	add(retryKeyboard(uuidDoc))
-	add(deleteDataKeyboard())
-	// The feedback desk draws the prompt's cancel button from this data.
-	add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnCancel, CallbackData: feedbackCancelData}}}})
-	add((&docs{}).problemKeyboard("choose_album_category")) // the longest scenario a docs error names
-	add(myDocsKeyboard())
-	add(retryBatchKeyboard(statusID))
-	add(statusKeyboard(statusID, statusTally{total: 3, done: 3, failed: 1}))
-	add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
+	failed := googleCard(docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupFailed}, "")
+	kbs.add(cardView{card: failed, status: docsbot.StatusMessageID(uuidDoc)}.keyboard())
+	yandexCopy := docsbot.Card{Doc: docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Авто/a.pdf"}}
+	kbs.add(cardView{card: yandexCopy, yandexFolder: "Most Files"}.keyboard())
+	kbs.addRender(renderDeleteConfirm(yandexCopy, cloudState{}, "Most Files"))
+	kbs.add(renameCancelKeyboard(uuidDoc))
+	kbs.add(categoryPickerKeyboard(uuidDoc))
+	kbs.add(retryKeyboard(uuidDoc))
+	kbs.add(openFileKeyboard(yandexCopy.Doc))
+	kbs.add(myDocsKeyboard())
 
-	addRender(renderCatalog(docsbot.Catalog{
+	reminded := googleCard(docsbot.Document{ID: uuidDoc}, "")
+	reminded.Reminder = &docsbot.Reminder{DocID: uuidDoc, ExpiresOn: docsbot.Date{Year: 2027, Month: 12, Day: 31}, LeadDays: 30}
+	kbs.add(cardView{card: reminded, orig: "u"}.keyboard())
+	kbs.addRender(renderMore(reminded))
+	kbs.addRender(renderReminder(reminded))
+	kbs.addRender(renderLeads(uuidDoc, reminded.Reminder.ExpiresOn, []docsbot.ReminderOption{{LeadDays: 30}, {LeadDays: 0}}))
+	kbs.add(reminderDueKeyboard(uuidDoc))
+	return kbs
+}
+
+// builtKeyboards is every inline keyboard the bot renders, with the worst-case
+// values the limits care about.
+func builtKeyboards() keyboardList {
+	slug := docsbot.Category(longestSlug())
+	token := tg.NewToken()
+	kbs := cardKeyboards()
+
+	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
+		kbs.add(categoryKeyboard(action, uuidDoc))
+	}
+	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindPhoto}))
+	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/heic"}))
+	kbs.add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
+	kbs.add(albumChoiceKeyboard(token, uuidDoc))
+	kbs.add(transferOfferKeyboard())
+	kbs.add(deleteDataKeyboard())
+	// The feedback desk draws the prompt's cancel button from this data.
+	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnCancel, CallbackData: feedbackCancelData}}}})
+	kbs.add((&docs{}).problemKeyboard("choose_album_category")) // the longest scenario a docs error names
+	kbs.add(statusKeyboard(docsbot.StatusMessageID(uuidDoc), statusTally{total: 3, done: 3, failed: 1}))
+	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
+
+	kbs.addRender(renderCatalog(docsbot.Catalog{
 		Storage: docsbot.ProviderGoogle, NotInDrive: 1, Inbox: 1,
 		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
 	}))
-	addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
-	addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
-	addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
-	addRender(renderCategoryPage(docsbot.CategoryPage{
+	kbs.addRender(renderCatalog(docsbot.Catalog{Inbox: 1, Expiries: 99}))
+	kbs.addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
+	kbs.addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
+	kbs.addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
+	kbs.addRender(renderCategoryPage(docsbot.CategoryPage{
 		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
 	}))
-	addRender(renderFound(docsbot.Found{Query: "q", Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}}}))
-	addRender(renderCatalog(docsbot.Catalog{Inbox: 1, Expiries: 99}))
-	reminded := googleCard(docsbot.Document{ID: uuidDoc}, "")
-	reminded.Reminder = &docsbot.Reminder{DocID: uuidDoc, ExpiresOn: docsbot.Date{Year: 2027, Month: 12, Day: 31}, LeadDays: 30}
-	add(cardKeyboard(reminded, "u", ""))
-	addRender(renderReminder(reminded))
-	addRender(renderLeads(uuidDoc, reminded.Reminder.ExpiresOn, []docsbot.ReminderOption{{LeadDays: 30}, {LeadDays: 0}}))
-	addRender(renderUpcoming([]docsbot.UpcomingReminder{{Reminder: *reminded.Reminder, Title: "t"}}))
-	add(reminderDueKeyboard(uuidDoc))
+	kbs.addRender(renderFound(docsbot.Found{Query: "q", Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}}}))
+	kbs.addRender(renderUpcoming([]docsbot.UpcomingReminder{{Reminder: docsbot.Reminder{DocID: uuidDoc}, Title: "t"}}))
+	return kbs
+}
 
+// builtButtons is the callback data of builtKeyboards.
+func builtButtons() []string {
 	var data []string
-	for _, kb := range kbs {
+	for _, kb := range builtKeyboards() {
 		for _, row := range kb.InlineKeyboard {
 			for _, b := range row {
 				if b.CallbackData != "" { // link buttons carry a URL instead
@@ -144,6 +171,40 @@ func TestBuiltButtons_everyOneParsesFitsAndIsKnown(t *testing.T) {
 		require.True(t, ok, d)
 		require.True(t, known[cd.action], "%s: an action with no round-trip case", d)
 		require.Equal(t, d, cd.String(), "String inverts parse")
+	}
+}
+
+// A screen has one main action at most, and red is kept for the press that
+// deletes a document.
+func TestBuiltKeyboards_styles(t *testing.T) {
+	for _, kb := range builtKeyboards() {
+		primary := 0
+		for _, row := range kb.InlineKeyboard {
+			for _, b := range row {
+				switch b.Style {
+				case "":
+				case stylePrimary:
+					primary++
+				case styleDanger:
+					require.Equal(t, docCB(actDeleteYes, uuidDoc), b.CallbackData, "%q", b.Text)
+				default:
+					t.Errorf("%q: unknown style %q", b.Text, b.Style)
+				}
+			}
+		}
+		require.LessOrEqual(t, primary, 1, "%v", labels(kb))
+	}
+}
+
+// Labels fit their row (docs/texts.md); an icon is not part of a label.
+func TestCardKeyboards_labelsFitTheirRow(t *testing.T) {
+	limits := map[int]int{1: 25, 2: 15, 3: 10}
+	for _, kb := range cardKeyboards() {
+		for _, row := range labels(kb) {
+			for _, label := range row {
+				require.LessOrEqual(t, utf8.RuneCountInString(label), limits[len(row)], "%q in a row of %d", label, len(row))
+			}
+		}
 	}
 }
 

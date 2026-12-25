@@ -150,7 +150,7 @@ func (d *docs) startFeedback(ctx context.Context, b *bot.Bot, chatID, tgUser int
 		d.confirms.Delete(tgUser)
 		user, known := userID(ctx)
 		if e, ok := d.renames.Take(tgUser); ok && known {
-			d.restoreCard(ctx, b, user, e.chat, e.msg, e.id)
+			d.restoreCard(ctx, b, user, e.at(), e.id)
 		}
 	}
 	d.feedback.Start(ctx, b, chatID, tgUser, entry)

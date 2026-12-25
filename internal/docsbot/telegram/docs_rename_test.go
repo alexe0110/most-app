@@ -16,7 +16,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// A status message card has «Имя». The rename ends in the status rendering, so the
+// A status message card can be renamed. The rename ends in the status rendering, so the
 // retry row stays, both after «Отмена» and after a successful rename.
 func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
 	for _, finish := range []string{"cancel", "rename"} {
@@ -150,7 +150,7 @@ func TestRename_cancelRestoresCardAndIsRepeatable(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:rnc:"+string(doc.ID)))
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Старое", "card is back")
-	require.True(t, has(sent.editMarkups[len(sent.editMarkups)-1:], "d:sb"), "with its Назад")
+	require.True(t, has(sent.editMarkups[len(sent.editMarkups)-1:], "d:sb"), "with its way back")
 
 	// A repeated tap is harmless: it just redraws the card.
 	b.ProcessUpdate(ctx, dataCallback("d:rnc:"+string(doc.ID)))

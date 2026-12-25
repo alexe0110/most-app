@@ -6,37 +6,36 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-telegram/bot/models"
-
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
-	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
-// cardText describes one document as HTML (every dynamic part is escaped):
+// cardText describes one document (HTML):
 //
-//	📄 <b>ВНЖ</b>
-//	🗂 Паспорт и ID · PDF · 3 стр. · 194 КБ
-//	📅 Сохранён 10.11.2026
-//	⏰ Напомню 01.12.2027 в 10:00 (Алматы)
-//	☁️ Google Диск · копия в Telegram
+//	🛡 <b>Полис для поездки</b>
+//	Страховки · PDF · 2 стр. · 340 КБ
 //
-// chosen is the user's chosen cloud: the one a document not uploaded yet is about.
+//	<blockquote>📅 <b>Действует до 31.12.2027</b>
+//	🔔 Напомню 24.12.2027 в 10:00 (Алматы)</blockquote>
+//
+//	☁️ Telegram · Google Диск
+//
+// A document without an expiry has no quote.
 func cardText(card docsbot.Card) string {
-	doc := card.Doc
-	b := &strings.Builder{}
-	fmt.Fprintf(b, "%s <b>%s</b>\n", typeIcon(doc), html.EscapeString(doc.Title))
-	fmt.Fprintf(b, textFactCategory+"\n", html.EscapeString(strings.Join(cardFacts(doc), " · ")))
-	fmt.Fprintf(b, textFactSaved+"\n", formatDate(doc.CreatedAt))
-	if line := reminderLine(card.Reminder); line != "" {
-		b.WriteString(html.EscapeString(line) + "\n")
+	text := cardHead(card.Doc)
+	if card.Reminder != nil {
+		text += "\n\n" + expiryQuote(*card.Reminder)
 	}
-	if card.Unverified && doc.InDrive() {
-		b.WriteString(html.EscapeString(textStorageUnverified))
-	} else {
-		b.WriteString(html.EscapeString(storageLine(doc, card.Chosen, card.OtherAccount)))
-	}
-	return b.String()
+	return text + "\n\n" + storageLine(card)
+}
+
+// cardHead (HTML) is what a document is: its title and the facts below it.
+func cardHead(doc docsbot.Document) string {
+	return cardTitle(doc) + "\n" + html.EscapeString(strings.Join(cardFacts(doc), " · "))
+}
+
+// cardTitle (HTML) is a document's title under the icon of its category.
+func cardTitle(doc docsbot.Document) string {
+	return fmt.Sprintf("%s <b>%s</b>", categoryIcon(doc.Category).tag(), html.EscapeString(doc.Title))
 }
 
 // cardFacts are the details after the category: type, pixel size, pages, file size; unknown ones are left out.
@@ -57,45 +56,67 @@ func cardFacts(doc docsbot.Document) []string {
 	return facts
 }
 
-// storageLine says where the document lives right now (plain text), naming the
-// document's cloud (docCloud). A copy in another account (otherAccount) is not
-// the bot's to sync: its sync state is not shown, only that it is there.
-func storageLine(doc docsbot.Document, chosen docsbot.Provider, otherAccount bool) string {
-	cloud := cloudOf(docCloud(doc, chosen))
+// storageLine (HTML) says where the document lives right now, naming the
+// document's cloud (docCloud), and what is known when something is wrong with
+// its copy. The chosen cloud is the one a document not uploaded yet is about.
+func storageLine(card docsbot.Card) string {
+	doc, cloud := card.Doc, cloudOf(docCloud(card.Doc, card.Chosen))
 	switch {
-	case doc.BackupStatus == docsbot.BackupPending || doc.BackupStatus == docsbot.BackupUploading:
-		return fmt.Sprintf(textStoragePending, cloud.Acc)
-	case otherAccount && doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing:
-		return fmt.Sprintf(textStorageInOtherAcc, cloud.Title)
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncPending:
-		return fmt.Sprintf(textStorageSyncing, cloud.Loc)
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked:
-		return fmt.Sprintf(textStorageSyncRevoked, cloud.Loc)
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonUncertain:
-		return fmt.Sprintf(textStorageSyncUncertain, cloud.Loc)
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonManual:
-		return textStorageSyncManual
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed:
-		return fmt.Sprintf(textStorageSyncFailed, cloud.Loc)
-	case doc.InDrive() && doc.SyncStatus == docsbot.SyncMissing:
-		return fmt.Sprintf(textStorageMissing, cloud.Loc)
 	case doc.InDrive():
-		return fmt.Sprintf(textStorageInDrive, cloud.Title)
-	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason == docsbot.BackupReasonUncertain:
-		return textStorageUploadUncertain
-	case doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason.Manual():
-		if otherAccount {
-			return yandexManualCopyText(doc) + " " + textIndependentOtherAccount
-		}
-		return yandexManualCopyText(doc)
-	case doc.BackupStatus == docsbot.BackupFailed:
-		return fmt.Sprintf(textStorageFailed, cloud.Acc)
+		return copyLine(card, cloud)
+	case doc.BackupStatus == docsbot.BackupPending || doc.BackupStatus == docsbot.BackupUploading:
+		return placeLine(fmt.Sprintf(textStoragePending, cloud.Acc))
 	case doc.BackupStatus == docsbot.BackupTooLarge:
-		return fmt.Sprintf(textStorageTooLarge, docsbot.MaxDriveBytes>>20)
-	default:
-		return textStorageTelegramOnly
+		return placeLine(fmt.Sprintf(textStorageTooLarge, docsbot.MaxDriveBytes>>20))
+	case doc.BackupStatus != docsbot.BackupFailed:
+		return placeLine(textStorageTelegramOnly)
+	case doc.BackupReason == docsbot.BackupReasonIndependent && card.OtherAccount:
+		return troubleLine(fmt.Sprintf(textStorageSeparateOther, cloud.Loc) + yandexFile(doc))
+	case doc.BackupReason == docsbot.BackupReasonIndependent:
+		return placeLine(fmt.Sprintf(textStorageIndependent, cloud.Title) + yandexFile(doc))
+	case doc.BackupReason.Manual():
+		text := fmt.Sprintf(textStorageUploadUnknown, cloud.Loc)
+		if card.OtherAccount {
+			text += " " + textUploadOtherAccount
+		}
+		return troubleLine(text + yandexFile(doc))
 	}
+	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc))
 }
+
+// copyLine is storageLine of a document with a copy recorded in cloud. A copy
+// of an account that is unknown or not the connected one is not the bot's to
+// follow, so whose it is goes before its sync state.
+func copyLine(card docsbot.Card, cloud cloudName) string {
+	doc := card.Doc
+	switch {
+	case card.Unverified:
+		return troubleLine(fmt.Sprintf(textStorageUnverified, cloud.Loc) + yandexFile(doc))
+	case doc.SyncStatus == docsbot.SyncMissing:
+		return troubleLine(fmt.Sprintf(textStorageMissing, cloud.Loc))
+	case card.OtherAccount:
+		return troubleLine(fmt.Sprintf(textStorageInOtherAcc, cloud.Loc))
+	case doc.SyncStatus == docsbot.SyncPending:
+		return placeLine(fmt.Sprintf(textStorageSyncing, cloud.Loc))
+	case doc.SyncStatus != docsbot.SyncFailed:
+		return placeLine(fmt.Sprintf(textStorageInDrive, cloud.Title))
+	}
+	switch doc.SyncReason {
+	case docsbot.SyncReasonRevoked:
+		return troubleLine(fmt.Sprintf(textStorageSyncRevoked, cloud.Dat, cloud.Account))
+	case docsbot.SyncReasonUncertain:
+		return troubleLine(fmt.Sprintf(textStorageSyncUnknown, cloud.Loc) + yandexFile(doc))
+	case docsbot.SyncReasonManual:
+		return troubleLine(fmt.Sprintf(textStorageSyncManual, cloud.Loc) + yandexFile(doc))
+	}
+	return troubleLine(fmt.Sprintf(textStorageSyncFailed, cloud.Loc))
+}
+
+// placeLine is a storage line that only says where the document is.
+func placeLine(text string) string { return iconCloud.tag() + " " + text }
+
+// troubleLine is a storage line about a copy that needs the user.
+func troubleLine(text string) string { return iconWarn.tag() + " " + text }
 
 // mimeTypeLabels names the content types a card shows, by MIME.
 var mimeTypeLabels = map[string]string{
@@ -138,98 +159,6 @@ func humanSize(n int64) string {
 		return fmt.Sprintf(textSizeKB, kb)
 	}
 	return strings.ReplaceAll(fmt.Sprintf("%.1f", float64(n)/(1<<20)), ".", ",") + textSizeMBSuffix
-}
-
-// cardKeyboard renders a document's actions. The open button appears only once
-// the file is backed up (openButton), the folder button only when the category
-// folder exists and the chosen cloud can be linked to by id (cloudLinks).
-// yandexFolder is the app folder on Yandex Disk, "" when Yandex is off.
-func cardKeyboard(card docsbot.Card, orig, yandexFolder string) *models.InlineKeyboardMarkup {
-	return cardKeyboardWith(card, orig, "", yandexFolder)
-}
-
-// openButton is the top-row link to a backed-up document's file, or, on Yandex
-// Disk, to the folder that holds it. It is decided by the document's own cloud,
-// not the chosen one: the file stays where it was uploaded.
-func openButton(doc docsbot.Document, yandexFolder string) (models.InlineKeyboardButton, bool) {
-	if doc.BackupStatus == docsbot.BackupFailed && (doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonIndependent) {
-		url := yandexURL(yandexFolder)
-		if doc.RemoteID != "" {
-			url = yandexFolderURL(yandexFolder, doc.RemoteID)
-		} else if doc.BackupReason == docsbot.BackupReasonIndependent {
-			url = yandexURL(yandexFolder, yadisk.CopiesFolder)
-		}
-		return models.InlineKeyboardButton{Text: btnCardOpenFolder, URL: url}, url != ""
-	}
-	if !doc.InDrive() || doc.SyncStatus == docsbot.SyncMissing {
-		return models.InlineKeyboardButton{}, false
-	}
-	text, u := btnCardOpen, fileURL(doc.BackupProvider, doc.RemoteID)
-	if doc.BackupProvider == docsbot.ProviderYandex {
-		text, u = btnCardOpenFolder, yandexFolderURL(yandexFolder, doc.RemoteID)
-		if u == "" && doc.SyncReason == docsbot.SyncReasonManual {
-			u = yandexURL(yandexFolder)
-		}
-	}
-	if u == "" {
-		return models.InlineKeyboardButton{}, false
-	}
-	return models.InlineKeyboardButton{Text: text, URL: u}, true
-}
-
-// revoked reports a failed sync caused by revoked storage access: retrying cannot
-// help until the user reconnects.
-func revoked(doc docsbot.Document) bool {
-	return doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked
-}
-
-// cardKeyboardWith is cardKeyboard with the consent link of the chosen cloud,
-// which replaces "Повторить" on a card whose sync failed because access was
-// revoked; without a link such a card has no retry button.
-func cardKeyboardWith(card docsbot.Card, orig, reconnectURL, yandexFolder string) *models.InlineKeyboardMarkup {
-	doc := card.Doc
-	// At most two buttons per row, short labels: more are cut off on narrow screens.
-	top := []models.InlineKeyboardButton{{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID)}}
-	if btn, ok := openButton(doc, yandexFolder); ok {
-		top = append(top, btn)
-	}
-	rows := [][]models.InlineKeyboardButton{top}
-	// Another account's copy is left as it is: no retry or reconnect for it.
-	if doc.InDrive() && !card.OtherAccount && !card.Unverified {
-		switch doc.SyncStatus {
-		case docsbot.SyncFailed:
-			switch {
-			case doc.SyncReason == docsbot.SyncReasonManual || doc.SyncReason == docsbot.SyncReasonUncertain:
-			case !revoked(doc):
-				rows = append(rows, []models.InlineKeyboardButton{{Text: btnRetryBackup, CallbackData: docCB(actRetrySync, doc.ID)}})
-			case reconnectURL != "":
-				rows = append(rows, []models.InlineKeyboardButton{{Text: btnReconnect, URL: reconnectURL}})
-			}
-		case docsbot.SyncMissing:
-			rows = append(rows, []models.InlineKeyboardButton{{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}})
-		}
-	}
-	if url := folderURL(card.Chosen, card.CategoryFolderID); url != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: fmt.Sprintf(btnOpenFolder, cloudOf(card.Chosen).Loc), URL: url}})
-	}
-	changeCat := btnChangeCat
-	if doc.Category == docsbot.CatInbox {
-		changeCat = btnSortInbox
-	}
-	rows = append(rows, []models.InlineKeyboardButton{
-		{Text: btnRename, CallbackData: docCB(actRename, doc.ID)},
-		{Text: changeCat, CallbackData: docCB(actChangeCat, doc.ID)},
-	}, []models.InlineKeyboardButton{reminderButton(card)})
-	var last []models.InlineKeyboardButton
-	if converter.Convertible(doc) {
-		last = append(last, convertRow(doc.ID, btnConvertCard)...)
-	}
-	last = append(last, models.InlineKeyboardButton{Text: btnDelete, CallbackData: docCB(actDeleteAsk, doc.ID)})
-	rows = append(rows, last)
-	if back := backFromOrig(orig); back != "" {
-		rows = append(rows, []models.InlineKeyboardButton{{Text: btnBack, CallbackData: back}})
-	}
-	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func formatDate(t time.Time) string {

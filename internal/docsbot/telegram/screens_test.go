@@ -217,30 +217,60 @@ func TestSettings_customEmojiOnAndOff(t *testing.T) {
 
 // The second call repeats the message only, never what the user asked for.
 func TestScreens_plainRetryDoesNotRepeatTheAction(t *testing.T) {
-	tests := []struct {
+	type docID = docsbot.DocumentID
+	actions := []struct {
+		name  string
+		doc   docsbot.Document
+		press func(docID) string
+		log   string // what the handler logs once per performed action, if it does
+		toast string // the answer to the press; a repeated upload retry is refused in it
+		done  func(*docsbottest.FakeRepo, docID) bool
+	}{
+		{"inline mode", docsbot.Document{Status: docsbot.StatusSaved}, func(docID) string { return "d:inl:1" }, "inline mode switched", "",
+			func(repo *docsbottest.FakeRepo, _ docID) bool { return repo.InlineOn[docsbottest.TestUserID] }},
+		{"save", docsbot.Document{Status: docsbot.StatusPending}, func(id docID) string { return "d:cat:" + string(id) + ":auto" }, "document saved", "",
+			func(repo *docsbottest.FakeRepo, id docID) bool {
+				return repo.Docs[id].Status == docsbot.StatusSaved && repo.Docs[id].Category == docsbot.CatAuto
+			}},
+		{"delete", docsbot.Document{Status: docsbot.StatusSaved}, func(id docID) string { return "d:dy:" + string(id) }, "document deleted", "Готово",
+			func(repo *docsbottest.FakeRepo, id docID) bool {
+				_, there := repo.Docs[id]
+				return !there && len(repo.Docs) == 1
+			}},
+		{"upload retry", docsbot.Document{Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed}, func(id docID) string { return "d:rt:" + string(id) }, "", "",
+			func(repo *docsbottest.FakeRepo, id docID) bool {
+				return repo.Docs[id].BackupStatus == docsbot.BackupPending
+			}},
+	}
+	outcomes := []struct {
 		name   string
-		press  string
 		faults []string
-		action string // what the handler logs once per performed action
 		tries  int
 	}{
-		{"accepted", "d:inl:1", nil, "inline mode switched", 1},
-		{"emoji refused", "d:inl:1", []string{badEmojiOnButton}, "inline mode switched", 2},
-		{"outcome unknown", "d:inl:1", []string{faultDropped}, "inline mode switched", 1},
+		{"accepted", nil, 1},
+		{"emoji refused", []string{badEmojiOnButton}, 2},
+		{"outcome unknown", []string{faultDropped}, 1},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var logs lockedBuffer
-			b, sent, repo := newBotWithLog(t, slog.New(slog.NewJSONHandler(&logs, nil)))
-			sent.script(tt.faults...)
+	for _, tt := range actions {
+		for _, outcome := range outcomes {
+			t.Run(tt.name+"/"+outcome.name, func(t *testing.T) {
+				var logs lockedBuffer
+				b, sent, repo := newBotOpts(t, slog.New(slog.NewJSONHandler(&logs, nil)), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
+				seedPassport(repo, "Прежний", "u0") // not the first document: no hint follows a save
+				tt.doc.UserID, tt.doc.Title, tt.doc.Kind = docsbottest.TestUserID, "Полис", docsbot.KindDocument
+				doc := repo.Seed(tt.doc)
+				sent.script(outcome.faults...)
 
-			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(tt.press))
+				b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(tt.press(doc.ID)))
 
-			require.Len(t, sent.attempts(), tt.tries)
-			require.Equal(t, 1, strings.Count(logs.String(), tt.action), logs.String())
-			require.True(t, repo.InlineOn[docsbottest.TestUserID])
-			require.Len(t, sent.answers, 1)
-		})
+				require.Len(t, sent.attempts(), outcome.tries)
+				require.Equal(t, []string{tt.toast}, sent.answers)
+				require.True(t, tt.done(repo, doc.ID))
+				if tt.log != "" {
+					require.Equal(t, 1, strings.Count(logs.String(), tt.log), logs.String())
+				}
+			})
+		}
 	}
 }
 
@@ -274,12 +304,13 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 		press      string // "" searches for the text
 		want       string // a part of the screen, to know it is the right one
 	}{
-		{name: "card", doc: saved, press: "d:oc:", want: "Сохранён"},
-		{name: "rename prompt", doc: saved, press: "d:rn:", want: "Сейчас:"},
-		{name: "category picker", doc: saved, press: "d:chc:", want: "Новая категория"},
-		{name: "reminder screen", doc: saved, press: "d:rm:", want: "срок до"},
-		{name: "delete, Telegram only", doc: saved, press: "d:del:", want: "Вернуть его будет нельзя"},
-		{name: "delete, in Google Drive", doc: inCloud(docsbot.ProviderGoogle), press: "d:del:", want: "попадёт в корзину —"},
+		{name: "card", doc: saved, press: "d:oc:", want: "Паспорт и ID"},
+		{name: "more", doc: saved, press: "d:m:", want: "Сохранён"},
+		{name: "rename prompt", doc: saved, press: "d:rn:", want: "Сейчас —"},
+		{name: "category picker", doc: saved, press: "d:chc:", want: "В какую категорию"},
+		{name: "reminder screen", doc: saved, press: "d:rm:", want: "Действует до"},
+		{name: "delete, Telegram only", doc: saved, press: "d:del:", want: "Вернуть документ через бота не получится"},
+		{name: "delete, in Google Drive", doc: inCloud(docsbot.ProviderGoogle), press: "d:del:", want: "отправить файл в корзину"},
 		{name: "delete, unverified account", doc: inCloud(docsbot.ProviderGoogle), unverified: true, press: "d:del:", want: "Если подтвердится аккаунт"},
 		{name: "delete, on Yandex Disk", doc: inCloud(docsbot.ProviderYandex), press: "d:del:", want: "Яндекс Диске я не меняю"},
 		{name: "nothing found", doc: saved, want: "Ничего не нашёл"},
@@ -329,13 +360,13 @@ func TestScreens_noticeTextIsEscapedOnce(t *testing.T) {
 	tests := []struct {
 		name  string
 		doc   docsbot.Document
-		named bool   // the text names the copy, not the title
+		named bool   // the text names the copy as well as the title
 		want  string // a part of the notice, to know it is the right one
 	}{
 		{name: "backed up", doc: docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "F1"}, want: "теперь на Google Диске"},
 		{name: "failed", doc: docsbot.Document{BackupStatus: docsbot.BackupFailed}, want: "Не удалось загрузить"},
-		{name: "separate Yandex copy", doc: yandex(docsbot.BackupReasonIndependent), named: true, want: "Загружен на Яндекс Диск"},
-		{name: "unconfirmed Yandex copy", doc: yandex(docsbot.BackupReasonManual), named: true, want: "неизвестен"},
+		{name: "separate Yandex copy", doc: yandex(docsbot.BackupReasonIndependent), named: true, want: "отдельная копия"},
+		{name: "unconfirmed Yandex copy", doc: yandex(docsbot.BackupReasonManual), named: true, want: "Не удалось проверить загрузку"},
 	}
 	for _, tt := range tests {
 		for _, typed := range hostileTexts {
