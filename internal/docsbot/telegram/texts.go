@@ -28,6 +28,11 @@ const (
 	cloudAnyDat    = "к облаку"
 	cloudAnyGen    = "облака"
 
+	// Loc at the start of a sentence (cloudName.LocTitle).
+	cloudGoogleLocTitle = "На Google Диске"
+	cloudYandexLocTitle = "На Яндекс Диске"
+	cloudAnyLocTitle    = "В облаке"
+
 	// The account a cloud is connected to (cloudName.Account).
 	cloudGoogleAccount = "аккаунт Google"
 	cloudYandexAccount = "аккаунт Яндекса"
@@ -85,15 +90,22 @@ const (
 	// textFirstDoc follows the first saved document.
 	textFirstDoc = "Сохранил. Чтобы найти его потом, напиши слово из названия — или открой /list."
 
-	textChooseCategory      = "В какую категорию сохранить?"
-	textChooseCategoryGroup = "Выбери категорию для %d файлов:" // no plural(): shown for 2+ files, the pending cap (20) keeps it below 21
-	textChooseCategoryAlbum = "Выбери категорию для альбома:"
-	textAlbumChoice         = "Альбом: %d %s. Что сделать?"                       // count, plural("изображение")
-	textAlbumDuplicates     = "Уже есть у тебя: %d"                               // %d = duplicate files
-	textGroupSaved          = "Сохранил %d %s в «%s»."                            // count, plural("документ"), category
-	textGroupTooLarge       = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
-	textAlreadySaved        = "Этот документ у тебя уже есть:"
-	textReplacedDone        = "Заменил оригинал." // heads the card after the converter replaced the file
+	// The question about a new file, after what the file is; for the photos of an
+	// album saved one by one it is the whole screen.
+	textChooseCategory       = "Куда сохранить документ?"
+	textChooseCategoryGroup  = "Куда сохранить файлы?"
+	textChooseCategoryPhotos = "Куда сохранить фотографии?"
+	// textPickerFile stands for a new file with neither a name nor a known type.
+	textPickerFile = "Файл"
+	// textAlbumHead is the new files of an album: count, plural("фотография") or
+	// plural("файл"); the rest of the album is counted below it.
+	textAlbumHead       = "<b>%d %s</b>"
+	textAlbumDuplicates = "Уже есть в твоих документах: %d"
+	textAlbumRefused    = "Не принял: %d" // the reason is a message of its own
+	textAlbumChoice     = "Собрать фото в один PDF или сохранить каждое как отдельный документ?"
+	textGroupTooLarge   = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
+	textAlreadySaved    = "Уже есть в твоих документах."                      // heads the card of a file sent again
+	textReplacedDone    = "Заменил оригинал."                                 // heads the card after the converter replaced the file
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
 	// textChangeCategory follows the title while the category picker replaces the card.
@@ -135,6 +147,11 @@ const (
 	toastDone    = "Готово"
 	// toastNotRetryable: the upload is no longer failed (double tap or stale button).
 	toastNotRetryable = "Уже в работе или готово"
+	// toastNothingToRetry: the retry button of a batch has outlived its failed uploads.
+	toastNothingToRetry = "Повторять нечего"
+	// toastCloudNotReady: no cloud is connected, its access is lost or its
+	// account is not known; /settings tells which.
+	toastCloudNotReady = "Не могу загрузить. Проверь облако в /settings"
 
 	textSearchHint = "Напиши, что искать: часть названия документа."
 
@@ -150,18 +167,19 @@ const (
 	// textReconnect: cloudName.Dat, cloudName.Nom.
 	textReconnect = "Я потерял доступ %s — возможно, его отключили в настройках аккаунта. " +
 		"Документы в Telegram на месте. Подключи %s заново — кнопкой ниже или в /settings."
-	textRetryQueued = "Повторяю загрузку %s." // cloudName.Acc
-	textStatusMore  = "и ещё %d %s"           // hidden documents, plural("документ")
 
 	// Where a document lives, the last line of its card. HTML; %s is a cloudName
 	// phrase, the case is in the comment.
-	textStorageTelegramOnly  = "Telegram"
-	textStorageTooLarge      = "Telegram. Файлы больше %d\u00A0МБ в облако не загружаю." // docsbot.MaxDriveBytes in MB
-	textStorageInDrive       = "Telegram · %s"                                           // Title
-	textStorageIndependent   = "Telegram · %s, отдельная копия"                          // Title
-	textStoragePending       = "Загружаю %s…"                                            // Acc
-	textStorageSyncing       = "Обновляю %s…"                                            // Loc
-	textStorageFailed        = "Не удалось загрузить %s. Документ в Telegram на месте."
+	textStorageTelegramOnly = "Telegram"
+	textStorageTooLarge     = "Telegram. Файлы больше %d\u00A0МБ в облако не загружаю." // docsbot.MaxDriveBytes in MB
+	textStorageInDrive      = "Telegram · %s"                                           // Title
+	textStorageIndependent  = "Telegram · %s, отдельная копия"                          // Title
+	textStoragePending      = "Загружаю %s…"                                            // Acc
+	textStorageSyncing      = "Обновляю %s…"                                            // Loc
+	textStorageFailed       = "Не удалось загрузить %s. Документ в Telegram на месте."
+	// textRetryNeedsCloud stands in for a retry button the connection cannot
+	// serve, for the reasons of toastCloudNotReady.
+	textRetryNeedsCloud      = "Чтобы повторить загрузку, проверь облако в /settings."
 	textStorageSyncFailed    = "Не удалось обновить файл %s. Изменения сохранены в Telegram." // Loc
 	textStorageMissing       = "Файла нет %s. Документ остался в Telegram."                   // Loc
 	textStorageInOtherAcc    = "Копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
@@ -206,9 +224,13 @@ const (
 	pluralDocumentFew  = "документа"
 	pluralDocumentMany = "документов"
 
-	pluralImageOne  = "изображение"
-	pluralImageFew  = "изображения"
-	pluralImageMany = "изображений"
+	pluralPhotoOne  = "фотография"
+	pluralPhotoFew  = "фотографии"
+	pluralPhotoMany = "фотографий"
+
+	pluralFileOne  = "файл"
+	pluralFileFew  = "файла"
+	pluralFileMany = "файлов"
 
 	// Accusative: «проверил 1 копию, 2 копии, 5 копий».
 	pluralCopyOne  = "копию"
@@ -315,11 +337,11 @@ const (
 	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under iconFolder
 	btnToList         = "К списку"
 	btnToCard         = "К документу"
-	btnRetryUpload    = "Повторить загрузку"
+	btnRetryUpload    = "Повторить загрузку" // with a count under a batch status
 	btnRetrySync      = "Повторить обновление"
 	btnRename         = "Переименовать"
 	btnChangeCat      = "Категория"
-	btnToInbox        = "📨 Во входящие"
+	btnToInbox        = "Во входящие" // under iconInbox
 	btnDelete         = "Удалить документ"
 	btnDeleteYes      = "Да, удалить"
 	btnCancel         = "Отмена"
@@ -328,7 +350,6 @@ const (
 	btnBackToCats     = "К категориям"
 	btnTransferYes    = "Да, загрузить"
 	btnTransferNo     = "Не сейчас"
-	btnRetryBackup    = "🔁 Повторить" // under a batch status, with a count
 	btnReupload       = "Загрузить заново"
 	btnReconnect      = "Переподключить облако"
 	btnDisconnect     = "🔌 Отключить %s" // cloudName.Nom
@@ -385,39 +406,62 @@ const (
 // Inline button labels that open the converter from the docs flow.
 const (
 	btnConvertCard      = "Преобразовать"
-	btnConvertPicker    = "🛠 Сжать или в PDF"
-	btnConvertPickerPDF = "🛠 Действия с PDF"
+	btnConvertPicker    = "Сжать или в PDF"
+	btnConvertPickerPDF = "Действия с PDF"
 )
 
 // Inline button labels for an album of images.
 const (
-	btnAlbumPDF  = "📄 Собрать в один PDF"
-	btnAlbumEach = "💾 Сохранить по одному"
+	btnAlbumPDF  = "Собрать в один PDF"
+	btnAlbumEach = "Сохранить по отдельности"
 )
 
-// Batch status message and /settings.
+// The status message of a batch of uploads (HTML). A «count» is countText: «4
+// фото» when all of them are photos, «4 документа» otherwise.
 const (
-	textStatusProgress         = "⏳ Загружаю %s · %d из %d" // cloudName.Acc, done, total
-	textStatusDone             = "✅ Загрузил %s %d %s"      // cloudName.Acc, backed up, plural("документ")
-	textStatusCompleteCount    = "✅ Загрузил %d из %d"
-	textStatusPartial          = "⚠️ Загрузил %d из %d" // backed up, total
-	textStatusLineDone         = "• ✅ %s"               // title
-	textStatusLineUnverified   = "• ⚠️ %s — аккаунт копии не проверен"
-	textStatusLineOtherAccount = "• ⛅ %s — копия в другом аккаунте"
-	textStatusLineOtherCloud   = "• ⛅ %s — копия в другом облаке"
-	textStatusLineTelegram     = "• 📥 %s — только в Telegram"
-	textStatusLinePending      = "• ⏳ %s"       // title
-	textStatusLineFailed       = "• ⚠️ %s — %s" // title, reason
-	textStatusCategory         = "📁 %s · %d"    // category label (maybe a link), count
-	textReasonQuota            = "нет места %s" // cloudName.Loc
-	textReasonRevoked          = "доступ отозван"
-	textReasonManual           = "копию нужно проверить вручную"
-	textStatusManualHint       = "Документы в Telegram. Открой карточку документа, чтобы найти или проверить копию в облаке."
-	textReasonUnavailable      = "%s не отвечает" // cloudName.Nom
-	textReasonTooLarge         = "больше %d\u00A0МБ"
-	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.
-	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
+	textCountPhotos = "%d фото"
 
+	// Where the documents of a batch were saved: count, then the category.
+	textSavedIn    = "<b>Сохранил %s в категории «%s».</b>"
+	textSavedInbox = "<b>Сохранил %s во «Входящие».</b>"
+	textSavedApart = "<b>Сохранил %s в разных категориях.</b>"
+
+	textStatusRunning  = "<b>Загружаю %s</b>"    // cloudName.Acc
+	textStatusProgress = "Загрузил %d из %d"     // files confirmed in the cloud, all
+	textStatusDone     = "<b>Загрузил %s %s</b>" // count, cloudName.Acc
+	textStatusPartial  = "<b>%s — %d из %d</b>"  // cloudName.LocTitle, confirmed, all
+	// textStatusAllInTelegram follows textStatusPartial when every document is
+	// saved: count of two or more.
+	textStatusAllInTelegram = "Все %s есть в Telegram."
+	textStatusOneInTelegram = "Документ есть в Telegram."
+	// textStatusEmpty: the documents of the batch have been deleted since.
+	textStatusEmpty    = "Документов из этой загрузки уже нет."
+	textStatusCategory = "%s · %d"  // category label (maybe a link), uploaded documents
+	textStatusMore     = "и ещё %s" // count of the titles left out
+	// textStatusSeparate: the bot does not change a separate copy later: cloudName.Loc.
+	textStatusSeparate = "Копии %s отдельные: если изменишь документ здесь, они не обновятся."
+
+	// What happened to the documents that did not reach the cloud, before the
+	// title of the one or the count of several, and the line below it.
+	textTroubleFailed       = "Не загрузил"
+	textTroubleUnknown      = "Не удалось проверить загрузку:"
+	textTroubleMissing      = "Файла нет %s:" // cloudName.Loc
+	textTroubleTelegram     = "Только в Telegram:"
+	textTroubleUnverified   = "Аккаунт копии не проверен:"
+	textTroubleOtherAccount = "Копия в другом аккаунте:"
+	textTroubleOtherCloud   = "Копия в другом облаке:"
+
+	textReasonQuota = "%s нет места. Освободи место и повтори загрузку." // cloudName.LocTitle
+	// textReasonRevoked is about the moment of the upload: the access may be back: cloudName.Dat.
+	textReasonRevoked = "Я потерял доступ %s. Подключи его заново в /settings и повтори загрузку."
+	// textReasonUnavailable: the reason is not known, only that the upload is over.
+	textReasonUnavailable = "Загрузка не завершилась. Попробуй повторить её."
+	textReasonUnknown     = "Проверь папку %s. Возможно, копия уже там. Подробнее — в карточке документа." // cloudName.Loc
+	textReasonTooLarge    = "Файлы больше %d\u00A0МБ в облако не загружаю."                                // docsbot.MaxDriveBytes in MB
+)
+
+// /settings.
+const (
 	textSettingsOn  = "%s: подключён ✅" // cloudName.Title
 	textSettingsOff = "Облако: не подключено\n" +
 		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."

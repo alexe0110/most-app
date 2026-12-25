@@ -164,6 +164,22 @@ func newPress(ctx context.Context, q *models.CallbackQuery) press {
 // at is the message the button is on, as the key of where its card was opened from.
 func (p press) at() originKey { return originKey{p.chatID, p.msgID} }
 
+// onButton reports that the message had the pressed button when Telegram took
+// the press. A client may press a button the message has lost since.
+func (p press) onButton() bool {
+	if p.msg == nil || p.msg.ReplyMarkup == nil {
+		return false
+	}
+	for _, row := range p.msg.ReplyMarkup.InlineKeyboard {
+		for _, btn := range row {
+			if data, ok := parseCallback(btn.CallbackData); ok && data.String() == p.data.String() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // docCB builds the data of a docs button; id is "" for an action without one.
 func docCB(action string, id docsbot.DocumentID, args ...string) string {
 	return callbackData{action: action, docID: id, args: args}.String()

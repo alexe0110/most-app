@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -59,13 +60,18 @@ func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
 
 	ft.Fire()
 
-	// Intentionally changed: an all-image album first offers one PDF or
-	// file-by-file; the category picker follows "Сохранить по одному".
+	// An all-image album first offers one PDF or separate documents.
 	require.Len(t, sent.texts, 1, "exactly one message for the album: %q", sent.texts)
-	require.Contains(t, sent.texts[0], "3 изображения")
+	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?", telegram.Glyphs(sent.texts[0]))
+	require.Equal(t, []string{"Собрать в один PDF", "Сохранить по отдельности"}, telegram.Labels(t, sent.markups[0]))
 	require.Contains(t, sent.markups[0], "conv:alb:")
-	require.Contains(t, sent.markups[0], "d:gpk:")
-	require.NotContains(t, sent.texts[0], "Уже есть у тебя")
+
+	pick := regexp.MustCompile(`d:gpk:[^"]+`).FindString(sent.markups[0])
+	send(dataCallback(pick))
+
+	require.Equal(t, "🖼️ <b>Куда сохранить фотографии?</b>", telegram.Glyphs(last(sent.edits)))
+	require.Equal(t, "📥 "+telegram.BtnToInbox, telegram.Labels(t, last(sent.editMarkups))[0])
+	require.Equal(t, 3, pendingCount(repo), "nothing is saved before the category is chosen")
 }
 
 func TestAlbum_callbackDataFitsTelegramLimit(t *testing.T) {
@@ -95,12 +101,15 @@ func TestAlbum_withDuplicateReportsCount(t *testing.T) {
 
 	require.Equal(t, 2, pendingCount(repo), "the duplicate creates no document")
 	require.Len(t, sent.texts, 1)
-	require.Contains(t, sent.texts[0], "2 изображения") // the PDF choice replaces the picker
+	require.Contains(t, sent.texts[0], "2 фотографии") // the PDF choice replaces the picker
 	require.Contains(t, sent.texts[0], fmt.Sprintf(telegram.TextAlbumDuplicates, 1))
 }
 
 func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
-	for _, cat := range []docsbot.Category{docsbot.CatReceipts, docsbot.CatInbox} {
+	for cat, want := range map[docsbot.Category]string{
+		docsbot.CatReceipts: "<b>Сохранил 3 фото в категории «Чеки и гарантии».</b>",
+		docsbot.CatInbox:    "<b>Сохранил 3 фото во «Входящие».</b>",
+	} {
 		t.Run(string(cat), func(t *testing.T) {
 			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
 			var first docsbot.DocumentID
@@ -123,7 +132,8 @@ func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
 			for _, d := range saved {
 				require.Equal(t, cat, d.Category)
 			}
-			require.True(t, has(sent.edits, "Сохранил 3 документа в «"+cat.Label()+"»"), "edits %q", sent.edits)
+			require.Equal(t, want, last(sent.edits))
+			require.Equal(t, []string{telegram.BtnMyDocs}, telegram.Labels(t, last(sent.editMarkups)))
 		})
 	}
 }
@@ -136,19 +146,61 @@ func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
 	require.Len(t, sent.texts, 2)
 }
 
-func TestAlbum_limitRefusalIsShownOnce(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-	for i := range 20 {
-		repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, TgFileUniqueID: "old" + string(rune('a'+i)), CreatedAt: time.Now().Add(-time.Hour)})
+// An album says what is new, what was saved before and what was refused; the
+// reason of a refusal is a message of its own, sent once.
+func TestAlbum_partsAreToldApart(t *testing.T) {
+	const (
+		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"
+		files       = "\n\nКуда сохранить файлы?"
+		refusal     = "Этот файл я не сохранил: сначала выбери категорию для файлов выше. Потом пришли его ещё раз."
+	)
+	tests := []struct {
+		name    string
+		pending int // documents waiting for a category before the album, 20 at most
+		send    []*models.Update
+		want    []string
+		offer   bool // one PDF is offered
+	}{
+		{"photos, one saved before", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2")},
+			[]string{"🖼️ <b>2 фотографии</b>\n\nУже есть в твоих документах: 1" + photosOrPDF}, true},
+		{"a photo sent twice in the album is one", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1"), albumPhoto("alb", "p2")},
+			[]string{"🖼️ <b>2 фотографии</b>" + photosOrPDF}, true},
+		{"the same photo twice makes no album", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1")},
+			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?"}, false},
+		{"photos and a document", 0, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "scan.pdf")},
+			[]string{"📄 <b>2 файла</b>" + files}, false},
+		{"one new file is named", 0, []*models.Update{albumDocument("d1", "Полис.pdf"), albumPhoto("alb", "saved")},
+			[]string{"📄 <b>Полис</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?"}, false},
+		{"photos, one refused: no PDF of a part", 18, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
+			[]string{"🖼️ <b>2 фотографии</b>\n\nНе принял: 1\n\nКуда сохранить фотографии?", refusal}, false},
+		{"new, saved and refused", 18, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "a.pdf"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
+			[]string{"📄 <b>2 файла</b>\n\nУже есть в твоих документах: 1\nНе принял: 2" + files, refusal}, false},
+		{"saved and refused", 20, []*models.Update{albumPhoto("alb", "saved"), albumPhoto("alb", "p1")},
+			[]string{"Уже есть в твоих документах: 1\nНе принял: 1", refusal}, false},
+		{"all refused", 20, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
+			[]string{refusal}, false},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+			seedPassport(repo, "Паспорт", "saved")
+			for i := range tt.pending {
+				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, TgFileUniqueID: fmt.Sprintf("old%d", i), CreatedAt: time.Now().Add(-time.Hour)})
+			}
 
-	for _, uid := range []string{"p1", "p2", "p3"} {
-		send(albumPhoto("alb", uid))
+			for _, u := range tt.send {
+				send(u)
+			}
+			ft.Fire()
+
+			var got []string
+			for _, text := range sent.texts {
+				got = append(got, telegram.Glyphs(text))
+			}
+			require.Equal(t, tt.want, got)
+			require.Equal(t, tt.offer, strings.Contains(sent.markups[0], "conv:alb:"))
+		})
 	}
-	ft.Fire()
-
-	require.Len(t, sent.texts, 1)
-	require.Contains(t, sent.texts[0], "Этот файл я не сохранил: сначала выбери категорию")
 }
 
 func TestUnsupportedMedia_repliesForEveryType(t *testing.T) {
@@ -393,7 +445,7 @@ func TestAlbum_pickerDoubleTapOpensOneStatus(t *testing.T) {
 		})
 		anchor = d.ID
 	}
-	tap := dataCallback("d:ga:" + string(anchor) + ":" + string(docsbot.CatReceipts))
+	tap := onPicker(dataCallback("d:ga:" + string(anchor) + ":" + string(docsbot.CatReceipts)))
 
 	send(tap)
 	edits := len(sent.edits)
@@ -444,13 +496,13 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 		wantFiles  string // the category picker of an album with a document in it
 		wantSaved  string // the summary after saving the album
 	}{
-		{2, "Альбом: 2 изображения. Что сделать?", "Выбери категорию для 2 файлов:", "Сохранил 2 документа в «Чеки и гарантии»."},
-		{3, "Альбом: 3 изображения. Что сделать?", "Выбери категорию для 3 файлов:", "Сохранил 3 документа в «Чеки и гарантии»."},
-		{4, "Альбом: 4 изображения. Что сделать?", "Выбери категорию для 4 файлов:", "Сохранил 4 документа в «Чеки и гарантии»."},
-		{5, "Альбом: 5 изображений. Что сделать?", "Выбери категорию для 5 файлов:", "Сохранил 5 документов в «Чеки и гарантии»."},
-		{11, "Альбом: 11 изображений. Что сделать?", "Выбери категорию для 11 файлов:", "Сохранил 11 документов в «Чеки и гарантии»."},
-		{12, "Альбом: 12 изображений. Что сделать?", "Выбери категорию для 12 файлов:", "Сохранил 12 документов в «Чеки и гарантии»."},
-		{20, "Альбом: 20 изображений. Что сделать?", "Выбери категорию для 20 файлов:", "Сохранил 20 документов в «Чеки и гарантии»."},
+		{2, "2 фотографии", "2 файла", "2 документа"},
+		{3, "3 фотографии", "3 файла", "3 документа"},
+		{4, "4 фотографии", "4 файла", "4 документа"},
+		{5, "5 фотографий", "5 файлов", "5 документов"},
+		{11, "11 фотографий", "11 файлов", "11 документов"},
+		{12, "12 фотографий", "12 файлов", "12 документов"},
+		{20, "20 фотографий", "20 файлов", "20 документов"},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.n), func(t *testing.T) {
@@ -461,7 +513,7 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 			}
 			ft.Fire()
 			require.Len(t, sent.texts, 1)
-			require.Equal(t, tt.wantImages, sent.texts[0])
+			require.True(t, strings.HasPrefix(telegram.Glyphs(sent.texts[0]), "🖼️ <b>"+tt.wantImages+"</b>\n"), sent.texts[0])
 
 			// One document among the photos: no PDF offer, a plain category picker.
 			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
@@ -471,7 +523,7 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 			send(albumDocument("d1", "scan.pdf"))
 			ft.Fire()
 			require.Len(t, sent.texts, 1)
-			require.Equal(t, tt.wantFiles, sent.texts[0])
+			require.True(t, strings.HasPrefix(telegram.Glyphs(sent.texts[0]), "📄 <b>"+tt.wantFiles+"</b>\n"), sent.texts[0])
 
 			var anchor docsbot.DocumentID
 			for id := range repo.Docs {
@@ -479,7 +531,7 @@ func TestAlbum_textsAgreeWithTheCount(t *testing.T) {
 				break
 			}
 			send(dataCallback("d:ga:" + string(anchor) + ":" + string(docsbot.CatReceipts)))
-			require.Contains(t, sent.edits, tt.wantSaved)
+			require.Contains(t, sent.edits, "<b>Сохранил "+tt.wantSaved+" в категории «Чеки и гарантии».</b>")
 		})
 	}
 }

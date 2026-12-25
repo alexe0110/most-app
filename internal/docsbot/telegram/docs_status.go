@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/go-telegram/bot"
 
@@ -33,8 +32,10 @@ func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
 	d.redrawStatus(ctx, b, user, view)
 }
 
-// onRetry re-queues a failed backup. It answers the callback itself: a quiet
-// toast when the document is no longer failed (double tap, stale button).
+// onRetry re-queues a failed or a lost backup and shows the document's card as
+// uploading. It answers the callback itself: a quiet toast when there is nothing
+// to repeat any more (double tap, stale button), or when the cloud has to be
+// seen to first; the card then loses the button.
 func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
 	toast := ""
@@ -46,18 +47,20 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
 	err := d.svc.RetryBackup(ctx, user, id)
-	if errors.Is(err, docsbot.ErrNotRetryable) {
+	switch {
+	case errors.Is(err, docsbot.ErrNotRetryable):
 		toast = toastNotRetryable
 		return
-	}
-	if err != nil {
-		d.fail(ctx, b, chatID, "retry backup", err)
+	case errors.Is(err, docsbot.ErrCloudNotReady):
+		toast = toastCloudNotReady
+	case err != nil:
+		d.fail(ctx, b, p.chatID, "retry backup", err)
 		return
 	}
-	text := placeLine(fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc))
-	d.out(b).Edit(ctx, chatID, msgID, text, nil)
+	if card, ok := d.loadCard(ctx, b, p, id); ok {
+		d.showCard(ctx, b, p.at(), card, "")
+	}
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It
@@ -125,16 +128,28 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 }
 
 // onRetryBatch re-queues the failed uploads of a status message and redraws it.
+// It answers the callback itself: a stale button with nothing left to repeat, or
+// with no cloud to repeat it to, says so.
 func (d *docs) onRetryBatch(ctx context.Context, b *bot.Bot, p press) {
 	user := p.user
+	toast := ""
+	defer func() { d.out(b).Answer(ctx, p.queryID, tg.WithToast(toast)) }()
 	if len(p.data.args) < 1 || p.data.args[0] == "" || !p.hasMsg {
 		return
 	}
-	chatID := p.chatID
 	smID := docsbot.StatusMessageID(p.data.args[0])
-	if _, err := d.svc.RetryStatusFailed(ctx, user, smID); err != nil {
-		d.fail(ctx, b, chatID, "retry status failed", err)
+	n, err := d.svc.RetryStatusFailed(ctx, user, smID)
+	switch {
+	case errors.Is(err, docsbot.ErrNotFound):
+		toast = toastNothingToRetry // a finished batch is forgotten after a while
 		return
+	case errors.Is(err, docsbot.ErrCloudNotReady):
+		toast = toastCloudNotReady
+	case err != nil:
+		d.fail(ctx, b, p.chatID, "retry status failed", err)
+		return
+	case n == 0:
+		toast = toastNothingToRetry
 	}
 	view, err := d.svc.StatusViewByID(ctx, user, smID)
 	if err != nil {

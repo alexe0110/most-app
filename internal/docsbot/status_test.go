@@ -2,6 +2,7 @@ package docsbot_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -101,8 +102,19 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		} {
 			ids[name] = repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, StatusMessageID: sm.ID}).ID
 		}
+		// Failed as well, but not to be repeated from here: an outcome nobody
+		// knows, a separate copy, another message's upload.
+		for name, doc := range map[string]docsbot.Document{
+			"unknown":   {BackupReason: docsbot.BackupReasonUncertain, StatusMessageID: sm.ID},
+			"manual":    {BackupReason: docsbot.BackupReasonManual, StatusMessageID: sm.ID},
+			"separate":  {BackupReason: docsbot.BackupReasonIndependent, StatusMessageID: sm.ID},
+			"elsewhere": {BackupReason: docsbot.BackupReasonQuota},
+		} {
+			doc.UserID, doc.BackupStatus = user, docsbot.BackupFailed
+			ids[name] = repo.Seed(doc).ID
+		}
 		up := &docsbottest.FakeUploads{Repo: repo}
-		return docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, up, repo, status, &docsbottest.FakeSyncs{Repo: repo}), up, repo, sm.ID, ids
+		return docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, up, repo, status, &docsbottest.FakeSyncs{Repo: repo}), up, repo, sm.ID, ids
 	}
 
 	t.Run("requeues only failed and flips them back to pending", func(t *testing.T) {
@@ -115,10 +127,18 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.Equal(t, docsbot.BackupPending, repo.Docs[ids["failed1"]].BackupStatus)
 		require.Equal(t, docsbot.BackupBackedUp, repo.Docs[ids["ok"]].BackupStatus)
 		require.Equal(t, docsbot.BackupTooLarge, repo.Docs[ids["big"]].BackupStatus)
+		for _, name := range []string{"unknown", "manual", "separate", "elsewhere"} {
+			require.Equal(t, docsbot.BackupFailed, repo.Docs[ids[name]].BackupStatus, name)
+		}
 
 		v, err := svc.StatusViewByID(ctx, user, smID)
 		require.NoError(t, err)
 		require.False(t, v.AllTerminal, "retried lines are in progress again")
+
+		n, err = svc.RetryStatusFailed(ctx, user, smID)
+		require.NoError(t, err)
+		require.Zero(t, n, "a second press finds nothing to repeat")
+		require.Len(t, up.Requeued, 2)
 	})
 
 	t.Run("another user's message is not found and nothing is queued", func(t *testing.T) {
@@ -139,6 +159,39 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.ErrorIs(t, err, docsbot.ErrNotFound)
 		require.Empty(t, up.Calls)
 	})
+}
+
+// The rule the button is counted by and the claim that decides agree on every
+// state, but for a backed-up document whose file is gone: that one is repeated
+// from its card. The claim here is the fake's; TestRetryUpload_claimsWhatTheDomainOffers
+// holds the query to the same table.
+func TestDocument_UploadRetryable(t *testing.T) {
+	reasons := []docsbot.BackupReason{
+		"", "weird", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
+		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent,
+	}
+	retryable := map[docsbot.BackupReason]bool{
+		"": true, "weird": true, docsbot.BackupReasonQuota: true, docsbot.BackupReasonRevoked: true, docsbot.BackupReasonUnavailable: true,
+	}
+	for _, st := range []docsbot.BackupStatus{
+		docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupBackedUp, docsbot.BackupFailed, docsbot.BackupTooLarge,
+	} {
+		for _, reason := range reasons {
+			for _, sync := range []docsbot.SyncStatus{docsbot.SyncOK, docsbot.SyncMissing} {
+				t.Run(fmt.Sprintf("%s/%s/%s", st, reason, sync), func(t *testing.T) {
+					repo := docsbottest.NewFakeRepo()
+					doc := repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, BackupReason: reason, SyncStatus: sync})
+
+					require.Equal(t, st == docsbot.BackupFailed && retryable[reason], doc.UploadRetryable())
+
+					claimed, err := (&docsbottest.FakeUploads{Repo: repo}).RetryUpload(t.Context(), user, doc.ID)
+					require.NoError(t, err)
+					gone := doc.InDrive() && sync == docsbot.SyncMissing && !reason.Manual()
+					require.Equal(t, doc.UploadRetryable() || gone, claimed)
+				})
+			}
+		}
+	}
 }
 
 func TestService_OpenAndAttachStatus(t *testing.T) {

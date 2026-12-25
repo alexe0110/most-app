@@ -27,8 +27,7 @@ func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
 			rows := categoryKeyboard(tt.action, "d1").InlineKeyboard
 			if tt.inbox {
 				require.Len(t, rows[0], 1)
-				require.Equal(t, btnToInbox, rows[0][0].Text)
-				require.Equal(t, "d:"+tt.action+":d1:inbox", rows[0][0].CallbackData)
+				require.Equal(t, iconInbox.on(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: "d:" + tt.action + ":d1:inbox"}), rows[0][0])
 				rows = rows[1:]
 			}
 			require.Len(t, rows, 6)
@@ -138,6 +137,7 @@ func builtKeyboards() keyboardList {
 	}
 	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindPhoto}))
 	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/heic"}))
+	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf"}))
 	kbs.add(connectAskKeyboard([]docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}))
 	kbs.add(albumChoiceKeyboard(token, uuidDoc))
 	kbs.add(transferOfferKeyboard())
@@ -145,7 +145,7 @@ func builtKeyboards() keyboardList {
 	// The feedback desk draws the prompt's cancel button from this data.
 	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnCancel, CallbackData: feedbackCancelData}}}})
 	kbs.add((&docs{}).problemKeyboard("choose_album_category")) // the longest scenario a docs error names
-	kbs.add(statusKeyboard(docsbot.StatusMessageID(uuidDoc), statusTally{total: 3, done: 3, failed: 1}))
+	kbs.add(statusKeyboard(docsbot.StatusMessageID(uuidDoc), statusTally{total: 5000, finished: 5000, retryable: 5000}))
 	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
 
 	kbs.addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
@@ -215,7 +215,7 @@ func TestBuiltKeyboards_styles(t *testing.T) {
 // of a document in a list has a limit of its own.
 func TestKeyboards_labelsFitTheirRow(t *testing.T) {
 	limits := map[int]int{1: 25, 2: pairRunes, 3: 10}
-	for _, kb := range append(cardKeyboards(), listKeyboards()...) {
+	for _, kb := range builtKeyboards() {
 		for _, row := range kb.InlineKeyboard {
 			for _, btn := range row {
 				limit := limits[len(row)]

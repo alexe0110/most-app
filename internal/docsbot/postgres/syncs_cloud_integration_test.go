@@ -347,6 +347,11 @@ func TestSyncs_staleCompletionAndSweeperCannotWrite(t *testing.T) {
 	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
 	require.ErrorIs(t, e.repo.FailBackup(stale, e.user, id, docsbot.BackupReasonUnavailable), docsbot.ErrBindingChanged)
 	require.ErrorIs(t, e.repo.RequeueUpload(stale, e.user, id), docsbot.ErrBindingChanged)
+	failed := e.seed(t, e.user, "f", "failed", "ok")
+	queued, err := e.repo.RetryUpload(stale, e.user, failed)
+	require.ErrorIs(t, err, docsbot.ErrBindingChanged)
+	require.False(t, queued)
+	require.Equal(t, "failed", e.row(t, failed).Backup)
 	require.Equal(t, "pending", e.row(t, id).Sync)
 	require.Equal(t, "remote-a", e.row(t, id).Remote)
 }

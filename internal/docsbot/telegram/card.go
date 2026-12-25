@@ -38,9 +38,15 @@ func cardTitle(doc docsbot.Document) string {
 	return fmt.Sprintf("%s <b>%s</b>", categoryIcon(doc.Category).tag(), html.EscapeString(doc.Title))
 }
 
-// cardFacts are the details after the category: type, pixel size, pages, file size; unknown ones are left out.
+// cardFacts are the details of a saved document: its category, then the file's.
 func cardFacts(doc docsbot.Document) []string {
-	facts := []string{doc.Category.Label()}
+	return append([]string{doc.Category.Label()}, fileFacts(doc)...)
+}
+
+// fileFacts are the details of a file: type, pixel size, pages, size in bytes;
+// unknown ones are left out.
+func fileFacts(doc docsbot.Document) []string {
+	var facts []string
 	if t := fileType(doc); t != "" {
 		facts = append(facts, t)
 	}
@@ -81,7 +87,17 @@ func storageLine(card docsbot.Card) string {
 		}
 		return troubleLine(text + yandexFile(doc))
 	}
-	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc))
+	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc) + retryNote(card))
+}
+
+// retryNote goes after a storage line about a failed upload or a lost file: what
+// to do first when the connection cannot take it again. It is "" when it can, and
+// for a file of another account, which is not uploaded again at all.
+func retryNote(card docsbot.Card) string {
+	if card.CanUpload || card.OtherAccount {
+		return ""
+	}
+	return " " + textRetryNeedsCloud
 }
 
 // needsUser reports a document whose cloud copy the user has to see to, by its
@@ -104,7 +120,7 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 	case card.Unverified:
 		return troubleLine(fmt.Sprintf(textStorageUnverified, cloud.Loc) + yandexFile(doc))
 	case doc.SyncStatus == docsbot.SyncMissing:
-		return troubleLine(fmt.Sprintf(textStorageMissing, cloud.Loc))
+		return troubleLine(fmt.Sprintf(textStorageMissing, cloud.Loc) + retryNote(card))
 	case card.OtherAccount:
 		return troubleLine(fmt.Sprintf(textStorageInOtherAcc, cloud.Loc))
 	case doc.SyncStatus == docsbot.SyncPending:

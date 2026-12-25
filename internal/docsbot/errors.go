@@ -31,6 +31,10 @@ var (
 	// ErrNotRetryable means a retry was asked for a document that is not in the
 	// failed state (already retried, in flight, done) or is not the user's.
 	ErrNotRetryable = errors.New("backup not retryable")
+	// ErrCloudNotReady means an upload cannot start under the user's connection:
+	// no cloud is connected, its access is lost, its account is not known
+	// (Binding.CanUpload), or the connection has just changed. Nothing was queued.
+	ErrCloudNotReady = errors.New("cloud connection not ready for uploads")
 	// ErrBindingChanged means the cloud connection got a new consent while work
 	// under the old one was in flight: its outcome is not recorded, and the work
 	// runs again under the new connection.

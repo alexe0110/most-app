@@ -53,9 +53,10 @@ func TestRender_hostileTitle(t *testing.T) {
 			_, foundKB := renderFound(docsbot.Found{Docs: []docsbot.Document{doc}})
 			require.Equal(t, title, foundKB.InlineKeyboard[0][0].Text)
 
-			status, _ := renderGoogleStatus(docsbot.StatusMessage{ID: "sm"}, []docsbot.Document{doc, doc}, nil)
+			failed := batchDoc(title, docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota)
+			status, _ := renderGoogleStatus(docsbot.StatusMessage{ID: "sm"}, []docsbot.Document{doc, failed}, nil)
 			require.NotContains(t, status, title, "status message is HTML: the raw title must not appear")
-			require.Contains(t, status, html.EscapeString(truncateMiddle(title, listTitleRunes)))
+			require.Equal(t, 2, strings.Count(status, html.EscapeString(truncateMiddle(title, listTitleRunes))))
 
 			single, _ := renderSingleStatus(docsbot.StatusView{Message: docsbot.StatusMessage{ID: "sm"}, Lines: []docsbot.Document{doc}}, "")
 			require.NotContains(t, single, title)

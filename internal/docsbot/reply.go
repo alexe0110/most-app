@@ -19,7 +19,8 @@ type Saved struct {
 	Doc        Document
 	OfferDrive bool
 	// Already is true when the document was saved before this call (double tap,
-	// parallel tap): nothing new happened and callers must not track or redraw it.
+	// parallel tap): nothing new happened, callers must not track it again, and
+	// that call may still be drawing its result.
 	Already bool
 	// First is true when this is the user's only saved document: the channel tells
 	// how to find it. Deleting everything and saving again repeats it.
@@ -99,6 +100,9 @@ type Card struct {
 	OtherAccount bool
 	// Unverified means ownership of the copy could not be confirmed.
 	Unverified bool
+	// CanUpload means a failed upload or a lost file can be uploaded again under
+	// the user's connection now (Binding.CanUpload).
+	CanUpload bool
 	// Reminder is the document's expiry reminder, nil when it has none.
 	Reminder *Reminder
 }
@@ -286,15 +290,23 @@ type StatusView struct {
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where
 	// the uploads go and FolderByCat's folders are.
 	Chosen Provider
+	// Active means the connection to Chosen works.
+	Active bool
 	// Account is the verified account of the selected cloud.
 	Account AccountKey
 }
 
+// Binding is the connection the view was read under, without its generation:
+// enough to show documents, not to write under it.
+func (v StatusView) Binding() Binding {
+	return Binding{Provider: v.Chosen, Active: v.Active, Account: v.Account}
+}
+
 // Card returns a status document with its account-aware card fields.
 func (v StatusView) Card(doc Document) Card {
-	b := Binding{Provider: v.Chosen, Account: v.Account}
-	class := b.Copy(doc)
-	card := Card{Doc: doc, Reminder: v.Reminder, Chosen: v.Chosen, OtherAccount: class == CopyOtherAccount, Unverified: class == CopyUnverified}
+	card := cardOf(v.Binding(), doc)
+	card.Reminder = v.Reminder
+	class := v.Binding().Copy(doc)
 	if !doc.BackupReason.Manual() && (class == CopyOwn || class == CopyNone) {
 		card.CategoryFolderID = v.FolderByCat[doc.Category]
 	}

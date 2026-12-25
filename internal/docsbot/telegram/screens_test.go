@@ -302,6 +302,7 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 		doc        docsbot.Document
 		unverified bool
 		press      string // "" searches for the text
+		caption    bool   // the text comes as the caption of a new file instead
 		want       string // a part of the screen, to know it is the right one
 	}{
 		{name: "card", doc: saved, press: "d:oc:", want: "Паспорт и ID"},
@@ -314,6 +315,7 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 		{name: "delete, unverified account", doc: inCloud(docsbot.ProviderGoogle), unverified: true, press: "d:del:", want: "Если подтвердится аккаунт"},
 		{name: "delete, on Yandex Disk", doc: inCloud(docsbot.ProviderYandex), press: "d:del:", want: "Яндекс Диске я не меняю"},
 		{name: "nothing found", doc: saved, want: "Ничего не нашёл"},
+		{name: "new file", doc: saved, caption: true, want: "Куда сохранить документ?"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -327,6 +329,10 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 					update := textUpdate(typed)
 					if tt.press == "" {
 						doc.Title = "Другой документ"
+					}
+					if tt.caption {
+						update.Message.Text, update.Message.Caption = "", typed
+						update.Message.Document = &models.Document{FileID: "f-new", FileUniqueID: "u-new"}
 					}
 					if tt.unverified {
 						doc = repo.SeedUnverified(doc)

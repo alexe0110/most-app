@@ -213,6 +213,7 @@ func TestTexts_buttonsFitTheirRow(t *testing.T) {
 // preposition and the case fit the sentence, also for the plain «облако».
 func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 	loc := func(c cloudName) string { return c.Loc }
+	locTitle := func(c cloudName) string { return c.LocTitle }
 	acc := func(c cloudName) string { return c.Acc }
 	dat := func(c cloudName) string { return c.Dat }
 	nom := func(c cloudName) string { return c.Nom }
@@ -246,10 +247,13 @@ func TestTexts_cloudPhrasesReadRight(t *testing.T) {
 		{"delete, connection not read", textDeleteUnchecked, dat, [3]string{"подключение к Google Диску,", "подключение к Яндекс Диску,", "подключение к облаку,"}},
 		{"delete kept", textDeletedRemoteKept, loc, [3]string{"Документ удалён. Файл остался на Google Диске — удали его вручную.", "Документ удалён. Файл остался на Яндекс Диске — удали его вручную.", "Документ удалён. Файл остался в облаке — удали его вручную."}},
 		{"nothing to transfer", textNothingToTransfer, loc, [3]string{"Всё уже на Google Диске.", "Всё уже на Яндекс Диске.", "Всё уже в облаке."}},
-		{"retry queued", textRetryQueued, acc, [3]string{"Повторяю загрузку на Google Диск.", "Повторяю загрузку на Яндекс Диск.", "Повторяю загрузку в облако."}},
-		{"quota reason", textReasonQuota, loc, [3]string{"нет места на Google Диске", "нет места на Яндекс Диске", "нет места в облаке"}},
-		{"unavailable reason", textReasonUnavailable, nom, [3]string{"Google Диск не отвечает", "Яндекс Диск не отвечает", "облако не отвечает"}},
-		{"quota hint", textStatusQuotaHint, loc, [3]string{"Освободи место на Google Диске и нажми «Повторить».", "Освободи место на Яндекс Диске и нажми «Повторить».", "Освободи место в облаке и нажми «Повторить»."}},
+		{"status running", textStatusRunning, acc, [3]string{"Загружаю на Google Диск<", "Загружаю на Яндекс Диск<", "Загружаю в облако<"}},
+		{"status partial", textStatusPartial, locTitle, [3]string{">На Google Диске — 2 из", ">На Яндекс Диске — 2 из", ">В облаке — 2 из"}},
+		{"status separate copies", textStatusSeparate, loc, [3]string{"Копии на Google Диске отдельные:", "Копии на Яндекс Диске отдельные:", "Копии в облаке отдельные:"}},
+		{"trouble missing", textTroubleMissing, loc, [3]string{"Файла нет на Google Диске:", "Файла нет на Яндекс Диске:", "Файла нет в облаке:"}},
+		{"quota reason", textReasonQuota, locTitle, [3]string{"На Google Диске нет места.", "На Яндекс Диске нет места.", "В облаке нет места."}},
+		{"access lost reason", textReasonRevoked, dat, [3]string{"потерял доступ к Google Диску. Подключи его", "потерял доступ к Яндекс Диску. Подключи его", "потерял доступ к облаку. Подключи его"}},
+		{"unknown outcome reason", textReasonUnknown, loc, [3]string{"Проверь папку на Google Диске.", "Проверь папку на Яндекс Диске.", "Проверь папку в облаке."}},
 		{"disconnected", textDisconnected, nom, [3]string{"Отключил Google Диск.", "Отключил Яндекс Диск.", "Отключил облако."}},
 		{"disconnect confirm", textDisconnectConfirm, nom, [3]string{"Отключить Google Диск?", "Отключить Яндекс Диск?", "Отключить облако?"}},
 		{"other account", textStorageOtherAccount, nom, [3]string{"Не подключил Google Диск:", "Не подключил Яндекс Диск:", "Не подключил облако:"}},

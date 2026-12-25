@@ -197,7 +197,7 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 	)
 	switch doc.BackupStatus {
 	case docsbot.BackupBackedUp:
-		if (docsbot.Binding{Provider: chosen, Account: view.Account}).Copy(doc) != docsbot.CopyOwn {
+		if view.Binding().Copy(doc) != docsbot.CopyOwn {
 			return nil
 		}
 		text, kb = placeLine(fmt.Sprintf(textBackedUp, html.EscapeString(doc.Title), cloud.Loc)), openFileKeyboard(doc)
@@ -209,6 +209,9 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 			break
 		}
 		text, kb = troubleLine(fmt.Sprintf(textBackupFailed, html.EscapeString(doc.Title), cloud.Acc)), retryKeyboard(doc.ID)
+		if !view.Binding().CanUpload() {
+			text, kb = text+" "+textRetryNeedsCloud, myDocsKeyboard()
+		}
 	default:
 		return nil
 	}

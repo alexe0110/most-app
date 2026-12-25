@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // incomingFile reads the file out of a message; ok is false for a non-file one.
@@ -88,7 +89,7 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch r := rep.(type) {
 	case docsbot.NeedCategory:
 		d.logReceived(ctx, user, rep)
-		d.out(b).Send(ctx, chatID, textChooseCategory, pickerKeyboard(r.Doc))
+		d.out(b).Send(ctx, chatID, pickerText(r.Doc), pickerKeyboard(r.Doc))
 	case docsbot.AlreadySaved:
 		d.logReceived(ctx, user, rep)
 		d.SendAlreadySaved(ctx, b, chatID, user, r.Doc.ID)
@@ -139,7 +140,7 @@ func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user 
 // new document, or the notice of an intake limit.
 func (d *docs) SendNotice(ctx context.Context, b *bot.Bot, chatID int64, rep docsbot.Reply) {
 	if r, ok := rep.(docsbot.NeedCategory); ok {
-		d.out(b).Send(ctx, chatID, textChooseCategory, categoryKeyboard(actCategory, r.Doc.ID))
+		d.out(b).Send(ctx, chatID, pickerText(r.Doc), categoryKeyboard(actCategory, r.Doc.ID))
 		return
 	}
 	if text, ok := rejectionText(rep); ok {
@@ -180,9 +181,50 @@ func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if saved.Already {
-		return // double tap: the first tap already saved and tracked it
+		if d.pickerLeft(ctx, p) {
+			d.showSavedBefore(ctx, b, p)
+		}
+		return
 	}
 	d.RenderSaved(ctx, b, chatID, msgID, user, saved)
+}
+
+// pickerLeft reports that the pressed message is a category picker left over
+// from an earlier choice, so what was saved can be shown in its place.
+//
+// The message must still be a picker, not the status or the card that replaced
+// it, and no first press may be at work on it: the presses of a double tap are
+// handled in parallel, and the first one saves the document before it turns the
+// picker into its status message, or removes it once a batch took the document.
+func (d *docs) pickerLeft(ctx context.Context, p press) bool {
+	if !p.onButton() {
+		return false
+	}
+	view, err := d.svc.StatusView(ctx, p.user, p.data.docID)
+	if err != nil {
+		d.log.WarnContext(ctx, "load status view", "err", err, "user_id", p.user, "doc_id", p.data.docID)
+		return false
+	}
+	if view.Grouped {
+		if (originKey{view.Message.ChatID, view.Message.MessageID}) == p.at() {
+			return false
+		}
+		if view.Message.Kind == docsbot.StatusSingle {
+			return true // the first press made its own picker the live card
+		}
+	}
+	// Saving stamps the document, and a handler has HandlerTimeout to finish.
+	return time.Since(view.Doc.UpdatedAt) > tg.HandlerTimeout
+}
+
+// showSavedBefore turns a picker left over from an earlier choice into the card
+// of the saved document.
+func (d *docs) showSavedBefore(ctx context.Context, b *bot.Bot, p press) {
+	card, ok := d.loadCard(ctx, b, p, p.data.docID)
+	if !ok {
+		return
+	}
+	d.out(b).Edit(ctx, p.chatID, p.msgID, textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
 }
 
 // RenderSaved turns the text message msgID into the saved document's card (storage
@@ -235,7 +277,10 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if group.Already {
-		return // double tap: the first tap already saved and tracked the album
+		if d.pickerLeft(ctx, p) {
+			d.out(b).Edit(ctx, chatID, msgID, textAlreadySaved, myDocsKeyboard())
+		}
+		return
 	}
 	d.log.InfoContext(ctx, "album saved", "user_id", user, "category", cat, "count", len(group.Docs))
 
@@ -261,11 +306,11 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 	case len(group.Docs) == 1:
 		d.showCard(ctx, b, p.at(), docsbot.Card{Doc: group.Docs[0]}, "")
 	default:
-		text := fmt.Sprintf(textGroupSaved, len(group.Docs), plural(len(group.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), html.EscapeString(cat.Label()))
+		text := savedText(group.Docs)
 		if tooLarge > 0 {
 			text += "\n" + fmt.Sprintf(textGroupTooLarge, docsbot.MaxDriveBytes>>20, tooLarge)
 		}
-		d.out(b).Edit(ctx, chatID, msgID, text, nil)
+		d.out(b).Edit(ctx, chatID, msgID, text, myDocsKeyboard())
 	}
 	if group.First {
 		d.hintFirstDoc(ctx, b, chatID)

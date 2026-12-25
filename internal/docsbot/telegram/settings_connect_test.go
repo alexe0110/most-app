@@ -331,7 +331,7 @@ func TestSettings_switchCloud(t *testing.T) {
 	b.ProcessUpdate(ctx, commandUpdate("list"))
 	require.NotContains(t, last(sent.markups), "d:tr", "the catalog does not offer the upload")
 	b.ProcessUpdate(ctx, dataCallback("d:tr")) // the button of an older catalog
-	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudYandexAcc, 0, 1))
+	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusRunning, telegram.CloudYandexAcc)+"\n\n"+fmt.Sprintf(telegram.TextStatusProgress, 0, 1))
 
 	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(inGoogle.ID)))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(inGoogle.ID)))

@@ -369,6 +369,15 @@ func dataCallbackMsg(msgID int, data string) *models.Update {
 	}}
 }
 
+// onPicker gives the pressed message the keyboard the press came from, as
+// Telegram reports it.
+func onPicker(u *models.Update) *models.Update {
+	u.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+		{{Text: "other", CallbackData: "d:x"}, {Text: "pressed", CallbackData: u.CallbackQuery.Data}},
+	}}
+	return u
+}
+
 // inaccessible is a press on a message Telegram no longer gives (too old).
 func inaccessible(u *models.Update) *models.Update {
 	u.CallbackQuery.Message = models.MaybeInaccessibleMessage{

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"maps"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -15,16 +16,111 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-func TestRetry_failedDocumentIsRequeued(t *testing.T) {
-	b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true})
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	doc := repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed})
+// A repeated upload leaves the document's card on the screen, with its actions
+// and the way back to where it was opened from.
+func TestRetry_keepsTheCard(t *testing.T) {
+	const uploading = "📁 <b>Полис</b>\nДругое\n\n☁️ Загружаю на Google Диск…"
+	tests := []struct {
+		name string
+		doc  docsbot.Document
+		open bool // the card was opened from a list
+		want []string
+	}{
+		{"failed upload, from its notice", docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}, false,
+			[]string{"📤 " + telegram.BtnCardSend, telegram.BtnCardMore}},
+		{"lost file, from the card", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, RemoteID: "f1"}, true,
+			[]string{"📤 " + telegram.BtnCardSend, telegram.BtnCardMore, telegram.BtnToList}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			tt.doc.UserID, tt.doc.Status, tt.doc.Category, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther, "Полис"
+			doc := repo.Seed(tt.doc)
+			if tt.open {
+				b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":l:other:1"))
+				require.Contains(t, last(sent.editMarkups), "d:rt:"+string(doc.ID))
+				sent.answers = nil
+			}
 
-	b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(doc.ID)))
+			b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(doc.ID)))
 
-	require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
-	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextRetryQueued, telegram.CloudGoogleAcc)), "edits %q", sent.edits)
-	require.Equal(t, []string{""}, sent.answers, "no toast for a successful retry")
+			require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
+			require.Equal(t, uploading, telegram.Glyphs(last(sent.edits)))
+			require.Equal(t, tt.want, telegram.Labels(t, last(sent.editMarkups)))
+			require.Equal(t, []string{""}, sent.answers, "no toast for a successful retry")
+
+			edits := len(sent.edits)
+			b.ProcessUpdate(ctx, dataCallback("d:rt:"+string(doc.ID)))
+			require.Len(t, sent.edits, edits, "a second press changes nothing")
+			require.Equal(t, telegram.ToastNotRetryable, last(sent.answers))
+		})
+	}
+}
+
+// A press with no cloud to upload to claims nothing. The answer sends to
+// /settings, and the message is drawn as it is now, without the button; once the
+// cloud is back the same press works.
+func TestRetry_needsACloud(t *testing.T) {
+	const note = "Чтобы повторить загрузку, проверь облако в /settings."
+	failed := docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}
+	lost := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "f1", SyncStatus: docsbot.SyncMissing}
+	byDocument := func(doc docsbot.Document) string { return "d:rt:" + string(doc.ID) }
+	byStatus := func(doc docsbot.Document) string { return "d:rsm:" + string(doc.StatusMessageID) }
+	tests := []struct {
+		name   string
+		doc    docsbot.Document
+		n      int                // documents of the message
+		status docsbot.StatusKind // "" is no status message
+		data   func(docsbot.Document) string
+	}{
+		{"batch", failed, 3, docsbot.StatusBatch, byStatus},
+		{"live card", failed, 1, docsbot.StatusSingle, byStatus},
+		{"notice of a failed upload", failed, 1, "", byDocument},
+		{"lost file", lost, 1, "", byDocument},
+	}
+	for _, tt := range tests {
+		for _, cloud := range docsbottest.UnreadyClouds() {
+			t.Run(tt.name+"/"+cloud.Name, func(t *testing.T) {
+				b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				if tt.status != "" {
+					sm, err := repo.Status.Create(ctx, docsbottest.TestUserID, 100, 7, tt.status)
+					require.NoError(t, err)
+					tt.doc.StatusMessageID = sm.ID
+				}
+				tt.doc.UserID, tt.doc.Status, tt.doc.Category, tt.doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, docsbot.CatOther, "Полис"
+				var press *models.Update
+				for range tt.n {
+					press = dataCallback(tt.data(repo.Seed(tt.doc)))
+				}
+				before := maps.Clone(repo.Docs)
+				cloud.Set(repo)
+
+				b.ProcessUpdate(ctx, press)
+
+				require.Equal(t, before, repo.Docs)
+				require.Equal(t, []string{telegram.ToastCloudNotReady}, sent.answers)
+				require.Empty(t, sent.texts)
+				require.Len(t, sent.edits, 1)
+				if tt.doc.InDrive() && repo.Account == "" {
+					require.Contains(t, sent.edits[0], "Не удалось подтвердить аккаунт копии", "the card says why by itself")
+				} else {
+					require.Contains(t, sent.edits[0], note)
+				}
+				require.NotContains(t, sent.editMarkups[0], press.CallbackQuery.Data, "the button is gone")
+
+				repo.Reconnect()
+				b.ProcessUpdate(ctx, press)
+
+				require.Equal(t, "", last(sent.answers))
+				require.NotContains(t, last(sent.edits), note)
+				for _, doc := range repo.Docs {
+					require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
+				}
+			})
+		}
+	}
 }
 
 func TestRetry_notFailedShowsQuietToast(t *testing.T) {

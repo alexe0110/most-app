@@ -80,6 +80,8 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {more}}},
 		{"upload failed, on its live status", failed(docsbot.BackupReasonQuota, ""), google, func(v *cardView) { v.status = "sm1" },
 			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {btnRetryUpload}, {more}}},
+		{"upload failed, no cloud to repeat it to", failed(docsbot.BackupReasonQuota, ""), "", func(v *cardView) { v.status, v.card.CanUpload = "sm1", false },
+			"⚠️ Не удалось загрузить в облако. Документ в Telegram на месте. Чтобы повторить загрузку, проверь облако в /settings.", [][]string{{send}, {more}}},
 		{"update failed", in(google, docsbot.SyncFailed, ""), google, nil,
 			"⚠️ Не удалось обновить файл на Google Диске. Изменения сохранены в Telegram.", [][]string{{send}, {btnRetrySync}, {openGoogle, more}}},
 		{"access lost to Google", googleRevoked, google, link, googleLost, [][]string{{send}, {btnReconnect}, {openGoogle, more}}},
@@ -93,6 +95,8 @@ func TestCard_states(t *testing.T) {
 		{"access lost, no link to reconnect", yandexRevoked, yandex, nil, yandexLost, [][]string{{send}, {openYandex, more}}},
 		{"file gone", in(google, docsbot.SyncMissing, ""), google, nil,
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {btnReupload}, {more}}},
+		{"file gone, no cloud to upload it to", in(google, docsbot.SyncMissing, ""), "", func(v *cardView) { v.card.CanUpload = false },
+			"⚠️ Файла нет на Google Диске. Документ остался в Telegram. Чтобы повторить загрузку, проверь облако в /settings.", [][]string{{send}, {more}}},
 
 		{"another account", in(google, docsbot.SyncOK, ""), google, func(v *cardView) { v.card.OtherAccount = true },
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
@@ -100,7 +104,7 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
 		{"another account, access lost", googleRevoked, google, func(v *cardView) { link(v); v.card.OtherAccount = true },
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
-		{"another account, file gone", in(google, docsbot.SyncMissing, ""), google, func(v *cardView) { v.card.OtherAccount = true },
+		{"another account, file gone", in(google, docsbot.SyncMissing, ""), google, func(v *cardView) { v.card.OtherAccount, v.card.CanUpload = true, false },
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {more}}},
 		{"account not verified", in(google, docsbot.SyncFailed, ""), google, func(v *cardView) { v.card.Unverified = true },
 			"⚠️ Не удалось подтвердить аккаунт копии на Google Диске. Проверь файл вручную. Документ в Telegram на месте.",
@@ -142,7 +146,7 @@ func TestCard_states(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.doc.ID = "d1"
-			v := cardView{card: docsbot.Card{Doc: tt.doc, Chosen: tt.chosen}, yandexFolder: "Most Files"}
+			v := cardView{card: docsbot.Card{Doc: tt.doc, Chosen: tt.chosen, CanUpload: true}, yandexFolder: "Most Files"}
 			if tt.mod != nil {
 				tt.mod(&v)
 			}

@@ -352,10 +352,16 @@ func (s *Service) NotBackedUpCount(ctx context.Context, user UserID) (int, error
 	return n, nil
 }
 
-// RetryBackup re-enqueues a failed document's cloud upload. Any other state
-// (done, in flight, already retried) or a foreign document returns ErrNotRetryable.
+// RetryBackup re-enqueues the cloud upload of a document that failed or whose
+// file is gone from the cloud. Any other state (done, in flight, already
+// retried) or a foreign document returns ErrNotRetryable; a connection that
+// cannot take the upload returns ErrCloudNotReady.
 func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) error {
-	queued, err := s.claimAndRequeue(ctx, user, id)
+	b, _, err := s.binding(ctx, user)
+	if err != nil {
+		return err
+	}
+	queued, err := s.claimAndRequeue(ctx, user, b, id)
 	if err != nil {
 		return err
 	}
@@ -365,9 +371,10 @@ func (s *Service) RetryBackup(ctx context.Context, user UserID, id DocumentID) e
 	return nil
 }
 
-// claimAndRequeue atomically moves a failed document to pending and queues its
-// upload. queued is false when the document was not failed (nothing is done).
-func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentID) (queued bool, err error) {
+// claimAndRequeue atomically moves a failed or a lost document to pending and
+// queues its upload under b. queued is false when there is nothing to repeat;
+// nothing is done then, and on ErrCloudNotReady.
+func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, id DocumentID) (queued bool, err error) {
 	doc, err := s.repo.DocumentByID(ctx, user, id)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -375,17 +382,19 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, id DocumentI
 	if err != nil {
 		return false, err
 	}
-	if doc.BackupStatus == BackupBackedUp {
-		b, _, err := s.binding(ctx, user)
-		if err != nil {
-			return false, err
-		}
-		if !b.Active || b.Copy(doc) != CopyOwn {
-			return false, nil
-		}
-		ctx = WithBinding(ctx, b)
+	lost := doc.InDrive() && doc.SyncStatus == SyncMissing
+	switch {
+	case !lost && !doc.UploadRetryable():
+		return false, nil
+	case !b.CanUpload():
+		return false, ErrCloudNotReady
+	case lost && b.Copy(doc) != CopyOwn:
+		return false, nil
 	}
-	queued, err = s.uploads.RetryUpload(ctx, user, id)
+	queued, err = s.uploads.RetryUpload(WithBinding(ctx, b), user, id)
+	if errors.Is(err, ErrBindingChanged) {
+		return false, ErrCloudNotReady
+	}
 	if err != nil {
 		return false, fmt.Errorf("retry upload: %w", err)
 	}
@@ -399,7 +408,7 @@ func (s *Service) RetryFailed(ctx context.Context, user UserID, chatID int64, me
 	if err != nil {
 		return StatusView{}, false, err
 	}
-	if !b.Active || b.Account == "" {
+	if !b.CanUpload() {
 		return StatusView{}, false, nil
 	}
 	view, ok, err := s.startGroupedUpload(WithBinding(ctx, b), GroupedUpload{User: user, ChatID: chatID, MessageID: messageID, Claim: ClaimFailedUploads})

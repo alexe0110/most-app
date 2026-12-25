@@ -29,6 +29,28 @@ func (r *FakeRepo) CloudBinding(context.Context, docsbot.UserID) (docsbot.Bindin
 	return docsbot.Binding{Provider: r.Chosen, Active: active, Account: r.Account, Generation: r.Generation}, nil
 }
 
+// UnreadyCloud is a connection under which no upload can start.
+type UnreadyCloud struct {
+	Name string
+	Set  func(*FakeRepo) // Reconnect undoes it
+}
+
+// UnreadyClouds lists them all.
+func UnreadyClouds() []UnreadyCloud {
+	return []UnreadyCloud{
+		{"disconnected", func(r *FakeRepo) { r.Chosen = "" }},
+		{"access lost", func(r *FakeRepo) { r.LinkClouds(Google(FakeStorage{})) }},
+		{"account unknown", func(r *FakeRepo) { r.Account = "" }},
+	}
+}
+
+// Reconnect connects Google to AccountA, as NewFakeRepo and a connected
+// FakeStorage do.
+func (r *FakeRepo) Reconnect() {
+	r.Chosen, r.Account = docsbot.ProviderGoogle, AccountA
+	r.LinkClouds(Google(FakeStorage{IsConnected: true}))
+}
+
 // BindCopy mirrors BindDocumentAccount: the same unverified copy, the current
 // generation.
 func (r *FakeRepo) BindCopy(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, b docsbot.CopyBinding) (bool, error) {

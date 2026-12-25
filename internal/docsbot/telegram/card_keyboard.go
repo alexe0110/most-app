@@ -61,18 +61,18 @@ func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 
 // fixButton is the one action that can mend the document's cloud copy, false
 // when there is nothing to mend or the bot cannot: an outcome that is not known
-// must not be repeated blindly, and a copy in another account, or in one that
-// is not known, is left as it is.
+// must not be repeated blindly, a copy in another account, or in one that is not
+// known, is left as it is, and nothing is uploaded without a working connection.
 func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 	doc := v.card.Doc
 	switch {
 	case doc.BackupStatus == docsbot.BackupFailed:
 		btn := models.InlineKeyboardButton{Text: btnRetryUpload, CallbackData: docCB(actRetryBatch, "", string(v.status))}
-		return btn, v.status != "" && !doc.BackupReason.Manual()
+		return btn, v.status != "" && doc.UploadRetryable() && v.card.CanUpload
 	case !doc.InDrive() || v.card.OtherAccount || v.card.Unverified:
 		return models.InlineKeyboardButton{}, false
 	case doc.SyncStatus == docsbot.SyncMissing:
-		return models.InlineKeyboardButton{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}, true
+		return models.InlineKeyboardButton{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}, v.card.CanUpload
 	case revoked(doc):
 		return models.InlineKeyboardButton{Text: btnReconnect, URL: v.reconnectURL}, v.reconnectURL != "" && v.canReconnect()
 	}

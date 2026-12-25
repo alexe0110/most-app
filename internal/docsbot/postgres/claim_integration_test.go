@@ -171,6 +171,28 @@ func TestRetryUpload_claimsOnlyFailed(t *testing.T) {
 	}
 }
 
+// The retry button counts documents by Document.UploadRetryable, the query
+// decides: whatever the reason of the failure, they agree.
+func TestRetryUpload_claimsWhatTheDomainOffers(t *testing.T) {
+	repo, a, _ := claimUsers(t)
+	for _, reason := range []docsbot.BackupReason{
+		"", "weird", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
+		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent,
+	} {
+		t.Run("reason "+string(reason), func(t *testing.T) {
+			id := titled(t, repo, a, "r-"+string(reason), "d").ID
+			require.NoError(t, repo.FailBackup(t.Context(), a, id, reason))
+			failed := backupOf(t, repo, a, id)
+			require.Equal(t, reason, failed.BackupReason)
+
+			claimed, err := repo.RetryUpload(t.Context(), a, id)
+
+			require.NoError(t, err)
+			require.Equal(t, failed.UploadRetryable(), claimed)
+		})
+	}
+}
+
 func TestRetryUpload_parallelClaimsWinOnce(t *testing.T) {
 	repo, a, _ := claimUsers(t)
 	d := titled(t, repo, a, "race", "d")

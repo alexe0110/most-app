@@ -150,7 +150,7 @@ func TestInfoFlow_keepCleanedReplacesTheFileThenCategorySavesIt(t *testing.T) {
 	require.Equal(t, "res-uniq-0", got.TgFileUniqueID)
 	require.Equal(t, docsbot.StatusPending, got.Status)
 	require.Equal(t, version+1, got.MetaVersion)
-	require.Equal(t, "В какую категорию сохранить?", h.lastText())
+	require.Equal(t, "<b>Квартира</b>\nJPG · 64×48 · 2\u00a0КБ\n\nКуда сохранить документ?", leadingIcon.ReplaceAllString(h.lastText(), ""))
 	require.Contains(t, h.lastMarkup(), "d:cat:"+string(infoDocID))
 
 	h.bot.ProcessUpdate(ctx, callbackOn("conv:kc:"+tok, 60)) // double tap
@@ -215,7 +215,7 @@ func TestInfoFlow_keepOriginalLeavesTheFile(t *testing.T) {
 		status docsbot.Status
 		want   string // the start of the message shown after the choice, its icon aside
 	}{
-		{"waiting for a category: the picker", docsbot.StatusPending, "В какую категорию сохранить?"},
+		{"waiting for a category: the picker", docsbot.StatusPending, "<b>Квартира</b>\nJPG · 2\u00a0КБ\n\nКуда сохранить документ?"},
 		{"saved: the plain card, no duplicate header", docsbot.StatusSaved, "<b>Квартира</b>\nДругое"},
 	}
 	for _, tt := range tests {
@@ -374,7 +374,7 @@ func TestInfoFlow_concurrentTapsOnTheKeepButtons(t *testing.T) {
 	defer h.mu.Unlock()
 	pickers := 0
 	for _, text := range h.texts {
-		if text == "В какую категорию сохранить?" {
+		if strings.HasSuffix(text, "\n\nКуда сохранить документ?") {
 			pickers++
 		}
 	}

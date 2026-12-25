@@ -20,8 +20,10 @@ type cloudName struct {
 	Nom   string // «Google Диск»: subject, or object without a preposition
 	Acc   string // «на Google Диск»: where to (загрузить …)
 	Loc   string // «на Google Диске»: where (лежит …)
-	Dat   string // «к Google Диску»: towards (доступ …)
-	Gen   string // «Google Диска»: of (корзина …), no preposition
+	// LocTitle is Loc at the start of a sentence.
+	LocTitle string
+	Dat      string // «к Google Диску»: towards (доступ …)
+	Gen      string // «Google Диска»: of (корзина …), no preposition
 	// Account is «аккаунт Google», what the cloud is connected to.
 	Account string
 }
@@ -33,17 +35,17 @@ func cloudOf(p docsbot.Provider) cloudName {
 	case docsbot.ProviderGoogle:
 		return cloudName{
 			Title: cloudGoogleNom, Nom: cloudGoogleNom, Acc: cloudGoogleAcc, Loc: cloudGoogleLoc,
-			Dat: cloudGoogleDat, Gen: cloudGoogleGen, Account: cloudGoogleAccount,
+			LocTitle: cloudGoogleLocTitle, Dat: cloudGoogleDat, Gen: cloudGoogleGen, Account: cloudGoogleAccount,
 		}
 	case docsbot.ProviderYandex:
 		return cloudName{
 			Title: cloudYandexNom, Nom: cloudYandexNom, Acc: cloudYandexAcc, Loc: cloudYandexLoc,
-			Dat: cloudYandexDat, Gen: cloudYandexGen, Account: cloudYandexAccount,
+			LocTitle: cloudYandexLocTitle, Dat: cloudYandexDat, Gen: cloudYandexGen, Account: cloudYandexAccount,
 		}
 	}
 	return cloudName{
 		Title: cloudAnyTitle, Nom: cloudAnyNom, Acc: cloudAnyAcc, Loc: cloudAnyLoc,
-		Dat: cloudAnyDat, Gen: cloudAnyGen, Account: cloudAnyAccount,
+		LocTitle: cloudAnyLocTitle, Dat: cloudAnyDat, Gen: cloudAnyGen, Account: cloudAnyAccount,
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -58,6 +59,10 @@ func (u *FakeUploads) SaveChosen(_ context.Context, c docsbot.SaveChoice) (strin
 		u.Calls = append(u.Calls, c.ID)
 	}
 	u.Repo.Docs[c.ID] = d
+	if u.Repo.Updated == nil {
+		u.Repo.Updated = map[docsbot.DocumentID]time.Time{}
+	}
+	u.Repo.Updated[c.ID] = time.Now()
 	return d.Title, true, nil
 }
 
@@ -69,10 +74,20 @@ func (u *FakeUploads) RequeueUpload(_ context.Context, _ docsbot.UserID, id docs
 	return nil
 }
 
-// RetryUpload mirrors the transaction: the claim and the job, or, on Err, nothing.
-func (u *FakeUploads) RetryUpload(_ context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
+// RetryUpload mirrors the transaction: the claim and the job, or, on Err or when
+// the connection is not the one ctx expects any more, nothing.
+func (u *FakeUploads) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID) (bool, error) {
 	if u.Err != nil {
 		return false, u.Err
+	}
+	if want, ok := docsbot.ExpectedBinding(ctx); ok {
+		got, err := u.Repo.CloudBinding(ctx, user)
+		if err != nil {
+			return false, err
+		}
+		if !got.Active || got != want {
+			return false, docsbot.ErrBindingChanged
+		}
 	}
 	if !u.Repo.claimFailed(user, id) {
 		return false, nil

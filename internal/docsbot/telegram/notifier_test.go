@@ -206,7 +206,7 @@ func TestNotifier_UploadOutcome_groupedEditsStatusMessage(t *testing.T) {
 	require.Len(t, edits, 1)
 	require.Equal(t, "70", edits[0].messageID)
 	require.Equal(t, "HTML", edits[0].parseMode)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
+	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
 	require.Empty(t, e.api.callsOf("sendMessage"), "no separate Выгружено notice for a batch")
 	require.False(t, e.status.Msgs[sm.ID].Closed, "still has a line in progress")
 }
@@ -220,7 +220,8 @@ func TestNotifier_UploadOutcome_closesWhenAllTerminal(t *testing.T) {
 	require.True(t, e.status.Msgs[sm.ID].Closed)
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
-	require.Contains(t, edits[0].text, "⚠️ Загрузил 1 из 2")
+	require.Contains(t, edits[0].text, "<b>На Google Диске — 1 из 2</b>")
+	require.Contains(t, edits[0].markup, telegram.BtnRetryUpload+" (1)")
 }
 
 func TestNotifier_UploadOutcome_editErrors(t *testing.T) {
@@ -256,7 +257,7 @@ func TestNotifier_UploadOutcome_editErrors(t *testing.T) {
 			}
 			require.Len(t, sends, 1)
 			require.Equal(t, "HTML", sends[0].parseMode)
-			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudGoogleAcc, 1, 2))
+			require.Contains(t, sends[0].text, fmt.Sprintf(telegram.TextStatusProgress, 1, 2))
 			require.Equal(t, 500, e.status.Msgs[sm.ID].MessageID, "new message id is stored for later edits")
 		})
 	}
@@ -312,6 +313,7 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 		status   docsbot.BackupStatus
 		uploaded docsbot.Provider // the document's own cloud
 		chosen   docsbot.Provider // "" keeps Google
+		lost     bool             // the access to the chosen cloud is gone
 		wantText string           // empty: nothing is sent
 	}{
 		{name: "backed up", status: docsbot.BackupBackedUp, uploaded: docsbot.ProviderGoogle, wantText: "☁️ «Doc» теперь на Google Диске."},
@@ -319,6 +321,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			wantText: "☁️ «Doc» теперь на Яндекс Диске."},
 		{name: "failed", status: docsbot.BackupFailed, wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте."},
 		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "⚠️ Не удалось загрузить «Doc» на Яндекс Диск. Документ в Telegram на месте."},
+		{name: "failed, the access is lost", status: docsbot.BackupFailed, lost: true,
+			wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте. Чтобы повторить загрузку, проверь облако в /settings."},
 		{name: "too large sends nothing", status: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
@@ -327,6 +331,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			if tt.chosen != "" {
 				e.repo.Chosen = tt.chosen
 			}
+			cloud := docsbottest.FakeStorage{IsConnected: !tt.lost}
+			e.repo.LinkClouds(docsbottest.TwoClouds(cloud, cloud))
 			doc := docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status}
 			if tt.uploaded != "" {
 				doc.RemoteID, doc.BackupProvider = "F1", tt.uploaded
@@ -343,7 +349,8 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			}
 			require.Len(t, sends, 1)
 			require.Equal(t, tt.wantText, telegram.Glyphs(sends[0].text))
-			require.Equal(t, tt.status == docsbot.BackupFailed, strings.Contains(sends[0].markup, telegram.BtnRetryUpload))
+			require.Equal(t, tt.status == docsbot.BackupFailed && !tt.lost, strings.Contains(sends[0].markup, telegram.BtnRetryUpload))
+			require.Equal(t, tt.lost, strings.Contains(sends[0].markup, telegram.BtnMyDocs))
 			require.Equal(t, tt.status == docsbot.BackupBackedUp && tt.uploaded == docsbot.ProviderGoogle,
 				strings.Contains(sends[0].markup, "drive.google.com/file/d/F1"), "a link only where the cloud gives one: %s", sends[0].markup)
 		})
@@ -433,7 +440,7 @@ func TestNotifier_UploadOutcome_transferDoneText(t *testing.T) {
 
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1)
-	require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextStatusDone, telegram.CloudGoogleAcc, 3, telegram.PluralDocumentFew))
+	require.Contains(t, edits[0].text, "<b>Загрузил 3 документа на Google Диск</b>")
 }
 
 // The reconnect prompt names the cloud its link leads to; an unknown choice
@@ -511,7 +518,7 @@ func TestNotifier_UploadOutcome_doneWithoutFailuresOffersMyDocs(t *testing.T) {
 
 	edits := e.api.callsOf("editMessageText")
 	require.Len(t, edits, 1, "edit must not be rejected and retried")
-	require.Contains(t, edits[0].text, "✅")
+	require.Contains(t, edits[0].text, "<b>Загрузил 2 документа на Google Диск</b>")
 	require.True(t, edits[0].hasMarkup)
 	require.Contains(t, edits[0].markup, telegram.BtnMyDocs)
 	require.NotContains(t, edits[0].markup, "Повторить")

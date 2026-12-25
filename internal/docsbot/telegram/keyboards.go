@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"fmt"
+	"html"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
@@ -31,6 +33,35 @@ func pairRows(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardBu
 	return rows
 }
 
+// pickerText (HTML) asks where to save a new file: what it is, as far as known,
+// and the question. It has no category yet, so the icon is that of a file, or of
+// a photo sent as one.
+func pickerText(doc docsbot.Document) string {
+	return pickerHead(doc) + "\n\n" + textChooseCategory
+}
+
+// pickerHead (HTML) is what a new file is. The title of an unnamed one comes
+// with its category; until then its type stands for it.
+func pickerHead(doc docsbot.Document) string {
+	ic := iconFile
+	if doc.Kind == docsbot.KindPhoto {
+		ic = iconPhotos
+	}
+	title, facts := doc.Title, fileFacts(doc)
+	switch t := fileType(doc); {
+	case title != "":
+	case t != "":
+		title, facts = t, facts[1:] // the type is the first fact
+	default:
+		title = textPickerFile
+	}
+	head := fmt.Sprintf("%s <b>%s</b>", ic.tag(), html.EscapeString(title))
+	if len(facts) > 0 {
+		head += "\n" + html.EscapeString(strings.Join(facts, " · "))
+	}
+	return head
+}
+
 // categoryKeyboard offers every regular category, two per row. action is
 // actCategory or actCategoryGroup for a new document, which gets «Во входящие»
 // as the first row, or actSetCategory when changing one: a card is sorted out
@@ -38,9 +69,9 @@ func pairRows(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardBu
 func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	if action == actCategory || action == actCategoryGroup {
-		rows = append(rows, []models.InlineKeyboardButton{{
-			Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox)),
-		}})
+		rows = append(rows, []models.InlineKeyboardButton{
+			iconInbox.on(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox))}),
+		})
 	}
 	categories := make([]models.InlineKeyboardButton, len(docsbot.AllCategories))
 	for i, c := range docsbot.AllCategories {

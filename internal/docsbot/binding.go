@@ -26,6 +26,10 @@ func (b Binding) Cloud() Provider {
 	return b.Provider
 }
 
+// CanUpload reports that an upload can start under the binding: the connection
+// works and it is known whose account the file would go to.
+func (b Binding) CanUpload() bool { return b.Active && b.Account != "" }
+
 // CopyClass is where a document's cloud copy lives relative to a Binding.
 type CopyClass int
 

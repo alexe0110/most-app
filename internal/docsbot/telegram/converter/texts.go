@@ -319,7 +319,7 @@ const (
 	btnReplaceNo         = "Отмена"
 
 	// btnInfo is the picker's «О файле» button; the docs adapter shows it.
-	btnInfo         = "ℹ️ О файле"
+	btnInfo         = "О файле"
 	btnClean        = "🧹 Очистить"
 	btnInfoBack     = "← Назад"
 	btnKeepClean    = "♻️ Заменить очищенным"

@@ -1,7 +1,9 @@
 package docsbot_test
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 
@@ -88,6 +90,127 @@ func TestService_RetryBackup_onlyFromFailed(t *testing.T) {
 			require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
 		})
 	}
+}
+
+// bindingReads counts how often the service reads the connection; after, if set,
+// runs once it has.
+type bindingReads struct {
+	*docsbottest.FakeRepo
+	n     int
+	after func()
+}
+
+func (r *bindingReads) CloudBinding(ctx context.Context, user docsbot.UserID) (docsbot.Binding, error) {
+	r.n++
+	if r.after != nil {
+		defer r.after()
+	}
+	return r.FakeRepo.CloudBinding(ctx, user)
+}
+
+// Without a connection that can take the upload a retry claims nothing: the
+// documents stay as they are, and can be repeated once the cloud is back.
+func TestService_retryNeedsACloud(t *testing.T) {
+	failed := docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota}
+	lost := docsbot.Document{BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing, RemoteID: "f1", BackupProvider: docsbot.ProviderGoogle}
+	one := func(svc *docsbot.Service, id docsbot.DocumentID, _ docsbot.StatusMessageID) error {
+		return svc.RetryBackup(t.Context(), user, id)
+	}
+	retries := []struct {
+		name string
+		docs []docsbot.Document
+		act  func(*docsbot.Service, docsbot.DocumentID, docsbot.StatusMessageID) error
+	}{
+		{"failed upload", []docsbot.Document{failed}, one},
+		{"lost file", []docsbot.Document{lost}, one},
+		{"status message", []docsbot.Document{failed, failed, failed}, func(svc *docsbot.Service, _ docsbot.DocumentID, sm docsbot.StatusMessageID) error {
+			n, err := svc.RetryStatusFailed(t.Context(), user, sm)
+			if err != nil {
+				require.Zero(t, n)
+				return err
+			}
+			require.Equal(t, 3, n)
+			return nil
+		}},
+	}
+	for _, retry := range retries {
+		setup := func(t *testing.T) (*bindingReads, *docsbottest.FakeUploads, func() error) {
+			repo := &bindingReads{FakeRepo: docsbottest.NewFakeRepo()}
+			status := docsbottest.NewFakeStatus(repo.FakeRepo)
+			sm, err := status.Create(t.Context(), user, 7, 70, docsbot.StatusBatch)
+			require.NoError(t, err)
+			var id docsbot.DocumentID
+			for _, doc := range retry.docs {
+				doc.UserID, doc.Status, doc.StatusMessageID = user, docsbot.StatusSaved, sm.ID
+				id = repo.Seed(doc).ID
+			}
+			uploads := &docsbottest.FakeUploads{Repo: repo.FakeRepo}
+			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo.FakeRepo})
+			return repo, uploads, func() error { return retry.act(svc, id, sm.ID) }
+		}
+		for _, cloud := range docsbottest.UnreadyClouds() {
+			t.Run(retry.name+"/"+cloud.Name, func(t *testing.T) {
+				repo, uploads, press := setup(t)
+				before := maps.Clone(repo.Docs)
+				cloud.Set(repo.FakeRepo)
+
+				require.ErrorIs(t, press(), docsbot.ErrCloudNotReady)
+				require.Equal(t, before, repo.Docs)
+				require.Empty(t, uploads.Requeued)
+
+				repo.Reconnect()
+				require.NoError(t, press())
+				require.Len(t, uploads.Requeued, len(retry.docs))
+			})
+		}
+		t.Run(retry.name+"/the connection changes before the claim", func(t *testing.T) {
+			repo, uploads, press := setup(t)
+			before := maps.Clone(repo.Docs)
+			repo.after = func() { repo.Chosen = "" }
+
+			require.ErrorIs(t, press(), docsbot.ErrCloudNotReady)
+			require.Equal(t, before, repo.Docs)
+			require.Empty(t, uploads.Requeued)
+		})
+	}
+}
+
+// What is not to be repeated is said to be so, cloud or no cloud: seeing to the
+// connection would not help it.
+func TestService_retryNothingToRepeatWithoutACloud(t *testing.T) {
+	repo := docsbottest.NewFakeRepo()
+	repo.Chosen = ""
+	status := docsbottest.NewFakeStatus(repo)
+	sm, err := status.Create(t.Context(), user, 7, 70, docsbot.StatusBatch)
+	require.NoError(t, err)
+	uncertain := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, StatusMessageID: sm.ID,
+		BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain})
+	uploads := &docsbottest.FakeUploads{Repo: repo}
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
+
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, uncertain.ID), docsbot.ErrNotRetryable)
+	n, err := svc.RetryStatusFailed(t.Context(), user, sm.ID)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.Empty(t, uploads.Requeued)
+}
+
+func TestService_RetryStatusFailed_readsTheConnectionOnce(t *testing.T) {
+	repo := &bindingReads{FakeRepo: docsbottest.NewFakeRepo()}
+	status := docsbottest.NewFakeStatus(repo.FakeRepo)
+	sm, err := status.Create(t.Context(), user, 7, 70, docsbot.StatusBatch)
+	require.NoError(t, err)
+	for range 5 {
+		repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, BackupStatus: docsbot.BackupFailed, StatusMessageID: sm.ID})
+	}
+	uploads := &docsbottest.FakeUploads{Repo: repo.FakeRepo}
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo.FakeRepo})
+
+	n, err := svc.RetryStatusFailed(t.Context(), user, sm.ID)
+
+	require.NoError(t, err)
+	require.Equal(t, 5, n)
+	require.Equal(t, 1, repo.n)
 }
 
 func TestService_RetryBackup_doubleTapQueuesOnce(t *testing.T) {

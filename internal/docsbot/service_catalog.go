@@ -43,7 +43,10 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 
 // cardOf is the card of doc with its copy placed relative to the binding.
 func cardOf(b Binding, doc Document) Card {
-	return Card{Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount, Unverified: b.Copy(doc) == CopyUnverified}
+	return Card{
+		Doc: doc, Chosen: b.Provider, OtherAccount: b.Copy(doc) == CopyOtherAccount,
+		Unverified: b.Copy(doc) == CopyUnverified, CanUpload: b.CanUpload(),
+	}
 }
 
 // categoryFolder returns the cached id of the category's folder in the chosen

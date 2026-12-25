@@ -291,7 +291,11 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // answersItself reports whether the action handler answers the callback query
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
-	return c.action == actRetry || c.action == actRetrySync || c.action == actCheckCopies
+	switch c.action {
+	case actRetry, actRetrySync, actRetryBatch, actCheckCopies:
+		return true
+	}
+	return false
 }
 
 // toastFor is the short pop-up shown for an action, "" for none.
