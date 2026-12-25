@@ -47,6 +47,8 @@ type Config struct {
 	// FeedbackChatID is the chat that receives user feedback and where replies are
 	// written: a private chat or a group. Zero disables feedback.
 	FeedbackChatID int64
+
+	CustomEmoji bool // custom emoji in texts and on buttons; false shows ordinary emoji instead
 }
 
 // Load reads settings from env, applies defaults and validates them.
@@ -78,6 +80,10 @@ func Load() (Config, error) {
 		migrateDefault = "false"
 	}
 	migrateOnStart, err := optionalBool("MIGRATE_ON_START", getenv("MIGRATE_ON_START", migrateDefault))
+	if err != nil {
+		return Config{}, err
+	}
+	customEmoji, err := optionalBool("CUSTOM_EMOJI", getenv("CUSTOM_EMOJI", "true"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -119,6 +125,7 @@ func Load() (Config, error) {
 		YandexClientSecret: os.Getenv("YANDEX_CLIENT_SECRET"),
 
 		FeedbackChatID: feedbackChatID,
+		CustomEmoji:    customEmoji,
 	}
 
 	if err := cfg.validate(); err != nil {

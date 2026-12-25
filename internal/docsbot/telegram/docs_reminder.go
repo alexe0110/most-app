@@ -10,7 +10,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // onReminder opens the card's expiry: the reminder screen when the document
@@ -28,7 +27,7 @@ func (d *docs) onReminder(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text, kb := renderReminder(card)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }
 
 // onReminderDate asks for a new expiry date.
@@ -101,7 +100,7 @@ func (d *docs) onUpcoming(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text, kb := renderUpcoming(list)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }
 
 // applyExpiry takes the typed date: the user's message is removed, as with a
@@ -135,14 +134,14 @@ func (d *docs) showLeads(ctx context.Context, b *bot.Bot, tgUser int64, e rename
 	if note != "" {
 		text = note + "\n\n" + text
 	}
-	d.out(b).Edit(ctx, e.chat, e.msg, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, e.chat, e.msg, text, kb)
 }
 
 // askExpiry arms the date prompt and shows text in the prompt message, with
 // «Отмена» back to the card. Typing the date is the next text message.
 func (d *docs) askExpiry(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, text string) {
 	d.renames.Set(tgUser, e)
-	d.out(b).Edit(ctx, e.chat, e.msg, text, tg.WithKeyboard(renameCancelKeyboard(e.id)))
+	d.out(b).Edit(ctx, e.chat, e.msg, text, renameCancelKeyboard(e.id))
 }
 
 // expiryEntry is the date prompt on the pressed message for its document.

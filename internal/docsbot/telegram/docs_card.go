@@ -86,7 +86,7 @@ func (d *docs) onChangeCat(ctx context.Context, b *bot.Bot, p press) {
 	if !ok {
 		return
 	}
-	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textChangeCategory, card.Doc.Title), tg.WithKeyboard(categoryPickerKeyboard(id)))
+	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textChangeCategory, html.EscapeString(card.Doc.Title)), categoryPickerKeyboard(id))
 }
 
 // onCardBack closes the category picker: the card comes back, keeping where it was opened from.
@@ -139,7 +139,7 @@ func (d *docs) onRenamePrompt(ctx context.Context, b *bot.Bot, p press) {
 	}
 	d.renames.Set(p.tgUser, renameEntry{id: id, chat: chatID, msg: msgID})
 	prompt := fmt.Sprintf(textRenamePrompt, html.EscapeString(card.Doc.Title), docsbot.MaxTitleRunes)
-	d.out(b).Edit(ctx, chatID, msgID, prompt, tg.WithHTML(), tg.WithKeyboard(renameCancelKeyboard(id)))
+	d.out(b).Edit(ctx, chatID, msgID, prompt, renameCancelKeyboard(id))
 }
 
 // onRenameCancel drops the rename armed on this message, if any, and puts the
@@ -194,7 +194,7 @@ func (d *docs) showCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, ch
 	if view, err := d.svc.StatusView(ctx, user, card.Doc.ID); err == nil && view.Grouped &&
 		view.Message.ChatID == chatID && view.Message.MessageID == msgID {
 		text, kb := renderStatusMessage(view, d.yandexFolder)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+		d.out(b).Edit(ctx, chatID, msgID, text, kb)
 		return
 	}
 	d.editCard(ctx, b, chatID, msgID, card, orig)
@@ -231,14 +231,14 @@ func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 // renameHint re-arms the rename and tells, in the prompt message itself, what was wrong.
 func (d *docs) renameHint(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, hint string) {
 	d.renames.Set(tgUser, e)
-	d.out(b).Edit(ctx, e.chat, e.msg, hint, tg.WithHTML(), tg.WithKeyboard(renameCancelKeyboard(e.id)))
+	d.out(b).Edit(ctx, e.chat, e.msg, hint, renameCancelKeyboard(e.id))
 }
 
 // sendFile resends a stored file from its card.
 func (d *docs) sendFile(ctx context.Context, b *bot.Bot, chatID int64, doc docsbot.Document) {
 	budget := maxRetryAfter
 	if err := d.trySendFile(ctx, b, chatID, doc, &budget); err != nil {
-		d.out(b).Send(ctx, chatID, textSendFailed, tg.WithKeyboard(d.problemKeyboard("send_file")))
+		d.out(b).Send(ctx, chatID, textSendFailed, d.problemKeyboard("send_file"))
 	}
 }
 
@@ -278,7 +278,7 @@ func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docs
 	if header != "" {
 		text = header + "\n\n" + text
 	}
-	d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(d.cardKB(ctx, card, "")))
+	d.out(b).Send(ctx, chatID, text, d.cardKB(ctx, card, ""))
 }
 
 // editCard replaces a message with a document's card and remembers where the
@@ -289,7 +289,7 @@ func (d *docs) editCard(ctx context.Context, b *bot.Bot, chatID int64, msgID int
 
 // editCardText is editCard with a prepared HTML text (the card plus a note).
 func (d *docs) editCardText(ctx context.Context, b *bot.Bot, chatID int64, msgID int, text string, kb *models.InlineKeyboardMarkup, orig string) {
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 	d.origins.Set(originKey{chatID, msgID}, orig)
 }
 
@@ -305,7 +305,7 @@ func (d *docs) cardKB(ctx context.Context, card docsbot.Card, orig string) *mode
 
 // gone replaces a message about a vanished document with a way back to the catalog.
 func (d *docs) gone(ctx context.Context, b *bot.Bot, chatID int64, msgID int) {
-	d.out(b).Edit(ctx, chatID, msgID, textGone, tg.WithKeyboard(myDocsKeyboard()))
+	d.out(b).Edit(ctx, chatID, msgID, textGone, myDocsKeyboard())
 }
 
 // onOpenCard renders a document's card in place of the list/search message, with

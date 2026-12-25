@@ -254,8 +254,8 @@ func TestChangeCategory_pickerAndBack(t *testing.T) {
 			b.ProcessUpdate(ctx, dataCallback("d:chc:"+id))
 
 			picker := sent.edits[len(sent.edits)-1]
-			require.Equal(t, "Новая категория для «Паспорт <РК> & Ко»:", picker, "the picker names the document")
-			require.Empty(t, sent.editModes[len(sent.editModes)-1], "plain text: the title needs no escaping")
+			require.Equal(t, "Новая категория для «Паспорт &lt;РК&gt; &amp; Ко»:", picker, "the picker names the document")
+			require.Equal(t, "HTML", sent.editModes[len(sent.editModes)-1])
 			pickerKB := sent.editMarkups[len(sent.editMarkups)-1]
 			for _, cat := range docsbot.AllCategories {
 				require.Contains(t, pickerKB, "d:sc:"+id+":"+string(cat))

@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // onDeleteAsk asks to confirm before deleting.
@@ -32,28 +32,29 @@ func (d *docs) onDeleteAsk(ctx context.Context, b *bot.Bot, p press) {
 		{Text: btnDeleteYes, CallbackData: docCB(actDeleteYes, id)},
 		{Text: btnCancel, CallbackData: docCB(actDeleteNo, id)},
 	}}}
-	d.out(b).Edit(ctx, chatID, msgID, d.deleteConfirmText(ctx, user, card), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, d.deleteConfirmText(ctx, user, card), kb)
 }
 
-// deleteConfirmText names the document and, when it is in the active cloud and
+// deleteConfirmText (HTML) names the document and, when it is in the active cloud and
 // its account, warns that the remote file goes to the trash. A failed storage
 // status falls back to the plain text.
 func (d *docs) deleteConfirmText(ctx context.Context, user docsbot.UserID, card docsbot.Card) string {
 	doc := card.Doc
+	title := html.EscapeString(doc.Title)
 	if doc.BackupProvider == docsbot.ProviderYandex || doc.BackupReason.Manual() {
-		return fmt.Sprintf(textDeleteConfirmYandex, doc.Title)
+		return fmt.Sprintf(textDeleteConfirmYandex, title)
 	}
 	if !doc.InDrive() || card.OtherAccount {
-		return fmt.Sprintf(textDeleteConfirm, doc.Title)
+		return fmt.Sprintf(textDeleteConfirm, title)
 	}
 	active, err := d.svc.ActiveStorage(ctx, user)
 	if err != nil || active == "" || active != doc.BackupProvider {
-		return fmt.Sprintf(textDeleteConfirm, doc.Title)
+		return fmt.Sprintf(textDeleteConfirm, title)
 	}
 	if card.Unverified {
-		return fmt.Sprintf(textDeleteConfirmUnverified, doc.Title, cloudOf(active).Loc)
+		return fmt.Sprintf(textDeleteConfirmUnverified, title, cloudOf(active).Loc)
 	}
-	return fmt.Sprintf(textDeleteConfirmDrive, doc.Title, cloudOf(active).Loc)
+	return fmt.Sprintf(textDeleteConfirmDrive, title, cloudOf(active).Loc)
 }
 
 func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
@@ -78,7 +79,7 @@ func (d *docs) onDeleteYes(ctx context.Context, b *bot.Bot, p press) {
 		// Cloud recovery may still be needed after local deletion.
 		text := deletedRemoteText(deleted)
 		keyboard := deletedRemoteKeyboard(deleted.Provider, d.yandexFolder, myDocsKeyboard())
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(keyboard))
+		d.out(b).Edit(ctx, chatID, msgID, text, keyboard)
 		return
 	}
 	d.returnToOrigin(ctx, b, p)
@@ -105,7 +106,7 @@ func (d *docs) returnToOrigin(ctx context.Context, b *bot.Bot, p press) {
 		}
 		if cp.Total > 0 {
 			text, kb := renderCategoryPage(cp)
-			d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+			d.out(b).Edit(ctx, chatID, msgID, text, kb)
 			return
 		}
 		d.editCatalog(ctx, b, user, chatID, msgID)
@@ -122,7 +123,7 @@ func (d *docs) returnToOrigin(ctx context.Context, b *bot.Bot, p press) {
 
 // editDeleted shows the "deleted" note with a way back to the catalog.
 func (d *docs) editDeleted(ctx context.Context, b *bot.Bot, chatID int64, msgID int) {
-	d.out(b).Edit(ctx, chatID, msgID, textDeleted, tg.WithKeyboard(myDocsKeyboard()))
+	d.out(b).Edit(ctx, chatID, msgID, textDeleted, myDocsKeyboard())
 }
 
 // onDeleteNo puts the card back in place of the confirmation.

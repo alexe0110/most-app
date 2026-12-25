@@ -26,7 +26,7 @@ func (d *docs) onRetryAll(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if !ok {
-		d.out(b).Edit(ctx, chatID, msgID, textNoFailed, tg.WithKeyboard(nil))
+		d.out(b).Edit(ctx, chatID, msgID, textNoFailed, nil)
 		return
 	}
 	d.log.InfoContext(ctx, "retry all", "user_id", user, "count", len(view.Lines))
@@ -57,7 +57,7 @@ func (d *docs) onRetry(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text := fmt.Sprintf(textRetryQueued, cloudOf(d.chosenCloud(ctx, user)).Acc)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, text, nil)
 }
 
 // onRetrySync re-queues a failed cloud sync and redraws the card as updating. It
@@ -116,7 +116,7 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
-	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
 	if view.AllTerminal {
 		if err := d.svc.CloseStatus(ctx, user, view.Message.ID); err != nil {

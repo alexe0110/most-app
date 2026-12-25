@@ -41,6 +41,8 @@ type fakeBotAPI struct {
 	editCode int    // status of that failure, 400 when zero
 	nextID   int    // message_id returned by sendMessage
 	blocked  bool   // when set, sendMessage fails with 403 (user blocked the bot)
+	// messageFaults come before the settings above, see takeFault.
+	messageFaults []string
 }
 
 func (f *fakeBotAPI) callsOf(method string) []botCall {
@@ -66,6 +68,9 @@ func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call.hasMarkup, call.markup = true, vals[0]
 	}
 	f.calls = append(f.calls, call)
+	if (method == "sendMessage" || method == "editMessageText") && takeFault(&f.messageFaults, w) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case call.hasMarkup && call.markup == "null":
@@ -587,29 +592,39 @@ func TestNotifier_UploadOutcome_singleStatusYandexOpenFolder(t *testing.T) {
 // button opens the card. A refused chat is the domain's ErrChatUnreachable,
 // so the worker closes the reminder instead of retrying.
 func TestNotifier_ExpiryReminder(t *testing.T) {
+	custom, plain := telegram.TagBell+" "+telegram.TextReminderDue, "🔔 "+telegram.TextReminderDue
 	tests := []struct {
 		name    string
+		opts    []telegram.NotifierOption
+		faults  []string
 		blocked bool
+		want    []string // the text of each call
 		wantErr error
 	}{
-		{"sent", false, nil},
-		{"chat refused", true, docsbot.ErrChatUnreachable},
+		{name: "sent", want: []string{custom}},
+		{name: "custom emoji off", opts: []telegram.NotifierOption{telegram.WithNotifierCustomEmoji(false)}, want: []string{plain}},
+		{name: "custom emoji refused", faults: []string{badEmojiInText}, want: []string{custom, plain}},
+		{name: "chat refused", blocked: true, want: []string{custom}, wantErr: docsbot.ErrChatUnreachable},
+		{name: "chat refused after the emoji", faults: []string{badEmojiInText}, blocked: true, want: []string{custom, plain}, wantErr: docsbot.ErrChatUnreachable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
 			doc := e.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "Паспорт СЕКРЕТ"})
-			e.api.blocked = tt.blocked
+			e.api.blocked, e.api.messageFaults = tt.blocked, tt.faults
 
-			err := e.n.ExpiryReminder(t.Context(), docsbottest.TestUserID, doc.ID)
+			err := telegram.NewNotifier(e.bot, e.notifierDeps(), tt.opts...).ExpiryReminder(t.Context(), docsbottest.TestUserID, doc.ID)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			sends := e.api.callsOf("sendMessage")
-			require.Len(t, sends, 1)
-			require.Equal(t, telegram.TextReminderDue, sends[0].text)
-			require.NotContains(t, sends[0].text, "СЕКРЕТ")
-			require.Contains(t, sends[0].markup, telegram.BtnReminderOpenDoc)
-			require.Contains(t, sends[0].markup, `"callback_data":"d:oc:`+string(doc.ID)+`"`)
+			require.Len(t, sends, len(tt.want))
+			for i, send := range sends {
+				require.Equal(t, tt.want[i], send.text)
+				require.Equal(t, "HTML", send.parseMode)
+				require.NotContains(t, send.text, "СЕКРЕТ")
+				require.Contains(t, send.markup, telegram.BtnReminderOpenDoc)
+				require.Contains(t, send.markup, `"callback_data":"d:oc:`+string(doc.ID)+`"`)
+			}
 		})
 	}
 }

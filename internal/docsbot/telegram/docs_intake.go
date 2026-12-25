@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // incomingFile reads the file out of a message; ok is false for a non-file one.
@@ -88,7 +88,7 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch r := rep.(type) {
 	case docsbot.NeedCategory:
 		d.logReceived(ctx, user, rep)
-		d.out(b).Send(ctx, chatID, textChooseCategory, tg.WithKeyboard(pickerKeyboard(r.Doc)))
+		d.out(b).Send(ctx, chatID, textChooseCategory, pickerKeyboard(r.Doc))
 	case docsbot.AlreadySaved:
 		d.logReceived(ctx, user, rep)
 		d.SendAlreadySaved(ctx, b, chatID, user, r.Doc.ID)
@@ -139,7 +139,7 @@ func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user 
 // new document, or the notice of an intake limit.
 func (d *docs) SendNotice(ctx context.Context, b *bot.Bot, chatID int64, rep docsbot.Reply) {
 	if r, ok := rep.(docsbot.NeedCategory); ok {
-		d.out(b).Send(ctx, chatID, textChooseCategory, tg.WithKeyboard(categoryKeyboard(actCategory, r.Doc.ID)))
+		d.out(b).Send(ctx, chatID, textChooseCategory, categoryKeyboard(actCategory, r.Doc.ID))
 		return
 	}
 	if text, ok := rejectionText(rep); ok {
@@ -261,11 +261,11 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 	case len(group.Docs) == 1:
 		d.editCard(ctx, b, chatID, msgID, docsbot.Card{Doc: group.Docs[0]}, "")
 	default:
-		text := fmt.Sprintf(textGroupSaved, len(group.Docs), plural(len(group.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), cat.Label())
+		text := fmt.Sprintf(textGroupSaved, len(group.Docs), plural(len(group.Docs), pluralDocumentOne, pluralDocumentFew, pluralDocumentMany), html.EscapeString(cat.Label()))
 		if tooLarge > 0 {
 			text += "\n" + fmt.Sprintf(textGroupTooLarge, docsbot.MaxDriveBytes>>20, tooLarge)
 		}
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
+		d.out(b).Edit(ctx, chatID, msgID, text, nil)
 	}
 	if group.First {
 		d.hintFirstDoc(ctx, b, chatID)
@@ -283,7 +283,7 @@ func (d *docs) trackGroupUpload(ctx context.Context, b *bot.Bot, chatID int64, u
 		kind = docsbot.StatusBatch
 	}
 	text, kb := renderStatusMessage(docsbot.StatusView{Message: docsbot.StatusMessage{Kind: kind}, Lines: docs, Chosen: d.chosenCloud(ctx, user)}, d.yandexFolder)
-	d.out(b).Edit(ctx, chatID, pickerMsgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, pickerMsgID, text, kb)
 	sm, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, docs[0].ID, kind)
 	if err != nil {
 		d.fail(ctx, b, chatID, "open status", err)
@@ -326,7 +326,7 @@ func (d *docs) trackUpload(ctx context.Context, b *bot.Bot, chatID int64, user d
 	text, kb := renderStatusMessage(docsbot.StatusView{
 		Message: docsbot.StatusMessage{Kind: kind}, Lines: []docsbot.Document{doc}, Chosen: d.chosenCloud(ctx, user),
 	}, d.yandexFolder)
-	d.out(b).Edit(ctx, chatID, pickerMsgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, pickerMsgID, text, kb)
 	if _, err := d.svc.OpenStatus(ctx, user, chatID, pickerMsgID, doc.ID, kind); err != nil {
 		d.fail(ctx, b, chatID, "open status", err)
 	}

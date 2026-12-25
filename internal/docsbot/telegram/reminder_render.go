@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"time"
 
@@ -34,11 +35,11 @@ func reminderButton(card docsbot.Card) models.InlineKeyboardButton {
 	return models.InlineKeyboardButton{Text: text, CallbackData: docCB(actReminder, card.Doc.ID)}
 }
 
-// renderReminder is the screen of a document's reminder (plain text): the
+// renderReminder is the screen of a document's reminder (HTML): the
 // expiry, when the reminder fires or that it is closed, and what can be changed.
 func renderReminder(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 	r, id := card.Reminder, card.Doc.ID
-	text := fmt.Sprintf(textReminderScreen, card.Doc.Title, formatDay(r.ExpiresOn)) + "\n"
+	text := fmt.Sprintf(textReminderScreen, html.EscapeString(card.Doc.Title), formatDay(r.ExpiresOn)) + "\n"
 	if r.SentAt.IsZero() {
 		text += fmt.Sprintf(textReminderNext, formatDay(docsbot.DateOf(r.RemindAt)), formatClock(r.RemindAt), zoneShort(r.RemindAt))
 	} else {
@@ -52,7 +53,7 @@ func renderReminder(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 	}}
 }
 
-// renderLeads asks when to remind of the expiry date (plain text): one button
+// renderLeads asks when to remind of the expiry date (HTML): one button
 // per lead still open, with the day it fires on, and «Отмена» back to the card.
 // opts is not empty.
 func renderLeads(id docsbot.DocumentID, date docsbot.Date, opts []docsbot.ReminderOption) (string, *models.InlineKeyboardMarkup) {

@@ -8,7 +8,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // list shows the catalog of categories.
@@ -23,7 +22,7 @@ func (d *docs) list(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Send(ctx, u.Message.Chat.ID, text, tg.WithKeyboard(kb))
+	d.out(b).Send(ctx, u.Message.Chat.ID, text, kb)
 }
 
 // runSearch answers a typed query. It records the search here, not in Service.Search:
@@ -40,7 +39,7 @@ func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user doc
 		d.svc.Track(ctx, user, docsbot.EventSearch, docsbot.EventProps{Empty: &empty})
 	}
 	text, kb := renderFound(found)
-	d.out(b).Send(ctx, chatID, text, tg.WithKeyboard(kb))
+	d.out(b).Send(ctx, chatID, text, kb)
 }
 
 // onInlineSwitch applies the wanted inline-mode state from d:inl:<1|0> and
@@ -75,7 +74,7 @@ func (d *docs) editCatalog(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 // onListCat opens (or pages) a category, editing the list message in place.
@@ -99,7 +98,7 @@ func (d *docs) onListCat(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text, kb := renderCategoryPage(cp)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
@@ -114,7 +113,7 @@ func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text, kb := renderCatalog(cat)
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
 // onSearchBack shows a page of the user's last search in place of the message:
@@ -144,5 +143,5 @@ func (d *docs) editSearch(ctx context.Context, b *bot.Bot, p press, page int) {
 		return
 	}
 	text, kb := renderFound(found)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }

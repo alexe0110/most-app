@@ -253,10 +253,9 @@ func TestReminder_closedDoesNotClaimDelivery(t *testing.T) {
 	require.Contains(t, last(sent.editMarkups), "d:rml:"+string(doc.ID))
 }
 
-// A title is user text: it reaches the reminder screen as plain text, with no
-// parse mode that could read its tags, and the upcoming list shows it as a
-// bounded button label.
-func TestReminder_titleWithMarkupStaysPlain(t *testing.T) {
+// A title is user text: the reminder screen escapes it, so its tags are not
+// read, and the upcoming list shows it as a bounded button label.
+func TestReminder_titleWithMarkupIsEscaped(t *testing.T) {
 	b, sent, repo := newBot(t)
 	title := "<b>Паспорт</b> & <i>\x07" + strings.Repeat("я", 300)
 	doc := seedPassport(repo, title, "u1")
@@ -265,14 +264,14 @@ func TestReminder_titleWithMarkupStaysPlain(t *testing.T) {
 
 	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires.Format("20060102")+":0"))
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
-	require.Contains(t, last(sent.edits), "<b>Паспорт</b>")
-	require.Empty(t, last(sent.editModes), "plain text: tags are not parsed")
+	require.Contains(t, last(sent.edits), "«&lt;b&gt;Паспорт&lt;/b&gt; &amp; &lt;i&gt;")
+	require.Equal(t, "HTML", last(sent.editModes))
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
 	var kb models.InlineKeyboardMarkup
 	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))
 	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 64)
-	require.Empty(t, last(sent.editModes))
+	require.True(t, strings.Contains(kb.InlineKeyboard[0][0].Text, "<b>Паспорт</b>"), "a label is plain text")
 }
 
 // Pressing a leads button twice, or one for a document deleted meanwhile,

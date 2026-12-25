@@ -390,20 +390,20 @@ func TestRenderFound_driveIcons(t *testing.T) {
 	}
 }
 
-func TestRenderFound_queryIsShownAsTyped(t *testing.T) {
+func TestRenderFound_queryIsEscapedOnce(t *testing.T) {
 	tests := []struct {
 		name  string
 		query string
+		want  string // the query in the text
 	}{
-		{"markup characters", "<b>&"},
-		{"quotes", `«ё"'`},
-		{"percent verbs", "%s %d %v"},
+		{"markup characters", "<b>&", "&lt;b&gt;&amp;"},
+		{"quotes", `«ё"'`, "«ё&#34;&#39;"},
+		{"percent verbs", "%s %d %v", "%s %d %v"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Search answers are sent as plain text, so the query goes in verbatim.
 			text, kb := renderFound(docsbot.Found{Query: tt.query})
-			require.Equal(t, fmt.Sprintf(textNothingFound, tt.query), text)
+			require.Equal(t, fmt.Sprintf(textNothingFound, tt.want), text)
 			require.Nil(t, kb)
 		})
 	}

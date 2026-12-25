@@ -198,7 +198,8 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		folders: folders,
 		onConnected: func(ctx context.Context, notice oauth.Notice) error {
 			return telegram.NotifyConnected(d.bot, d.users, svc, d.log,
-				telegram.WithConnectSettings(settingsMsgs, svc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())))(ctx, notice)
+				telegram.WithConnectSettings(settingsMsgs, svc), telegram.WithConnectBot(cfg.TelegramBotUsername, privacyURL, telegram.ConnectClouds(cfg.YandexEnabled())),
+				telegram.WithConnectCustomEmoji(cfg.CustomEmoji))(ctx, notice)
 		},
 		log: d.log,
 	})
@@ -216,8 +217,8 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		Reminders: postgres.NewReminders(d.pool, d.queue),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
-	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google)}
-	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierLocker(d.documents.CloudLocks())}
+	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google), telegram.WithCustomEmoji(cfg.CustomEmoji)}
+	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierLocker(d.documents.CloudLocks()), telegram.WithNotifierCustomEmoji(cfg.CustomEmoji)}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))
 		notifierOpts = append(notifierOpts, telegram.WithNotifierYandexFolder(yandexAppFolder))

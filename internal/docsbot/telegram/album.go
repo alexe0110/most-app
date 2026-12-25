@@ -96,7 +96,7 @@ func (d *docs) flushAlbum(ctx context.Context, b *bot.Bot, st albumState) {
 			text += "\n\n" + fmt.Sprintf(textAlbumDuplicates, st.dups)
 		}
 		token := d.albumPDFs.RegisterAlbum(st.user, st.tgUser, st.group, st.images)
-		d.out(b).Send(ctx, st.chatID, text, tg.WithKeyboard(albumChoiceKeyboard(token, st.pickDoc)))
+		d.out(b).Send(ctx, st.chatID, text, albumChoiceKeyboard(token, st.pickDoc))
 	case st.fresh > 0:
 		text := textChooseCategory
 		if st.fresh > 1 {
@@ -105,7 +105,7 @@ func (d *docs) flushAlbum(ctx context.Context, b *bot.Bot, st albumState) {
 		if st.dups > 0 {
 			text += "\n\n" + fmt.Sprintf(textAlbumDuplicates, st.dups)
 		}
-		d.out(b).Send(ctx, st.chatID, text, tg.WithKeyboard(categoryKeyboard(actCategoryGroup, st.pickDoc)))
+		d.out(b).Send(ctx, st.chatID, text, categoryKeyboard(actCategoryGroup, st.pickDoc))
 	case st.dups > 0:
 		d.out(b).Send(ctx, st.chatID, fmt.Sprintf(textAlbumDuplicates, st.dups))
 	}
@@ -148,7 +148,7 @@ func (d *docs) onGroupPick(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
-	d.out(b).Edit(ctx, chatID, msgID, textChooseCategoryAlbum, tg.WithKeyboard(categoryKeyboard(actCategoryGroup, id)))
+	d.out(b).Edit(ctx, chatID, msgID, textChooseCategoryAlbum, categoryKeyboard(actCategoryGroup, id))
 }
 
 // rejectionText is the notice for an intake limit reply.

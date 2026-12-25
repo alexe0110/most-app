@@ -59,6 +59,8 @@ type docs struct {
 	botUsername string
 	// privacyURL is the privacy page linked from /help and /settings; empty leaves the line out.
 	privacyURL string
+	// plainEmoji: custom emoji are off, see WithCustomEmoji.
+	plainEmoji bool
 	// albumPDFs makes the "one PDF" offer of an album; set by Register (the
 	// converter owns the PDF work). Nil: albums are always saved one by one.
 	albumPDFs *converter.Converter
@@ -302,7 +304,9 @@ func toastFor(c callbackData) string {
 }
 
 // out is the one way this handler talks to Telegram's message API.
-func (d *docs) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, d.log) }
+func (d *docs) out(b *bot.Bot) screens {
+	return screens{Sender: tg.NewSender(b, d.log), plain: d.plainEmoji}
+}
 
 // fail logs the real error once and shows the user a generic message.
 func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, err error) {
@@ -311,7 +315,7 @@ func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, 
 	} else {
 		d.log.ErrorContext(ctx, what, "err", err)
 	}
-	d.out(b).Send(ctx, chatID, textError, tg.WithKeyboard(d.problemKeyboard(strings.ReplaceAll(what, " ", "_"))))
+	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
 }
 
 // userID reads the internal user id the ensureUser middleware put in ctx.

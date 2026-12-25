@@ -1,5 +1,13 @@
 package telegram
 
+import (
+	"log/slog"
+
+	"github.com/go-telegram/bot"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+)
+
 // Texts shared with the external tests: they assert on the same constants the bot
 // renders, so a rewording does not break them.
 const (
@@ -100,6 +108,21 @@ const (
 	CloudYandexAcc = cloudYandexAcc
 	CloudYandexLoc = cloudYandexLoc
 )
+
+// IconChatID and TagBell are icons as a screen carries them: the id on a button
+// and the tag in a text.
+var (
+	IconChatID = mostEmoji[iconChat].id
+	TagBell    = iconBell.tag()
+)
+
+// Screens is the adapter's way out on its own.
+type Screens = screens
+
+// NewScreens makes one over b.
+func NewScreens(b *bot.Bot, log *slog.Logger, customEmoji bool) Screens {
+	return screens{Sender: tg.NewSender(b, log), plain: !customEmoji}
+}
 
 // TextError is the generic error text.
 const TextError = textError

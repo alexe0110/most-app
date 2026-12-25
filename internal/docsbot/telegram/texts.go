@@ -4,6 +4,9 @@ package telegram
 // (docs/texts.md): documents are "хранятся в Telegram" / "ещё не на Google Диске", the
 // goal is the user's own cloud; never "временно". A text about one cloud names it
 // through %s with a cloudName phrase (cloud.go), preposition included.
+//
+// Messages are HTML (screens): a value put into one is escaped where it is put.
+// Button labels, toasts, file captions and inline results are plain text.
 
 // Cloud names by case, preposition included (cloudName). The plain «облако» is
 // for a text that cannot tell which cloud it is about.
@@ -288,7 +291,7 @@ const (
 	btnExportSkip         = "Пропустить документ"
 	btnExportMore         = "📤 Прислать ещё %d" // the next page's size
 	btnDeleteData         = "🗑 Удалить мои данные"
-	btnFeedback           = "💬 Написать разработчикам"
+	btnFeedback           = "Написать разработчикам" // under iconChat
 	btnReportProblem      = "Сообщить о проблеме"
 	btnInlineOn           = "🔗 Из любого чата: вкл"
 	btnInlineOff          = "🔗 Из любого чата: выкл"
@@ -466,9 +469,9 @@ const (
 	textReminderNext = "Напомню %s в %s (%s)."
 	textReminderDone = "Новых напоминаний пока нет."
 
-	// textReminderDue is the reminder itself. It names no document: the
-	// notification preview shows it outside the bot.
-	textReminderDue = "⏰ Подходит срок одного из документов. Открой, чтобы посмотреть."
+	// textReminderDue is the reminder itself, after iconBell. It names no
+	// document: the notification preview shows it outside the bot.
+	textReminderDue = "Подходит срок одного из документов. Открой, чтобы посмотреть."
 
 	// textUpcomingCount is the catalog's button to the upcoming expiries: count.
 	textUpcomingCount = "⏰ Сроки (%d)"

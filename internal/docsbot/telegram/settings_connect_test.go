@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,46 @@ func TestNotifyConnected_settingsMessage(t *testing.T) {
 			require.Equal(t, "777", edits[0].messageID)
 			require.Contains(t, edits[0].text, fmt.Sprintf(telegram.TextSettingsOn, telegram.CloudGoogleNom))
 			require.Contains(t, edits[0].markup, fmt.Sprintf(telegram.BtnDisconnect, telegram.CloudGoogleNom))
+		})
+	}
+}
+
+// The redrawn screen carries an icon, so it follows the switch and falls back
+// once like any other; the notice before it is not sent again.
+func TestNotifyConnected_settingsMessageCustomEmoji(t *testing.T) {
+	const icon = "icon_custom_emoji_id"
+	const accept = "" // the notice goes first
+	tests := []struct {
+		name  string
+		opts  []telegram.ConnectOption
+		fault string
+		want  []bool // for each edit: it carries the custom emoji
+	}{
+		{name: "on by default", want: []bool{true}},
+		{name: "off", opts: []telegram.ConnectOption{telegram.WithConnectCustomEmoji(false)}, want: []bool{false}},
+		{name: "refused", fault: badEmojiOnButton, want: []bool{true, false}},
+		{name: "another refusal", fault: apiFault(400, "Bad Request: message to edit not found"), want: []bool{true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := telegram.NewSettingsMessages()
+			b, _, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithSettingsMessages(msgs))
+			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), commandUpdate("settings"))
+			e := newNotifierEnv(t)
+			if tt.fault != "" {
+				e.api.messageFaults = []string{accept, tt.fault}
+			}
+			notify := telegram.NotifyConnected(e.bot, chatLookup{}, e.svc, slog.New(slog.DiscardHandler),
+				append(tt.opts, telegram.WithConnectSettings(msgs, e.svc))...)
+
+			require.NoError(t, notify(t.Context(), currentNotice("google")))
+
+			require.Len(t, e.api.callsOf("sendMessage"), 1)
+			edits := e.api.callsOf("editMessageText")
+			require.Len(t, edits, len(tt.want))
+			for i, edit := range edits {
+				require.Equal(t, tt.want[i], strings.Contains(edit.markup, icon), edit.markup)
+			}
 		})
 	}
 }

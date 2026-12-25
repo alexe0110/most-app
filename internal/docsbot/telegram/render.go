@@ -137,7 +137,7 @@ func settingsKeyboard(v docsbot.SettingsView, connectURL string, haveURL bool, i
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnCheckCopies, CallbackData: docCB(actCheckCopies, "")}})
 	}
 	rows = append(rows, inlineToggleRow(v.InlineEnabled))
-	rows = append(rows, []models.InlineKeyboardButton{{Text: btnFeedback, CallbackData: docCB(actFeedback, "", fbSettings)}})
+	rows = append(rows, []models.InlineKeyboardButton{iconChat.on(models.InlineKeyboardButton{Text: btnFeedback, CallbackData: docCB(actFeedback, "", fbSettings)})})
 	rows = append(rows, []models.InlineKeyboardButton{{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")}})
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
@@ -187,7 +187,7 @@ func inlineDescription(doc docsbot.Document) string {
 
 // renderCategoryPage lists one page of a category, a card-opening button per document.
 func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardMarkup) {
-	text := fmt.Sprintf(textCategoryTitle, p.Category.Label(), p.Total, plural(p.Total, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
+	text := fmt.Sprintf(textCategoryTitle, html.EscapeString(p.Category.Label()), p.Total, plural(p.Total, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany))
 	var rows [][]models.InlineKeyboardButton
 	for _, doc := range p.Docs {
 		rows = append(rows, []models.InlineKeyboardButton{{
@@ -241,7 +241,7 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 		return textSearchHint, nil
 	}
 	if len(f.Docs) == 0 {
-		return fmt.Sprintf(textNothingFound, f.Query), nil
+		return fmt.Sprintf(textNothingFound, html.EscapeString(f.Query)), nil
 	}
 	page := strconv.Itoa(f.Page)
 	var rows [][]models.InlineKeyboardButton

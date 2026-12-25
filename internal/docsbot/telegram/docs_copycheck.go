@@ -39,7 +39,7 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Answer(ctx, p.queryID)
 	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 	after := p.data.copyCursor()
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textCheckRunning, tg.WithKeyboard(checkStopKeyboard()))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, textCheckRunning, checkStopKeyboard())
 	res, err := d.svc.CheckCopies(checkCtx, p.user, after)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "check copies", err)
@@ -52,7 +52,7 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 		url, haveURL = d.connectURL(ctx, p.user)
 	}
 	text, kb := renderCopyCheck(res, url, haveURL)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }
 
 // Compact the UUID to leave room for the provider and a full int64 generation

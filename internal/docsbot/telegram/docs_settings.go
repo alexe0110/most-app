@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // start greets the user. The button over inline results sends ?start=inline:
@@ -33,7 +33,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 			return
 		}
 		if d.botUsername != "" {
-			d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartInline, d.botUsername))
+			d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartInline, html.EscapeString(d.botUsername)))
 			return
 		}
 	}
@@ -60,7 +60,7 @@ func (d *docs) settings(ctx context.Context, b *bot.Bot, u *models.Update) {
 func (d *docs) sendSettings(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, view docsbot.SettingsView) {
 	url, haveURL := d.connectURL(ctx, user)
 	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
-	if id := d.out(b).Send(ctx, chatID, text, tg.WithHTML(), tg.WithKeyboard(kb)); id != 0 {
+	if id := d.out(b).Send(ctx, chatID, text, kb); id != 0 {
 		d.settingsMsgs.Set(chatID, id)
 	}
 }
@@ -69,15 +69,15 @@ func (d *docs) help(ctx context.Context, b *bot.Bot, u *models.Update) {
 	d.out(b).Send(ctx, u.Message.Chat.ID, d.helpText())
 }
 
-// helpText is /help; the inline-mode line is there only when the bot username is known.
+// helpText is /help as HTML; the inline-mode line is there only when the bot username is known.
 func (d *docs) helpText() string {
 	text := textHelp
 	if d.botUsername != "" {
-		text += fmt.Sprintf(textHelpInline, d.botUsername)
+		text += fmt.Sprintf(textHelpInline, html.EscapeString(d.botUsername))
 	}
 	text += textHelpFeedback + textHelpTail
 	if d.privacyURL != "" {
-		text += "\n\n" + fmt.Sprintf(textPrivacy, d.privacyURL)
+		text += "\n\n" + fmt.Sprintf(textPrivacy, html.EscapeString(d.privacyURL))
 	}
 	return text
 }
@@ -93,7 +93,7 @@ func (d *docs) onDisconnectAsk(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	text := fmt.Sprintf(textDisconnectConfirm, cloudOf(d.chosenCloud(ctx, p.user)).Nom)
-	d.out(b).Edit(ctx, p.chatID, p.msgID, text, tg.WithKeyboard(disconnectConfirmKeyboard()))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, disconnectConfirmKeyboard())
 }
 
 // onSettingsBack puts the settings screen back in place of the message: a
@@ -114,7 +114,7 @@ func (d *docs) editSettings(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	}
 	url, haveURL := d.connectURL(ctx, user)
 	text, kb := renderSettings(view, url, haveURL, d.screenInfo())
-	d.out(b).Edit(ctx, chatID, msgID, text, tg.WithHTML(), tg.WithKeyboard(kb))
+	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 	d.settingsMsgs.Set(chatID, msgID)
 }
 
@@ -137,7 +137,7 @@ func (d *docs) onDisconnect(ctx context.Context, b *bot.Bot, p press) {
 	}
 	d.log.InfoContext(ctx, "storage disconnected", "user_id", user, "provider", provider)
 	forgetSettings(d.settingsMsgs, chatID, msgID) // the message is no longer the settings screen
-	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloudOf(provider).Nom), tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, fmt.Sprintf(textDisconnected, cloudOf(provider).Nom), nil)
 }
 
 // onDeleteData arms the "type УДАЛИТЬ" confirmation and explains what is removed.
@@ -150,7 +150,7 @@ func (d *docs) onDeleteData(ctx context.Context, b *bot.Bot, p press) {
 		d.log.InfoContext(ctx, "delete data requested", "user_id", p.user)
 	}
 	d.confirms.Set(p.tgUser, struct{}{})
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textDeleteDataPrompt, confirmWord), tg.WithKeyboard(deleteDataKeyboard()))
+	d.out(b).Send(ctx, chatID, fmt.Sprintf(textDeleteDataPrompt, confirmWord), deleteDataKeyboard())
 }
 
 // onDeleteDataNo drops the armed confirmation and turns its prompt into the cancel
@@ -165,7 +165,7 @@ func (d *docs) onDeleteDataNo(ctx context.Context, b *bot.Bot, p press) {
 		d.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textDeleteWrongWord, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, p.chatID, p.msgID, textDeleteWrongWord, nil)
 }
 
 // onDeleteConfirm deletes everything once the user typed the exact word.
@@ -201,7 +201,7 @@ func (d *docs) onTransfer(ctx context.Context, b *bot.Bot, p press) {
 	}
 	if !ok {
 		text := fmt.Sprintf(textNothingToTransfer, cloudOf(d.chosenCloud(ctx, user)).Loc)
-		d.out(b).Edit(ctx, chatID, msgID, text, tg.WithKeyboard(nil))
+		d.out(b).Edit(ctx, chatID, msgID, text, nil)
 		return
 	}
 	d.log.InfoContext(ctx, "transfer started", "user_id", user, "count", len(view.Lines))
@@ -213,7 +213,7 @@ func (d *docs) onTransferNo(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
-	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, tg.WithKeyboard(nil))
+	d.out(b).Edit(ctx, chatID, msgID, textTransferDeclined, nil)
 }
 
 // startInline is the /start deep-link payload of the button over inline results.
