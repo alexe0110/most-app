@@ -117,6 +117,7 @@ const (
 	TextExpiryFormat         = textExpiryFormat
 	TextExpiryNoSuchDate     = textExpiryNoSuchDate
 	TextExpiryPast           = textExpiryPast
+	TextExpiryTooFar         = textExpiryTooFar
 	TextReminderLeadGone     = textReminderLeadGone
 	TextReminderDue          = textReminderDue
 	TextUpcomingEmpty        = textUpcomingEmpty

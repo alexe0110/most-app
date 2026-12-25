@@ -82,6 +82,7 @@ func TestReminder_addInspectChangeRemove(t *testing.T) {
 		{fmt.Sprintf("29.02.%d", common), telegram.TextExpiryNoSuchDate},
 		{today.Format("02.01.2006"), telegram.TextExpiryPast},
 		{today.AddDate(0, 0, -1).Format("02.01.2006"), telegram.TextExpiryPast},
+		{today.AddDate(docsbot.MaxExpiryYears, 0, 1).Format("02.01.2006"), fmt.Sprintf(telegram.TextExpiryTooFar, docsbot.MaxExpiryYears)},
 	} {
 		b.ProcessUpdate(ctx, textUpdateID(50, tt.text))
 		require.Equal(t, tt.hint, last(sent.edits), tt.text)

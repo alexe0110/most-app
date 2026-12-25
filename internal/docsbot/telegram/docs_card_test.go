@@ -251,6 +251,9 @@ func TestChangeCategory_staleButtons(t *testing.T) {
 		{"picker without a document id", "d:chc", nil, ""},
 		{"back on a message Telegram no longer gives", "d:cb:missing", inaccessible, ""},
 		{"picker on a message Telegram no longer gives", "d:chc:missing", inaccessible, ""},
+		{"«Ещё» of a deleted document", "d:m:missing", nil, "Этого документа уже нет."},
+		{"«Ещё» without a document id", "d:m", nil, ""},
+		{"«Ещё» on a message Telegram no longer gives", "d:m:missing", inaccessible, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 
@@ -117,6 +118,64 @@ func TestGroupedUpload_cloudNotReady(t *testing.T) {
 				require.Equal(t, "", last(sent.answers))
 				require.Contains(t, last(sent.edits), batchRunning)
 				require.Equal(t, docsbot.BackupPending, repo.Docs[doc.ID].BackupStatus)
+			})
+		}
+	}
+}
+
+// The number on an upload button of the cloud section is what its press
+// claims, whatever else the library holds.
+func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	docs := []docsbot.Document{
+		{BackupStatus: docsbot.BackupNone},
+		{BackupStatus: docsbot.BackupNone},
+		{BackupStatus: docsbot.BackupPending},
+		{BackupStatus: docsbot.BackupUploading},
+		{BackupStatus: docsbot.BackupTooLarge},
+		{BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, RemoteID: "r1"},
+		{BackupStatus: docsbot.BackupBackedUp, BackupProvider: google, RemoteID: "r2", SyncStatus: docsbot.SyncMissing},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent, BackupProvider: yandex, RemoteID: "app:/a"},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonManual},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonQuota},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonRevoked},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUnavailable},
+		{BackupStatus: docsbot.BackupFailed},
+	}
+	buttons := []struct {
+		label, data string
+		want        int
+	}{
+		{telegram.BtnRetryUpload, "d:rta", 4},
+		{telegram.BtnUploadAll, "d:tr", 6},
+	}
+	for _, chosen := range []docsbot.Provider{google, yandex} {
+		for _, button := range buttons {
+			t.Run(string(chosen)+"/"+button.data, func(t *testing.T) {
+				cloud := docsbottest.FakeStorage{IsConnected: true}
+				b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud))
+				repo.Chosen = chosen
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				for i, doc := range docs {
+					doc.UserID, doc.Status, doc.Title = docsbottest.TestUserID, docsbot.StatusSaved, fmt.Sprint("d", i)
+					repo.Seed(doc)
+				}
+				before := maps.Clone(repo.Docs)
+
+				b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+				require.Contains(t, telegram.Labels(t, last(sent.editMarkups)), fmt.Sprintf("%s (%d)", button.label, button.want))
+				b.ProcessUpdate(ctx, dataCallback(button.data))
+
+				claimed := 0
+				for id, doc := range repo.Docs {
+					if doc.BackupStatus != before[id].BackupStatus {
+						require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
+						claimed++
+					}
+				}
+				require.Equal(t, button.want, claimed)
+				require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, button.want))
 			})
 		}
 	}
@@ -266,6 +325,25 @@ func TestDeleteData_confirmWordIgnoresCaseAndSpaces(t *testing.T) {
 			}
 			require.Len(t, repo.Docs, 1, "data intact")
 			require.False(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
+		})
+	}
+}
+
+// The confirmation word goes to the deletion asked for last, not to a prompt
+// armed before it.
+func TestDeleteData_wordGoesBeforeAnArmedPrompt(t *testing.T) {
+	for name, arm := range map[string]string{"rename": "d:rn:", "expiry date": "d:rm:"} {
+		t.Run(name, func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Паспорт", "u1")
+			b.ProcessUpdate(ctx, dataCallback(arm+string(doc.ID)))
+			b.ProcessUpdate(ctx, dataCallback("d:dd"))
+
+			b.ProcessUpdate(ctx, textUpdate("УДАЛИТЬ"))
+
+			require.NotContains(t, repo.Docs, doc.ID)
+			require.True(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
 		})
 	}
 }

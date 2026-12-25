@@ -65,6 +65,10 @@ func TestRenderSettings_mainScreen(t *testing.T) {
 			"account unknown", docsbot.SettingsView{Storage: google, Chosen: google, AccountUnknown: true, Total: 2, InDrive: 2},
 			"⚠️ <b>Не удалось проверить аккаунт Google Диска</b>\nОтправка в другие чаты выключена\n\n<b>2 документа</b>\n• На Google Диске — 2",
 		},
+		{
+			"only unknown outcomes: nothing is said to be in Telegram alone", docsbot.SettingsView{Storage: yandex, Chosen: yandex, Total: 2, Unknown: 2},
+			"☁️ <b>Яндекс Диск подключён</b>\nОтправка в другие чаты выключена\n\n<b>2 документа</b>\n• Результат загрузки неизвестен — 2",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,6 +158,12 @@ func TestRenderSettings_cloudSection(t *testing.T) {
 			"account unknown: a new consent would be refused", docsbot.SettingsView{Storage: google, Chosen: google, AccountUnknown: true, Total: 3, InDrive: 2, OnlyTelegram: 1, Failed: 1}, bothClouds(), consentURL,
 			"⚠️ <b>Не удалось проверить аккаунт Google Диска</b>\n" + textCloudRenew + "\n\n⚠️ Не загрузились — 1",
 			[][]string{{btnCheckCopies}, {"Отключить Google Диск"}, {btnToSettings}}, [][]string{{"d:ck"}, {"d:dca"}, {back}},
+		},
+		{
+			"only unknown outcomes: nothing to upload, repeat or check", docsbot.SettingsView{Storage: yandex, Chosen: yandex, Total: 2, Unknown: 2}, bothClouds(), "",
+			"☁️ <b>Яндекс Диск подключён</b>\n\nЧтобы сменить облако, отключи текущее. Файлы на Яндекс Диске останутся.\n\n" +
+				"⚠️ Результат загрузки неизвестен — 2. Проверь папку в облаке: копии могут быть уже там.",
+			[][]string{{"Отключить Яндекс Диск"}, {btnToSettings}}, [][]string{{"d:dca"}, {back}},
 		},
 	}
 	for _, tt := range tests {
