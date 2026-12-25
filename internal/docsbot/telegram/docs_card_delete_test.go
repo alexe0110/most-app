@@ -31,11 +31,11 @@ func TestDeleteYes_returnsToOrigin(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(first.ID)))
 	require.Contains(t, last(sent.edits), "Удалить «Первый»?")
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(first.ID)))
-	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextCategoryTitle, docsbot.CatPassport.Label(), 1, telegram.PluralDocumentOne)), "category page: %q", sent.edits)
+	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextCategoryTitle, docsbot.CatPassport.Label(), 1)), "category page: %q", sent.edits)
 
 	open(second.ID)
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(second.ID)))
-	require.True(t, has(sent.edits, "Пока пусто"), "catalog when empty: %q", sent.edits)
+	require.True(t, has(sent.edits, telegram.TextCatalogEmpty), "catalog when empty: %q", sent.edits)
 	require.Empty(t, sent.texts, "everything is edited in place")
 }
 
@@ -64,7 +64,7 @@ func TestDeleteYes_fromSearchReturnsToSearch(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(gone.ID)+":s"))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(gone.ID)))
 
-	require.Equal(t, fmt.Sprintf(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), sent.edits[len(sent.edits)-1])
+	require.Equal(t, found(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), telegram.Glyphs(last(sent.edits)))
 	require.NotContains(t, repo.Docs, gone.ID)
 	require.Contains(t, repo.Docs, keep.ID)
 }

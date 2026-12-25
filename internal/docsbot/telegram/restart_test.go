@@ -73,7 +73,7 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 
 	// searches are lost: "back to search" falls back to the catalog.
 	b.ProcessUpdate(ctx, dataCallback("d:sb"))
-	require.Contains(t, sent.edits[len(sent.edits)-1], "Твои документы")
+	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextCatalogTitle, 1))
 
 	// an album picker pressed after restart for an album that no longer exists.
 	b.ProcessUpdate(ctx, dataCallback("d:ga:missing:"+string(docsbot.CatPassport)))

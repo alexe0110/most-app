@@ -126,8 +126,8 @@ func (c callbackData) String() string {
 	return sb.String()
 }
 
-// category reads the category slug that follows the document id in the data of
-// "d:<action>:<docID>:<slug>".
+// category reads the category slug, the first argument of the data; false when it
+// is missing or names no category.
 func (c callbackData) category() (docsbot.Category, bool) {
 	if len(c.args) < 1 {
 		return "", false

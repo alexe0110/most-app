@@ -316,10 +316,10 @@ func (d *docs) sendCard(ctx context.Context, b *bot.Bot, chatID int64, card docs
 }
 
 // cardKeyboard is the card's keyboard with what the bot knows: the app folder on
-// Yandex Disk and, for a sync that failed on revoked access, the consent link.
+// Yandex Disk and, when it can give back lost access to the copy, the consent link.
 func (d *docs) cardKeyboard(ctx context.Context, v cardView) *models.InlineKeyboardMarkup {
 	v.yandexFolder = d.yandexFolder
-	if revoked(v.card.Doc) {
+	if v.canReconnect() {
 		v.reconnectURL, _ = d.connectURL(ctx, v.card.Doc.UserID) // "" when it failed, logged there
 	}
 	return v.keyboard()

@@ -233,7 +233,9 @@ func TestDeleteData_otherWordWithoutPromptIsASearch(t *testing.T) {
 
 	b.ProcessUpdate(ctx, textUpdate("удалить после"))
 
-	require.Equal(t, []string{fmt.Sprintf(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne)}, sent.snapshot(&sent.texts))
+	texts := sent.snapshot(&sent.texts)
+	require.Len(t, texts, 1)
+	require.Equal(t, found(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), telegram.Glyphs(texts[0]))
 }
 
 func TestDeleteData_cancelButton(t *testing.T) {

@@ -293,8 +293,8 @@ func TestSettings_cloudChoice(t *testing.T) {
 }
 
 // The scenario «disconnected A, connected B»: A's documents stay named after A,
-// with no sync of their edits and their file kept on deletion; a document only
-// in Telegram is offered for upload to B.
+// with no sync of their edits and their file kept on deletion; the upload goes to
+// B, and only for a document that is nowhere but in Telegram.
 func TestSettings_switchCloud(t *testing.T) {
 	yandex := docsbottest.FakeStorage{IsConnected: true}
 	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(docsbottest.FakeStorage{}, yandex),
@@ -317,13 +317,10 @@ func TestSettings_switchCloud(t *testing.T) {
 		BackupStatus: docsbot.BackupBackedUp, RemoteID: "app:/Другое/Полис.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncOK,
 	})
 
-	// One list holds documents of both clouds: ☁️ in the active one, ⛅ in the
-	// other, the rest 📥.
+	// One list holds documents of both clouds and of none; where a copy is does
+	// not concern it, the card tells.
 	b.ProcessUpdate(ctx, dataCallback("d:lc:other:1"))
-	list := sent.editMarkups[len(sent.editMarkups)-1]
-	require.Contains(t, list, "⛅ 📄 Договор")
-	require.Contains(t, list, "☁️ 📄 Полис")
-	require.Contains(t, list, "📥 📄 Чек")
+	require.Equal(t, []string{"Полис", "Чек", "Договор", "К категориям"}, telegram.Labels(t, last(sent.editMarkups)))
 
 	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(inGoogle.ID)+":s"))
 	require.Contains(t, telegram.Glyphs(last(sent.edits)), "☁️ Telegram · Google Диск")
@@ -332,8 +329,9 @@ func TestSettings_switchCloud(t *testing.T) {
 	require.Contains(t, sent.edits[len(sent.edits)-1], "Файл остался на Google Диске в прежней папке")
 
 	b.ProcessUpdate(ctx, commandUpdate("list"))
-	require.True(t, has(sent.markups, "☁️ Загрузить в облако"), "markups %q", sent.markups)
-	require.True(t, has(sent.texts, "📥 1 документ ещё не на Яндекс Диске"), "sent %q", sent.texts)
+	require.NotContains(t, last(sent.markups), "d:tr", "the catalog does not offer the upload")
+	b.ProcessUpdate(ctx, dataCallback("d:tr")) // the button of an older catalog
+	require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, telegram.CloudYandexAcc, 0, 1))
 
 	b.ProcessUpdate(ctx, dataCallback("d:del:"+string(inGoogle.ID)))
 	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(inGoogle.ID)))

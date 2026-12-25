@@ -136,9 +136,7 @@ const (
 	// toastNotRetryable: the upload is no longer failed (double tap or stale button).
 	toastNotRetryable = "Уже в работе или готово"
 
-	textCatalogEmpty = "Пока пусто — пришли документ, и он появится здесь."
-	textNothingFound = "Ничего не нашёл по «%s». Ищу по названию и категории: попробуй часть названия, например «паспорт», или открой /list." // %s = query
-	textSearchHint   = "Напиши, что искать: часть названия документа."
+	textSearchHint = "Напиши, что искать: часть названия документа."
 
 	// textOfferDrive comes with a button per cloud the user can connect.
 	textOfferDrive = "Куда сохранять копии документов? Подключи облако — " +
@@ -146,7 +144,7 @@ const (
 
 	textTransferOffer     = "Загрузить %s %d %s из Telegram?" // cloudName.Acc, count, plural("документ")
 	textNothingToTransfer = "Всё уже %s."                     // cloudName.Loc
-	textTransferDeclined  = "Хорошо. Загрузить можно позже — в /list или /settings."
+	textTransferDeclined  = "Хорошо. Загрузить можно позже в /settings."
 	textBackedUp          = "«%s» теперь %s."                                             // title, cloudName.Loc
 	textBackupFailed      = "Не удалось загрузить «%s» %s. Документ в Telegram на месте." // title, cloudName.Acc
 	// textReconnect: cloudName.Dat, cloudName.Nom.
@@ -222,25 +220,40 @@ const (
 	pluralDayMany = "дней"
 )
 
-// Document card facts, catalog and search headings.
+// Document card facts.
 const (
 	textFactPages    = "%d\u00A0стр."
 	textFactPhoto    = "Фото"
 	textFactSaved    = "Сохранён %s" // date
 	textSizeKB       = "%d\u00A0КБ"
 	textSizeMBSuffix = "\u00A0МБ"
-	textCatalogTitle = "Твои документы:"
-	// textCategoryTitle heads a category page: label, count, plural("документ").
-	textCategoryTitle = "%s · %d %s"
-	// textInboxCount is the catalog's Inbox button, above the categories: label, count.
-	textInboxCount = "📨 %s (%d)"
-	textFoundTitle = "Нашёл %d %s:" // count, plural("документ")
+)
+
+// The catalog, a category page and search results. The headings come after an icon.
+const (
+	textCatalogTitle  = "<b>Мои документы · %d</b>" // all documents
+	textCatalogSearch = "Ищу по названию и категории. Напиши, например, «билет»."
+	textCatalogEmpty  = "<b>Пока нет документов. Пришли фото или файл.</b>"
+	// textCatalogCount is a button of the catalog: a category or textUpcoming, its count.
+	textCatalogCount = "%s · %d"
+
+	textCategoryTitle = "<b>%s · %d</b>" // label, count
+	textCategoryOrder = "Сначала новые"
+	textCategoryEmpty = "<b>%s</b>\nЗдесь нет документов." // label
+
+	// textRowNumber ends the button of a document that nothing else tells apart
+	// from another on the page.
+	textRowNumber = "№\u00A0%d"
+
+	textFoundTitle = "<b>Нашёл %d %s</b>" // count, plural("документ")
 	// textFoundMore heads a search page with matches after it; the total is
 	// not counted: shown so far (the page's last), the page's first, its last.
-	textFoundMore = "Нашёл больше %d — показаны %d–%d:"
+	textFoundMore = "<b>Нашёл больше %d — показаны %d–%d</b>"
 	// textFoundRange heads the last of several search pages: total,
 	// plural("документ"), the page's first, its last.
-	textFoundRange = "Нашёл %d %s — показаны %d–%d:"
+	textFoundRange   = "<b>Нашёл %d %s — показаны %d–%d</b>"
+	textNothingFound = "<b>Ничего не нашёл по запросу «%s»</b>\n" + // query
+		"Ищу по названию и категории. Попробуй запрос короче или открой /list."
 )
 
 // Command menu descriptions (setMyCommands).
@@ -294,45 +307,43 @@ const (
 
 // Inline button labels for the core flow.
 const (
-	btnConnectCloud       = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
-	btnCardSend           = "Прислать файл"    // under iconSend
-	btnCardOpenFolder     = "Открыть папку"    // the folder of a document on Yandex Disk
-	btnCardMore           = "Ещё"
-	btnPickCategory       = "Выбрать категорию" // on the card of a document in «Входящие»
-	btnOpenFolder         = "Папка %s"          // cloudName.Loc, under iconFolder
-	btnToList             = "К списку"
-	btnToCard             = "К документу"
-	btnRetryUpload        = "Повторить загрузку"
-	btnRetrySync          = "Повторить обновление"
-	btnOpenCategoryFolder = "📁 Папка категории"
-	btnRename             = "Переименовать"
-	btnChangeCat          = "Категория"
-	btnToInbox            = "📨 Во входящие"
-	btnDelete             = "Удалить документ"
-	btnDeleteYes          = "Да, удалить"
-	btnCancel             = "Отмена"
-	btnTransfer           = "☁️ Загрузить в облако"
-	btnBack               = "⬅️ Назад"
-	btnMyDocs             = "Мои документы"
-	btnBackToCats         = "⬅️ Категории"
-	btnTransferYes        = "Да, загрузить"
-	btnTransferNo         = "Не сейчас"
-	btnRetryBackup        = "🔁 Повторить" // under a batch status, with a count
-	btnReupload           = "Загрузить заново"
-	btnReconnect          = "Переподключить облако"
-	btnDisconnect         = "🔌 Отключить %s" // cloudName.Nom
-	btnDisconnectYes      = "Да, отключить"
-	btnContinue           = "☁️ Продолжить"
-	btnRetryAll           = "🔁 Повторить загрузку"
-	btnExportAll          = "📤 Прислать все документы"
-	btnExportRetry        = "📤 Продолжить экспорт"
-	btnExportSkip         = "Пропустить документ"
-	btnExportMore         = "📤 Прислать ещё %d" // the next page's size
-	btnDeleteData         = "🗑 Удалить мои данные"
-	btnFeedback           = "Написать разработчикам" // under iconChat
-	btnReportProblem      = "Сообщить о проблеме"
-	btnInlineOn           = "🔗 Из любого чата: вкл"
-	btnInlineOff          = "🔗 Из любого чата: выкл"
+	btnConnectCloud   = "☁️ Подключить %s" // cloudName.Nom; one cloud per row
+	btnCardSend       = "Прислать файл"    // under iconSend
+	btnCardOpenFolder = "Открыть папку"    // the folder of a document on Yandex Disk
+	btnCardMore       = "Ещё"
+	btnPickCategory   = "Выбрать категорию" // on the card of a document in «Входящие»
+	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under iconFolder
+	btnToList         = "К списку"
+	btnToCard         = "К документу"
+	btnRetryUpload    = "Повторить загрузку"
+	btnRetrySync      = "Повторить обновление"
+	btnRename         = "Переименовать"
+	btnChangeCat      = "Категория"
+	btnToInbox        = "📨 Во входящие"
+	btnDelete         = "Удалить документ"
+	btnDeleteYes      = "Да, удалить"
+	btnCancel         = "Отмена"
+	btnBack           = "⬅️ Назад"
+	btnMyDocs         = "Мои документы"
+	btnBackToCats     = "К категориям"
+	btnTransferYes    = "Да, загрузить"
+	btnTransferNo     = "Не сейчас"
+	btnRetryBackup    = "🔁 Повторить" // under a batch status, with a count
+	btnReupload       = "Загрузить заново"
+	btnReconnect      = "Переподключить облако"
+	btnDisconnect     = "🔌 Отключить %s" // cloudName.Nom
+	btnDisconnectYes  = "Да, отключить"
+	btnContinue       = "☁️ Продолжить"
+	btnRetryAll       = "🔁 Повторить загрузку"
+	btnExportAll      = "📤 Прислать все документы"
+	btnExportRetry    = "📤 Продолжить экспорт"
+	btnExportSkip     = "Пропустить документ"
+	btnExportMore     = "📤 Прислать ещё %d" // the next page's size
+	btnDeleteData     = "🗑 Удалить мои данные"
+	btnFeedback       = "Написать разработчикам" // under iconChat
+	btnReportProblem  = "Сообщить о проблеме"
+	btnInlineOn       = "🔗 Из любого чата: вкл"
+	btnInlineOff      = "🔗 Из любого чата: выкл"
 )
 
 // Feedback: the user writes to the team, the team answers in the same chat.
@@ -407,8 +418,7 @@ const (
 	// textStatusQuotaHint follows the header when an upload failed for lack of space: retrying cannot help until space is freed.
 	textStatusQuotaHint = "Освободи место %s и нажми «Повторить»." // cloudName.Loc
 
-	textNotInDrive  = "📥 %d %s ещё не %s" // count, plural("документ"), cloudName.Loc
-	textSettingsOn  = "%s: подключён ✅"   // cloudName.Title
+	textSettingsOn  = "%s: подключён ✅" // cloudName.Title
 	textSettingsOff = "Облако: не подключено\n" +
 		"Подключи — документы будут копироваться в отдельную папку в твоём облаке. Я буду видеть только эту папку."
 	// textSettingsRevoked: the chosen cloud lost access, cloudName.Nom.
@@ -505,10 +515,10 @@ const (
 	// document: the notification preview shows it outside the bot.
 	textReminderDue = "Подходит срок одного из документов. Открой, чтобы посмотреть."
 
-	// textUpcomingCount is the catalog's button to the upcoming expiries: count.
-	textUpcomingCount = "⏰ Сроки (%d)"
-	textUpcomingTitle = "Ближайшие сроки:"
-	textUpcomingEmpty = "Ближайших сроков нет."
+	// The upcoming expiries: their catalog button (textCatalogCount) and headings.
+	textUpcoming      = "Сроки"
+	textUpcomingTitle = "<b>Ближайшие сроки</b>"
+	textUpcomingEmpty = "<b>Ближайших сроков нет</b>"
 
 	// textZoneAlmaty names the Asia/Almaty zone; a zone without a name is shown by its offset.
 	textZoneAlmaty = "Алматы"

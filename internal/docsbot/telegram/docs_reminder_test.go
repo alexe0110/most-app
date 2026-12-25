@@ -216,7 +216,7 @@ func TestReminder_staleButtons(t *testing.T) {
 	}
 }
 
-// /list shows «⏰ Сроки (N)»; the page lists the expiries with their dates and
+// /list shows «Сроки · N»; the page lists the expiries with their dates and
 // opens a card that leads back to it.
 func TestReminder_upcomingList(t *testing.T) {
 	b, sent, repo, doc := reminderBot(t)
@@ -225,15 +225,18 @@ func TestReminder_upcomingList(t *testing.T) {
 
 	b.ProcessUpdate(ctx, commandUpdate("list"))
 	require.NotContains(t, last(sent.markups), "d:rmu", "no expiries, no row")
+	b.ProcessUpdate(ctx, dataCallback("d:rmu")) // the button of an older catalog
+	require.Contains(t, last(sent.edits), telegram.TextUpcomingEmpty)
+	require.Equal(t, []string{"d:lb"}, buttonDatas(t, last(sent.editMarkups)))
 
 	b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires.Format("20060102")+":0"))
 	require.Len(t, repo.Reminders.Scheduled(), 1)
 	b.ProcessUpdate(ctx, commandUpdate("list"))
-	require.Contains(t, last(sent.markups), fmt.Sprintf(telegram.TextUpcomingCount, 1))
+	require.Contains(t, last(sent.markups), fmt.Sprintf(telegram.TextCatalogCount, telegram.TextUpcoming, 1))
 	require.Contains(t, last(sent.markups), "d:rmu")
 
 	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
-	require.Equal(t, telegram.TextUpcomingTitle, last(sent.edits))
+	require.Equal(t, "📅 "+telegram.TextUpcomingTitle, telegram.Glyphs(last(sent.edits)))
 	require.Contains(t, last(sent.editMarkups), expires.Format("02.01.2006")+" · Паспорт")
 	require.Contains(t, last(sent.editMarkups), "d:oc:"+string(doc.ID)+":u")
 
@@ -255,6 +258,9 @@ func TestReminder_closedDoesNotClaimDelivery(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:rm:"+string(doc.ID)))
 	require.Contains(t, last(sent.edits), "Время напоминания прошло.")
 	require.Contains(t, last(sent.editMarkups), "d:rml:"+string(doc.ID))
+
+	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
+	require.Equal(t, []string{"d:oc:" + string(doc.ID) + ":u"}, listed(last(sent.editMarkups)), "its expiry is still ahead")
 }
 
 // A title is user text: the reminder screen escapes it, so its tags are not
@@ -274,8 +280,8 @@ func TestReminder_titleWithMarkupIsEscaped(t *testing.T) {
 	b.ProcessUpdate(ctx, dataCallback("d:rmu"))
 	var kb models.InlineKeyboardMarkup
 	require.NoError(t, json.Unmarshal([]byte(last(sent.editMarkups)), &kb))
-	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 64)
-	require.True(t, strings.Contains(kb.InlineKeyboard[0][0].Text, "<b>Паспорт</b>"), "a label is plain text")
+	require.LessOrEqual(t, len([]rune(kb.InlineKeyboard[0][0].Text)), 35)
+	require.True(t, strings.Contains(kb.InlineKeyboard[0][0].Text, "<b>Паспорт"), "a label is plain text")
 }
 
 // Pressing a leads button twice, or one for a document deleted meanwhile,

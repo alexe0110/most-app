@@ -44,7 +44,13 @@ func TestCard_states(t *testing.T) {
 		}
 		return doc
 	}
-	const yandexCopy = "\nФайл <code>a &amp; b.pdf</code> в папке «Авто»."
+	const (
+		yandexCopy = "\nФайл <code>a &amp; b.pdf</code> в папке «Авто»."
+		googleLost = "⚠️ Нет доступа к Google Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Google."
+		yandexLost = "⚠️ Нет доступа к Яндекс Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Яндекса."
+	)
+	googleRevoked, yandexRevoked := in(google, docsbot.SyncFailed, docsbot.SyncReasonRevoked), in(yandex, docsbot.SyncFailed, docsbot.SyncReasonRevoked)
+	link := func(v *cardView) { v.reconnectURL = "https://consent" }
 	tests := []struct {
 		name   string
 		doc    docsbot.Document
@@ -76,12 +82,15 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Не удалось загрузить на Google Диск. Документ в Telegram на месте.", [][]string{{send}, {btnRetryUpload}, {more}}},
 		{"update failed", in(google, docsbot.SyncFailed, ""), google, nil,
 			"⚠️ Не удалось обновить файл на Google Диске. Изменения сохранены в Telegram.", [][]string{{send}, {btnRetrySync}, {openGoogle, more}}},
-		{"access lost", in(google, docsbot.SyncFailed, docsbot.SyncReasonRevoked), google, func(v *cardView) { v.reconnectURL = "https://consent" },
-			"⚠️ Нет доступа к Google Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Google.",
-			[][]string{{send}, {btnReconnect}, {openGoogle, more}}},
-		{"access lost, no link to reconnect", in(yandex, docsbot.SyncFailed, docsbot.SyncReasonRevoked), yandex, nil,
-			"⚠️ Нет доступа к Яндекс Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Яндекса.",
-			[][]string{{send}, {openYandex, more}}},
+		{"access lost to Google", googleRevoked, google, link, googleLost, [][]string{{send}, {btnReconnect}, {openGoogle, more}}},
+		{"access lost to Google, nothing chosen: the consent is Google's", googleRevoked, "", link, googleLost, [][]string{{send}, {btnReconnect}, {openGoogle, more}}},
+		{"access lost to Google, Yandex chosen: the consent is Yandex's", googleRevoked, yandex, link, googleLost, [][]string{{send}, {openGoogle, more}}},
+		{"access lost to Yandex", yandexRevoked, yandex, link, yandexLost, [][]string{{send}, {btnReconnect}, {openYandex, more}}},
+		{"access lost to Yandex, nothing chosen: the consent is Google's", yandexRevoked, "", link, yandexLost, [][]string{{send}, {openYandex, more}}},
+		{"access lost to Yandex, Google chosen: the consent is Google's", yandexRevoked, google, link, yandexLost, [][]string{{send}, {openYandex, more}}},
+		{"access lost to Yandex, which is off since: the consent is Google's", yandexRevoked, yandex, func(v *cardView) { link(v); v.yandexFolder = "" },
+			yandexLost, [][]string{{send}, {more}}},
+		{"access lost, no link to reconnect", yandexRevoked, yandex, nil, yandexLost, [][]string{{send}, {openYandex, more}}},
 		{"file gone", in(google, docsbot.SyncMissing, ""), google, nil,
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {btnReupload}, {more}}},
 
@@ -89,8 +98,7 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
 		{"another account, update failed: not the bot's to repeat", in(google, docsbot.SyncFailed, ""), google, func(v *cardView) { v.card.OtherAccount = true },
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
-		{"another account, access lost", in(google, docsbot.SyncFailed, docsbot.SyncReasonRevoked), google,
-			func(v *cardView) { v.card.OtherAccount, v.reconnectURL = true, "https://consent" },
+		{"another account, access lost", googleRevoked, google, func(v *cardView) { link(v); v.card.OtherAccount = true },
 			"⚠️ Копия на Google Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
 		{"another account, file gone", in(google, docsbot.SyncMissing, ""), google, func(v *cardView) { v.card.OtherAccount = true },
 			"⚠️ Файла нет на Google Диске. Документ остался в Telegram.", [][]string{{send}, {more}}},

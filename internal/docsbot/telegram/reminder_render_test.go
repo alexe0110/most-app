@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata" // Asia/Almaty on machines without a zone database
@@ -61,6 +62,53 @@ func TestRenderReminder(t *testing.T) {
 			require.Equal(t, tt.want, glyphs(text))
 			require.Equal(t, [][]string{{"Изменить дату"}, {"Когда напомнить"}, {"Удалить напоминание"}, {"К документу"}}, labels(kb))
 			require.Equal(t, []string{"d:rmd:d", "d:rml:d:20271231", "d:rmx:d", "d:cb:d"}, callbackDatas(kb.InlineKeyboard))
+		})
+	}
+}
+
+// A row is a date and a title. The query gives nothing else to tell equal rows
+// apart by, so they are numbered.
+func TestRenderUpcoming(t *testing.T) {
+	const back = "К категориям"
+	due := func(id, title string, y, m, d int) docsbot.UpcomingReminder {
+		return docsbot.UpcomingReminder{Reminder: docsbot.Reminder{DocID: docsbot.DocumentID(id), ExpiresOn: docsbot.Date{Year: y, Month: time.Month(m), Day: d}}, Title: title}
+	}
+	closed := due("c", "Виза", 2027, 1, 2) // already reminded of, its day is still ahead
+	closed.SentAt = time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	long := "Договор аренды квартиры на улице Абая"
+	tests := []struct {
+		name string
+		list []docsbot.UpcomingReminder
+		text string
+		rows [][]string
+		data []string
+	}{
+		{"none", nil, "<b>Ближайших сроков нет</b>", [][]string{{back}}, []string{"d:lb"}},
+		{"by date", []docsbot.UpcomingReminder{closed, due("a", "Полис", 2027, 12, 31), due("b", "<b>Полис</b>", 2028, 2, 29)},
+			"<b>Ближайшие сроки</b>",
+			[][]string{{"02.01.2027 · Виза"}, {"31.12.2027 · Полис"}, {"29.02.2028 · <b>Полис</b>"}, {back}},
+			[]string{"d:oc:c:u", "d:oc:a:u", "d:oc:b:u", "d:lb"}},
+		{"one title, two dates: the dates tell", []docsbot.UpcomingReminder{due("a", "Полис", 2027, 1, 1), due("b", "Полис", 2027, 1, 2)},
+			"<b>Ближайшие сроки</b>", [][]string{{"01.01.2027 · Полис"}, {"02.01.2027 · Полис"}, {back}}, []string{"d:oc:a:u", "d:oc:b:u", "d:lb"}},
+		{"one title, one date", []docsbot.UpcomingReminder{due("a", "Полис", 2027, 1, 1), due("b", "ПОЛИС", 2027, 1, 1), due("c", "ВНЖ", 2027, 1, 1)},
+			"<b>Ближайшие сроки</b>",
+			[][]string{{"01.01.2027 · Полис · №\u00a01"}, {"01.01.2027 · ПОЛИС · №\u00a02"}, {"01.01.2027 · ВНЖ"}, {back}},
+			[]string{"d:oc:a:u", "d:oc:b:u", "d:oc:c:u", "d:lb"}},
+		{"long titles equal once shortened", []docsbot.UpcomingReminder{due("a", long, 2027, 1, 1), due("b", strings.Replace(long, "квартиры", "офиса", 1), 2027, 1, 1)},
+			"<b>Ближайшие сроки</b>",
+			[][]string{{"01.01.2027 · Договор…це Абая · №\u00a01"}, {"01.01.2027 · Договор…це Абая · №\u00a02"}, {back}},
+			[]string{"d:oc:a:u", "d:oc:b:u", "d:lb"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, kb := renderUpcoming(tt.list)
+
+			require.Equal(t, "📅 "+tt.text, glyphs(text))
+			require.Equal(t, tt.rows, labels(kb))
+			require.Equal(t, tt.data, callbackDatas(kb.InlineKeyboard))
+			for _, row := range tt.rows {
+				require.LessOrEqual(t, utf8.RuneCountInString(row[0]), upcomingRunes, row[0])
+			}
 		})
 	}
 }

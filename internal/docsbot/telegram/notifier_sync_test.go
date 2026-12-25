@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 	"testing"
@@ -19,27 +20,36 @@ func TestNotifier_SyncOutcome(t *testing.T) {
 		name       string
 		sync       docsbot.SyncStatus
 		reason     string
+		chosen     docsbot.Provider // "" keeps Google
 		wantText   string
-		wantButton string
+		wantButton string // "" when nothing can mend it
 	}{
 		{name: "failed", sync: docsbot.SyncFailed, wantText: "Не удалось обновить файл на Google Диске. Изменения сохранены в Telegram.", wantButton: telegram.BtnRetrySync},
 		{name: "revoked", sync: docsbot.SyncFailed, reason: docsbot.SyncReasonRevoked,
 			wantText: "Нет доступа к Google Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Google.", wantButton: telegram.BtnReconnect},
+		{name: "revoked, another cloud is chosen: its consent would not help", sync: docsbot.SyncFailed, reason: docsbot.SyncReasonRevoked, chosen: docsbot.ProviderYandex,
+			wantText: "Нет доступа к Google Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Google."},
 		{name: "missing", sync: docsbot.SyncMissing, wantText: "Файла нет на Google Диске. Документ остался в Telegram.", wantButton: telegram.BtnReupload},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newNotifierEnv(t)
+			e.repo.Chosen = cmp.Or(tt.chosen, docsbot.ProviderGoogle)
+			n := telegram.NewNotifier(e.bot, e.notifierDeps(), telegram.WithNotifierYandexFolder("Most Files"))
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport,
 				BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1", SyncStatus: tt.sync, SyncReason: tt.reason,
 			})
 
-			require.NoError(t, e.n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
+			require.NoError(t, n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
 			require.Equal(t, "🪪 <b>Doc</b>\nПаспорт и ID\n\n⚠️ "+tt.wantText, telegram.Glyphs(sends[0].text))
+			if tt.wantButton == "" {
+				require.Equal(t, []string{"📤 " + telegram.BtnCardSend, "Google Диск", telegram.BtnCardMore}, telegram.Labels(t, sends[0].markup))
+				return
+			}
 			require.Contains(t, sends[0].markup, tt.wantButton)
 		})
 	}

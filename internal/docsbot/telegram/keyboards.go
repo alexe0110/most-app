@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 
@@ -9,28 +10,23 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 )
 
-// categoryRows lays category buttons out two per row, with «Другое» alone in the
-// last row.
-func categoryRows(cats []docsbot.Category, button func(docsbot.Category) models.InlineKeyboardButton) [][]models.InlineKeyboardButton {
+// pairRunes is the longest label of a button that shares its row (docs/texts.md).
+const pairRunes = 16
+
+// pairRows lays buttons out in their order, two per row. A label too long to
+// share a row takes one to itself, and so does a button left without a pair.
+func pairRows(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardButton {
 	var rows [][]models.InlineKeyboardButton
-	var line []models.InlineKeyboardButton
-	var other []models.InlineKeyboardButton
-	for _, c := range cats {
-		if c == docsbot.CatOther {
-			other = []models.InlineKeyboardButton{button(c)}
+	half := false // the last row has room for one more button
+	for _, btn := range buttons {
+		fits := utf8.RuneCountInString(btn.Text) <= pairRunes
+		if half && fits {
+			rows[len(rows)-1] = append(rows[len(rows)-1], btn)
+			half = false
 			continue
 		}
-		line = append(line, button(c))
-		if len(line) == 2 {
-			rows = append(rows, line)
-			line = nil
-		}
-	}
-	if len(line) > 0 {
-		rows = append(rows, line)
-	}
-	if other != nil {
-		rows = append(rows, other)
+		rows = append(rows, []models.InlineKeyboardButton{btn})
+		half = fits
 	}
 	return rows
 }
@@ -46,13 +42,11 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 			Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox)),
 		}})
 	}
-	rows = append(rows, categoryRows(docsbot.AllCategories, func(c docsbot.Category) models.InlineKeyboardButton {
-		return models.InlineKeyboardButton{
-			Text:         c.Label(),
-			CallbackData: docCB(action, id, string(c)),
-		}
-	})...)
-	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	categories := make([]models.InlineKeyboardButton, len(docsbot.AllCategories))
+	for i, c := range docsbot.AllCategories {
+		categories[i] = models.InlineKeyboardButton{Text: c.Label(), CallbackData: docCB(action, id, string(c))}
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, pairRows(categories)...)}
 }
 
 // pickerKeyboard is the category picker of a single new file. A file the

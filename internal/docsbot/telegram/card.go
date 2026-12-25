@@ -84,6 +84,17 @@ func storageLine(card docsbot.Card) string {
 	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc))
 }
 
+// needsUser reports a document whose cloud copy the user has to see to, by its
+// own state: the upload or an update failed or ended unknown, or the file is
+// gone. The card warns about each of them; it also warns about a copy of another
+// or an unknown account, which is no fault of the document.
+func needsUser(doc docsbot.Document) bool {
+	if doc.InDrive() {
+		return doc.SyncStatus == docsbot.SyncFailed || doc.SyncStatus == docsbot.SyncMissing
+	}
+	return doc.BackupStatus == docsbot.BackupFailed && doc.BackupReason != docsbot.BackupReasonIndependent
+}
+
 // copyLine is storageLine of a document with a copy recorded in cloud. A copy
 // of an account that is unknown or not the connected one is not the bot's to
 // follow, so whose it is goes before its sync state.

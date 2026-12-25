@@ -70,7 +70,7 @@ func cardKeyboards() keyboardList {
 		{ID: uuidDoc, Kind: docsbot.KindPhoto, Category: docsbot.CatInbox},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/webp", BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncMissing},
-		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonRevoked},
+		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonRevoked},
 		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "f1"},
 	} {
 		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999", "l:" + string(docsbot.CatInbox) + ":999"} {
@@ -101,12 +101,37 @@ func cardKeyboards() keyboardList {
 	return kbs
 }
 
+// listKeyboards is every keyboard of the catalog and the lists it leads to.
+func listKeyboards() keyboardList {
+	var kbs keyboardList
+	slug := docsbot.Category(longestSlug())
+	docs := []docsbot.Document{{ID: uuidDoc, Title: "t"}, {ID: uuidDoc, Title: strings.Repeat("Ж", docsbot.MaxTitleRunes), BackupStatus: docsbot.BackupFailed}}
+	docs = append(docs, docs...) // colliding titles, the longest one included
+	for _, n := range []int{1, 21, 999, 9999} {
+		c := everyCategory(n)
+		c.Inbox, c.Expiries = n, n
+		kbs.addRender(renderCatalog(c))
+	}
+	for _, p := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
+		kbs.addRender(renderCategoryPage(docsbot.CategoryPage{Category: slug, Page: 500, Pages: 999, Total: 9999, Docs: docs, Chosen: p, FolderID: "folder"}))
+	}
+	kbs.addRender(renderCategoryPage(docsbot.CategoryPage{Category: slug, Page: 1, Pages: 1}))
+	kbs.addRender(renderFound(docsbot.Found{Query: "q", Page: 999, More: true, Docs: docs}))
+	kbs.addRender(renderFound(docsbot.Found{Query: "q", Page: 1}))
+	var upcoming []docsbot.UpcomingReminder
+	for _, doc := range docs {
+		upcoming = append(upcoming, docsbot.UpcomingReminder{Reminder: docsbot.Reminder{DocID: doc.ID}, Title: doc.Title})
+	}
+	kbs.addRender(renderUpcoming(upcoming))
+	kbs.addRender(renderUpcoming(nil))
+	return kbs
+}
+
 // builtKeyboards is every inline keyboard the bot renders, with the worst-case
 // values the limits care about.
 func builtKeyboards() keyboardList {
-	slug := docsbot.Category(longestSlug())
 	token := tg.NewToken()
-	kbs := cardKeyboards()
+	kbs := append(cardKeyboards(), listKeyboards()...)
 
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
 		kbs.add(categoryKeyboard(action, uuidDoc))
@@ -123,19 +148,9 @@ func builtKeyboards() keyboardList {
 	kbs.add(statusKeyboard(docsbot.StatusMessageID(uuidDoc), statusTally{total: 3, done: 3, failed: 1}))
 	kbs.add(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{inlineToggleRow(true), inlineToggleRow(false)}})
 
-	kbs.addRender(renderCatalog(docsbot.Catalog{
-		Storage: docsbot.ProviderGoogle, NotInDrive: 1, Inbox: 1,
-		Counts: []docsbot.CategoryCount{{Category: slug, Count: 1}},
-	}))
-	kbs.addRender(renderCatalog(docsbot.Catalog{Inbox: 1, Expiries: 99}))
 	kbs.addRender(renderSettings(docsbot.SettingsView{Storage: docsbot.ProviderGoogle, Failed: 2, Retryable: 2, InlineEnabled: true}, "https://example.com/connect", true, screenInfo{}))
 	kbs.addRender(renderSettings(docsbot.SettingsView{}, "", false, screenInfo{clouds: []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex}}))
 	kbs.addRender(renderSettings(docsbot.SettingsView{Chosen: docsbot.ProviderYandex}, "https://example.com/connect", true, screenInfo{}))
-	kbs.addRender(renderCategoryPage(docsbot.CategoryPage{
-		Category: slug, Page: 500, Pages: 999, Total: 1, Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}},
-	}))
-	kbs.addRender(renderFound(docsbot.Found{Query: "q", Docs: []docsbot.Document{{ID: uuidDoc, Title: "t"}}}))
-	kbs.addRender(renderUpcoming([]docsbot.UpcomingReminder{{Reminder: docsbot.Reminder{DocID: uuidDoc}, Title: "t"}}))
 	return kbs
 }
 
@@ -196,15 +211,51 @@ func TestBuiltKeyboards_styles(t *testing.T) {
 	}
 }
 
-// Labels fit their row (docs/texts.md); an icon is not part of a label.
-func TestCardKeyboards_labelsFitTheirRow(t *testing.T) {
-	limits := map[int]int{1: 25, 2: 15, 3: 10}
-	for _, kb := range cardKeyboards() {
-		for _, row := range labels(kb) {
-			for _, label := range row {
-				require.LessOrEqual(t, utf8.RuneCountInString(label), limits[len(row)], "%q in a row of %d", label, len(row))
+// Labels fit their row (docs/texts.md); an icon is not part of a label. The name
+// of a document in a list has a limit of its own.
+func TestKeyboards_labelsFitTheirRow(t *testing.T) {
+	limits := map[int]int{1: 25, 2: pairRunes, 3: 10}
+	for _, kb := range append(cardKeyboards(), listKeyboards()...) {
+		for _, row := range kb.InlineKeyboard {
+			for _, btn := range row {
+				limit := limits[len(row)]
+				switch data, _ := parseCallback(btn.CallbackData); {
+				case data.action != actOpenCard || len(data.args) == 0:
+				case data.args[0] == "u":
+					limit = upcomingRunes
+				default:
+					limit = listTitleRunes
+				}
+				require.LessOrEqual(t, utf8.RuneCountInString(btn.Text), limit, "%q in a row of %d", btn.Text, len(row))
 			}
 		}
+	}
+}
+
+func TestPairRows(t *testing.T) {
+	const short, long = "Паспорт и ID · 9", "Паспорт и ID · 10" // 16 and 17 characters
+	tests := []struct {
+		name string
+		in   []string
+		want [][]string
+	}{
+		{"none", nil, [][]string{}},
+		{"one", []string{short}, [][]string{{short}}},
+		{"even", []string{"1", short, "3", "4"}, [][]string{{"1", short}, {"3", "4"}}},
+		{"odd: the last is alone", []string{"1", "2", "3"}, [][]string{{"1", "2"}, {"3"}}},
+		{"long first", []string{long, "2", "3"}, [][]string{{long}, {"2", "3"}}},
+		{"long second", []string{"1", long, "3", "4"}, [][]string{{"1"}, {long}, {"3", "4"}}},
+		{"long last", []string{"1", "2", long}, [][]string{{"1", "2"}, {long}}},
+		{"only long", []string{long, long}, [][]string{{long}, {long}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buttons []models.InlineKeyboardButton
+			for _, text := range tt.in {
+				buttons = append(buttons, models.InlineKeyboardButton{Text: text})
+			}
+			require.Equal(t, tt.want, buttonTexts(pairRows(buttons)))
+		})
 	}
 }
 

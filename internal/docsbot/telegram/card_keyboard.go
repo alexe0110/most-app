@@ -24,8 +24,8 @@ type cardView struct {
 	// status is the live upload status the card is drawn on, "" for any other
 	// card: a failed upload is repeated through its status message.
 	status docsbot.StatusMessageID
-	// reconnectURL is the consent link of the chosen cloud, for a card whose sync
-	// failed because access was lost; "" leaves such a card without the button.
+	// reconnectURL is the consent link that gives back the lost access to the
+	// copy, for a card that canReconnect; "" leaves the button out.
 	reconnectURL string
 	// yandexFolder is the app folder on Yandex Disk, "" when Yandex is off.
 	yandexFolder string
@@ -50,10 +50,8 @@ func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 	} else {
 		rows = append(rows, []models.InlineKeyboardButton{more})
 	}
-	if url := folderURL(v.card.Chosen, v.card.CategoryFolderID); url != "" {
-		rows = append(rows, []models.InlineKeyboardButton{
-			iconFolder.on(models.InlineKeyboardButton{Text: fmt.Sprintf(btnOpenFolder, cloudOf(v.card.Chosen).Loc), URL: url}),
-		})
+	if folder, ok := folderButton(v.card.Chosen, v.card.CategoryFolderID); ok {
+		rows = append(rows, []models.InlineKeyboardButton{folder})
 	}
 	if back := backFromOrig(v.orig); back != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnToList, CallbackData: back}})
@@ -76,17 +74,35 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 	case doc.SyncStatus == docsbot.SyncMissing:
 		return models.InlineKeyboardButton{Text: btnReupload, CallbackData: docCB(actRetry, doc.ID)}, true
 	case revoked(doc):
-		return models.InlineKeyboardButton{Text: btnReconnect, URL: v.reconnectURL}, v.reconnectURL != ""
+		return models.InlineKeyboardButton{Text: btnReconnect, URL: v.reconnectURL}, v.reconnectURL != "" && v.canReconnect()
 	}
 	btn := models.InlineKeyboardButton{Text: btnRetrySync, CallbackData: docCB(actRetrySync, doc.ID)}
 	return btn, doc.SyncStatus == docsbot.SyncFailed &&
 		doc.SyncReason != docsbot.SyncReasonManual && doc.SyncReason != docsbot.SyncReasonUncertain
 }
 
+// canReconnect reports that access to the copy was lost and the reconnect consent
+// gives it back. That consent opens the chosen cloud, Google Drive when there is
+// none or Yandex is off, and the copy may be in the other one.
+func (v cardView) canReconnect() bool {
+	consent := docsbot.ProviderGoogle
+	if v.card.Chosen == docsbot.ProviderYandex && v.yandexFolder != "" {
+		consent = docsbot.ProviderYandex
+	}
+	return revoked(v.card.Doc) && !v.card.OtherAccount && !v.card.Unverified && v.card.Doc.BackupProvider == consent
+}
+
 // revoked reports a failed sync caused by revoked storage access: retrying cannot
 // help until the user reconnects.
 func revoked(doc docsbot.Document) bool {
 	return doc.InDrive() && doc.SyncStatus == docsbot.SyncFailed && doc.SyncReason == docsbot.SyncReasonRevoked
+}
+
+// folderButton is the link to a category's folder id in the cloud p; false when
+// the folder is not known or the bot cannot link to it (cloudLinks).
+func folderButton(p docsbot.Provider, id string) (models.InlineKeyboardButton, bool) {
+	url := folderURL(p, id)
+	return iconFolder.on(models.InlineKeyboardButton{Text: fmt.Sprintf(btnOpenFolder, cloudOf(p).Loc), URL: url}), url != ""
 }
 
 // openButton is the link to a backed-up document's file or, on Yandex Disk, to

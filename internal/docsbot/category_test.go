@@ -62,6 +62,7 @@ func TestService_Catalog_foldsRetiredSlugs(t *testing.T) {
 		{Category: docsbot.CatOther, Count: 2},
 	}, cat.Counts, "Inbox is counted apart, never folded into Other")
 	require.Equal(t, 2, cat.Inbox)
+	require.Equal(t, 6, cat.Total(), "every saved document once")
 
 	page, err := svc.CategoryPage(t.Context(), user, docsbot.CatOther, 1)
 	require.NoError(t, err)

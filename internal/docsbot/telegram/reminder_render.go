@@ -67,22 +67,27 @@ func leadLabel(days int) string {
 	return fmt.Sprintf(textReminderLeadBefore, days, plural(days, pluralDayOne, pluralDayFew, pluralDayMany))
 }
 
-// renderUpcoming lists the upcoming expiries, soonest first, a card-opening
-// button per document, and the way back to the catalog.
+// upcomingRunes is the longest button of the upcoming expiries, its date
+// included: a phone cuts the end of a longer one, and with it the number that
+// tells equal rows apart.
+const upcomingRunes = 35
+
+// renderUpcoming lists the upcoming expiries (HTML), soonest first, a
+// card-opening button per document, and the way back to the catalog.
 func renderUpcoming(list []docsbot.UpcomingReminder) (string, *models.InlineKeyboardMarkup) {
 	text := textUpcomingTitle
 	if len(list) == 0 {
 		text = textUpcomingEmpty
 	}
-	rows := make([][]models.InlineKeyboardButton, 0, len(list)+1)
-	for _, r := range list {
-		rows = append(rows, []models.InlineKeyboardButton{{
-			Text:         formatDay(r.ExpiresOn) + " · " + truncateMiddle(r.Title, listTitleRunes),
-			CallbackData: docCB(actOpenCard, r.DocID, "u"),
-		}})
+	upcoming := make([]listRow, len(list))
+	for i, r := range list {
+		upcoming[i] = listRow{lead: formatDay(r.ExpiresOn) + " · ", title: r.Title}
 	}
-	rows = append(rows, []models.InlineKeyboardButton{{Text: btnBackToCats, CallbackData: docCB(actListBack, "")}})
-	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	rows := make([][]models.InlineKeyboardButton, 0, len(list)+1)
+	for i, label := range listLabels(upcoming, upcomingRunes) {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: docCB(actOpenCard, list[i].DocID, "u")}})
+	}
+	return iconCal.tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, toCatalogRow())}
 }
 
 // reminderDueKeyboard is the reminder's button: it opens the document's card,

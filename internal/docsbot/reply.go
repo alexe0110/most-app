@@ -103,18 +103,24 @@ type Card struct {
 	Reminder *Reminder
 }
 
-// Catalog lists categories with their saved-document counts. NotInDrive and
-// Storage drive the 📥 banner, shown only once cloud storage is connected.
+// Catalog lists categories with their saved-document counts.
 type Catalog struct {
 	// Counts holds the regular categories (AllCategories) that have documents.
 	Counts []CategoryCount
 	// Inbox counts the saved documents in CatInbox, shown apart from Counts.
-	Inbox      int
-	NotInDrive int
-	// Expiries counts the user's reminders whose expiry is today or later.
+	Inbox int
+	// Expiries counts the user's reminders whose expiry is today or later. They
+	// are a view: their documents are in Counts and Inbox already.
 	Expiries int
-	// Storage is the user's active cloud, "" when none is connected.
-	Storage Provider
+}
+
+// Total counts the user's saved documents, each once.
+func (c Catalog) Total() int {
+	n := c.Inbox
+	for _, cc := range c.Counts {
+		n += cc.Count
+	}
+	return n
 }
 
 // CategoryPage is one page of a category's documents.
@@ -124,27 +130,17 @@ type CategoryPage struct {
 	Page     int // 1-based
 	Pages    int
 	Total    int
-	// Storage is the user's active cloud, "" when none is connected.
-	Storage  Provider
 	FolderID string // the category's folder in the chosen cloud; empty if not created yet
 	// Chosen is the user's chosen cloud, connected or not ("" for none): where FolderID is.
 	Chosen Provider
-	// Account is the chosen cloud's account ("" unknown): a copy there in
-	// another account is marked as elsewhere.
-	Account AccountKey
 }
 
 // Found holds search results for a query. BlankQuery is set when the query was
 // empty after trimming: nothing was searched and the channel shows a hint.
-// Storage is the user's active cloud ("" when none is connected): the channel
-// marks each document's place (this cloud, another one, Telegram only) against it.
 type Found struct {
 	Query      string
 	Docs       []Document
 	BlankQuery bool
-	Storage    Provider
-	// Account is the active cloud's account, like CategoryPage.Account.
-	Account AccountKey
 	// Page is the 1-based page of matches Docs are, searchLimit per page; More
 	// reports matches after it. The total is not counted: only that more exist.
 	Page int

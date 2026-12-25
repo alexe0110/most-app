@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,41 @@ func TestCardText(t *testing.T) {
 			require.Equal(t, tt.want, glyphs(cardText(docsbot.Card{Doc: tt.doc, Chosen: docsbot.ProviderGoogle, Reminder: tt.rem})))
 		})
 	}
+}
+
+// A list marks a document that needs the user exactly when its card warns about
+// the state of the copy. A copy of another or an unknown account is a warning
+// of the card alone.
+func TestNeedsUser_agreesWithTheCard(t *testing.T) {
+	backups := []docsbot.BackupStatus{docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupBackedUp, docsbot.BackupFailed, docsbot.BackupTooLarge}
+	reasons := []docsbot.BackupReason{"", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
+		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent}
+	syncs := []docsbot.SyncStatus{"", docsbot.SyncOK, docsbot.SyncPending, docsbot.SyncFailed, docsbot.SyncMissing}
+	syncReasons := []string{"", docsbot.SyncReasonRevoked, docsbot.SyncReasonManual, docsbot.SyncReasonInFlight, docsbot.SyncReasonUncertain}
+	marked := map[string]bool{}
+	for _, backup := range backups {
+		for _, reason := range reasons {
+			if reason != "" && backup != docsbot.BackupFailed {
+				continue // only a failed upload has a reason
+			}
+			for _, sync := range syncs {
+				for _, syncReason := range syncReasons {
+					doc := docsbot.Document{BackupStatus: backup, BackupReason: reason, SyncStatus: sync, SyncReason: syncReason, BackupProvider: docsbot.ProviderYandex}
+					state := fmt.Sprintf("%s/%s, %s/%s", backup, reason, sync, syncReason)
+					warns := func(card docsbot.Card) bool { return strings.HasPrefix(storageLine(card), iconWarn.tag()) }
+
+					require.Equal(t, warns(docsbot.Card{Doc: doc}), needsUser(doc), state)
+					if needsUser(doc) {
+						marked[string(backup)+"/"+string(sync)] = true
+						require.True(t, warns(docsbot.Card{Doc: doc, OtherAccount: true}), state)
+						require.True(t, warns(docsbot.Card{Doc: doc, Unverified: true}), state)
+					}
+				}
+			}
+		}
+	}
+	require.True(t, marked["backed_up/missing"] && marked["backed_up/failed"] && marked["failed/"], "%v", marked)
+	require.False(t, marked["backed_up/pending"] || marked["none/"] || marked["too_large/"] || marked["uploading/"], "%v", marked)
 }
 
 func TestFileType(t *testing.T) {

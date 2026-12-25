@@ -237,17 +237,18 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	var url string
-	if revoked(card.Doc) && !card.OtherAccount && !card.Unverified {
-		var uErr error
-		if url, uErr = n.auth.AuthURL(ctx, string(user), docsbot.BotName); uErr != nil {
+	// The card goes out as a new message: no folder row, it would push the actions down.
+	card.CategoryFolderID = ""
+	v := cardView{card: card, yandexFolder: n.yandexFolder}
+	if v.canReconnect() {
+		url, uErr := n.auth.AuthURL(ctx, string(user), docsbot.BotName)
+		if uErr != nil {
 			n.log.ErrorContext(ctx, "build auth url", "err", uErr)
 			url = ""
 		}
+		v.reconnectURL = url
 	}
-	// The card goes out as a new message: no folder row, it would push the actions down.
-	card.CategoryFolderID = ""
-	kb := cardView{card: card, reconnectURL: url, yandexFolder: n.yandexFolder}.keyboard()
+	kb := v.keyboard()
 	if current, err := n.noticeCurrent(ctx, user, false); err != nil || !current {
 		return err
 	}

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -85,6 +87,39 @@ func TestInline_ownDocuments(t *testing.T) {
 	require.Equal(t, "Справки · PDF", byID[string(pdf.ID)].Description)
 	for _, r := range res {
 		require.Empty(t, r.Caption)
+	}
+}
+
+// Inline results show in other chats: full titles, equal ones left as they are,
+// and no icon, whatever the state of the cloud copy.
+func TestInline_resultsArePlain(t *testing.T) {
+	long := strings.Repeat("Договор ", 12)
+	want := `[{"type":"photo","id":"p","photo_file_id":"f-p","title":"Полис","description":"Страховки · Фото · 2` + "\u00a0" + `КБ"},` +
+		`{"type":"document","id":"d","title":"Полис","document_file_id":"f-d","description":"Страховки · PDF"},` +
+		`{"type":"document","id":"h","title":"\u003cb\u003eПолис\u003c/b\u003e \u0026 Ко","document_file_id":"f-h","description":"Входящие"},` +
+		`{"type":"document","id":"l","title":"Полис ` + long + `","document_file_id":"f-l","description":"Другое"}]`
+	for _, custom := range []bool{true, false} {
+		t.Run(fmt.Sprintf("custom emoji %t", custom), func(t *testing.T) {
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true}, telegram.WithCustomEmoji(custom))
+			now := time.Now()
+			for i, doc := range []docsbot.Document{
+				{ID: "p", Kind: docsbot.KindPhoto, Category: docsbot.CatInsurance, Title: "Полис", FileSize: 2048, BackupStatus: docsbot.BackupFailed},
+				{ID: "d", Kind: docsbot.KindDocument, Category: docsbot.CatInsurance, Title: "Полис", MIME: "application/pdf",
+					BackupStatus: docsbot.BackupBackedUp, RemoteID: "r", SyncStatus: docsbot.SyncMissing},
+				{ID: "h", Kind: docsbot.KindDocument, Category: docsbot.CatInbox, Title: "<b>Полис</b> & Ко"},
+				{ID: "l", Kind: docsbot.KindDocument, Category: docsbot.CatOther, Title: "Полис " + long},
+			} {
+				doc.UserID, doc.Status, doc.TgFileID = docsbottest.TestUserID, docsbot.StatusSaved, "f-"+string(doc.ID)
+				doc.CreatedAt = now.Add(-time.Duration(i) * time.Minute) // the order of the results
+				repo.Seed(doc)
+			}
+			inlineOn(repo)
+
+			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), inlineUpdate(""))
+
+			require.Len(t, sent.inlines, 1)
+			require.Equal(t, want, sent.inlines[0].Get("results"))
+		})
 	}
 }
 

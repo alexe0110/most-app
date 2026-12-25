@@ -79,19 +79,19 @@ func (d *docs) editCatalog(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 
 // onListCat opens (or pages) a category, editing the list message in place.
 func (d *docs) onListCat(ctx context.Context, b *bot.Bot, p press) {
-	user := p.user
-	if len(p.data.args) < 2 {
-		return
-	}
-	cat, ok := docsbot.ParseCategory(p.data.args[0])
-	if !ok {
-		return
-	}
-	page, _ := strconv.Atoi(p.data.args[1])
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
+	user, chatID, msgID := p.user, p.chatID, p.msgID
+	cat, ok := p.data.category()
+	if !ok { // a retired category or a garbled button
+		d.editCatalog(ctx, b, user, chatID, msgID)
+		return
+	}
+	page := 1
+	if len(p.data.args) > 1 {
+		page, _ = strconv.Atoi(p.data.args[1]) // garbled: CategoryPage shows the first page
+	}
 	cp, err := d.svc.CategoryPage(ctx, user, cat, page)
 	if err != nil {
 		d.fail(ctx, b, chatID, "category page", err)
@@ -117,7 +117,7 @@ func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
 }
 
 // onSearchBack shows a page of the user's last search in place of the message:
-// the pager of the results and "Назад" of a card opened from them.
+// the pager of the results and «К списку» of a card opened from them.
 func (d *docs) onSearchBack(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return

@@ -346,6 +346,7 @@ func TestService_UpcomingReminders(t *testing.T) {
 	catalog, err := e.svc.Catalog(t.Context(), user)
 	require.NoError(t, err)
 	require.Equal(t, 12, catalog.Expiries)
+	require.Equal(t, 13, catalog.Total(), "an expiry adds no document")
 }
 
 // A reminder whose instant is exactly now is not ahead: it is refused, so no

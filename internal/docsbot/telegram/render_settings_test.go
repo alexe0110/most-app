@@ -176,3 +176,11 @@ func TestRenderSettings_checkCopiesButton(t *testing.T) {
 		})
 	}
 }
+
+// cloudIf is the active cloud of a connected user (Google), "" otherwise.
+func cloudIf(connected bool) docsbot.Provider {
+	if connected {
+		return docsbot.ProviderGoogle
+	}
+	return ""
+}

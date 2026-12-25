@@ -1,9 +1,14 @@
 package telegram
 
 import (
+	"encoding/json"
 	"log/slog"
+	"slices"
+	"testing"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -60,7 +65,9 @@ const (
 	BtnReportProblem         = btnReportProblem
 	TextAlbumDuplicates      = textAlbumDuplicates
 	TextCatalogEmpty         = textCatalogEmpty
+	TextCatalogCount         = textCatalogCount
 	TextCatalogTitle         = textCatalogTitle
+	TextCategoryEmpty        = textCategoryEmpty
 	TextCategoryTitle        = textCategoryTitle
 	TextConnectIntro         = textConnectIntro
 	TextConnectLater         = textConnectLater
@@ -96,8 +103,9 @@ const (
 	TextExpiryPast           = textExpiryPast
 	TextReminderLeadGone     = textReminderLeadGone
 	TextReminderDue          = textReminderDue
+	TextUpcomingEmpty        = textUpcomingEmpty
 	TextUpcomingTitle        = textUpcomingTitle
-	TextUpcomingCount        = textUpcomingCount
+	TextUpcoming             = textUpcoming
 )
 
 // Cloud names by case, for the texts that take one through %s.
@@ -127,6 +135,15 @@ func NewScreens(b *bot.Bot, log *slog.Logger, customEmoji bool) Screens {
 
 // Glyphs is a screen's text with ordinary emoji in place of the custom ones.
 func Glyphs(text string) string { return glyphs(text) }
+
+// Labels are the button texts of a sent keyboard, with ordinary emoji in place
+// of the custom ones.
+func Labels(t *testing.T, markup string) []string {
+	t.Helper()
+	var kb models.InlineKeyboardMarkup
+	require.NoError(t, json.Unmarshal([]byte(markup), &kb))
+	return slices.Concat(labels(&kb)...)
+}
 
 // TextError is the generic error text.
 const TextError = textError
