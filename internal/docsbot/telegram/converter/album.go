@@ -11,7 +11,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
-	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -49,18 +49,18 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	}
 	var declared int64
 	for _, img := range album.images {
-		if img.Size > maxAlbumBytes-declared {
-			declared = maxAlbumBytes + 1
+		if img.Size > fileop.MaxPhotosBytes-declared {
+			declared = fileop.MaxPhotosBytes + 1
 			break
 		}
 		declared += max(0, img.Size)
 	}
 	switch {
-	case len(album.images) > maxAlbumPages:
-		c.out(b).Send(ctx, chatID, fmt.Sprintf(textAlbumTooMany, maxAlbumPages)) // the buttons stay: save one by one
+	case len(album.images) > fileop.MaxPhotos:
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textAlbumTooMany, fileop.MaxPhotos)) // the buttons stay: save one by one
 		return
-	case declared > maxAlbumBytes:
-		c.out(b).Send(ctx, chatID, fmt.Sprintf(textAlbumTooBig, maxAlbumBytes>>20))
+	case declared > fileop.MaxPhotosBytes:
+		c.out(b).Send(ctx, chatID, fmt.Sprintf(textAlbumTooBig, fileop.MaxPhotosBytes>>20))
 		return
 	}
 	ctx, done, admitted := c.admit(ctx, b, chatID, tgUser, admission.Batch)
@@ -79,39 +79,37 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 		choice = p.msg.ReplyMarkup
 	}
 	msgID := c.show(ctx, b, chatID, p.msgID, textConvertProgress, nil)
-	pages := make([][]byte, 0, len(album.images))
-	var total int
-	dlCtx, cancel := context.WithTimeout(ctx, photosDownloadBudget)
-	defer cancel()
-	for _, img := range album.images {
-		data, err := c.downloadLimited(dlCtx, img.FileID, maxAlbumBytes-total)
-		if errors.Is(err, tg.ErrFileTooLarge) {
-			c.albums.put(token, tgUser, album)
-			c.show(ctx, b, chatID, msgID, fmt.Sprintf(textAlbumTooBig, maxAlbumBytes>>20), choice)
-			return
-		}
-		if err != nil {
-			c.log.ErrorContext(ctx, "convert download album image", "err", err, "user_id", user)
-			c.albums.put(token, tgUser, album) // let the user retry
-			c.show(ctx, b, chatID, msgID, textConvertDownloadFailed, choice)
-			return
-		}
-		total += len(data)
-		pages = append(pages, data)
+	fileIDs := make([]string, len(album.images))
+	for i, img := range album.images {
+		fileIDs[i] = img.FileID
 	}
-	ictx, cancelImage := context.WithTimeout(ctx, imageTimeout)
-	pdf, err := convert.ImagesToPDF(ictx, pages)
-	cancelImage()
+	photos, err := tg.DownloadAllAdmitted(ctx, c.files, fileIDs, fileop.MaxPhotosBytes)
+	if errors.Is(err, tg.ErrFileTooLarge) {
+		c.albums.put(token, tgUser, album)
+		c.show(ctx, b, chatID, msgID, fmt.Sprintf(textAlbumTooBig, fileop.MaxPhotosBytes>>20), choice)
+		return
+	}
 	if err != nil {
-		c.log.ErrorContext(ctx, "convert album to pdf", "err", err, "user_id", user, "pages", len(pages))
+		c.log.ErrorContext(ctx, "convert download album image", "err", err, "user_id", user)
+		c.albums.put(token, tgUser, album) // let the user retry
+		c.show(ctx, b, chatID, msgID, textConvertDownloadFailed, choice)
+		return
+	}
+	pdf, err := fileop.PhotosToPDF(ctx, photos)
+	if err != nil {
+		c.log.ErrorContext(ctx, "convert album to pdf", "err", err, "user_id", user, "pages", len(photos))
 		c.albums.put(token, tgUser, album)
 		c.show(ctx, b, chatID, msgID, convertErrorText(err), choice)
 		return
 	}
-	c.log.InfoContext(ctx, "album converted", "user_id", user, "pages", len(pages), "in_bytes", total, "out_bytes", len(pdf))
+	total := 0
+	for _, photo := range photos {
+		total += len(photo)
+	}
+	c.log.InfoContext(ctx, "album converted", "user_id", user, "pages", pdf.Pages, "in_bytes", total, "out_bytes", len(pdf.Data))
 
 	name := scanName(c.now())
-	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: pdf, kind: resultPDF}) {
+	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, file: pdf, kind: resultPDF}) {
 		c.show(ctx, b, chatID, msgID, textSendFailed, c.reportable(textSendFailed, choice, scenarioAlbum))
 		c.albums.put(token, tgUser, album)
 		return

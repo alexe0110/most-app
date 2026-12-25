@@ -24,7 +24,9 @@ import (
 // password, so the file still reads in full.
 func encryptedPDF(t *testing.T, userPW string) []byte {
 	t.Helper()
-	conf := model.NewDefaultConfiguration()
+	// The default configuration reads pdfcpu's global state, which convert sets up in
+	// parallel tests.
+	conf := model.NewStatelessConfiguration()
 	conf.UserPW, conf.OwnerPW = userPW, "owner-pw"
 	var out bytes.Buffer
 	require.NoError(t, api.Encrypt(t.Context(), bytes.NewReader(fixtureFile(t, "word.pdf")), &out, conf))
@@ -180,6 +182,8 @@ func TestInfoFlow_keepCleanedRecordsWhatTheCopyIs(t *testing.T) {
 		pages, width, height int
 	}{
 		{"word.pdf", "application/pdf", pages, 0, 0},
+		{"pdf_ironpdf.pdf", "application/pdf", 4, 0, 0},
+		{"gps.heic", "image/heic", 0, 0, 0}, // the size of a HEIC is not read from its header
 		{"gps.jpg", "image/jpeg", 0, jpgW, jpgH},
 		{"text.png", "image/png", 0, pngW, pngH},
 		{"exif.webp", "image/webp", 0, webpW, webpH},

@@ -47,6 +47,8 @@ linters:
               desc: "domain must not depend on OAuth"
             - pkg: github.com/alexe0110/most-app/internal/platform/convert
               desc: "domain must not depend on the file converter"
+            - pkg: github.com/alexe0110/most-app/internal/platform/fileop
+              desc: "domain must not depend on the file converter"
             - pkg: github.com/jackc/pgx
               desc: "domain must not depend on the database driver"
             - pkg: github.com/riverqueue/river
@@ -145,6 +147,17 @@ linters:
           deny:
             - pkg: github.com/alexe0110/most-app/internal/platform/stars/starstest
               desc: "starstest holds test fixtures; import it from _test.go files only"
+        fileop:
+          list-mode: lax
+          files:
+            - "**/internal/platform/fileop/*.go"
+          allow:
+            - github.com/alexe0110/most-app/internal/platform/convert$ # the engine it wraps
+          deny:
+            - pkg: github.com/go-telegram/bot
+              desc: "fileop is bytes in, result out: downloads are platform/tg, texts and names are the bots'"
+            - pkg: github.com/alexe0110/most-app/internal/platform/
+              desc: "fileop only wraps platform/convert; the slot and the downloads are the caller's"
         docsbotalone:
           list-mode: lax
           files:

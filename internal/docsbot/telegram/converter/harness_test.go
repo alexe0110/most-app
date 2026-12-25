@@ -67,6 +67,8 @@ type sentDocument struct {
 	filename string
 	data     []byte
 	caption  string
+	// textsBefore is how many messages the bot had sent before it.
+	textsBefore int
 }
 
 // logBuffer is a slog sink the tests can read while handlers still write.
@@ -321,7 +323,7 @@ func (h *convHarness) captureDocument(t testing.TB, r *http.Request) int {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.docs = append(h.docs, sentDocument{filename: header.Filename, data: data, caption: r.FormValue("caption")})
+	h.docs = append(h.docs, sentDocument{filename: header.Filename, data: data, caption: r.FormValue("caption"), textsBefore: len(h.texts)})
 	h.docMarkups = append(h.docMarkups, r.FormValue("reply_markup"))
 	return len(h.docs) - 1
 }

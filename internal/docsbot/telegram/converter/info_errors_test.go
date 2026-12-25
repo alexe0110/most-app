@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 )
 
 func wrapped(err error) error { return fmt.Errorf("operation: %w", err) }
@@ -26,13 +27,13 @@ func TestMetaFailure_namesTheClassOfTheError(t *testing.T) {
 		{"encrypted", wrapped(convert.ErrEncrypted), "encrypted"},
 		{"timeout", wrapped(convert.ErrTimeout), "timeout"},
 		{"unreadable", wrapped(convert.ErrUnreadable), "unreadable"},
-		{"nothing to clean", wrapped(errNothingToClean), "nothing_to_clean"},
-		{"owner password", wrapped(errOwnerPassword), "encrypted"},
-		{"signed", wrapped(errSigned), "signed"},
-		{"clean failed on a readable file", stripError(wrapped(convert.ErrUnreadable)), "clean_failed"},
-		{"still dirty", wrapped(errStillDirty), "still_dirty"},
-		{"copy unreadable", fmt.Errorf("%w: %w", errVerifyFailed, convert.ErrUnreadable), "verify_failed"},
-		{"copy of another type", fmt.Errorf("%w: %w", errVerifyFailed, convert.ErrUnsupportedFormat), "verify_failed"},
+		{"nothing to clean", wrapped(fileop.ErrNothingToClean), "nothing_to_clean"},
+		{"owner password", wrapped(fileop.ErrOwnerPassword), "encrypted"},
+		{"signed", wrapped(fileop.ErrSigned), "signed"},
+		{"clean failed on a readable file", fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrUnreadable), "clean_failed"},
+		{"still dirty", wrapped(fileop.ErrStillDirty), "still_dirty"},
+		{"copy unreadable", fmt.Errorf("%w: %w", fileop.ErrVerifyFailed, convert.ErrUnreadable), "verify_failed"},
+		{"copy of another type", fmt.Errorf("%w: %w", fileop.ErrVerifyFailed, convert.ErrUnsupportedFormat), "verify_failed"},
 		{"anything else", errors.New("boom"), "other"},
 	}
 	for _, tt := range tests {
@@ -57,12 +58,13 @@ func TestInfoErrorText_mapsEachErrorToItsText(t *testing.T) {
 		{"encrypted", wrapped(convert.ErrEncrypted), textInfoEncrypted},
 		{"timeout", wrapped(convert.ErrTimeout), textPDFTimeout},
 		{"unreadable", wrapped(convert.ErrUnreadable), textInfoUnreadable},
-		{"nothing to clean", wrapped(errNothingToClean), textInfoClean},
-		{"owner password", wrapped(errOwnerPassword), textInfoEncryptedOwner},
-		{"signed", wrapped(errSigned), textInfoSigned},
-		{"clean failed: the original is not called broken", stripError(wrapped(convert.ErrUnreadable)), textInfoCleanFailed},
-		{"still dirty", wrapped(errStillDirty), textInfoStillDirty},
-		{"copy unreadable: the original is not called broken", fmt.Errorf("%w: %w", errVerifyFailed, convert.ErrUnreadable), textInfoVerifyFailed},
+		{"nothing to clean", wrapped(fileop.ErrNothingToClean), textInfoClean},
+		{"owner password", wrapped(fileop.ErrOwnerPassword), textInfoEncryptedOwner},
+		{"signed", wrapped(fileop.ErrSigned), textInfoSigned},
+		{"clean failed: the original is not called broken", fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrUnreadable), textInfoCleanFailed},
+		{"clean failed: the copy is too large to send", fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrOutputTooLarge), textMediaOutputTooLarge},
+		{"still dirty", wrapped(fileop.ErrStillDirty), textInfoStillDirty},
+		{"copy unreadable: the original is not called broken", fmt.Errorf("%w: %w", fileop.ErrVerifyFailed, convert.ErrUnreadable), textInfoVerifyFailed},
 		{"anything else", errors.New("boom"), textInfoUnreadable},
 	}
 	for _, tt := range tests {
@@ -88,12 +90,12 @@ func TestCleanErrorKeyboard(t *testing.T) {
 		{"unsupported", wrapped(convert.ErrUnsupportedFormat), false},
 		{"too large", wrapped(convert.ErrFileTooLarge), false},
 		{"encrypted", wrapped(convert.ErrEncrypted), false},
-		{"owner password", wrapped(errOwnerPassword), false},
-		{"signed", wrapped(errSigned), false},
-		{"nothing to clean", wrapped(errNothingToClean), false},
-		{"clean failed", stripError(wrapped(convert.ErrUnreadable)), false},
-		{"still dirty", wrapped(errStillDirty), false},
-		{"verify failed", fmt.Errorf("%w: %w", errVerifyFailed, convert.ErrUnreadable), false},
+		{"owner password", wrapped(fileop.ErrOwnerPassword), false},
+		{"signed", wrapped(fileop.ErrSigned), false},
+		{"nothing to clean", wrapped(fileop.ErrNothingToClean), false},
+		{"clean failed", fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrUnreadable), false},
+		{"still dirty", wrapped(fileop.ErrStillDirty), false},
+		{"verify failed", fmt.Errorf("%w: %w", fileop.ErrVerifyFailed, convert.ErrUnreadable), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

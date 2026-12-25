@@ -11,6 +11,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/feedback"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -52,7 +53,7 @@ func (d *docs) collectAlbum(ctx context.Context, b *bot.Bot, m *models.Message, 
 	}
 	caption := captionTitle(m.Caption)
 	detached := tg.AlbumContext(ctx) // the flush outlives this update's request
-	isImage := in.Kind == docsbot.KindPhoto || converter.SupportedImageMIME(in.MIME)
+	isImage := in.Kind == docsbot.KindPhoto || fileop.SupportedImageMIME(in.MIME)
 	d.albums.Add(fmt.Sprintf("%s:%s", user, group), func(st *albumState) {
 		st.chatID, st.user, st.tgUser, st.group = chatID, user, tgUser, group
 		if st.caption == "" {

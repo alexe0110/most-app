@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,13 +15,8 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
-)
-
-// Limits of an album PDF.
-const (
-	maxAlbumPages = 20
-	maxAlbumBytes = tg.MaxFileBytes // all pages together
 )
 
 // Quick operations of the menu.
@@ -34,20 +28,7 @@ const (
 	opJPG       = "jpg" // WEBP -> JPEG, no compression
 )
 
-const (
-	maxLimitKB = 20 * 1_024 // largest custom target, in KB
-	// photosDownloadBudget caps all downloads of one PDF from photos together.
-	photosDownloadBudget = 80 * time.Second
-	// imageTimeout bounds one image operation (decode, compress, build a PDF); like
-	// pdfTimeout it keeps a pathological file from holding a worker.
-	imageTimeout = 20 * time.Second
-)
-
-// FileDownloader fetches a Telegram file's bytes and content type by file_id.
-// Declared here, at the consumer; platform/tg.Bot implements it.
-type FileDownloader interface {
-	DownloadLimited(ctx context.Context, fileID string, limit int) (data []byte, mime string, err error)
-}
+const maxLimitKB = 20 * 1_024 // largest custom target, in KB
 
 // SavedView shows the docs side of a saved result: cards, the category picker and
 // limit notices. Declared here, at the consumer; the docs adapter implements it.
@@ -82,13 +63,13 @@ type Deps struct {
 	Log      *slog.Logger
 	Media    *admission.Budget
 	Svc      *docsbot.Service
-	Files    FileDownloader
+	Files    tg.FileDownloader
 	Saved    SavedView
 	Problems ProblemReporter
 }
 
 // Converter runs the /convert dialogue. State lives in sessions; the image work
-// is done by platform/convert.
+// is done by platform/fileop.
 type Converter struct {
 	log      *slog.Logger
 	sessions *sessionStore
@@ -96,7 +77,7 @@ type Converter struct {
 	albums   *tokenMap[convAlbum]
 	cleaned  *tokenMap[cleanedCopy]
 	now      func() time.Time
-	files    FileDownloader
+	files    tg.FileDownloader
 	media    *admission.Budget
 
 	// inflight holds the menu messages (chatID:msgID) whose operation is running,
@@ -286,7 +267,7 @@ func Convertible(doc docsbot.Document) bool {
 	if doc.Kind == docsbot.KindPhoto {
 		return true
 	}
-	return doc.Kind == docsbot.KindDocument && (SupportedImageMIME(doc.MIME) || IsPDF(doc))
+	return doc.Kind == docsbot.KindDocument && (fileop.SupportedImageMIME(doc.MIME) || IsPDF(doc))
 }
 
 // isWebP reports whether the document is a WEBP image.
@@ -305,35 +286,9 @@ func IsPDF(doc docsbot.Document) bool {
 	return doc.Kind == docsbot.KindDocument && doc.MIME == mimePDF
 }
 
-// SupportedImageMIME reports whether we can decode this MIME type.
-func SupportedImageMIME(mime string) bool {
-	switch mime {
-	case "image/jpeg", "image/jpg", mimePNG, "image/webp":
-		return true
-	default:
-		return false
-	}
-}
-
-// unsupportedImage reports a modern image format we know but can't decode:
-// HEIC/HEIF/AVIF, by MIME type or, when the MIME is missing or generic, by file
-// extension.
-func unsupportedImage(mime, name string) bool {
-	switch mime {
-	case "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/avif":
-		return true
-	case "", "application/octet-stream":
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".heic", ".heif", ".avif":
-			return true
-		}
-	}
-	return false
-}
-
 // unsupportedText is the refusal for a stored document the converter can't take.
 func unsupportedText(doc docsbot.Document) string {
-	if unsupportedImage(doc.MIME, doc.Title) {
+	if fileop.KnownUndecodableImage(doc.MIME, doc.Title) {
 		return textConvertFormatNotSupported
 	}
 	return textConvertUnsupported

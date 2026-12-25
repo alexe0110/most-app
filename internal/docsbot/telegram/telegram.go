@@ -10,6 +10,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/admission"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // Authorizer builds a cloud's consent URL for a user. Declared here, at the
@@ -26,7 +27,7 @@ type Deps struct {
 	Log   *slog.Logger
 	Svc   *docsbot.Service
 	Auth  Authorizer
-	Files converter.FileDownloader
+	Files tg.FileDownloader
 	Media *admission.Budget
 }
 

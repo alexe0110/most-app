@@ -12,6 +12,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -23,30 +24,13 @@ type cleanedCopy struct {
 	file      docsbot.IncomingFile
 }
 
-// cleanRefusal says why a file is not cleaned, nil when it can be: without
-// metadata the inspector knows there is nothing to remove, an encrypted PDF
-// can't be rewritten, and a rewrite would break the signature of a signed one.
-func cleanRefusal(info convert.FileInfo) error {
-	switch {
-	case info.NeedsPassword:
-		return convert.ErrEncrypted
-	case info.Clean():
-		return errNothingToClean
-	case info.Encrypted:
-		return errOwnerPassword
-	case info.Signed:
-		return errSigned
-	}
-	return nil
-}
-
 // canClean reports whether the info screen offers «🧹 Очистить».
-func canClean(info convert.FileInfo) bool { return cleanRefusal(info) == nil }
+func canClean(info convert.FileInfo) bool { return fileop.CleanRefusal(info) == nil }
 
 // withheldNote tells on the info screen why a file with metadata has no «🧹
 // Очистить»; "" when it has one or the screen already says why.
 func withheldNote(info convert.FileInfo) string {
-	if err := cleanRefusal(info); errors.Is(err, errOwnerPassword) || errors.Is(err, errSigned) {
+	if err := fileop.CleanRefusal(info); errors.Is(err, fileop.ErrOwnerPassword) || errors.Is(err, fileop.ErrSigned) {
 		return infoErrorText(err)
 	}
 	return ""
@@ -91,26 +75,26 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 		fail("inspect file", err)
 		return
 	}
-	if err := cleanRefusal(before); err != nil {
+	if err := fileop.CleanRefusal(before); err != nil {
 		c.log.InfoContext(ctx, "file not cleaned", "user_id", p.user, "doc_id", id, "format", before.Type,
 			"reason", metaFailure(err))
 		c.show(ctx, b, chatID, msgID, infoErrorText(err), cleanErrorKeyboard(id, err))
 		return
 	}
-	cleaned, after, err := cleanCopy(ctx, data, before)
+	cleaned, after, err := fileop.Clean(ctx, data, before)
 	if err != nil {
 		fail("clean file", err, "format", before.Type)
 		return
 	}
 
 	name := resultFileName(doc.Title, nameFallbackDocument, nameTagClean, fileExt(before.Type))
-	file := cleanedFile{name: name, caption: cleanedCaption(before, after), data: cleaned, pages: pdfPageCount(after), sourceDoc: id}
+	file := cleanedFile{name: name, caption: cleanedCaption(before, after), file: cleaned, sourceDoc: id}
 	if !c.sendCleaned(ctx, b, chatID, p.tgUser, file) {
 		c.show(ctx, b, chatID, msgID, textSendFailed, c.reportable(textSendFailed, infoKeyboard(id, true), scenarioInfo))
 		return
 	}
 	c.log.InfoContext(ctx, "file cleaned", "user_id", p.user, "doc_id", id, "format", before.Type,
-		"in_bytes", len(data), "out_bytes", len(cleaned))
+		"in_bytes", len(data), "out_bytes", len(cleaned.Data))
 	c.track(ctx, docsbot.EventFileCleaned, before.Type)
 	c.finish(ctx, b, chatID, msgID)
 }
@@ -118,8 +102,7 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 // cleanedFile is a cleaned copy ready to be sent.
 type cleanedFile struct {
 	name, caption string
-	data          []byte
-	pages         int // 0 when unknown or not a PDF
+	file          fileop.Result
 	sourceDoc     docsbot.DocumentID
 }
 
@@ -129,7 +112,7 @@ type cleanedFile struct {
 func (c *Converter) sendCleaned(ctx context.Context, b *bot.Bot, chatID, tgUser int64, f cleanedFile) bool {
 	params := &bot.SendDocumentParams{
 		ChatID:   chatID,
-		Document: &models.InputFileUpload{Filename: f.name, Data: bytes.NewReader(f.data)},
+		Document: &models.InputFileUpload{Filename: f.name, Data: bytes.NewReader(f.file.Data)},
 		Caption:  f.caption,
 	}
 	user, haveUser := userID(ctx)
@@ -149,18 +132,7 @@ func (c *Converter) sendCleaned(ctx context.Context, b *bot.Bot, chatID, tgUser 
 		c.removeKeyboard(ctx, b, chatID, msg)
 		return true
 	}
-	width, height := 0, 0
-	if w, h, ok := convert.ImageSize(f.data); ok { // header only; other formats stay unknown
-		width, height = w, h
-	}
-	c.cleaned.put(token, tgUser, cleanedCopy{
-		user: user, sourceDoc: f.sourceDoc,
-		file: docsbot.IncomingFile{
-			Kind: docsbot.KindDocument, FileID: msg.Document.FileID, FileUniqueID: msg.Document.FileUniqueID,
-			Title: docsbot.TrimExt(f.name), FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType,
-			PageCount: f.pages, Width: width, Height: height,
-		},
-	})
+	c.cleaned.put(token, tgUser, cleanedCopy{user: user, sourceDoc: f.sourceDoc, file: sentFile(msg.Document, f.name, f.file)})
 	return true
 }
 

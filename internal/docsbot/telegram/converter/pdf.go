@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -12,11 +11,9 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
-
-// pdfTimeout bounds one PDF operation; a pathological file must not hold a worker.
-const pdfTimeout = 20 * time.Second
 
 // onPDFSource takes the PDF a user sends after «Действия с PDF» and offers the
 // operations.
@@ -40,9 +37,7 @@ func (c *Converter) onPDFSource(ctx context.Context, b *bot.Bot, update *models.
 		c.out(b).Send(ctx, chatID, textConvertDownloadFailed)
 		return
 	}
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	pages, err := convert.PageCount(pctx, data)
+	pages, err := fileop.PageCount(ctx, data)
 	if err != nil {
 		c.out(b).Send(ctx, chatID, pdfErrorText(err))
 		return
@@ -125,9 +120,7 @@ func (c *Converter) applyRange(ctx context.Context, b *bot.Bot, update *models.U
 		return
 	}
 
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	out, err := convert.SelectPages(pctx, src, update.Message.Text, sess.pdfOp == opKeep)
+	out, err := fileop.SelectPages(ctx, src, update.Message.Text, sess.pdfOp == opKeep)
 	if errors.Is(err, convert.ErrBadPageRange) {
 		release()
 		again(textPDFBadRange)
@@ -138,9 +131,9 @@ func (c *Converter) applyRange(ctx context.Context, b *bot.Bot, update *models.U
 		c.show(ctx, b, chatID, msgID, pdfErrorText(err), nil)
 		return
 	}
-	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", sess.pdfOp, "in_bytes", len(src), "out_bytes", len(out))
+	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", sess.pdfOp, "in_bytes", len(src), "out_bytes", len(out.Data))
 	name := resultFileName(sess.sourceTitle, nameFallbackDocument, nameTagEdited, "pdf")
-	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
+	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, file: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
 		release()
 		again(textSendFailed)
 		return
@@ -208,7 +201,7 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 		return
 	}
 	defer release()
-	data, err := c.downloadLimited(ctx, file.FileID, convert.MaxInputBytes-sess.pdfBytes)
+	data, err := tg.DownloadAdmitted(ctx, c.files, file.FileID, convert.MaxInputBytes-sess.pdfBytes)
 	if errors.Is(err, tg.ErrFileTooLarge) {
 		c.out(b).Send(ctx, chatID, pdfTooLargeText())
 		return
@@ -219,9 +212,7 @@ func (c *Converter) onPDFPart(ctx context.Context, b *bot.Bot, update *models.Up
 		c.out(b).Send(ctx, chatID, textConvertDownloadFailed)
 		return
 	}
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	pages, err := convert.PageCount(pctx, data)
+	pages, err := fileop.PageCount(ctx, data)
 	if err != nil {
 		c.out(b).Send(ctx, chatID, pdfErrorText(err))
 		return
@@ -306,37 +297,31 @@ func (c *Converter) finishMerge(ctx context.Context, b *bot.Bot, p press) {
 	msgID = c.show(ctx, b, chatID, msgID, textConvertProgress, nil)
 	unlock()
 
-	files := make([][]byte, 0, len(sess.pdfs))
-	total := 0
-	dlCtx, cancelDownload := context.WithTimeout(ctx, photosDownloadBudget)
-	defer cancelDownload()
-	for _, part := range sess.pdfs {
-		data, err := c.downloadLimited(dlCtx, part.fileID, convert.MaxInputBytes-total)
-		if errors.Is(err, tg.ErrFileTooLarge) {
-			c.show(ctx, b, chatID, msgID, pdfTooLargeText(), nil)
-			return
-		}
-		if err != nil {
-			c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc)
-			release()
-			c.retry(ctx, b, chatID, tgUser, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
-			return
-		}
-		total += len(data)
-		files = append(files, data)
+	fileIDs := make([]string, len(sess.pdfs))
+	for i, part := range sess.pdfs {
+		fileIDs[i] = part.fileID
+	}
+	files, err := tg.DownloadAllAdmitted(ctx, c.files, fileIDs, convert.MaxInputBytes)
+	if errors.Is(err, tg.ErrFileTooLarge) {
+		c.show(ctx, b, chatID, msgID, pdfTooLargeText(), nil)
+		return
+	}
+	if err != nil {
+		c.log.ErrorContext(ctx, "convert download pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc)
+		release()
+		c.retry(ctx, b, chatID, tgUser, sess, msgID, textConvertDownloadFailed, pdfKeyboard())
+		return
 	}
 
-	pctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	out, err := convert.MergePDF(pctx, files)
+	out, err := fileop.Merge(ctx, files)
 	if err != nil {
 		c.log.ErrorContext(ctx, "convert pdf", "err", err, "user_id", uid, "doc_id", sess.sourceDoc, "op", opMerge, "files", len(files))
 		c.show(ctx, b, chatID, msgID, pdfErrorText(err), nil)
 		return
 	}
-	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", opMerge, "files", len(files), "out_bytes", len(out))
+	c.log.InfoContext(ctx, "pdf converted", "user_id", uid, "doc_id", sess.sourceDoc, "op", opMerge, "files", len(files), "out_bytes", len(out.Data))
 	name := resultFileName(sess.sourceTitle, nameFallbackDocument, nameTagEdited, "pdf")
-	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, data: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
+	if !c.sendResult(ctx, b, chatID, tgUser, resultFile{name: name, file: out, sourceDoc: sess.sourceDoc, kind: resultPDF}) {
 		release()
 		c.retry(ctx, b, chatID, tgUser, sess, msgID, textSendFailed, c.reportable(textSendFailed, pdfKeyboard(), scenarioPDF))
 		return
