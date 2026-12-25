@@ -30,6 +30,10 @@ POLL_INTERVAL = 1
 HISTORY_LIMIT = 100
 LAST_SCREENS = 10
 
+# Most Files puts these icons on its buttons. With custom emoji they are not a part of the label, without them they
+# begin it. No label of Most Stickers begins with one of them.
+BUTTON_ICONS = re.compile("[📤📁📥📅⚠💬] ")
+
 Matcher = Callable[[Message], object]
 
 
@@ -129,7 +133,10 @@ def text_of(message: Message) -> str:
 
 
 def button_label(button: Any) -> str:
-    return plain(button.text)
+    """The label without the icon, so it is the same with custom emoji on and off."""
+    label = plain(button.text)
+    icon = BUTTON_ICONS.match(label)
+    return label[icon.end():] if icon else label
 
 
 def inline_buttons(message: Message) -> list[Any]:
