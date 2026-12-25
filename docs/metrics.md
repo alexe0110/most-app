@@ -63,7 +63,7 @@ awk -v q=activation '/^-- name: /{f=($3==q)} f' docs/metrics.sql |
 | `file_cleaned` | отправлена очищенная копия | `format` |
 | `export` | выгрузка документов, один раз («Прислать ещё» не пишется) | — |
 | `data_deleted` | данные пользователя удалены; анонимно, `user_id` пуст | — |
-| `feedback_sent` | обращение дошло до чата | `source`: откуда открыта обратная связь (`command`, `settings`, `error`), не привлечение |
+| `feedback_sent` | обращение дошло до чата | `source`: откуда открыта обратная связь (`command`, `settings`, `help`, `error`), не привлечение |
 
 `start`, `drive_connected` и `drive_disconnected` пишутся в транзакции своего действия. Остальные — после него: сбой записи уходит в лог и сценарий не меняет.
 

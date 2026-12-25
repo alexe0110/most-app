@@ -187,6 +187,12 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - 403 — `tg.IsBlocked`: пользователь заблокировал бота, уровень Info без содержимого. «message is not modified» — не ошибка.
 - Из транспортной ошибки убирается URL запроса: в нём токен бота.
 
+В Most Files экраны отправляет `screens` (`telegram/screens.go`) поверх `tg.Sender` — единственный путь для хендлеров документов, `Notifier` и `NotifyConnected`:
+
+- Текст — HTML, иконки — [кастомные эмодзи](texts.md#эмодзи--одно-значение-одна-иконка); превью ссылок выключено.
+- Telegram отказал 400 из-за эмодзи — один повтор с обычными. Любая другая ошибка не повторяется: сообщение могло дойти.
+- Обратная связь (`platform/feedback`) и конвертер отправляют через свой `tg.Sender`, без кастомных эмодзи.
+
 ### Состояние в памяти
 
 Всё, что не в Postgres, — память процесса; байты файлов в ней не хранятся ([security.md](security.md#что-храним-и-чего-не-храним)). Потерять её при рестарте безвредно, это проверяют `restart_test.go` рядом с адаптерами. Исключение — принятые, но не обработанные апдейты: [Система](#система).
@@ -200,7 +206,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Сборка альбома | `albums` | 1,5 с после последней части | вопрос о категории не придёт; документы уже в БД |
 | Идущий экспорт | `exports` | до конца экспорта | второй `/export` не будет отклонён |
 | Последний результат экспорта, использованные кнопки запуска | `exportProgress`, `exportStarts` | 24 ч | [частичное продолжение](products/most-files/data.md#экспорт) |
-| Идущая проверка копий | `copyChecks` | 2 мин (`tg.HandlerTimeout`), снимается по завершении | проверка умерла с процессом; «⏹ Остановить» вернёт экран `/settings` |
+| Идущая проверка копий | `copyChecks` | 2 мин (`tg.HandlerTimeout`), снимается по завершении | проверка умерла с процессом; «Остановить» вернёт раздел «Облако» |
 | Сессии конвертера, токены его кнопок | `converter` `sessionStore`, `tokenMap` | 15 мин без действий | `/convert` нужно начать заново |
 | Режим обратной связи, приём частей альбома и его сборка | `platform/feedback` `Desk`: `pending`, `groups`, `albums` | 10 мин, 1 мин, 1,5 с после последней части | следующее сообщение обработается как обычно; несобранный альбом не уйдёт |
 | Most Stickers: ожидание названия пака | `stickerbot/telegram` `titles` | 10 мин | текст обработается как обычный; название, сохранённое `/newpack`, — в БД |
@@ -217,9 +223,9 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 | Что | Где | Срок и лимит | Что теряется при рестарте |
 |---|---|---|---|
-| Последний поиск | `docsbot/telegram` `searches` | 10 мин | «Назад» и страницы поиска откроют каталог |
-| Откуда открыта карточка | `origins` | 30 мин | «Назад» теряет путь |
-| Сообщение `/settings` | `settingsMsgs` | 24 ч | после OAuth экран не перерисуется, придёт только сообщение |
+| Последний поиск | `docsbot/telegram` `searches` | 10 мин | «К списку» и страницы поиска откроют каталог |
+| Откуда открыта карточка | `origins` | 30 мин | у карточки не будет «К списку» |
+| Сообщение `/settings` и открытый в нём раздел | `settingsMsgs` | 24 ч | после OAuth экран не перерисуется, придёт только сообщение |
 | Access token облака | `platform/oauth` `tokenCache` | до истечения минус минута, 1000 записей | один лишний refresh |
 | Результат проверки копии | `docsbot.Service` `checks` | 1 мин, `MaxDocumentsPerUser` записей | лишняя проверка при открытии карточки или в проверке копий |
 | Облачные задачи владельца | `docsbot/jobs` `OwnerGate` | пока идёт задача, не больше `CLOUD_WORKERS` | ничего: задачи умерли вместе с процессом, места владельца снял Postgres |
@@ -269,7 +275,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - Проводка: `cmd/docsbot/main.go`, `clouds.go` (`newClouds`, `chosenAuth`), `storage.go` (`storageErr`); `cmd/stickerbot/main.go`; `cmd/toolsbot/main.go`.
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
 - Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
-- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `render.go`, `stores.go`, `notifier.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
+- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `stores.go`, `notifier.go`, `connect.go`, `screens.go`, `emoji.go`, экраны — `card*.go` и `*_render.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
 - Обработка файлов: `internal/platform/admission/budget.go`, `internal/platform/tg/download_media.go`, `internal/platform/fileop`, `internal/platform/convert`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
