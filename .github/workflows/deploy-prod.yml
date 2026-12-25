@@ -11,7 +11,7 @@ on:
       bot:
         description: Which bot to deploy
         type: choice
-        options: [docsbot, stickerbot, all]
+        options: [docsbot, stickerbot, toolsbot, all]
         default: docsbot
 
 permissions:
@@ -86,6 +86,14 @@ jobs:
       ref: ${{ needs.resolve.outputs.sha }}
       scope: stickerbot
 
+  tests_toolsbot:
+    needs: resolve
+    if: inputs.bot == 'toolsbot' || inputs.bot == 'all'
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      scope: toolsbot
+
   deploy_docsbot:
     needs: [resolve, tests_core, tests_docsbot]
     uses: ./.github/workflows/railway.yml
@@ -101,5 +109,14 @@ jobs:
     with:
       environment: "Most / production"
       bot: stickerbot
+      sha: ${{ needs.resolve.outputs.sha }}
+    secrets: inherit
+
+  deploy_toolsbot:
+    needs: [resolve, tests_core, tests_toolsbot]
+    uses: ./.github/workflows/railway.yml
+    with:
+      environment: "Most / production"
+      bot: toolsbot
       sha: ${{ needs.resolve.outputs.sha }}
     secrets: inherit

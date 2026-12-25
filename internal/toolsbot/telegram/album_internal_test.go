@@ -1,0 +1,35 @@
+package telegram
+
+import (
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+)
+
+func TestAlbums_bounded(t *testing.T) {
+	a := newAlbums(func(time.Duration, func()) func() bool { return func() bool { return true } })
+	for i := range tg.MaxStoreEntries + 5 {
+		a.parts.Add(albumKey{group: strconv.Itoa(i)}, func(*bool) {}, func(bool) {})
+	}
+	require.Equal(t, tg.MaxStoreEntries, a.parts.Len())
+	require.Equal(t, tg.MaxStoreEntries, a.answered.Limit())
+}
+
+func TestAlbums_claim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newAlbums(nil)
+		key := albumKey{chat: 1, group: "alb"}
+		require.True(t, a.claim(key))
+		require.False(t, a.claim(key), "answered already")
+		require.True(t, a.claim(albumKey{chat: 2, group: "alb"}), "another chat")
+
+		time.Sleep(answeredTTL + time.Second)
+
+		require.True(t, a.claim(key), "the mark is forgotten")
+	})
+}

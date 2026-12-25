@@ -170,7 +170,7 @@ func (c Config) validateRole() error {
 	return nil
 }
 
-// common are the settings every bot of the series has.
+// common are the settings of every bot that keeps its data in a database.
 type common struct {
 	env, logLevel, databaseURL, token, mode, webhookSecret, publicURL string
 }
@@ -179,24 +179,52 @@ func (c common) validate() error {
 	if err := (Migration{DatabaseURL: c.databaseURL, LogLevel: c.logLevel}).validate(c.env); err != nil {
 		return err
 	}
-
-	if c.token == "" {
-		return fmt.Errorf("TELEGRAM_TOKEN: must not be empty")
-	}
-
-	switch c.mode {
-	case "polling":
-	case "webhook":
-		if c.webhookSecret == "" {
-			return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET: required when TELEGRAM_MODE=webhook")
-		}
-	default:
-		return fmt.Errorf("TELEGRAM_MODE: unknown value %q", c.mode)
+	if err := (telegram{token: c.token, mode: c.mode, webhookSecret: c.webhookSecret}).validate(); err != nil {
+		return err
 	}
 
 	// PublicURL has a dev default; in prod it must be set explicitly.
 	if c.env == "prod" && c.publicURL == "" {
 		return fmt.Errorf("PUBLIC_URL: required in prod")
+	}
+	return nil
+}
+
+// telegram are the Telegram settings every bot of the series has.
+type telegram struct {
+	token, mode, webhookSecret string
+}
+
+func (t telegram) validate() error {
+	if t.token == "" {
+		return fmt.Errorf("TELEGRAM_TOKEN: must not be empty")
+	}
+
+	switch t.mode {
+	case "polling":
+	case "webhook":
+		if t.webhookSecret == "" {
+			return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET: required when TELEGRAM_MODE=webhook")
+		}
+	default:
+		return fmt.Errorf("TELEGRAM_MODE: unknown value %q", t.mode)
+	}
+	return nil
+}
+
+// validateProcess checks what any process of the series reads, with a database
+// or without: the environment and the log level.
+func validateProcess(env, logLevel string) error {
+	switch env {
+	case "dev", "prod":
+	default:
+		return fmt.Errorf("APP_ENV: unknown value %q", env)
+	}
+
+	switch logLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("LOG_LEVEL: unknown value %q", logLevel)
 	}
 	return nil
 }

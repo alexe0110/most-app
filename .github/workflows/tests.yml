@@ -9,7 +9,7 @@ on:
         type: string
         default: ""
       scope:
-        description: "What to test: all, core, docsbot or stickerbot (SCOPE in makefile)"
+        description: "What to test: all, core, docsbot, stickerbot or toolsbot (SCOPE in makefile)"
         type: string
         default: all
 
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["core","docsbot","stickerbot"]' || format('["{0}"]', inputs.scope)) }}
+        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["core","docsbot","stickerbot","toolsbot"]' || format('["{0}"]', inputs.scope)) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["core","docsbot","stickerbot"]' || format('["{0}"]', inputs.scope)) }}
+        scope: ${{ fromJSON((inputs.scope == '' || inputs.scope == 'all') && '["core","docsbot","stickerbot","toolsbot"]' || format('["{0}"]', inputs.scope)) }}
     steps:
       - uses: actions/checkout@v4
         with:

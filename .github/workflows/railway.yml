@@ -11,7 +11,7 @@ on:
         type: string
         required: true
       bot:
-        description: docsbot or stickerbot
+        description: docsbot, stickerbot or toolsbot
         type: string
         required: true
       sha:
@@ -28,23 +28,39 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       RAILWAY_CLI_VERSION: 5.71.0
-      SERVICE: ${{ inputs.bot == 'docsbot' && vars.RAILWAY_SERVICE || inputs.bot == 'stickerbot' && vars.RAILWAY_STICKER_SERVICE || '' }}
     steps:
-      # A wrong service would ship one bot over the other, so fail loudly instead.
-      - name: Check the service
+      # A wrong service would ship one bot over another, so fail loudly instead.
+      # The list is explicit: a new bot gets its own variable and its own line. An
+      # empty variable of another bot is fine, that bot is just not set up yet. Any
+      # shared service stops every bot: which of the two variables is wrong is unknown.
+      - name: Pick the service
+        id: service
         env:
-          OTHER_SERVICE: ${{ inputs.bot == 'docsbot' && vars.RAILWAY_STICKER_SERVICE || vars.RAILWAY_SERVICE }}
           BOT: ${{ inputs.bot }}
           ENVIRONMENT: ${{ inputs.environment }}
+          DOCSBOT_SERVICE: ${{ vars.RAILWAY_SERVICE }}
+          STICKERBOT_SERVICE: ${{ vars.RAILWAY_STICKER_SERVICE }}
+          TOOLSBOT_SERVICE: ${{ vars.RAILWAY_TOOLS_SERVICE }}
         run: |
-          if [ -z "$SERVICE" ]; then
-            echo "::error::No Railway service for bot '$BOT' in '$ENVIRONMENT': set RAILWAY_SERVICE or RAILWAY_STICKER_SERVICE"
+          case "$BOT" in
+            docsbot) variable=RAILWAY_SERVICE service="$DOCSBOT_SERVICE" ;;
+            stickerbot) variable=RAILWAY_STICKER_SERVICE service="$STICKERBOT_SERVICE" ;;
+            toolsbot) variable=RAILWAY_TOOLS_SERVICE service="$TOOLSBOT_SERVICE" ;;
+            *)
+              echo "::error::Unknown bot '$BOT': expected docsbot, stickerbot or toolsbot"
+              exit 1
+              ;;
+          esac
+          if [ -z "$service" ]; then
+            echo "::error::No Railway service for bot '$BOT' in '$ENVIRONMENT': set $variable"
             exit 1
           fi
-          if [ "$SERVICE" = "$OTHER_SERVICE" ]; then
-            echo "::error::RAILWAY_SERVICE and RAILWAY_STICKER_SERVICE name the same service"
+          shared="$(printf '%s\n' "$DOCSBOT_SERVICE" "$STICKERBOT_SERVICE" "$TOOLSBOT_SERVICE" | sed '/^$/d' | sort | uniq -d)"
+          if [ -n "$shared" ]; then
+            echo "::error::Two bots share a Railway service in '$ENVIRONMENT': RAILWAY_SERVICE, RAILWAY_STICKER_SERVICE and RAILWAY_TOOLS_SERVICE must differ"
             exit 1
           fi
+          echo "name=$service" >> "$GITHUB_OUTPUT"
       # Checked before checkout uses it: a branch name or a short SHA would
       # resolve to whatever it points at now, not the tested commit.
       - name: Check the sha input
@@ -80,4 +96,5 @@ jobs:
       - name: Deploy to Railway
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          SERVICE: ${{ steps.service.outputs.name }}
         run: railway up --service "$SERVICE" --ci

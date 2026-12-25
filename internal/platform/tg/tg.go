@@ -60,17 +60,28 @@ type Bot struct {
 	log          *slog.Logger
 }
 
-// New builds the bot, installs the common middleware (panic recovery, private-only
-// filter, update logging, user upsert). The adapter adds its handlers afterwards
-// through Client. New does not call Telegram.
+// New builds the bot, installs the common middleware (panic recovery, handler
+// timeout, private-only filter, update logging, user upsert). The adapter adds its
+// handlers afterwards through Client. New does not call Telegram.
+//
+// A nil users makes a bot without accounts: nobody is looked up or stored, no
+// update is dropped for want of a store, and UserIDFromContext finds no id. The
+// rest of the middleware is the same.
 func New(cfg Config, users Users, log *slog.Logger, opts ...bot.Option) (*Bot, error) {
+	middleware := []bot.Middleware{
+		recoverPanic(log), withTimeout(HandlerTimeout, cfg.Unbounded, log),
+		privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log),
+	}
+	if users != nil {
+		middleware = append(middleware, ensureUser(users, log))
+	}
 	opts = append(opts,
 		// The SDK's own startup getMe would be a second, untraced call: every
 		// bot checks its token with VerifyUsername, under getMeWait.
 		bot.WithSkipGetMe(),
 		bot.WithNotAsyncHandlers(),
 		bot.WithErrorsHandler(func(err error) { logErrorKind(log, "telegram sdk error", err) }),
-		bot.WithMiddlewares(recoverPanic(log), withTimeout(HandlerTimeout, cfg.Unbounded, log), privateOnly(cfg.FeedbackChatID, leaveGroup(cfg.GroupNotice, log), log), logUpdate(log), ensureUser(users, log)),
+		bot.WithMiddlewares(middleware...),
 		// Unmatched updates are already logged by the middleware; stay silent.
 		bot.WithDefaultHandler(func(context.Context, *bot.Bot, *models.Update) {}),
 	)

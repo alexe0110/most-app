@@ -34,6 +34,32 @@ func TestMigrationMode(t *testing.T) {
 	}
 }
 
+func TestRuntimeMode(t *testing.T) {
+	tests := []struct {
+		name, configured string
+		args             []string
+		wantErr          string
+	}{
+		{name: "local run"},
+		{name: "own service", configured: "toolsbot"},
+		{name: "wrong service", configured: "docsbot", wantErr: "BOT does not match toolsbot binary"},
+		{name: "migrate", args: []string{"migrate"}, wantErr: "usage: toolsbot"},
+		{name: "unknown command", args: []string{"other"}, wantErr: "usage: toolsbot"},
+		{name: "wrong service comes first", configured: "docsbot", args: []string{"migrate"}, wantErr: "BOT does not match"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("BOT", tt.configured)
+			err := RuntimeMode(tt.args, "toolsbot")
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestLoadMigration_databaseOnly(t *testing.T) {
 	for _, key := range []string{"TELEGRAM_TOKEN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY", "PUBLIC_URL", "STICKER_SUPPORT"} {
 		t.Setenv(key, "")

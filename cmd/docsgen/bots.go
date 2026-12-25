@@ -18,14 +18,21 @@ func bots() []bot {
 			Cmd:         "cmd/docsbot",
 			ProductDoc:  "products/most-files.md",
 			TelegramDir: "internal/docsbot/telegram",
-			Env:         envSpec{Load: "Load", Type: "Config", Validators: []string{"Config", "common", "Migration"}},
+			Env:         envSpec{Load: "Load", Type: "Config", Validators: []string{"Config", "common", "telegram", "Migration"}},
 		},
 		{
 			Title:       "Most Stickers",
 			Cmd:         "cmd/stickerbot",
 			ProductDoc:  "products/most-stickers.md",
 			TelegramDir: "internal/stickerbot/telegram",
-			Env:         envSpec{Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common", "Migration"}},
+			Env:         envSpec{Load: "LoadStickers", Type: "Stickers", Validators: []string{"Stickers", "common", "telegram", "Migration"}},
+		},
+		{
+			Title:       "Most Tools",
+			Cmd:         "cmd/toolsbot",
+			ProductDoc:  "products/most-tools.md",
+			TelegramDir: "internal/toolsbot/telegram",
+			Env:         envSpec{Load: "LoadTools", Type: "Tools", Validators: []string{"Tools", "telegram"}},
 		},
 	}
 }

@@ -166,6 +166,8 @@ linters:
           deny:
             - pkg: github.com/alexe0110/most-app/internal/stickerbot
               desc: "bots never import each other"
+            - pkg: github.com/alexe0110/most-app/internal/toolsbot
+              desc: "bots never import each other"
         stickerbotalone:
           list-mode: lax
           files:
@@ -174,6 +176,36 @@ linters:
           deny:
             - pkg: github.com/alexe0110/most-app/internal/docsbot
               desc: "bots never import each other"
+            - pkg: github.com/alexe0110/most-app/internal/toolsbot
+              desc: "bots never import each other"
+        toolsbotalone:
+          list-mode: lax
+          files:
+            - "**/internal/toolsbot/**"
+            - "**/cmd/toolsbot/**"
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/docsbot
+              desc: "bots never import each other"
+            - pkg: github.com/alexe0110/most-app/internal/stickerbot
+              desc: "bots never import each other"
+            - pkg: github.com/alexe0110/most-app/migrations
+              desc: "Most Tools has no database: nothing to migrate"
+            - pkg: github.com/alexe0110/most-app/internal/platform/db
+              desc: "Most Tools has no database and keeps nothing about a user"
+            - pkg: github.com/alexe0110/most-app/internal/platform/jobs
+              desc: "Most Tools has no job queue: River needs a database"
+            - pkg: github.com/alexe0110/most-app/internal/platform/oauth
+              desc: "Most Tools connects no cloud"
+            - pkg: github.com/alexe0110/most-app/internal/platform/gdrive
+              desc: "Most Tools connects no cloud"
+            - pkg: github.com/alexe0110/most-app/internal/platform/yadisk
+              desc: "Most Tools connects no cloud"
+            - pkg: github.com/alexe0110/most-app/internal/platform/stars
+              desc: "Most Tools sells nothing: a payment needs a durable record"
+            - pkg: github.com/jackc/pgx
+              desc: "Most Tools has no database and keeps nothing about a user"
+            - pkg: github.com/riverqueue/river
+              desc: "Most Tools has no job queue: River needs a database"
         platform:
           list-mode: lax
           files:
@@ -182,6 +214,8 @@ linters:
             - pkg: github.com/alexe0110/most-app/internal/docsbot
               desc: "platform must not import bots"
             - pkg: github.com/alexe0110/most-app/internal/stickerbot
+              desc: "platform must not import bots"
+            - pkg: github.com/alexe0110/most-app/internal/toolsbot
               desc: "platform must not import bots"
         docsgen:
           list-mode: lax

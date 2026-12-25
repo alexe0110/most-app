@@ -34,7 +34,9 @@ type databasePinger interface {
 	Ping(context.Context) error
 }
 
-// ServerConfig wires a bot's HTTP routes and optional background queue.
+// ServerConfig wires a bot's HTTP routes, database probe and background queue.
+// Only Addr and Env are required: a bot without a database leaves Mux, Queue, DB
+// and Intake nil and is ready as long as it takes updates.
 type ServerConfig struct {
 	Addr, Env string
 	Mux       *http.ServeMux

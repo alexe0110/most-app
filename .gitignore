@@ -8,6 +8,8 @@
 *.so
 *.dylib
 /docsbot
+/stickerbot
+/toolsbot
 
 # Test binary, built with `go test -c`
 *.test

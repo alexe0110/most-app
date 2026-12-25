@@ -8,8 +8,8 @@ import (
 // MigrationMode accepts the binary's fixed migration command and verifies its
 // service identity when BOT is configured, before any database access.
 func MigrationMode(args []string, bot string) (bool, error) {
-	if configured := os.Getenv("BOT"); configured != "" && configured != bot {
-		return false, fmt.Errorf("BOT does not match %s binary", bot)
+	if err := checkBot(bot); err != nil {
+		return false, err
 	}
 	switch {
 	case len(args) == 0:
@@ -19,6 +19,27 @@ func MigrationMode(args []string, bot string) (bool, error) {
 	default:
 		return false, fmt.Errorf("usage: %s [migrate]", bot)
 	}
+}
+
+// RuntimeMode is MigrationMode of a bot without a database: its binary has no
+// commands, so any argument is an error.
+func RuntimeMode(args []string, bot string) error {
+	if err := checkBot(bot); err != nil {
+		return err
+	}
+	if len(args) > 0 {
+		return fmt.Errorf("usage: %s (no arguments)", bot)
+	}
+	return nil
+}
+
+// checkBot refuses to run the binary of bot in the service of another one; an
+// unset BOT, as in a local run, is fine.
+func checkBot(bot string) error {
+	if configured := os.Getenv("BOT"); configured != "" && configured != bot {
+		return fmt.Errorf("BOT does not match %s binary", bot)
+	}
+	return nil
 }
 
 // Migration holds the database-only settings needed by the pre-deploy command.
@@ -41,21 +62,11 @@ func LoadMigration() (Migration, error) {
 }
 
 func (c Migration) validate(env string) error {
-	switch env {
-	case "dev", "prod":
-	default:
-		return fmt.Errorf("APP_ENV: unknown value %q", env)
+	if err := validateProcess(env, c.LogLevel); err != nil {
+		return err
 	}
-
-	switch c.LogLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("LOG_LEVEL: unknown value %q", c.LogLevel)
-	}
-
 	if c.DatabaseURL == "" {
 		return fmt.Errorf("DATABASE_URL: must not be empty")
 	}
-
 	return nil
 }
