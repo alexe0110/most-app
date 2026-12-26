@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -65,13 +68,15 @@ func devConfig() config.Tools {
 func TestServe_refusesToStart(t *testing.T) {
 	tests := []struct {
 		name, getMe string
-		down        bool   // the API does not answer at all
-		busy        bool   // another process listens on the port
+		down        bool // the API does not answer at all
+		busy        bool // another process listens on the port
+		operations  string
 		cancelAt    string // the method during which the process is told to stop
 		wantErr     string
 		wantCalls   []string
 	}{
 		{name: "the token of another bot", getMe: otherBot, wantErr: "the token belongs to @most_files_bot", wantCalls: []string{"getMe"}},
+		{name: "an unknown operation", getMe: devBot, operations: "compress,rotate", wantErr: `TOOLS_OPERATIONS: unknown operation "rotate"`},
 		{name: "a revoked token", getMe: `{"ok":false,"error_code":401,"description":"Unauthorized"}`, wantErr: "get me", wantCalls: []string{"getMe"}},
 		{name: "Telegram is down", down: true, wantErr: "get me"},
 		{name: "stopped while asking for the name", getMe: devBot, cancelAt: "getMe", wantErr: "get me", wantCalls: []string{"getMe"}},
@@ -90,6 +95,7 @@ func TestServe_refusesToStart(t *testing.T) {
 				api.server.Close()
 			}
 			cfg := devConfig()
+			cfg.Operations = tt.operations
 			if tt.busy {
 				cfg.HTTPAddr = takenAddr(t)
 			}
@@ -191,6 +197,44 @@ func TestServe_smoke(t *testing.T) {
 				"nothing of the bot outlives serve")
 		})
 	}
+}
+
+// An allowed operation from the photo to the file, through the bot's own download.
+func TestServe_operation(t *testing.T) {
+	var picture bytes.Buffer
+	require.NoError(t, png.Encode(&picture, image.NewGray(image.Rect(0, 0, 20, 40))))
+	api := newAPI(t, map[string]string{
+		"getMe": devBot, "getFile": `{"ok":true,"result":{"file_id":"f","file_path":"photo.png"}}`, "photo.png": picture.String(),
+	})
+	requests := make(chan *http.Request, 10)
+	api.onCall = func(r *http.Request) bool {
+		if m := path.Base(r.URL.Path); m == "sendMessage" || m == "sendDocument" {
+			assert.NoError(t, r.ParseMultipartForm(1<<20))
+			requests <- r
+		}
+		return true
+	}
+	cfg := devConfig()
+	cfg.Operations, cfg.MediaSlots = "photo_pdf", 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := addrHandler{Handler: slog.DiscardHandler, addr: make(chan string, 1)}
+	finished := make(chan error, 1)
+	go func() { finished <- serve(ctx, cfg, slog.New(started), bot.WithServerURL(api.server.URL)) }()
+	webhook := "http://" + receive(t, started.addr) + "/tg/webhook"
+
+	const photo = `{"update_id":1,"message":{"message_id":1,"from":{"id":5},"chat":{"id":5,"type":"private"},"photo":[{"file_id":"f"}]}}`
+	require.Equal(t, http.StatusOK, request(t, http.MethodPost, webhook, secret, photo))
+	data := regexp.MustCompile(`t:pdf:\w+`).FindString(receive(t, requests).FormValue("reply_markup"))
+	require.NotEmpty(t, data)
+	tap := `{"update_id":2,"callback_query":{"id":"q","from":{"id":5},"data":"` + data + `","message":{"message_id":1,"date":1,"chat":{"id":5,"type":"private"}}}}`
+	require.Equal(t, http.StatusOK, request(t, http.MethodPost, webhook, secret, tap))
+
+	res := receive(t, requests)
+	require.Equal(t, "sendDocument", path.Base(res.URL.Path))
+	require.Contains(t, res.FormValue("caption"), "Готово: 1\u00a0страница")
+	cancel()
+	require.NoError(t, receive(t, finished))
 }
 
 // botGoroutines reports whether any goroutine runs code of the adapter or of the

@@ -10,9 +10,12 @@ import (
 
 	"github.com/go-telegram/bot"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/config"
 	"github.com/alexe0110/most-app/internal/platform/logging"
 	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/toolsbot"
+	"github.com/alexe0110/most-app/internal/toolsbot/engine"
 	"github.com/alexe0110/most-app/internal/toolsbot/telegram"
 )
 
@@ -48,6 +51,10 @@ func run(args []string) error {
 // token has proved to be this environment's bot. opts point tests to a fake API.
 func serve(ctx context.Context, cfg config.Tools, log *slog.Logger, opts ...bot.Option) error {
 	log.Info("starting", "revision", revision)
+	ops, err := toolsbot.ParseOperations(cfg.Operations)
+	if err != nil {
+		return fmt.Errorf("TOOLS_OPERATIONS: %w", err)
+	}
 	tgbot, err := tg.New(tg.Config{
 		Token:         cfg.TelegramToken,
 		Mode:          tg.Mode(cfg.TelegramMode),
@@ -61,7 +68,12 @@ func serve(ctx context.Context, cfg config.Tools, log *slog.Logger, opts ...bot.
 	if _, err := tgbot.VerifyUsername(ctx, cfg.TelegramBotUsername); err != nil {
 		return err
 	}
-	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Support: cfg.Support, AlbumTimer: tgbot.AfterFunc})
+	svc := toolsbot.NewService(toolsbot.Ports{
+		Files:     telegram.Files{D: tgbot},
+		Converter: engine.Converter{},
+		Media:     admission.New(cfg.MediaSlots, log, nil),
+	}, ops)
+	telegram.Register(tgbot.Client(), telegram.Deps{Log: log, Svc: svc, Support: cfg.Support, AlbumTimer: tgbot.AfterFunc})
 	if err := tgbot.SetCommands(ctx, telegram.Commands()); err != nil {
 		log.Error("set bot commands", "err", err) // not fatal
 	}

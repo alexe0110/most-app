@@ -3,6 +3,7 @@ package admission
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -33,9 +34,22 @@ var (
 	ErrBusy = errors.New("media admission: busy")
 	// ErrUserBusy means this user already has queued or running work.
 	ErrUserBusy = errors.New("media admission: user busy")
-	// ErrRate means this user's burst budget is exhausted.
+	// ErrRate means this user's burst budget is exhausted. A refusal that ends by
+	// itself is a *RateError, which matches ErrRate.
 	ErrRate = errors.New("media admission: rate limited")
 )
+
+// RateError is ErrRate with the time until the same operation is affordable.
+type RateError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateError) Error() string {
+	return fmt.Sprintf("%v, retry after %s", ErrRate, e.RetryAfter)
+}
+
+// Is makes a RateError match ErrRate.
+func (e *RateError) Is(target error) bool { return target == ErrRate }
 
 // Rejected reports whether an operation should be retried later.
 func Rejected(err error) bool {
@@ -162,8 +176,11 @@ func (b *Budget) reserve(user string, cost int) error {
 		a.refilled = a.refilled.Add(time.Duration(steps) * refill)
 	}
 	a.seen = now
-	if cost < Single || cost > Batch || a.credit < cost {
-		return ErrRate
+	if cost < Single || cost > Batch {
+		return ErrRate // no wait makes such an operation affordable
+	}
+	if missing := cost - a.credit; missing > 0 {
+		return &RateError{RetryAfter: time.Duration(missing)*refill - now.Sub(a.refilled)}
 	}
 	a.active = true
 	a.credit -= cost

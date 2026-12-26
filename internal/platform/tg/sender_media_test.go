@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A photo is sent, or put in place of another one, and Telegram's answer means
-// the same to both calls.
-func TestSender_photo(t *testing.T) {
+// A photo or a document is sent, or a photo is put in place of another one, and
+// Telegram's answer means the same to every call.
+func TestSender_media(t *testing.T) {
 	t.Parallel()
 	calls := []struct {
 		method         string
@@ -19,6 +19,9 @@ func TestSender_photo(t *testing.T) {
 	}{
 		{"sendPhoto", "caption", "cap", func(s Sender, ctx context.Context) (int, error) {
 			return s.TrySendPhoto(ctx, 42, []byte("png"), "cap")
+		}},
+		{"sendDocument", "caption", "cap", func(s Sender, ctx context.Context) (int, error) {
+			return s.TrySendDocument(ctx, 42, Document{Name: "secret name.pdf", Data: []byte("pdf")}, "cap")
 		}},
 		{"editMessageMedia", "media", `{"type":"photo","media":"attach://photo.png","caption":"cap"}`, func(s Sender, ctx context.Context) (int, error) {
 			return 0, s.TryEditPhoto(ctx, 42, 7, []byte("png"), "cap")
@@ -53,11 +56,12 @@ func TestSender_photo(t *testing.T) {
 				require.Equal(t, call.method, srv.last(t).method)
 				require.Equal(t, call.caption, srv.last(t).form[call.field])
 				require.NotContains(t, buf.String(), "ERROR", "the caller owns the error")
+				require.NotContains(t, buf.String(), "secret")
 				require.Equal(t, tt.refused, IsRefusal(err))
 				require.Equal(t, tt.name == "blocked", IsBlocked(err))
 				if tt.fail == nil && tt.body == "" {
 					require.NoError(t, err)
-					require.Equal(t, call.method == "sendPhoto", id == 9)
+					require.Equal(t, call.method != "editMessageMedia", id == 9)
 					return
 				}
 				require.Error(t, err)

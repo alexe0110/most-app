@@ -14,8 +14,8 @@ import (
 
 const (
 	albumLifetime = 10 * time.Second // from the first part to the answer
-	// answeredTTL is how long a late part of an answered album stays unanswered:
-	// Telegram redelivers an update that the bot could not take at once.
+	// answeredTTL is how long a late part of an answered album is told from a new
+	// album: Telegram redelivers an update that the bot could not take at once.
 	answeredTTL = 10 * time.Minute
 )
 
@@ -26,24 +26,23 @@ type albumKey struct {
 	group string
 }
 
-// albums gives each album one answer. Memory only, no file ids: a restart costs
-// at most a second answer to an album that was arriving.
+// albums gives each album one answer. Memory only: a restart costs at most the
+// answer to an album that was arriving, or a second one.
 type albums struct {
-	// parts collects whether the album has a photo or a file.
-	parts *tg.Groups[albumKey, bool]
+	parts *tg.Groups[albumKey, received]
 
-	mu       sync.Mutex // makes claim one step
-	answered *tg.TTLMap[albumKey, struct{}]
+	mu       sync.Mutex                 // makes claim one step
+	answered *tg.TTLMap[albumKey, bool] // true: its images went into a draft
 }
 
 // newAlbums waits for the parts as long as the support desk does: it fits any
 // Telegram album.
 func newAlbums(after tg.AfterFunc) *albums {
 	return &albums{
-		parts: tg.NewGroups[albumKey, bool](tg.GroupLimits{
+		parts: tg.NewGroups[albumKey, received](tg.GroupLimits{
 			Quiet: feedback.DefaultAlbumDebounce, Lifetime: albumLifetime, Open: tg.MaxStoreEntries,
 		}, after),
-		answered: tg.NewTTLMap[albumKey, struct{}](answeredTTL, tg.MaxStoreEntries, time.Now),
+		answered: tg.NewTTLMap[albumKey, bool](answeredTTL, tg.MaxStoreEntries, time.Now),
 	}
 }
 
@@ -54,8 +53,31 @@ func (a *albums) claim(key albumKey) bool {
 	if _, done := a.answered.Get(key); done {
 		return false
 	}
-	a.answered.Set(key, struct{}{})
+	a.answered.Set(key, false)
 	return true
+}
+
+// inDraft reports whether images of the album went into a draft.
+func (a *albums) inDraft(key albumKey) bool {
+	taken, _ := a.answered.Get(key)
+	return taken
+}
+
+// drop forgets the albums that are arriving in the chat, with the parts still to
+// come, and reports whether there were any.
+func (a *albums) drop(chat int64) bool {
+	var dropped []albumKey
+	a.parts.Drop(func(key albumKey) bool {
+		if key.chat != chat {
+			return false
+		}
+		dropped = append(dropped, key)
+		return true
+	})
+	for _, key := range dropped {
+		a.answered.Set(key, false)
+	}
+	return len(dropped) > 0
 }
 
 func isAlbumPart(m *models.Message) bool { return m.MediaGroupID != "" }
@@ -65,22 +87,34 @@ func isAlbumPart(m *models.Message) bool { return m.MediaGroupID != "" }
 func (h *handlers) onAlbumPart(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	key := albumKey{chat: m.Chat.ID, group: m.MediaGroupID}
+	user := m.From.ID
 	work := tg.AlbumContext(ctx) // the answer outlives this update
 	h.albums.parts.Add(key,
-		func(files *bool) { *files = *files || isFile(m) },
-		func(files bool) { h.answerAlbum(work, b, key, files) },
+		func(r *received) { r.take(m) },
+		func(r received) { h.answerAlbum(work, b, key, user, r) },
 	)
 }
 
-// answerAlbum runs on the timer's goroutine, outside the handlers' deadline.
-func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, files bool) {
-	if !h.albums.claim(key) {
-		return
-	}
+// answerAlbum runs on the timer's goroutine, outside the handlers' deadline. An
+// album gets one answer, so its late parts get none; only a late photo or file of
+// an album in a draft is handled like one sent on its own.
+func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, user int64, r received) {
 	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
 	defer cancel()
-	text := textOtherMedia
-	if files {
+	late := !h.albums.claim(key)
+	if late && (!r.files || !h.albums.inDraft(key)) {
+		return
+	}
+	if h.on() && r.files {
+		res := h.accept(user, key.chat, r)
+		if res.taken > 0 {
+			h.albums.answered.Set(key, true)
+		}
+		h.answerReceived(ctx, b, user, key.chat, r, res)
+		return
+	}
+	text := h.texts.otherMedia
+	if r.files {
 		text = textFile
 	}
 	h.send(ctx, b, key.chat, text)

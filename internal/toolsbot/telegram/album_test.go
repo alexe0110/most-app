@@ -10,6 +10,9 @@ import (
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
 // wait lets the timers of the next d run to the end.
@@ -78,6 +81,72 @@ func TestAlbum_eachIsAnswered(t *testing.T) {
 	})
 }
 
+func TestAlbum_pages(t *testing.T) {
+	tests := []struct {
+		name  string
+		ops   []toolsbot.Operation
+		parts func(e *env) []*models.Update // in the order of arrival
+		want  string                        // what the only answer says
+		live  bool                          // the answer has buttons
+	}{
+		{"photos out of order", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.picture(3, 40, 40), e.picture(1, 20, 40), e.picture(2, 40, 20)}
+		}, "В PDF будет 3\u00a0страницы", true},
+		{"a single part", allOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "Что сделать с картинкой?", true},
+		{"the same part twice", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.picture(1, 20, 40), e.picture(1, 20, 40), e.picture(2, 20, 40)}
+		}, "В PDF будет 2\u00a0страницы", true},
+		{"some parts are not taken", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{
+				e.picture(1, 20, 40), message(video), message(video), e.file(4, "a.heic", "image/heic", nil, 1),
+				e.file(5, "big.jpg", "image/jpeg", nil, tg.MaxFileBytes+1),
+			}
+		}, "Не взял 1\u00a0файл: больше 20\u00a0МБ, такие Telegram мне не отдаёт.\n\n" +
+			"Не взял 1\u00a0файл: HEIC, HEIF и AVIF я не читаю. Пришли в JPG, PNG или WEBP.\n\n" +
+			"Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто сделать с картинкой?", true},
+		{"nothing is taken", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.file(1, "a.pdf", "application/pdf", nil, 1), e.file(2, "b.pdf", "application/pdf", nil, 1)}
+		}, "Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто я умею", false},
+		{"videos only", allOn(), func(*env) []*models.Update { return []*models.Update{message(video), message(video)} }, otherMediaOn, false},
+		{"several photos without PDF", []toolsbot.Operation{toolsbot.OpCompress}, func(e *env) []*models.Update {
+			return []*models.Update{e.picture(1, 20, 40), e.picture(2, 20, 40)}
+		}, "Несколько картинок сразу", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, tt.ops...)
+				for _, u := range tt.parts(e) {
+					e.send(inAlbum(u))
+				}
+				wait(longerThanAnAlbum)
+
+				require.Len(t, e.api.all(), 1, "one answer and no download")
+				require.Empty(t, e.files.all())
+				require.True(t, strings.HasPrefix(e.last().text, tt.want), e.last().text)
+				require.Equal(t, tt.live, len(e.last().buttons) > 0)
+			})
+		})
+	}
+}
+
+// A part that comes after the answer is one more page.
+func TestAlbum_latePart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, allOn()...)
+		e.send(inAlbum(e.picture(3, 60, 20)))
+		e.send(inAlbum(e.picture(1, 20, 60)))
+		wait(longerThanAnAlbum)
+
+		e.send(inAlbum(e.picture(2, 40, 40)))
+		wait(longerThanAnAlbum)
+
+		require.True(t, strings.HasPrefix(e.live().text, "В PDF будет 3\u00a0страницы"), e.live().text)
+		e.tap("Собрать PDF")
+		require.Equal(t, []string{"file-id-1", "file-id-2", "file-id-3"}, e.files.all())
+	})
+}
+
 // Parts that keep coming do not put the answer off for good.
 func TestAlbum_endsWhileArriving(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -89,4 +158,45 @@ func TestAlbum_endsWhileArriving(t *testing.T) {
 		wait(longerThanAnAlbum)
 		require.Len(t, e.api.all(), 1)
 	})
+}
+
+// /cancel takes back an album that is still arriving, with its parts to come.
+func TestAlbum_canceled(t *testing.T) {
+	tests := []struct {
+		name     string
+		ops      []toolsbot.Operation
+		before   func(t *testing.T, e *env)
+		want     string
+		answered bool // the album is answered all the same
+	}{
+		{"an album only", allOn(), func(*testing.T, *env) {}, dropped, false},
+		{"with a draft", allOn(), func(_ *testing.T, e *env) { e.send(e.picture(10, 20, 40)) }, dropped, false},
+		{"with an operation", allOn(), func(t *testing.T, e *env) {
+			e.send(e.picture(10, 20, 40))
+			blocked(t, e, "PDF")
+		}, "Останавливаю обработку.", false},
+		{"nothing is remembered with the operations off", nil, func(*testing.T, *env) {}, "Отменять нечего", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, tt.ops...)
+				tt.before(t, e)
+				e.send(inAlbum(e.picture(1, 20, 40)))
+				e.send(inAlbum(e.picture(2, 20, 40)))
+
+				e.send(text("/cancel"))
+				synctest.Wait()
+
+				require.Contains(t, e.last().text, tt.want)
+				sent := len(e.messages())
+				e.send(inAlbum(e.picture(3, 20, 40)))
+				wait(longerThanAnAlbum)
+				require.Equal(t, tt.answered, len(e.messages()) > sent)
+				for _, m := range e.messages() {
+					require.Empty(t, m.buttons)
+				}
+			})
+		})
+	}
 }
