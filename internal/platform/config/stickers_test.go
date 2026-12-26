@@ -131,6 +131,33 @@ func TestLoadStickers(t *testing.T) {
 				PublicURL:             "http://localhost:8080", Support: "support@example.com", MosaicMessage: true,
 			},
 		},
+		{
+			name:  "prod polling keeps an explicit public url",
+			extra: map[string]string{"APP_ENV": "prod", "PUBLIC_URL": "https://stickers.example"},
+			want: Stickers{
+				MigrateOnStart: true,
+				Env:            "prod", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				PublicURL: "https://stickers.example", Support: "support@example.com", MosaicMessage: true,
+			},
+		},
+		{
+			name:    "webhook secret is checked before public url",
+			extra:   map[string]string{"APP_ENV": "prod", "TELEGRAM_MODE": "webhook"},
+			wantErr: "TELEGRAM_WEBHOOK_SECRET",
+		},
+		{
+			name:    "public url is checked before support",
+			extra:   map[string]string{"APP_ENV": "prod", "TELEGRAM_MODE": "webhook", "TELEGRAM_WEBHOOK_SECRET": "sec", "STICKER_SUPPORT": ""},
+			wantErr: "PUBLIC_URL",
+		},
+		{
+			name:    "prod polling still needs support",
+			extra:   map[string]string{"APP_ENV": "prod", "STICKER_SUPPORT": ""},
+			wantErr: "STICKER_SUPPORT",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
