@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"fmt"
@@ -14,7 +14,6 @@ import (
 )
 
 // otherFields makes n raw tags with long values.
-
 func otherFields(n int) []convert.Field {
 	fields := make([]convert.Field, n)
 	for i := range fields {
@@ -28,7 +27,7 @@ func TestRenderInfo_overflowCutsOtherAndPlainTextKeepsAll(t *testing.T) {
 	info := phoneInfo()
 	info.Groups[len(info.Groups)-1] = group(convert.GroupOther, otherFields(100)...)
 
-	got, cut := renderInfo("IMG_8092.HEIC", info)
+	got, cut := Render("IMG_8092.HEIC", info, "")
 
 	require.True(t, cut)
 	require.LessOrEqual(t, utf8.RuneCountInString(got), maxMessageUnits)
@@ -37,7 +36,7 @@ func TestRenderInfo_overflowCutsOtherAndPlainTextKeepsAll(t *testing.T) {
 	require.Contains(t, got, "<b>Координаты:</b>", "the groups that matter stay whole")
 	require.Contains(t, got, "<b>Снято:</b>")
 
-	plain := plainInfo("IMG_8092.HEIC", info)
+	plain := Plain("IMG_8092.HEIC", info)
 	require.Contains(t, plain, "XMP:Tag099: "+strings.Repeat("я", 150))
 	require.Contains(t, plain, "Координаты: 43.26525, 76.97681")
 	require.Contains(t, plain, "Карта: https://maps.google.com/")
@@ -55,7 +54,7 @@ func TestRenderInfo_worstCaseFitsOneMessage(t *testing.T) {
 		info.Groups = append(info.Groups, group(g, otherFields(40)...))
 	}
 
-	got, cut := renderInfo(strings.Repeat("Ж<", 3000), info)
+	got, cut := Render(strings.Repeat("Ж<", 3000), info, "")
 
 	require.True(t, cut)
 	require.LessOrEqual(t, utf8.RuneCountInString(got), maxMessageUnits)
@@ -65,74 +64,14 @@ func TestRenderInfo_worstCaseFitsOneMessage(t *testing.T) {
 	assertTelegramHTML(t, got)
 }
 
-func TestCleanedCaption(t *testing.T) {
-	t.Parallel()
-	before := phoneInfo()
-	after := convert.FileInfo{Type: convert.FileHEIC, Groups: []convert.GroupFields{
-		group(convert.GroupImage, fld("Image:Size", convert.Dimensions{Width: 1, Height: 1}))}}
-
-	tests := []struct {
-		name          string
-		before, after convert.FileInfo
-		want          string
-	}{
-		{"names the sensitive kinds first, then what was checked", before, after,
-			"🧹 Очищенная копия\nУбрал 12\u00a0полей, включая геолокация, направление съёмки, модель устройства\n" +
-				"Проверил копию — не нашёл: EXIF и XMP. Может остаться: миниатюры и другие данные контейнера HEIC.\n" +
-				"Оригинал не изменится, пока не выберешь."},
-		{"nothing sensitive", convert.FileInfo{Type: convert.FileDOCX, Groups: []convert.GroupFields{group(convert.GroupDates, fld("Office:Created", "x"))}},
-			convert.FileInfo{Type: convert.FileDOCX}, "🧹 Очищенная копия\nУбрал 1\u00a0поле\n" +
-				"Проверил копию — не нашёл: свойства документа (docProps). Может остаться: комментарии и исправления с именами авторов, " +
-				"встроенные объекты, миниатюра, метаданные картинок и другие части документа.\nОригинал не изменится, пока не выберешь."},
-		{"nothing counted", convert.FileInfo{}, convert.FileInfo{}, "🧹 Очищенная копия\nОригинал не изменится, пока не выберешь."},
-		{"names at most three kinds", convert.FileInfo{Groups: []convert.GroupFields{
-			group(convert.GroupLocation, sens("GPS:Coordinates", convert.Coordinates{Lat: 1, Lon: 2})),
-			group(convert.GroupAuthor, sens("PDF:Author", "Ann")),
-			group(convert.GroupDevice, sens("EXIF:Make", "Apple")),
-			group(convert.GroupOther, sens("PDF:Path", "/Users/ann")),
-		}}, convert.FileInfo{}, "🧹 Очищенная копия\nУбрал 4\u00a0поля, включая геолокация, автор, модель устройства\nОригинал не изменится, пока не выберешь."},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, cleanedCaption(tt.before, tt.after))
-		})
-	}
-}
-
-// maxCaptionUnits is Telegram's limit for a caption, in UTF-16 units.
-const maxCaptionUnits = 1024
-
-func TestCleanedCaption_fitsTelegramLimit(t *testing.T) {
-	t.Parallel()
-	every := convert.FileInfo{Dropped: 100000, Groups: []convert.GroupFields{
-		group(convert.GroupLocation, sens("GPS:Coordinates", "x"), sens("EXIF:GPSImgDirection", "x")),
-		group(convert.GroupAuthor, sens("PDF:Author", "x"), sens("EXIF:OwnerName", "x")),
-		group(convert.GroupDevice, sens("EXIF:Make", "x"), sens("EXIF:BodySerialNumber", "x"), sens("XMP:HostComputer", "x")),
-		group(convert.GroupOther, sens("PDF:Path", "x")),
-	}}
-	for _, ft := range []convert.FileType{
-		convert.FileJPEG, convert.FilePNG, convert.FileWebP, convert.FileHEIC,
-		convert.FilePDF, convert.FileDOCX, convert.FileXLSX, convert.FilePPTX,
-	} {
-		before := every
-		before.Type = ft
-
-		got := cleanedCaption(before, convert.FileInfo{Type: ft})
-
-		require.Contains(t, got, "Может остаться", ft)
-		require.LessOrEqual(t, utf16Len(got), maxCaptionUnits, ft)
-	}
-}
-
 func TestRenderInfo_hiddenMetadataIsNotCalledClean(t *testing.T) {
 	t.Parallel()
 	// A text chunk with an empty value: the file has metadata, but no value to show.
 	info := convert.FileInfo{Type: convert.FilePNG, Size: 100, Blocks: []convert.MetaBlock{convert.BlockText}}
 
-	got, _ := renderInfo("a.png", info)
+	got, _ := Render("a.png", info, "")
 
-	require.NotContains(t, got, textInfoClean, "the file is not clean, so the screen must not say it is")
-	require.True(t, canClean(info), "and the copy can be made")
+	require.NotContains(t, got, TextClean, "the file is not clean, so the screen must not say it is")
 }
 
 // countFieldLines counts the field lines inside the quotes of a rendered screen:
@@ -178,7 +117,7 @@ func TestRenderInfo_everyFieldIsOneLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, cut := renderInfo("f", tt.info)
+			got, cut := Render("f", tt.info, "")
 
 			require.False(t, cut)
 			require.Equal(t, tt.info.FieldCount(), countFieldLines(got))
@@ -213,7 +152,7 @@ func TestRenderInfo_onlyShootingImageAndOtherAreFolded(t *testing.T) {
 				tag = "<blockquote expandable>"
 			}
 
-			got, _ := renderInfo("f", info)
+			got, _ := Render("f", info, "")
 
 			lines := strings.Split(got, "\n")
 			i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, boldTitle(tt.title)) })
@@ -245,7 +184,7 @@ func TestRenderInfo_limitIsCountedInUTF16Units(t *testing.T) {
 	info := convert.FileInfo{Type: convert.FilePNG, Size: 100, Blocks: []convert.MetaBlock{convert.BlockText},
 		Groups: []convert.GroupFields{group(convert.GroupOther, fields...)}}
 
-	got, cut := renderInfo("a.png", info)
+	got, cut := Render("a.png", info, "")
 
 	require.True(t, cut)
 	require.LessOrEqual(t, utf16Len(got), maxMessageUnits)
@@ -255,29 +194,45 @@ func TestPlainInfo_tellsHowManyFieldsWereNotKept(t *testing.T) {
 	t.Parallel()
 	info := convert.FileInfo{Type: convert.FilePNG, Dropped: 4000}
 
-	require.Contains(t, plainInfo("a.png", info), "…и ещё 4000\u00a0полей")
+	require.Contains(t, Plain("a.png", info), "…и ещё 4000\u00a0полей")
 }
 
-func TestRenderInfo_withheldNoteStaysInTheMeasuredHead(t *testing.T) {
+func TestRender_noteStaysInTheMeasuredHead(t *testing.T) {
 	t.Parallel()
-	for name, mod := range map[string]func(*convert.FileInfo){
-		"signed":         func(i *convert.FileInfo) { i.Signed = true },
-		"owner password": func(i *convert.FileInfo) { i.Encrypted = true },
-	} {
-		t.Run(name, func(t *testing.T) {
-			info := convert.FileInfo{Type: convert.FilePDF, Size: convert.MaxInputBytes, Blocks: []convert.MetaBlock{convert.BlockPDFInfo}}
-			for _, g := range []convert.Group{convert.GroupAuthor, convert.GroupDocument, convert.GroupOther} {
-				info.Groups = append(info.Groups, group(g, otherFields(60)...))
-			}
-			mod(&info)
+	note := strings.Repeat("Подпись. ", 20) + "Конец."
+	info := convert.FileInfo{Type: convert.FilePDF, Size: convert.MaxInputBytes, Blocks: []convert.MetaBlock{convert.BlockPDFInfo}}
+	for _, g := range []convert.Group{convert.GroupAuthor, convert.GroupDocument, convert.GroupOther} {
+		info.Groups = append(info.Groups, group(g, otherFields(60)...))
+	}
 
-			got, cut := renderInfo(strings.Repeat("Ж", 3000), info)
+	got, cut := Render(strings.Repeat("Ж", 3000), info, note)
 
-			require.True(t, cut)
-			require.LessOrEqual(t, telegramLength(got), maxMessageUnits)
-			require.Contains(t, got, withheldNote(info))
-			require.Contains(t, got, "<i>Проверяю: ")
-			assertTelegramHTML(t, got)
+	require.True(t, cut)
+	require.LessOrEqual(t, telegramLength(got), maxMessageUnits)
+	require.Contains(t, got, note)
+	require.Contains(t, got, "<i>Проверяю: ")
+	assertTelegramHTML(t, got)
+}
+
+func TestCleanedSummary(t *testing.T) {
+	t.Parallel()
+	phone := convert.FileInfo{Type: convert.FileHEIC, Groups: []convert.GroupFields{
+		group(convert.GroupImage, fld("Image:Size", convert.Dimensions{Width: 1, Height: 1}))}}
+	tests := []struct {
+		name          string
+		before, after convert.FileInfo
+		want          string
+	}{
+		{"names the sensitive kinds first, then what was checked", phoneInfo(), phone,
+			"Убрал 12\u00a0полей, включая геолокация, направление съёмки, модель устройства\n" +
+				"Проверил копию — не нашёл: EXIF и XMP. Может остаться: миниатюры и другие данные контейнера HEIC."},
+		{"nothing counted", convert.FileInfo{Type: convert.FileWebP}, convert.FileInfo{Type: convert.FileWebP},
+			"Проверил копию — не нашёл: EXIF (кроме ориентации) и XMP. Может остаться: ориентация, цветовой профиль и другие служебные блоки."},
+		{"nothing to say", convert.FileInfo{}, convert.FileInfo{}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, CleanedSummary(tt.before, tt.after))
 		})
 	}
 }

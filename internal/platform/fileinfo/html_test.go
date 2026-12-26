@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"html"
@@ -68,7 +68,7 @@ func TestRenderInfo_htmlIsWellFormed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, _ := renderInfo(tt.title, tt.info)
+			got, _ := Render(tt.title, tt.info, "")
 
 			assertTelegramHTML(t, got)
 			require.LessOrEqual(t, telegramLength(got), maxMessageUnits)
@@ -81,7 +81,7 @@ func TestRenderInfo_hostileRawKeysAreEscaped(t *testing.T) {
 	info := convert.FileInfo{Type: convert.FilePNG, Size: 10, Blocks: []convert.MetaBlock{convert.BlockText},
 		Groups: []convert.GroupFields{group(convert.GroupOther, fld("PNG:<i>k</i>", "v"))}}
 
-	got, _ := renderInfo("f", info)
+	got, _ := Render("f", info, "")
 
 	require.Contains(t, got, "<code>PNG:&lt;i&gt;k&lt;/i&gt;</code>: <code>v</code>")
 }

@@ -15,13 +15,34 @@ const (
 	OpPhotoPDF Operation = "photo_pdf" // one or several images to a PDF
 	OpCompress Operation = "compress"  // an image to a JPG of a chosen size
 	OpWebPJPG  Operation = "webp_jpg"  // a WebP image to a JPG
+
+	OpPDFRotate Operation = "pdf_rotate" // every page of a PDF turned
+	OpPDFPages  Operation = "pdf_pages"  // chosen pages of a PDF kept or removed
+	OpPDFMerge  Operation = "pdf_merge"  // several PDFs to one
+
+	OpFileInfo  Operation = "file_info"  // what metadata a file carries; makes no file
+	OpFileClean Operation = "file_clean" // a copy without the metadata the bot knows
 )
 
 // Operations are the allowed operations, each once; empty: everything is off.
 type Operations []Operation
 
 // allOperations is every known operation, in the order the user reads them.
-func allOperations() Operations { return Operations{OpPhotoPDF, OpCompress, OpWebPJPG} }
+func allOperations() Operations {
+	return Operations{OpPhotoPDF, OpCompress, OpWebPJPG, OpPDFRotate, OpPDFPages, OpPDFMerge, OpFileInfo, OpFileClean}
+}
+
+// files is how many files the operation takes: at least and at most, 0 for no limit
+// of its own.
+func (op Operation) files() (least, most int) {
+	switch op {
+	case OpPhotoPDF:
+		return 1, 0
+	case OpPDFMerge:
+		return 2, 0
+	}
+	return 1, 1
+}
 
 // ParseOperations reads a comma-separated allowlist. A blank one is empty; an
 // unknown, empty or repeated name is an error, so that a typo does not silently

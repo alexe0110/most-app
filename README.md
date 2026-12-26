@@ -8,7 +8,7 @@
 
 - **Most Files** (`docsbot`) хранит документы в Telegram, раскладывает их по категориям и находит. Если пользователь подключил облако, бот копирует файлы на его Google Диск или Яндекс Диск.
 - **Most Stickers** (`stickerbot`) делает из картинок стикеры и мозаики из эмодзи и складывает их в паки пользователя. Подробнее в [docs/products/most-stickers.md](docs/products/most-stickers.md).
-- **Most Tools** (`toolsbot`) — утилиты для фото и файлов, без базы и аккаунтов. PDF из фото, сжатие картинок, WEBP в JPG; операции включаются настройкой, по умолчанию выключены. Подробнее в [docs/products/most-tools.md](docs/products/most-tools.md).
+- **Most Tools** (`toolsbot`) — утилиты для фото и файлов, без базы и аккаунтов. PDF из фото, сжатие картинок, WEBP в JPG, поворот, страницы и склейка PDF, просмотр и очистка метаданных; операции включаются настройкой, по умолчанию выключены. Подробнее в [docs/products/most-tools.md](docs/products/most-tools.md).
 
 ```mermaid
 flowchart LR
@@ -54,7 +54,7 @@ Most Tools база не нужна: для него `make db-up` можно п�
 
 - [docs/products/most-files.md](docs/products/most-files.md): Most Files — что видит пользователь. Оглавление сценариев, сами они в [docs/products/most-files/](docs/products/most-files/).
 - [docs/products/most-stickers.md](docs/products/most-stickers.md): Most Stickers — сценарии, требования и решения.
-- [docs/products/most-tools.md](docs/products/most-tools.md): Most Tools — что видит пользователь, решения и что дальше.
+- [docs/products/most-tools.md](docs/products/most-tools.md): Most Tools — что видит пользователь и решения.
 - [docs/flows/README.md](docs/flows/README.md): что происходит внутри — выгрузка, OAuth, платежи, сбои. Оглавление каталога [docs/flows/](docs/flows/).
 - [docs/architecture.md](docs/architecture.md): слои, пакеты, путь апдейта, состояние в памяти.
 - [docs/model.md](docs/model.md): таблицы и статусы.

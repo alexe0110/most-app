@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 
@@ -15,23 +16,45 @@ import (
 const (
 	cbPrefix = "t:"
 
+	// Operations.
 	codePDF      = "pdf"
 	codeJPG      = "jpg"
 	codeCompress = "c" // and the size in megabytes
-	codeCancel   = "x"
-	codeAgain    = "again"
+	codeTurn     = "r" // and the degrees
+	codeMerge    = "merge"
+	codeInfo     = "info"
+	codeClean    = "clean"
+
+	// What asks for more before an operation, and the ways out.
+	codeRotate = "rot"
+	codeKeep   = "keep"
+	codeDrop   = "drop"
+	codeBack   = "back"
+	codeCancel = "x"
+	codeAgain  = "again"
 )
 
-const buttonsInRow = 2
+// How wide a button of a pair may be; a wider one takes its own row.
+const (
+	buttonsInRow  = 2
+	maxPairedText = 15
+)
 
 // compressTargets are the sizes to choose from, in megabytes: the same as in the
 // quick menu of Most Files.
 func compressTargets() []int { return []int{1, 2, 5} }
 
-// action is what a button does with the draft.
+// rotations are the angles to choose from, clockwise.
+func rotations() []int { return []int{90, 180, 270} }
+
+func compressLabel(mb int) string { return fmt.Sprintf(btnCompress, megabytes(mb<<20)) }
+
+// action is an operation with its settings.
 type action struct {
 	op       toolsbot.Operation
-	maxBytes int // of a compressed image
+	maxBytes int                    // of a compressed image
+	degrees  int                    // to rotate a PDF by
+	pages    toolsbot.PageSelection // of a PDF, typed by the user: no button names it
 }
 
 func (a action) code() string {
@@ -40,6 +63,14 @@ func (a action) code() string {
 		return codePDF
 	case toolsbot.OpWebPJPG:
 		return codeJPG
+	case toolsbot.OpPDFRotate:
+		return codeTurn + strconv.Itoa(a.degrees)
+	case toolsbot.OpPDFMerge:
+		return codeMerge
+	case toolsbot.OpFileInfo:
+		return codeInfo
+	case toolsbot.OpFileClean:
+		return codeClean
 	default:
 		return codeCompress + strconv.Itoa(a.maxBytes>>20)
 	}
@@ -48,9 +79,15 @@ func (a action) code() string {
 // actionOf reads the code of a button. Whether the operation is allowed and suits
 // the files is the service's business.
 func actionOf(code string) (action, bool) {
-	known := []action{{op: toolsbot.OpPhotoPDF}, {op: toolsbot.OpWebPJPG}}
+	known := []action{
+		{op: toolsbot.OpPhotoPDF}, {op: toolsbot.OpWebPJPG}, {op: toolsbot.OpPDFMerge},
+		{op: toolsbot.OpFileInfo}, {op: toolsbot.OpFileClean},
+	}
 	for _, mb := range compressTargets() {
 		known = append(known, action{op: toolsbot.OpCompress, maxBytes: mb << 20})
+	}
+	for _, degrees := range rotations() {
+		known = append(known, action{op: toolsbot.OpPDFRotate, degrees: degrees})
 	}
 	for _, a := range known {
 		if a.code() == code {
@@ -60,44 +97,6 @@ func actionOf(code string) (action, bool) {
 	return action{}, false
 }
 
-// actionsFor lists what can be done with the images: only allowed operations, and
-// for a single image only those that can change it. A size it already fits is not
-// offered; when Telegram did not declare the size, all are.
-func actionsFor(images []image, ops toolsbot.Operations) []action {
-	var out []action
-	if ops.Has(toolsbot.OpPhotoPDF) {
-		out = append(out, action{op: toolsbot.OpPhotoPDF})
-	}
-	if len(images) != 1 {
-		return out
-	}
-	img := images[0]
-	if img.webp && ops.Has(toolsbot.OpWebPJPG) {
-		out = append(out, action{op: toolsbot.OpWebPJPG})
-	}
-	if ops.Has(toolsbot.OpCompress) {
-		for _, mb := range compressTargets() {
-			if img.size == 0 || img.size > int64(mb)<<20 {
-				out = append(out, action{op: toolsbot.OpCompress, maxBytes: mb << 20})
-			}
-		}
-	}
-	return out
-}
-
-// label is the text of the action's button; many: the draft has several images.
-func (a action) label(many bool) string {
-	switch {
-	case a.op == toolsbot.OpCompress:
-		return fmt.Sprintf(btnCompress, megabytes(a.maxBytes))
-	case a.op == toolsbot.OpWebPJPG:
-		return btnJPG
-	case many:
-		return btnBuildPDF
-	}
-	return btnPDF
-}
-
 func button(text, code, token string) models.InlineKeyboardButton {
 	return models.InlineKeyboardButton{Text: text, CallbackData: cbPrefix + code + ":" + token}
 }
@@ -105,18 +104,46 @@ func button(text, code, token string) models.InlineKeyboardButton {
 // menuKeyboard is the actions of a draft and the way out.
 func menuKeyboard(d draft, ops toolsbot.Operations) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
-	var row []models.InlineKeyboardButton
-	for _, a := range actionsFor(d.images, ops) {
-		row = append(row, button(a.label(len(d.images) > 1), a.code(), d.token))
-		if len(row) == buttonsInRow {
-			rows, row = append(rows, row), nil
+	paired := false // the last row has room
+	for _, c := range choicesFor(d.files, ops) {
+		b, short := button(c.label, c.code, d.token), utf8.RuneCountInString(c.label) <= maxPairedText
+		if paired && short {
+			rows[len(rows)-1] = append(rows[len(rows)-1], b)
+		} else {
+			rows = append(rows, []models.InlineKeyboardButton{b})
 		}
-	}
-	if len(row) > 0 {
-		rows = append(rows, row)
+		paired = short && len(rows[len(rows)-1]) < buttonsInRow
 	}
 	rows = append(rows, []models.InlineKeyboardButton{button(btnCancel, codeCancel, d.token)})
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+// rotateKeyboard is the angles with the ways back and out.
+func rotateKeyboard(token string) *models.InlineKeyboardMarkup {
+	var angles []models.InlineKeyboardButton
+	for _, degrees := range rotations() {
+		angles = append(angles, button(fmt.Sprintf(btnDegrees, strconv.Itoa(degrees)), action{op: toolsbot.OpPDFRotate, degrees: degrees}.code(), token))
+	}
+	kb := backKeyboard(token)
+	kb.InlineKeyboard = append([][]models.InlineKeyboardButton{angles}, kb.InlineKeyboard...)
+	return kb
+}
+
+// backKeyboard is the ways back to the actions and out.
+func backKeyboard(token string) *models.InlineKeyboardMarkup {
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+		{button(btnBack, codeBack, token), button(btnCancel, codeCancel, token)},
+	}}
+}
+
+// infoKeyboard goes under «О файле». Its way back sends the actions as a new message:
+// the screen stays to be read.
+func infoKeyboard(token string, cleanable bool) *models.InlineKeyboardMarkup {
+	kb := oneButton(btnActions, codeAgain, token)
+	if cleanable {
+		kb.InlineKeyboard = append([][]models.InlineKeyboardButton{{button(btnClean, codeClean, token)}}, kb.InlineKeyboard...)
+	}
+	return kb
 }
 
 func oneButton(text, code, token string) *models.InlineKeyboardMarkup {

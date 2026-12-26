@@ -1,8 +1,10 @@
 package toolsbot_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
@@ -61,10 +64,38 @@ func (p *ports) ToJPG(ctx context.Context, image []byte) (toolsbot.File, error) 
 	return p.made(ctx, "jpg:"+string(image), 0)
 }
 
+func (p *ports) PageCount(ctx context.Context, pdf []byte) (int, error) {
+	f, err := p.made(ctx, "", len(pdf))
+	return f.Pages, err
+}
+
+func (p *ports) Rotate(ctx context.Context, pdf []byte, degrees int) (toolsbot.File, error) {
+	return p.made(ctx, fmt.Sprintf("turned %d:%s", degrees, pdf), 0)
+}
+
+func (p *ports) SelectPages(ctx context.Context, pdf []byte, pages toolsbot.PageSelection) (toolsbot.File, error) {
+	return p.made(ctx, fmt.Sprintf("%s keep=%t:%s", pages.Range, pages.Keep, pdf), 0)
+}
+
+func (p *ports) Merge(ctx context.Context, pdfs [][]byte) (toolsbot.File, error) {
+	return p.made(ctx, "merged:"+string(bytes.Join(pdfs, []byte("+"))), 0)
+}
+
+func (p *ports) Inspect(ctx context.Context, data []byte) (toolsbot.Found, error) {
+	_, err := p.made(ctx, "", 0)
+	return toolsbot.Found{FileInfo: convert.FileInfo{Size: len(data)}, Refusal: toolsbot.ErrSigned}, err
+}
+
+func (p *ports) Clean(ctx context.Context, data []byte) (toolsbot.Cleaned, error) {
+	f, err := p.made(ctx, "clean:"+string(data), 0)
+	return toolsbot.Cleaned{File: f, Before: convert.FileInfo{Size: 2}, After: convert.FileInfo{Size: 1}}, err
+}
+
 func TestService_Run(t *testing.T) {
 	const runTime = time.Minute
 	broken := errors.New("broken")
 	all := toolsbot.Operations{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
+	pdfs := toolsbot.Operations{toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge}
 	tests := []struct {
 		name     string
 		ops      toolsbot.Operations
@@ -81,6 +112,13 @@ func TestService_Run(t *testing.T) {
 		{name: "to JPG", ops: all, job: toolsbot.Job{Operation: toolsbot.OpWebPJPG, Files: []string{"a"}}, want: "jpg:a", in: 1},
 		{name: "compressed", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 7}, want: "small:a", in: 1},
 		{name: "the size is out of reach", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 6}, want: "small:a", in: 1, missed: true},
+		{name: "rotated", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFRotate, Files: []string{"a"}, Degrees: 90}, want: "turned 90:a", in: 1},
+		{name: "pages kept", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFPages, Files: []string{"a"}, Pages: toolsbot.PageSelection{Range: "1-2", Keep: true}},
+			want: "1-2 keep=true:a", in: 1},
+		{name: "merged in the order given", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFMerge, Files: []string{"b", "a"}}, want: "merged:b+a", in: 2},
+		{name: "one file to merge", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFMerge, Files: []string{"a"}}, wantErr: toolsbot.ErrBadInput, untapped: true},
+		{name: "several files to rotate", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFRotate, Files: []string{"a", "b"}}, wantErr: toolsbot.ErrBadInput, untapped: true},
+		{name: "PDFs are not allowed", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPDFMerge, Files: []string{"a", "b"}}, wantErr: toolsbot.ErrNotAllowed, untapped: true},
 		{name: "not allowed", ops: all[:1], job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}}, wantErr: toolsbot.ErrNotAllowed, untapped: true},
 		{name: "everything is off", job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF, Files: []string{"a"}}, wantErr: toolsbot.ErrNotAllowed, untapped: true},
 		{name: "no files", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF}, wantErr: toolsbot.ErrBadInput, untapped: true},
@@ -155,16 +193,68 @@ func TestService_Run_panicFreesSlot(t *testing.T) {
 	release()
 }
 
-// A PDF of several photos costs a batch, everything else a single file.
+func TestService_Run_metadata(t *testing.T) {
+	p := &ports{t: t, media: admission.New(1, nil, nil)}
+	svc := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, toolsbot.Operations{toolsbot.OpFileInfo, toolsbot.OpFileClean})
+
+	seen, err := svc.Run(t.Context(), toolsbot.Job{User: "u", Operation: toolsbot.OpFileInfo, Files: []string{"abc"}})
+	require.NoError(t, err)
+	require.Equal(t, 3, seen.Found.Size)
+	require.ErrorIs(t, seen.Found.Refusal, toolsbot.ErrSigned)
+	require.Empty(t, seen.Data, "looking makes no file")
+	seen.Release()
+
+	cleaned, err := svc.Run(t.Context(), toolsbot.Job{User: "u", Operation: toolsbot.OpFileClean, Files: []string{"abc"}})
+	require.NoError(t, err)
+	require.Equal(t, "clean:abc", string(cleaned.Data))
+	require.Equal(t, []int{2, 1}, []int{cleaned.Found.Size, cleaned.Left.Size}, "before and after")
+	cleaned.Release()
+}
+
+func TestService_PageCount(t *testing.T) {
+	broken := errors.New("broken")
+	tests := []struct {
+		name    string
+		ops     toolsbot.Operations
+		setup   func(p *ports)
+		want    int
+		wantErr error
+	}{
+		{name: "counted", ops: toolsbot.Operations{toolsbot.OpPDFPages}, want: 3},
+		{name: "not allowed", ops: toolsbot.Operations{toolsbot.OpPDFRotate}, wantErr: toolsbot.ErrNotAllowed},
+		{name: "a broken file", ops: toolsbot.Operations{toolsbot.OpPDFPages}, setup: func(p *ports) { p.convertErr = broken }, wantErr: broken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &ports{t: t, media: admission.New(1, nil, nil)}
+			if tt.setup != nil {
+				tt.setup(p)
+			}
+			n, err := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, tt.ops).PageCount(t.Context(), "u", "abc")
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Equal(t, tt.want, n)
+
+			_, release, err := p.media.Acquire(t.Context(), "u", admission.Single)
+			require.NoError(t, err, "nothing is held while the user thinks")
+			release()
+		})
+	}
+}
+
+// Several files cost a batch, and so does cleaning, which reads its copy back.
 func TestService_Run_cost(t *testing.T) {
 	for name, tt := range map[string]struct {
+		op    toolsbot.Operation
 		files []string
 		runs  int // until the budget of a user is used up
-	}{"one photo": {[]string{"a"}, 24}, "two photos": {[]string{"a", "b"}, 8}} {
+	}{
+		"one photo": {toolsbot.OpPhotoPDF, []string{"a"}, 24}, "two photos": {toolsbot.OpPhotoPDF, []string{"a", "b"}, 8},
+		"looking into a file": {toolsbot.OpFileInfo, []string{"a"}, 24}, "cleaning": {toolsbot.OpFileClean, []string{"a"}, 8},
+	} {
 		t.Run(name, func(t *testing.T) {
 			p := &ports{t: t, media: admission.New(1, nil, nil)}
-			svc := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, toolsbot.Operations{toolsbot.OpPhotoPDF})
-			job := toolsbot.Job{User: "u", Operation: toolsbot.OpPhotoPDF, Files: tt.files}
+			svc := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, toolsbot.Operations{tt.op})
+			job := toolsbot.Job{User: "u", Operation: tt.op, Files: tt.files}
 			for range tt.runs {
 				res, err := svc.Run(t.Context(), job)
 				require.NoError(t, err)

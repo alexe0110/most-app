@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -141,7 +142,7 @@ func (c *Converter) resultSource(ctx context.Context, user docsbot.UserID, id do
 
 // compressedCaption says how much smaller the compressed image is.
 func compressedCaption(before, after int) string {
-	return fmt.Sprintf(textResultCompressed, humanSize(int64(after)), humanSize(int64(before)))
+	return fmt.Sprintf(textResultCompressed, fileinfo.HumanSize(int64(after)), fileinfo.HumanSize(int64(before)))
 }
 
 // done records a finished conversion. Call it once Telegram accepted the result,

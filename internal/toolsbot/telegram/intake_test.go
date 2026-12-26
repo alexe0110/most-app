@@ -30,29 +30,48 @@ func TestFile_menu(t *testing.T) {
 		want   string   // how the answer begins
 		menu   []string // nil: no buttons
 	}{
-		{"a photo", allOn(), func(e *env) *models.Update { return e.picture(1, 20, 40) }, "Что сделать с картинкой? Можно прислать ещё", []string{"PDF", "Отмена"}},
-		{"the still of a live photo", allOn(), live([]models.PhotoSize{{FileID: "still", FileSize: 1}}), "Что сделать", []string{"PDF", "Отмена"}},
-		{"a live photo without a still", allOn(), live(nil), "Этот файл не взял: обрабатываю только картинки", nil},
-		{"a JPG", allOn(), doc("a.jpg", "image/jpeg", 3*mb), "Что сделать", []string{"PDF", c1, c2, "Отмена"}},
-		{"a WebP of an unknown size", allOn(), doc("a.webp", "image/webp", 0), "Что сделать", []string{"PDF", "В JPG", c1, c2, c5, "Отмена"}},
+		{"a photo", photosOn(), func(e *env) *models.Update { return e.picture(1, 20, 40) }, "Что сделать с картинкой? Можно прислать ещё", []string{"PDF", "Отмена"}},
+		{"the still of a live photo", photosOn(), live([]models.PhotoSize{{FileID: "still", FileSize: 1}}), "Что сделать", []string{"PDF", "Отмена"}},
+		{"a live photo without a still", photosOn(), live(nil), "Этот файл не взял: обрабатываю только JPG, PNG и WEBP", nil},
+		{"a JPG", photosOn(), doc("a.jpg", "image/jpeg", 3*mb), "Что сделать", []string{"PDF", c1, c2, "Отмена"}},
+		{"a WebP of an unknown size", photosOn(), doc("a.webp", "image/webp", 0), "Что сделать", []string{"PDF", "В JPG", c1, c2, c5, "Отмена"}},
 		{"compression only", []toolsbot.Operation{toolsbot.OpCompress}, doc("a.png", "image/png", 6*mb), "Что сделать с картинкой?", []string{c1, c2, c5, "Отмена"}},
-		{"nothing to do", []toolsbot.Operation{toolsbot.OpCompress}, doc("a.png", "image/png", 10), "С этой картинкой мне сейчас нечего сделать", nil},
-		{"at the limit", allOn(), doc("a.png", "image/png", tg.MaxFileBytes), "Что сделать", []string{"PDF", c1, c2, c5, "Отмена"}},
-		{"over the limit", allOn(), doc("a.png", "image/png", tg.MaxFileBytes+1), "Этот файл не взял: больше 20\u00a0МБ", nil},
-		{"HEIC", allOn(), doc("a.heic", "image/heic", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
-		{"HEIC without a type", allOn(), doc("a.HEIC", "", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
-		{"a PDF", allOn(), doc("a.pdf", "application/pdf", 10), "Этот файл не взял: обрабатываю только картинки", nil},
-		{"a .jpg under a foreign type", allOn(), doc("a.jpg", "application/octet-stream", 10), "Этот файл не взял: обрабатываю только картинки", nil},
-		{"a GIF file", allOn(), doc("a.gif", "image/gif", 10), "Этот файл не взял: обрабатываю только картинки", nil},
-		{"an animation", allOn(), func(*env) *models.Update {
+		{"nothing to do", []toolsbot.Operation{toolsbot.OpCompress}, doc("a.png", "image/png", 10), "С этим файлом мне сейчас нечего сделать", nil},
+		{"at the limit", photosOn(), doc("a.png", "image/png", tg.MaxFileBytes), "Что сделать", []string{"PDF", c1, c2, c5, "Отмена"}},
+		{"over the limit", photosOn(), doc("a.png", "image/png", tg.MaxFileBytes+1), "Этот файл не взял: больше 20\u00a0МБ", nil},
+		{"HEIC", photosOn(), doc("a.heic", "image/heic", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
+		{"HEIC without a type", photosOn(), doc("a.HEIC", "", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
+		{"a PDF", photosOn(), doc("a.pdf", "application/pdf", 10), "Этот файл не взял: обрабатываю только JPG, PNG и WEBP", nil},
+		{"a .jpg under a foreign type", photosOn(), doc("a.jpg", "application/octet-stream", 10), "Этот файл не взял: обрабатываю только JPG, PNG и WEBP", nil},
+		{"a GIF file", photosOn(), doc("a.gif", "image/gif", 10), "Этот файл не взял: обрабатываю только JPG, PNG и WEBP", nil},
+		{"an animation", photosOn(), func(*env) *models.Update {
 			return message(func(m *models.Message) {
 				m.Animation = &models.Animation{FileID: "gif"}
 				m.Document = &models.Document{FileID: "gif", MimeType: "image/png"}
 			})
 		}, "Голосовые, видео, стикеры", nil},
+		{"PDFs only, a photo", pdfsOn(), func(e *env) *models.Update { return e.picture(1, 20, 40) }, "Этот файл не взял: обрабатываю только PDF.", nil},
+		{"PDFs only, HEIC", pdfsOn(), doc("a.heic", "image/heic", 10), "Этот файл не взял: обрабатываю только PDF.", nil},
+		{"PDFs only, a PDF", pdfsOn(), doc("a.pdf", "application/pdf", 10), "Что сделать с PDF? Можно прислать ещё PDF: склею все в один, до 20\u00a0файлов.",
+			[]string{"Повернуть", "Оставить страницы", "Убрать страницы", "Отмена"}},
+		{"a PDF known by its name", pdfsOn(), doc("a.PDF", "application/octet-stream", 10), "Что сделать с PDF?", []string{"Повернуть", "Оставить страницы", "Убрать страницы", "Отмена"}},
+		{"a PDF over the limit", pdfsOn(), doc("a.pdf", "application/pdf", tg.MaxFileBytes+1), "Этот файл не взял: больше 20\u00a0МБ", nil},
+		{"merging only", []toolsbot.Operation{toolsbot.OpPDFMerge}, doc("a.pdf", "application/pdf", 10), "Пришли ещё PDF: склею все в один, до 20\u00a0файлов.", []string{"Отмена"}},
+		{"rotating only", []toolsbot.Operation{toolsbot.OpPDFRotate}, doc("a.pdf", "application/pdf", 10), "Что сделать с PDF?", []string{"Повернуть", "Отмена"}},
+		{"metadata only, a PDF", metadataOn(), doc("a.pdf", "application/pdf", 10), "Что сделать с PDF?", []string{"О файле", "Очистить метаданные", "Отмена"}},
+		{"metadata only, DOCX", metadataOn(), doc("a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 10),
+			"Что сделать с файлом?", []string{"О файле", "Очистить метаданные", "Отмена"}},
+		{"metadata only, XLSX without a type", metadataOn(), doc("a.xlsx", "", 10), "Что сделать с файлом?", []string{"О файле", "Очистить метаданные", "Отмена"}},
+		{"looking only, HEIC", []toolsbot.Operation{toolsbot.OpFileInfo}, doc("a.heic", "image/heic", 10), "Что сделать с файлом?", []string{"О файле", "Отмена"}},
+		{"metadata only, an old DOC", metadataOn(), doc("a.doc", "application/msword", 10), "Этот файл не взял: обрабатываю только JPG, PNG, WEBP, HEIC, PDF, DOCX, XLSX и PPTX.", nil},
+		{"metadata only, a photo", metadataOn(), func(e *env) *models.Update { return e.picture(1, 20, 40) }, "Исходных метаданных в сжатом фото нет", nil},
+		{"everything, a JPG", everythingOn(), doc("a.jpg", "image/jpeg", 10), "Что сделать с картинкой?", []string{"PDF", "О файле", "Очистить метаданные", "Отмена"}},
+		{"everything, a photo", everythingOn(), func(e *env) *models.Update { return e.picture(1, 20, 40) },
+			"Что сделать с картинкой? Можно прислать ещё: соберу всё в один PDF, до 20\u00a0страниц.\n\nИсходных метаданных", []string{"PDF", "Отмена"}},
+		{"everything, AVIF", everythingOn(), doc("a.avif", "image/avif", 10), "Этот файл не взял: обрабатываю только JPG", nil},
 		{"PDF only, a WebP", []toolsbot.Operation{toolsbot.OpPhotoPDF}, doc("a.webp", "image/webp", 10), "Что сделать", []string{"PDF", "Отмена"}},
 		{"to JPG only, a WebP", []toolsbot.Operation{toolsbot.OpWebPJPG}, doc("a.webp", "image/webp", 10), "Что сделать с картинкой?", []string{"В JPG", "Отмена"}},
-		{"to JPG only, a JPG", []toolsbot.Operation{toolsbot.OpWebPJPG}, doc("a.jpg", "image/jpeg", 10), "С этой картинкой мне сейчас нечего сделать", nil},
+		{"to JPG only, a JPG", []toolsbot.Operation{toolsbot.OpWebPJPG}, doc("a.jpg", "image/jpeg", 10), "С этим файлом мне сейчас нечего сделать", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,7 +94,7 @@ func TestFile_menu(t *testing.T) {
 // Images sent one by one become pages; only the newest message has buttons, and
 // a refusal leaves the draft as it was.
 func TestFile_addMore(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(5, 20, 40))
 	first := e.live()
 	e.send(e.picture(3, 40, 40))
@@ -97,7 +116,7 @@ func TestFile_addMore(t *testing.T) {
 }
 
 func TestFile_pageLimit(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	for i := range 20 {
 		e.send(e.picture(i+1, 8, 8))
 	}

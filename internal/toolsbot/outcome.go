@@ -14,7 +14,15 @@ const (
 	OutcomeDone            Outcome = "done"
 	OutcomeTooLarge        Outcome = "too_large" // the files, the picture or the result
 	OutcomeUnsupported     Outcome = "unsupported"
+	OutcomeUnreadable      Outcome = "unreadable"
+	OutcomeTooManyPages    Outcome = "too_many_pages"
 	OutcomeNoGain          Outcome = "no_gain"
+	OutcomeNothingToClean  Outcome = "nothing_to_clean"
+	OutcomeEncrypted       Outcome = "encrypted" // by a password of the user or of the owner
+	OutcomeSigned          Outcome = "signed"
+	OutcomeCleanFailed     Outcome = "clean_failed"
+	OutcomeStillDirty      Outcome = "still_dirty"
+	OutcomeVerifyFailed    Outcome = "verify_failed"
 	OutcomeBusy            Outcome = "busy" // the process or this user
 	OutcomeRate            Outcome = "rate"
 	OutcomeCanceled        Outcome = "canceled"
@@ -52,6 +60,29 @@ func OutcomeOf(err error) Outcome {
 		return OutcomeUnsupported
 	case errors.Is(err, ErrNoGain):
 		return OutcomeNoGain
+	}
+	return documentOutcome(err)
+}
+
+// documentOutcome is OutcomeOf for what only PDFs and metadata can end with.
+func documentOutcome(err error) Outcome {
+	switch {
+	case errors.Is(err, ErrUnreadable):
+		return OutcomeUnreadable
+	case errors.Is(err, ErrTooManyPages):
+		return OutcomeTooManyPages
+	case errors.Is(err, ErrNothingToClean):
+		return OutcomeNothingToClean
+	case errors.Is(err, ErrEncrypted), errors.Is(err, ErrOwnerPassword):
+		return OutcomeEncrypted
+	case errors.Is(err, ErrSigned):
+		return OutcomeSigned
+	case errors.Is(err, ErrCleanFailed):
+		return OutcomeCleanFailed
+	case errors.Is(err, ErrStillDirty):
+		return OutcomeStillDirty
+	case errors.Is(err, ErrVerifyFailed):
+		return OutcomeVerifyFailed
 	}
 	return OutcomeFailed
 }

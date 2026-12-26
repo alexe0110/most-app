@@ -40,6 +40,14 @@ func (h *handlers) onButton(ctx context.Context, b *bot.Bot, u *models.Update) {
 		h.onCancelButton(ctx, b, cq, token)
 	case codeAgain:
 		h.onAgain(ctx, b, cq, token)
+	case codeBack:
+		h.onStep(ctx, b, cq, token, stepMenu)
+	case codeRotate:
+		h.onStep(ctx, b, cq, token, stepRotate)
+	case codeKeep:
+		h.onAskPages(ctx, b, cq, token, stepKeep)
+	case codeDrop:
+		h.onAskPages(ctx, b, cq, token, stepDrop)
 	default:
 		a, known := actionOf(code)
 		if !known {
@@ -77,69 +85,100 @@ func (h *handlers) onAction(ctx context.Context, b *bot.Bot, cq *models.Callback
 		return
 	}
 	defer h.dialogs.end(cq.From.ID, d.token) // even if the operation panics
-	t := task{user: cq.From.ID, draft: d, action: a, start: time.Now()}
 	h.out(b).Answer(ctx, cq.ID)
-	t.draft.msg = h.show(ctx, b, d, textWorking, oneButton(btnCancel, codeCancel, d.token))
+	h.operate(ctx, work, b, task{user: cq.From.ID, draft: d, action: a, start: time.Now()})
+}
+
+// operate does the claimed task within work and shows the outcome.
+func (h *handlers) operate(ctx, work context.Context, b *bot.Bot, t task) {
+	t.draft.msg = h.progress(ctx, b, t.draft, textWorking)
 
 	out, err := h.Svc.Run(work, t.job())
 	defer out.Release()
-	again := 0
+	var s sent
 	if err == nil {
-		again, err = h.deliver(work, b, t, out)
+		s, err = h.deliver(work, b, t, out)
 	}
 	h.logOutcome(ctx, t, out, err)
 	out.Release() // the rest only talks to the user
-	h.report(ctx, b, t, again, err)
+	h.report(ctx, b, t, s.live, err)
+	if err == nil && s.cut {
+		h.sendFieldList(ctx, b, t, out.Found)
+	}
 }
+
+// userKey names a user in the media budget.
+func userKey(user int64) string { return strconv.FormatInt(user, 10) }
 
 func (t task) job() toolsbot.Job {
-	files := make([]string, len(t.draft.images))
-	for i, img := range t.draft.images {
-		files[i] = img.fileID
+	ids := make([]string, len(t.draft.files))
+	for i, f := range t.draft.files {
+		ids[i] = f.fileID
 	}
-	return toolsbot.Job{User: strconv.FormatInt(t.user, 10), Operation: t.op, Files: files, MaxBytes: t.maxBytes}
+	return toolsbot.Job{
+		User: userKey(t.user), Operation: t.op, Files: ids,
+		MaxBytes: t.maxBytes, Degrees: t.degrees, Pages: t.pages,
+	}
 }
 
-// deliver sends the result once, with a button for a repeat while its draft
-// lives, and returns the message with that button, 0 if there is none. A failure
-// is ErrNotSent if Telegram refused the file; after any other it may have arrived,
-// so it is never sent again unasked.
-func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot.Result) (again int, err error) {
+// sent is a result that Telegram has taken.
+type sent struct {
+	live int  // the message with it if it has live buttons, 0 if not
+	cut  bool // «О файле»: not every field fit the message
+}
+
+// deliver sends the result once: the screen «О файле» or a file, with a button for a
+// repeat while its draft lives. A failure is ErrNotSent if Telegram refused it; after
+// any other it may have arrived, so it is never sent again unasked.
+func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot.Result) (sent, error) {
+	if t.op == toolsbot.OpFileInfo {
+		return h.sendInfo(ctx, b, t, res.Found)
+	}
 	var opts []tg.MsgOpt
 	repeatable := h.dialogs.holds(t.user, t.draft.token)
 	if repeatable {
 		opts = append(opts, tg.WithKeyboard(oneButton(btnAgain, codeAgain, t.draft.token)))
 	}
-	doc := tg.Document{Name: resultName(t.draft.images, t.op, time.Now()), Data: res.Data}
+	doc := tg.Document{Name: resultName(t.draft.files, t.op, res.Found.Type, time.Now()), Data: res.Data}
 	msg, err := h.out(b).TrySendDocument(ctx, t.draft.chat, doc, caption(t.action, res), opts...)
+	return delivered(msg, repeatable, false, err)
+}
+
+// delivered is what became of a result sent as msg; live: it has buttons.
+func delivered(msg int, live, cut bool, err error) (sent, error) {
 	switch {
-	case err == nil && repeatable:
-		return msg, nil
+	case err == nil && live:
+		return sent{live: msg, cut: cut}, nil
 	case err == nil:
-		return 0, nil
+		return sent{cut: cut}, nil
 	case tg.IsRefusal(err):
-		return 0, fmt.Errorf("%w: %w", toolsbot.ErrNotSent, err)
+		return sent{}, fmt.Errorf("%w: %w", toolsbot.ErrNotSent, err)
 	}
-	return 0, fmt.Errorf("%w: %w", toolsbot.ErrDeliveryUnknown, err)
+	return sent{}, fmt.Errorf("%w: %w", toolsbot.ErrDeliveryUnknown, err)
 }
 
 // report turns the progress message into the outcome and moves the draft on: a
-// finished one waits for a repeat, a failed one gets its actions back. again is the
-// message with the button for a repeat, 0 if there is none.
-func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, again int, err error) {
+// finished one waits for a repeat, one whose file was looked into for its next action,
+// and a failed one gets its actions back. live is the message of the result with
+// buttons, 0 if there is none.
+func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live int, err error) {
 	d := t.draft
 	switch toolsbot.OutcomeOf(err) {
 	case toolsbot.OutcomeDone:
-		h.dialogs.settle(t.user, d.token, phaseDone, again)
-		h.shown(ctx, b, t.user, d, again)
-		if d.msg != 0 { // no new message in its place: it would come below the file
-			h.out(b).Edit(ctx, d.chat, d.msg, textDone, tg.WithKeyboard(nil))
+		text := textDone
+		if t.op == toolsbot.OpFileInfo {
+			text = textDoneInfo
+		}
+		h.dialogs.settle(t.user, d.token, afterResult(t.op, live))
+		h.shown(ctx, b, t.user, d, live)
+		if d.msg != 0 { // no new message in its place: it would come below the result
+			h.out(b).Edit(ctx, d.chat, d.msg, text, tg.WithKeyboard(nil))
 		}
 	case toolsbot.OutcomeCanceled:
 		h.dialogs.end(t.user, d.token)
 		h.show(ctx, b, d, textStopped, nil)
 	case toolsbot.OutcomeDeliveryUnknown:
-		if _, ok := h.dialogs.settle(t.user, d.token, phaseDone, d.msg); ok {
+		if _, ok := h.dialogs.settle(t.user, d.token, afterResult(t.op, d.msg)); ok {
 			msg := h.show(ctx, b, d, textUnsure+" "+fmt.Sprintf(textUnsureAgain, btnAgain), oneButton(btnAgain, codeAgain, d.token))
 			h.shown(ctx, b, t.user, d, msg)
 			return
@@ -147,14 +186,23 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, again int, er
 		h.show(ctx, b, d, textUnsure+" "+textUnsureResend, nil)
 	default:
 		text := failureText(t, err)
-		next, ok := h.dialogs.settle(t.user, d.token, phaseOpen, d.msg)
+		reopened, ok := h.dialogs.settle(t.user, d.token, next{phase: phaseOpen, step: stepMenu, msg: d.msg})
 		if !ok {
 			h.show(ctx, b, d, text+"\n\n"+textSendAgain, nil)
 			return
 		}
-		msg := h.show(ctx, b, next, text+"\n\n"+textChooseAgain, menuKeyboard(next, h.Svc.Operations()))
-		h.shown(ctx, b, t.user, next, msg)
+		msg := h.show(ctx, b, reopened, text+"\n\n"+textChooseAgain, menuKeyboard(reopened, h.Svc.Operations()))
+		h.shown(ctx, b, t.user, reopened, msg)
 	}
+}
+
+// afterResult is what a result that is out, or may be, leaves of its draft: the buttons
+// of «О файле» act on the file at once, a file waits for a repeat.
+func afterResult(op toolsbot.Operation, msg int) next {
+	if op == toolsbot.OpFileInfo {
+		return next{phase: phaseOpen, step: stepInfo, msg: msg}
+	}
+	return next{phase: phaseDone, msg: msg}
 }
 
 // show rewrites the draft's message, or sends another one if that fails, and
@@ -221,19 +269,20 @@ func (h *handlers) logOutcome(ctx context.Context, t task, res toolsbot.Result, 
 	outcome := toolsbot.OutcomeOf(err)
 	attrs := []any{
 		"op", t.op, "outcome", outcome, "duration_ms", time.Since(t.start).Milliseconds(),
-		"inputs", len(t.draft.images), "in_bytes", res.InBytes, "out_bytes", len(res.Data),
+		"inputs", len(t.draft.files), "in_bytes", res.InBytes, "out_bytes", len(res.Data),
 	}
 	level := slog.LevelInfo
 	switch outcome {
 	case toolsbot.OutcomeFailed:
 		level = slog.LevelError
-	case toolsbot.OutcomeDownloadFailed, toolsbot.OutcomeNotSent, toolsbot.OutcomeDeliveryUnknown:
+	case toolsbot.OutcomeDownloadFailed, toolsbot.OutcomeNotSent, toolsbot.OutcomeDeliveryUnknown,
+		toolsbot.OutcomeStillDirty, toolsbot.OutcomeVerifyFailed: // the last two are for us to look into
 		if !tg.IsBlocked(err) {
 			level = slog.LevelWarn
 		}
 	}
 	if level != slog.LevelInfo {
-		attrs = append(attrs, "err", err) // platform/tg has taken ids and paths out of it
+		attrs = append(attrs, "err", err) // fixed words: platform/tg takes ids and paths out, the engine what it quotes
 	}
 	h.Log.Log(ctx, level, "file operation finished", attrs...)
 }

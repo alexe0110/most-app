@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"math/rand"
@@ -31,8 +32,7 @@ func noise(t *testing.T, w, h int) []byte {
 }
 
 func TestConverter(t *testing.T) {
-	webp, err := os.ReadFile("../../platform/convert/testdata/tiny.webp")
-	require.NoError(t, err)
+	webp := fixture(t, "tiny.webp")
 	photo := noise(t, 400, 200)
 	target := len(photo) / 2
 
@@ -78,6 +78,14 @@ func TestConverter_errors(t *testing.T) {
 			half := make([]byte, fileop.MaxPhotosBytes/2+1)
 			return Converter{}.PhotosToPDF(t.Context(), [][]byte{half, half})
 		}, toolsbot.ErrFileTooLarge},
+		{"not a PDF", func() (toolsbot.File, error) { return Converter{}.Rotate(t.Context(), []byte("text"), 90) }, toolsbot.ErrUnreadable},
+		{"pages that are not there", func() (toolsbot.File, error) {
+			return Converter{}.SelectPages(t.Context(), fixture(t, "word.pdf"), toolsbot.PageSelection{Range: "900", Keep: true})
+		}, toolsbot.ErrBadInput},
+		{"metadata of nothing known", func() (toolsbot.File, error) {
+			got, err := Converter{}.Clean(t.Context(), []byte("text"))
+			return got.File, err
+		}, toolsbot.ErrUnsupported},
 		{"the time is up", func() (toolsbot.File, error) { return Converter{}.ToJPG(canceled, photo) }, toolsbot.ErrTimeout},
 	}
 	for _, tt := range tests {
@@ -87,8 +95,87 @@ func TestConverter_errors(t *testing.T) {
 			require.Empty(t, got)
 		})
 	}
-	require.ErrorIs(t, domainErr(convert.ErrImageTooLarge), toolsbot.ErrImageTooLarge)
-	require.ErrorIs(t, domainErr(convert.ErrOutputTooLarge), toolsbot.ErrResultTooLarge)
-	other := errors.New("other")
-	require.Equal(t, other, domainErr(other))
+}
+
+// The domain gets its own error, and with it nothing a parser may have quoted.
+func TestDomainErr(t *testing.T) {
+	secret := errors.New("secret of the file")
+	for engine, want := range map[error]error{
+		convert.ErrImageTooLarge:     toolsbot.ErrImageTooLarge,
+		convert.ErrPDFTooLarge:       toolsbot.ErrFileTooLarge,
+		convert.ErrPDFTooManyPages:   toolsbot.ErrTooManyPages,
+		convert.ErrPDFInvalid:        toolsbot.ErrUnreadable,
+		convert.ErrUnreadable:        toolsbot.ErrUnreadable,
+		convert.ErrUnsupportedFormat: toolsbot.ErrUnsupported,
+		convert.ErrEncrypted:         toolsbot.ErrEncrypted,
+		convert.ErrBadRotation:       toolsbot.ErrBadInput,
+		fileop.ErrOwnerPassword:      toolsbot.ErrOwnerPassword,
+		// The cause is there too, but it is not what happened.
+		fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrOutputTooLarge): toolsbot.ErrResultTooLarge,
+		fmt.Errorf("%w: %w", fileop.ErrCleanFailed, convert.ErrUnreadable):     toolsbot.ErrCleanFailed,
+		fmt.Errorf("%w: %w", fileop.ErrVerifyFailed, convert.ErrUnreadable):    toolsbot.ErrVerifyFailed,
+		fileop.ErrStillDirty: toolsbot.ErrStillDirty,
+		errors.New("other"):  errUnexpected,
+	} {
+		t.Run(engine.Error(), func(t *testing.T) {
+			require.Equal(t, want, domainErr(fmt.Errorf("%w: %w", engine, secret)))
+		})
+	}
+}
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("../../platform/convert/testdata/" + name)
+	require.NoError(t, err)
+	return data
+}
+
+func TestConverter_pdf(t *testing.T) {
+	four := fixture(t, "pdf_ironpdf.pdf")
+	n, err := Converter{}.PageCount(t.Context(), four)
+	require.NoError(t, err)
+	require.Equal(t, 4, n)
+	tests := []struct {
+		name  string
+		run   func() (toolsbot.File, error)
+		pages int
+	}{
+		{"rotate", func() (toolsbot.File, error) { return Converter{}.Rotate(t.Context(), four, 90) }, 4},
+		{"keep", func() (toolsbot.File, error) {
+			return Converter{}.SelectPages(t.Context(), four, toolsbot.PageSelection{Range: "1, 3", Keep: true})
+		}, 2},
+		{"remove", func() (toolsbot.File, error) {
+			return Converter{}.SelectPages(t.Context(), four, toolsbot.PageSelection{Range: "2"})
+		}, 3},
+		{"merge", func() (toolsbot.File, error) { return Converter{}.Merge(t.Context(), [][]byte{four, four}) }, 8},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.run()
+			require.NoError(t, err)
+			require.Equal(t, tt.pages, got.Pages)
+			counted, err := Converter{}.PageCount(t.Context(), got.Data)
+			require.NoError(t, err)
+			require.Equal(t, tt.pages, counted)
+		})
+	}
+}
+
+func TestConverter_metadata(t *testing.T) {
+	dirty := fixture(t, "gps.jpg")
+	found, err := Converter{}.Inspect(t.Context(), dirty)
+	require.NoError(t, err)
+	require.NoError(t, found.Refusal)
+	require.Positive(t, found.FieldCount())
+
+	cleaned, err := Converter{}.Clean(t.Context(), dirty)
+	require.NoError(t, err)
+	require.Equal(t, found.FieldCount(), cleaned.Before.FieldCount())
+	require.True(t, cleaned.After.Clean())
+
+	again, err := Converter{}.Inspect(t.Context(), cleaned.Data)
+	require.NoError(t, err)
+	require.Equal(t, toolsbot.ErrNothingToClean, again.Refusal)
+	_, err = Converter{}.Clean(t.Context(), cleaned.Data)
+	require.ErrorIs(t, err, toolsbot.ErrNothingToClean)
 }

@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
@@ -29,8 +31,9 @@ func baseName(name string) string {
 		}
 		return r
 	}, name)
-	if ext := filepath.Ext(name); isImageExt(ext) {
-		name = strings.TrimSuffix(name, ext)
+	// Any other tail is a part of the name, like the date in «Чек 12.05».
+	if fileinfo.DeclaredType("", name) != "" {
+		name = strings.TrimSuffix(name, filepath.Ext(name))
 	}
 	name = strings.Join(strings.Fields(name), " ")
 	if r := []rune(name); len(r) > maxNameRunes {
@@ -39,31 +42,34 @@ func baseName(name string) string {
 	return name
 }
 
-// isImageExt reports the extension of a file the bot takes. Any other tail is a
-// part of the name, like the date in «Чек 12.05».
-func isImageExt(ext string) bool {
-	switch strings.ToLower(ext) {
-	case ".jpg", ".jpeg", ".png", ".webp":
-		return true
+// title is the name of the user's file without the extension, or a word for it.
+func (s source) title() string {
+	switch {
+	case s.name != "":
+		return s.name
+	case s.kind == kindImage:
+		return nameFallback
 	}
-	return false
+	return nameFallbackFile
 }
 
-// resultName is the name of the file made from images: «Договор-сжатый.jpg»,
-// «Скан 10.11.2026.pdf». The same names as in Most Files.
-func resultName(images []image, op toolsbot.Operation, now time.Time) string {
-	base := nameFallback
-	if images[0].name != "" {
-		base = images[0].name
-	}
+// resultName is the name of the file made from the user's ones: «Договор-сжатый.jpg»,
+// «Скан 10.11.2026.pdf». typ is the type of a cleaned one, which stays as it was. The
+// same names as in Most Files.
+func resultName(from []source, op toolsbot.Operation, typ convert.FileType, now time.Time) string {
+	base := from[0].title()
 	switch op {
 	case toolsbot.OpPhotoPDF:
-		if len(images) > 1 || images[0].name == "" {
+		if len(from) > 1 || from[0].name == "" {
 			return fmt.Sprintf(nameScan, now.Format("02.01.2006"))
 		}
 		return fmt.Sprintf(namePDF, base)
 	case toolsbot.OpWebPJPG:
 		return fmt.Sprintf(nameJPG, base)
+	case toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge:
+		return fmt.Sprintf(nameEdited, base)
+	case toolsbot.OpFileClean:
+		return fmt.Sprintf(nameCleaned, base, fileinfo.Ext(typ))
 	default:
 		return fmt.Sprintf(nameCompressed, base)
 	}

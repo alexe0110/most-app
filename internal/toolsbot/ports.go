@@ -1,6 +1,10 @@
 package toolsbot
 
-import "context"
+import (
+	"context"
+
+	"github.com/alexe0110/most-app/internal/platform/convert"
+)
 
 // Files downloads what the user has sent.
 type Files interface {
@@ -14,13 +18,33 @@ type Files interface {
 // File is a file an operation made.
 type File struct {
 	Data  []byte
-	Pages int // 0 when it is not a PDF
+	Pages int // 0 when it is not a PDF or the count is unknown
+}
+
+// Found is what a file carries, by its content and not by its name.
+type Found struct {
+	convert.FileInfo
+	Refusal error // why Clean would turn the file down; nil when it would not
+}
+
+// Cleaned is a copy without the metadata the bot knows. It passed the check: After is
+// what was read in it, Before is what the user's file has.
+type Cleaned struct {
+	File
+	Before, After convert.FileInfo
 }
 
 // Converter makes the files. It is CPU-heavy, bounds the time of each call and
-// runs under the media slot in ctx. An image it cannot read is ErrUnsupported or
-// ErrImageTooLarge.
+// runs under the media slot in ctx. Its errors are those of this package and never
+// quote the file: they are logged.
 type Converter interface {
+	Images
+	PDFs
+	Metadata
+}
+
+// Images works on pictures. One it cannot read is ErrUnsupported or ErrImageTooLarge.
+type Images interface {
 	// PhotosToPDF puts each image on its own page, in order.
 	PhotosToPDF(ctx context.Context, images [][]byte) (File, error)
 	// Compress makes a JPG that fits maxBytes, or the smallest one it can;
@@ -28,4 +52,26 @@ type Converter interface {
 	Compress(ctx context.Context, image []byte, maxBytes int) (File, error)
 	// ToJPG converts an image to JPG.
 	ToJPG(ctx context.Context, image []byte) (File, error)
+}
+
+// PDFs works on PDFs. One it cannot read is ErrUnreadable or ErrTooManyPages.
+type PDFs interface {
+	// PageCount is the number of pages.
+	PageCount(ctx context.Context, pdf []byte) (int, error)
+	// Rotate turns every page clockwise by 90, 180 or 270 degrees.
+	Rotate(ctx context.Context, pdf []byte, degrees int) (File, error)
+	// SelectPages leaves the chosen pages or the others, in the order of the file.
+	SelectPages(ctx context.Context, pdf []byte, pages PageSelection) (File, error)
+	// Merge joins the PDFs in order.
+	Merge(ctx context.Context, pdfs [][]byte) (File, error)
+}
+
+// Metadata reads and removes metadata. A file it cannot read is ErrUnsupported,
+// ErrUnreadable or ErrTooManyPages.
+type Metadata interface {
+	// Inspect reads the metadata; a PDF behind a password is no error.
+	Inspect(ctx context.Context, data []byte) (Found, error)
+	// Clean makes a copy without the metadata Inspect knows and checks it. A file
+	// with a Refusal is refused with it.
+	Clean(ctx context.Context, data []byte) (Cleaned, error)
 }

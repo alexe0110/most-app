@@ -3,23 +3,15 @@ package converter
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
-)
-
-// MIME types of the Office files the info screen reads.
-const (
-	mimeDOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	mimeXLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	mimePPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 )
 
 // Inspectable reports whether the «О файле» screen has something to say about
@@ -31,22 +23,7 @@ func Inspectable(doc docsbot.Document) bool {
 	case docsbot.KindPhoto:
 		return true
 	case docsbot.KindDocument:
-		return (doc.FileSize == 0 || doc.FileSize <= tg.MaxFileBytes) && inspectableType(doc.MIME, doc.Title)
-	}
-	return false
-}
-
-// inspectableType judges by the declared MIME type or, when it is missing or
-// generic, by the file extension.
-func inspectableType(mime, name string) bool {
-	switch mime {
-	case "image/jpeg", "image/jpg", mimePNG, "image/webp", "image/heic", "image/heif", mimePDF, mimeDOCX, mimeXLSX, mimePPTX:
-		return true
-	case "", "application/octet-stream":
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".pdf", ".docx", ".xlsx", ".pptx":
-			return true
-		}
+		return (doc.FileSize == 0 || doc.FileSize <= tg.MaxFileBytes) && fileinfo.DeclaredType(doc.MIME, doc.Title) != ""
 	}
 	return false
 }
@@ -110,7 +87,7 @@ func (c *Converter) onInfo(ctx context.Context, b *bot.Bot, p press) {
 	}
 	c.log.InfoContext(ctx, "file inspected", "user_id", p.user, "doc_id", id, "format", info.Type,
 		"bytes", info.Size, "clean", info.Clean(), "fields", info.FieldCount())
-	text, cut := renderInfo(doc.Title, info)
+	text, cut := fileinfo.Render(doc.Title, info, withheldNote(info))
 	shown := out.Send(ctx, chatID, text,
 		tg.WithHTML(), tg.WithoutPreview(), tg.WithKeyboard(infoKeyboard(id, canClean(info))))
 	if shown == 0 {

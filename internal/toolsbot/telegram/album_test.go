@@ -89,28 +89,34 @@ func TestAlbum_pages(t *testing.T) {
 		want  string                        // what the only answer says
 		live  bool                          // the answer has buttons
 	}{
-		{"photos out of order", allOn(), func(e *env) []*models.Update {
+		{"photos out of order", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.picture(3, 40, 40), e.picture(1, 20, 40), e.picture(2, 40, 20)}
 		}, "В PDF будет 3\u00a0страницы", true},
-		{"a single part", allOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "Что сделать с картинкой?", true},
-		{"the same part twice", allOn(), func(e *env) []*models.Update {
+		{"a single part", photosOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "Что сделать с картинкой?", true},
+		{"the same part twice", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.picture(1, 20, 40), e.picture(1, 20, 40), e.picture(2, 20, 40)}
 		}, "В PDF будет 2\u00a0страницы", true},
-		{"some parts are not taken", allOn(), func(e *env) []*models.Update {
+		{"some parts are not taken", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{
 				e.picture(1, 20, 40), message(video), message(video), e.file(4, "a.heic", "image/heic", nil, 1),
 				e.file(5, "big.jpg", "image/jpeg", nil, tg.MaxFileBytes+1),
 			}
 		}, "Не взял 1\u00a0файл: больше 20\u00a0МБ, такие Telegram мне не отдаёт.\n\n" +
 			"Не взял 1\u00a0файл: HEIC, HEIF и AVIF я не читаю. Пришли в JPG, PNG или WEBP.\n\n" +
-			"Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто сделать с картинкой?", true},
-		{"nothing is taken", allOn(), func(e *env) []*models.Update {
+			"Не взял 2\u00a0файла: обрабатываю только JPG, PNG и WEBP.\n\nЧто сделать с картинкой?", true},
+		{"nothing is taken", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.file(1, "a.pdf", "application/pdf", nil, 1), e.file(2, "b.pdf", "application/pdf", nil, 1)}
-		}, "Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто я умею", false},
-		{"videos only", allOn(), func(*env) []*models.Update { return []*models.Update{message(video), message(video)} }, otherMediaOn, false},
+		}, "Не взял 2\u00a0файла: обрабатываю только JPG, PNG и WEBP.\n\nЧто я умею", false},
+		{"PDFs out of order", pdfsOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.pdf(2, 100), e.pdf(1, 100)}
+		}, "Склею 2\u00a0файла", true},
+		{"several PDFs without merging", []toolsbot.Operation{toolsbot.OpPDFRotate}, func(e *env) []*models.Update {
+			return []*models.Update{e.pdf(2, 100), e.pdf(1, 100)}
+		}, "Несколько таких файлов сразу я не обрабатываю.", false},
+		{"videos only", photosOn(), func(*env) []*models.Update { return []*models.Update{message(video), message(video)} }, otherMediaOn, false},
 		{"several photos without PDF", []toolsbot.Operation{toolsbot.OpCompress}, func(e *env) []*models.Update {
 			return []*models.Update{e.picture(1, 20, 40), e.picture(2, 20, 40)}
-		}, "Несколько картинок сразу", false},
+		}, "Несколько таких файлов сразу", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,7 +139,7 @@ func TestAlbum_pages(t *testing.T) {
 // A part that comes after the answer is one more page.
 func TestAlbum_latePart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t, allOn()...)
+		e := newEnv(t, photosOn()...)
 		e.send(inAlbum(e.picture(3, 60, 20)))
 		e.send(inAlbum(e.picture(1, 20, 60)))
 		wait(longerThanAnAlbum)
@@ -169,9 +175,9 @@ func TestAlbum_canceled(t *testing.T) {
 		want     string
 		answered bool // the album is answered all the same
 	}{
-		{"an album only", allOn(), func(*testing.T, *env) {}, dropped, false},
-		{"with a draft", allOn(), func(_ *testing.T, e *env) { e.send(e.picture(10, 20, 40)) }, dropped, false},
-		{"with an operation", allOn(), func(t *testing.T, e *env) {
+		{"an album only", photosOn(), func(*testing.T, *env) {}, dropped, false},
+		{"with a draft", photosOn(), func(_ *testing.T, e *env) { e.send(e.picture(10, 20, 40)) }, dropped, false},
+		{"with an operation", photosOn(), func(t *testing.T, e *env) {
 			e.send(e.picture(10, 20, 40))
 			blocked(t, e, "PDF")
 		}, "Останавливаю обработку.", false},

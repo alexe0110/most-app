@@ -1,47 +1,69 @@
 package telegram
 
 import (
+	"slices"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
-func TestActionsFor(t *testing.T) {
-	all := toolsbot.Operations{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
+func TestChoicesFor(t *testing.T) {
+	images := toolsbot.Operations{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
+	all := append(slices.Clone(images), toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge, toolsbot.OpFileInfo, toolsbot.OpFileClean)
+	meta := toolsbot.Operations{toolsbot.OpFileInfo, toolsbot.OpFileClean}
+	const webp, pdf = convert.FileWebP, convert.FilePDF
 	tests := []struct {
-		name   string
-		images []image
-		ops    toolsbot.Operations
-		want   []string // the codes
+		name  string
+		files []source
+		ops   toolsbot.Operations
+		want  []string // the codes
 	}{
-		{"a small one", []image{{size: 1000}}, all, []string{"pdf"}},
-		{"of an unknown size", []image{{}}, all, []string{"pdf", "c1", "c2", "c5"}},
-		{"exactly a target", []image{{size: 2 << 20}}, all, []string{"pdf", "c1"}},
-		{"over a target", []image{{size: 2<<20 + 1}}, all, []string{"pdf", "c1", "c2"}},
-		{"a large WebP", []image{{size: 6 << 20, webp: true}}, all, []string{"pdf", "jpg", "c1", "c2", "c5"}},
-		{"several", []image{{size: 6 << 20, webp: true}, {}}, all, []string{"pdf"}},
-		{"compression only", []image{{webp: true}}, toolsbot.Operations{toolsbot.OpCompress}, []string{"c1", "c2", "c5"}},
-		{"nothing fits", []image{{size: 1000}}, toolsbot.Operations{toolsbot.OpCompress, toolsbot.OpWebPJPG}, nil},
-		{"everything is off", []image{{webp: true}}, nil, nil},
+		{"a small one", []source{{size: 1000}}, all, []string{"pdf"}},
+		{"of an unknown size", []source{{}}, all, []string{"pdf", "c1", "c2", "c5"}},
+		{"exactly a target", []source{{size: 2 << 20}}, all, []string{"pdf", "c1"}},
+		{"over a target", []source{{size: 2<<20 + 1}}, all, []string{"pdf", "c1", "c2"}},
+		{"a large WebP", []source{{size: 6 << 20, typ: webp}}, images, []string{"pdf", "jpg", "c1", "c2", "c5"}},
+		{"several", []source{{size: 6 << 20, typ: webp}, {}}, all, []string{"pdf"}},
+		{"compression only", []source{{typ: webp}}, toolsbot.Operations{toolsbot.OpCompress}, []string{"c1", "c2", "c5"}},
+		{"nothing fits", []source{{size: 1000}}, toolsbot.Operations{toolsbot.OpCompress, toolsbot.OpWebPJPG}, nil},
+		{"everything is off", []source{{typ: webp}}, nil, nil},
+		{"an image with everything on", []source{{size: 3 << 20, typ: webp}}, all, []string{"pdf", "jpg", "c1", "c2", "info", "clean"}},
+		{"a photo has no metadata", []source{{size: 1000}}, all, []string{"pdf"}},
+		{"a PDF", []source{{kind: kindPDF, typ: pdf}}, all, []string{"rot", "keep", "drop", "info", "clean"}},
+		{"a PDF of one page", []source{{kind: kindPDF, typ: pdf, pages: 1}}, all, []string{"rot", "info", "clean"}},
+		{"a PDF of two pages", []source{{kind: kindPDF, typ: pdf, pages: 2}}, all, []string{"rot", "keep", "drop", "info", "clean"}},
+		{"several PDFs", []source{{kind: kindPDF, typ: pdf}, {kind: kindPDF, typ: pdf}}, all, []string{"merge"}},
+		{"a PDF with images only", []source{{kind: kindPDF, typ: pdf}}, images, nil},
+		{"a PDF, merging only", []source{{kind: kindPDF, typ: pdf}}, toolsbot.Operations{toolsbot.OpPDFMerge}, nil},
+		{"an Office file", []source{{kind: kindOther, typ: convert.FileDOCX}}, all, []string{"info", "clean"}},
+		{"cleaning only", []source{{kind: kindOther, typ: convert.FileHEIC}}, meta[1:], []string{"clean"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var codes []string
-			for _, a := range actionsFor(tt.images, tt.ops) {
-				codes = append(codes, a.code())
-				back, ok := actionOf(a.code())
-				require.True(t, ok)
-				require.Equal(t, a, back, "the code names the action")
+			for _, c := range choicesFor(tt.files, tt.ops) {
+				codes = append(codes, c.code)
+				if a, ok := actionOf(c.code); ok {
+					require.Equal(t, c.code, a.code(), "the code names the action")
+				} else {
+					require.Contains(t, []string{codeRotate, codeKeep, codeDrop}, c.code, "it asks for more")
+				}
 			}
 			require.Equal(t, tt.want, codes)
 
 			// docs/texts.md: how wide a button may be, by the number in its row.
-			d := draft{images: tt.images, token: tg.NewToken()}
-			for _, row := range menuKeyboard(d, tt.ops).InlineKeyboard {
+			d := draft{files: tt.files, token: tg.NewToken()}
+			rows := menuKeyboard(d, tt.ops).InlineKeyboard
+			for _, kb := range []*models.InlineKeyboardMarkup{rotateKeyboard(d.token), infoKeyboard(d.token, true)} {
+				rows = append(rows, kb.InlineKeyboard...)
+			}
+			for _, row := range rows {
 				width := map[int]int{1: 25, 2: 15, 3: 10}[len(row)]
 				for _, b := range row {
 					require.LessOrEqual(t, utf8.RuneCountInString(b.Text), width, b.Text)
@@ -56,7 +78,7 @@ func TestActionsFor(t *testing.T) {
 }
 
 func TestActionOf_unknown(t *testing.T) {
-	for _, code := range []string{"", "c", "c3", "c-1", "rotate"} {
+	for _, code := range []string{"", "c", "c3", "c-1", "r", "r45", "rotate", "keep"} {
 		_, ok := actionOf(code)
 		require.False(t, ok, code)
 	}
