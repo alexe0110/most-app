@@ -278,13 +278,19 @@ func TestLoad(t *testing.T) {
 			},
 			wantErr: "TOKEN_ENC_KEY",
 		},
+		{name: "a bad username of the other bot", env: with(map[string]string{"TOOLS_BOT_USERNAME": "most tools"}), wantErr: "TOOLS_BOT_USERNAME: \"most tools\" is not a Telegram username"},
+		{
+			name:    "the other bot is this one",
+			env:     with(map[string]string{"TELEGRAM_BOT_USERNAME": "@most_files_bot", "TOOLS_BOT_USERNAME": "Most_Files_bot"}),
+			wantErr: "TOOLS_BOT_USERNAME: \"Most_Files_bot\" is this bot itself",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, k := range []string{
 				"MIGRATE_ON_START", "MEDIA_SLOTS", "INTAKE_GUARD", "PROCESS_ROLE", "CLOUD_WORKERS", "CLOUD_WORKERS_PER_OWNER", "APP_ENV", "LOG_LEVEL", "PORT", "DATABASE_URL",
-				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME",
+				"TELEGRAM_TOKEN", "TELEGRAM_MODE", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_USERNAME", "TOOLS_BOT_USERNAME",
 				"PUBLIC_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENC_KEY",
 				"DRIVE_ROOT_FOLDER", "YANDEX_CLIENT_ID", "YANDEX_CLIENT_SECRET",
 			} {

@@ -21,6 +21,11 @@ type Tools struct {
 	// getMe, or a swapped token would pass unnoticed.
 	TelegramBotUsername string
 
+	// FilesBotUsername is the Most Files of this environment that a result can be
+	// taken to, without the @; empty hides the button. Set by hand in each
+	// environment: nothing derives it or tells a dev bot from a prod one.
+	FilesBotUsername string
+
 	// PublicURL is the base for the webhook.
 	PublicURL string
 
@@ -40,6 +45,10 @@ func LoadTools() (Tools, error) {
 	if err != nil {
 		return Tools{}, err
 	}
+	filesBot, err := otherBot("FILES_BOT_USERNAME", os.Getenv("FILES_BOT_USERNAME"))
+	if err != nil {
+		return Tools{}, err
+	}
 	cfg := Tools{
 		Env:      os.Getenv("APP_ENV"),
 		LogLevel: getenv("LOG_LEVEL", defaultLogLevel),
@@ -49,6 +58,8 @@ func LoadTools() (Tools, error) {
 		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),
 		TelegramWebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
+
+		FilesBotUsername: filesBot,
 
 		PublicURL: os.Getenv("PUBLIC_URL"),
 
@@ -76,6 +87,9 @@ func (c Tools) validate() error {
 	// A bare "@" names no bot, and VerifyUsername would take any for it.
 	if strings.TrimPrefix(c.TelegramBotUsername, "@") == "" {
 		return fmt.Errorf("TELEGRAM_BOT_USERNAME: must not be empty")
+	}
+	if err := notItself("FILES_BOT_USERNAME", c.FilesBotUsername, c.TelegramBotUsername); err != nil {
+		return err
 	}
 	if c.TelegramMode == "webhook" && c.PublicURL == "" {
 		return fmt.Errorf("PUBLIC_URL: required when TELEGRAM_MODE=webhook")
