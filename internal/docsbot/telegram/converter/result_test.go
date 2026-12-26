@@ -115,6 +115,29 @@ func TestSave_refusals(t *testing.T) {
 	}
 }
 
+// The database failed: the buttons stay, and the next tap saves the PDF, once. A
+// second tap during the failed one does not take the buttons away.
+func TestSave_retryAfterAFailure(t *testing.T) {
+	t.Parallel()
+	h, token := madePDF(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	h.repo.GoneUsers = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+
+	h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token, 7))
+
+	require.Contains(t, h.lastText(), "Попробуй ещё раз")
+	require.Empty(t, h.repo.Docs)
+	require.Contains(t, h.keyboards[len(h.keyboards)-1], "conv:sv:"+token)
+
+	h.repo.GoneUsers = nil
+	h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token, 7))
+	require.Contains(t, h.lastText(), "Куда сохранить документ?")
+	require.NotContains(t, h.keyboards[len(h.keyboards)-1], "conv:sv:", "the buttons are removed")
+	h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token, 7))
+	require.Equal(t, converter.TextResultOld, h.lastText())
+	require.Len(t, h.repo.Docs, 1)
+}
+
 // A press of another Telegram user neither saves the PDF nor drops the choice of its
 // owner.
 func TestSave_anotherUsersPress(t *testing.T) {

@@ -44,8 +44,10 @@ type convHarness struct {
 	repo         *docsbottest.FakeRepo
 	// docMarkups are the reply markups of the sent documents, in order.
 	docMarkups []string
-	// edits counts editMessageReplyMarkup calls (buttons removed).
+	// edits counts editMessageReplyMarkup calls (buttons removed or put back).
 	edits int
+	// keyboards are the reply markups of those calls, in order.
+	keyboards []string
 	// downloads lists the file ids the bot fetched, in order.
 	downloads []string
 	// files overrides what a file id downloads; the default is a small JPEG.
@@ -63,6 +65,10 @@ type convHarness struct {
 	// dropDocs makes sendDocument close the connection instead of answering (after
 	// recording the upload): the file may have been delivered.
 	dropDocs bool
+	// docAnswer, when set, is the body sendDocument answers with.
+	docAnswer string
+	// logs is what the bot logged, from Info up. Read it when no handler runs.
+	logs bytes.Buffer
 	// onDocument, when set, is called after an upload is recorded, before it is
 	// answered.
 	onDocument func(r *http.Request)
@@ -142,6 +148,10 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 				writeJSON(w, fmt.Sprintf(`{"ok":false,"error_code":%d,"description":"%s"}`, fail, http.StatusText(fail)))
 				return
 			}
+			if h.docAnswer != "" {
+				writeJSON(w, h.docAnswer)
+				return
+			}
 			if h.noDocument {
 				writeJSON(w, `{"ok":true,"result":{"message_id":7}}`)
 				return
@@ -151,6 +161,7 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 		case strings.HasSuffix(path, "/editMessageReplyMarkup"):
 			h.mu.Lock()
 			h.edits++
+			h.keyboards = append(h.keyboards, r.FormValue("reply_markup"))
 			h.mu.Unlock()
 			writeJSON(w, `{"ok":true,"result":true}`)
 			return
@@ -189,7 +200,7 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
 	svc, repo := docsbottest.NewDeps(docsbottest.FakeStorage{})
-	telegram.Register(b, telegram.Deps{Log: slog.New(slog.DiscardHandler), Svc: svc, Auth: docsbottest.FakeAuth{}, Files: h}, opts...)
+	telegram.Register(b, telegram.Deps{Log: slog.New(slog.NewJSONHandler(&h.logs, nil)), Svc: svc, Auth: docsbottest.FakeAuth{}, Files: h}, opts...)
 
 	h.bot = b
 	h.repo = repo

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -26,6 +27,10 @@ type AlbumImage struct {
 	Size       int64
 	DocumentID docsbot.DocumentID
 }
+
+// operationWait bounds the download, the making and the upload of a PDF. It ends
+// before tg.HandlerTimeout, so the user can still be told what became of it.
+const operationWait = tg.HandlerTimeout - 15*time.Second
 
 // convAlbum is an album of images offered as one PDF.
 type convAlbum struct {
@@ -78,13 +83,16 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 		choice = p.msg.ReplyMarkup
 	}
 	msgID := c.show(ctx, b, chatID, p.msgID, textProgress, nil)
-	pdf, problem := c.makePDF(ctx, album)
+	work, cancel := context.WithTimeout(ctx, operationWait)
+	defer cancel()
+	pdf, problem := c.makePDF(work, album)
 	if problem != "" {
 		c.albums.put(token, tgUser, album) // let the user retry
 		c.show(ctx, b, chatID, msgID, problem, choice)
 		return
 	}
-	if err := c.sendPDF(ctx, b, p, scanName(c.now()), pdf); err != nil {
+	if err := c.sendPDF(work, b, p, scanName(c.now()), pdf); err != nil {
+		c.out(b).LogFailure(ctx, slog.LevelError, "send album pdf", err, "user_id", user)
 		text := textSendFailed
 		if !tg.IsRefusal(err) { // the PDF may be in the chat: only the user can tell
 			text = fmt.Sprintf(textSendUnsure, BtnAlbumPDF)

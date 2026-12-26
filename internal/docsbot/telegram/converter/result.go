@@ -32,9 +32,11 @@ func (c *Converter) sendPDF(ctx context.Context, b *bot.Bot, p press, name strin
 		Caption:     fmt.Sprintf(textResultPages, pdf.Pages, plural(pdf.Pages, pluralPageOne, pluralPageFew, pluralPageMany)),
 		ReplyMarkup: resultKeyboard(token),
 	})
-	if err != nil {
-		c.log.ErrorContext(ctx, "send telegram document", "err", err)
-		return fmt.Errorf("send pdf: %w", err)
+	if tg.IsRefusal(err) {
+		return tg.APIError("sendDocument", err)
+	}
+	if err != nil { // the SDK quotes an answer it cannot decode, with the ids and the caption of the file
+		return tg.PrivateAPIError("sendDocument", err)
 	}
 	if msg == nil || msg.Document == nil {
 		if msg != nil {
@@ -67,9 +69,10 @@ func resultKeyboard(token string) *models.InlineKeyboardMarkup {
 // onSave stores the PDF as a new pending document and asks for its category:
 // conv:sv:<token>.
 func (c *Converter) onSave(ctx context.Context, b *bot.Bot, p press) {
-	res, ok := c.results.take(p.data.token, p.tgUser) // a double tap saves once
-	c.clearButtons(ctx, b, p)
+	token := p.data.token
+	res, ok := c.results.take(token, p.tgUser) // a double tap saves once
 	if !ok {
+		c.clearButtons(ctx, b, p)
 		c.out(b).Send(ctx, p.chatID, textResultOld)
 		return
 	}
@@ -78,9 +81,13 @@ func (c *Converter) onSave(ctx context.Context, b *bot.Bot, p press) {
 	rep, err := c.svc.Receive(ctx, file)
 	if err != nil {
 		c.log.ErrorContext(ctx, "save converted file", "err", err, "user_id", res.user)
+		c.results.put(token, p.tgUser, res) // for another try
+		// A second tap that came meanwhile has removed the buttons.
+		c.out(b).SetKeyboard(ctx, p.chatID, p.msgID, resultKeyboard(token))
 		c.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(c.reportable(nil, scenarioSave)))
 		return
 	}
+	c.clearButtons(ctx, b, p)
 	if r, ok := rep.(docsbot.AlreadySaved); ok {
 		c.docs.SendAlreadySaved(ctx, b, p.chatID, res.user, r.Doc.ID)
 		return

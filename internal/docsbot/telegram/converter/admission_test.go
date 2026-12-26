@@ -13,9 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
@@ -160,4 +162,49 @@ func pressAlbum(ctx context.Context, c *Converter, b *bot.Bot) {
 	c.albums.put("tok", 1, convAlbum{user: docsbottest.TestUserID, images: []AlbumImage{{FileID: "a"}, {FileID: "b"}}})
 	c.onAlbum(ctx, b, press{tgUser: 1, user: docsbottest.TestUserID, hasUser: true, chatID: 1, msgID: 10,
 		data: callbackData{action: actAlbum, token: "tok"}})
+}
+
+// hangingUpload is a Bot API that takes an upload and never answers it. It records
+// what the user is shown, as "<text>|<reply markup>", unless the call came too late.
+type hangingUpload struct{ shown []string }
+
+func (h *hangingUpload) Do(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/sendDocument") {
+		<-r.Context().Done()
+	}
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	h.shown = append(h.shown, r.FormValue("text")+"|"+r.FormValue("reply_markup"))
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"message_id":5}}`))}, nil
+}
+
+// An upload that hangs is given up while the handler still has time to say so and to
+// put the buttons back.
+func TestAlbumWork_endsBeforeTheHandler(t *testing.T) {
+	photo, err := os.ReadFile("../../../platform/convert/testdata/gps.jpg")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), tg.HandlerTimeout)
+		defer cancel()
+		api := &hangingUpload{}
+		b, err := bot.New("123:ABC", bot.WithHTTPClient(time.Minute, api), bot.WithSkipGetMe())
+		require.NoError(t, err)
+		svc, repo := docsbottest.NewDeps(docsbottest.FakeStorage{})
+		files := &scriptedFiles{data: map[string][]byte{"a": photo}}
+		c := New(Deps{Log: slog.New(slog.DiscardHandler), Svc: svc, Files: files})
+		c.albums.put("tok", 1, convAlbum{user: docsbottest.TestUserID, images: []AlbumImage{{FileID: "a"}}})
+		offer := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: BtnAlbumPDF, CallbackData: AlbumCB("tok")}}}}
+
+		c.onAlbum(ctx, b, press{tgUser: 1, user: docsbottest.TestUserID, hasUser: true, chatID: 1, msgID: 10,
+			msg: &models.Message{ID: 10, ReplyMarkup: offer}, data: callbackData{action: actAlbum, token: "tok"}})
+
+		require.NoError(t, ctx.Err(), "the handler has time left")
+		require.Len(t, api.shown, 2)
+		require.Contains(t, api.shown[1], fmt.Sprintf(textSendUnsure, BtnAlbumPDF))
+		require.Contains(t, api.shown[1], AlbumCB("tok"))
+		_, kept := c.albums.peek("tok", 1)
+		require.True(t, kept)
+		require.Empty(t, repo.Events)
+	})
 }
