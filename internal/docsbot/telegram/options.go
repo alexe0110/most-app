@@ -38,6 +38,12 @@ func WithBotUsername(name string) Option {
 	return func(d *docs) { d.botUsername = name }
 }
 
+// WithToolsBot sets the username of Most Tools, offered for one-off work on the
+// start screen of /convert and in the help on PDFs; without it there is no offer.
+func WithToolsBot(username string) Option {
+	return func(d *docs) { d.toolsBot = username }
+}
+
 // WithPrivacyURL sets the link to the privacy page named in /help and /settings;
 // without it those lines are left out.
 func WithPrivacyURL(url string) Option {

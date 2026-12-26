@@ -45,6 +45,7 @@ func TestEvents_Record(t *testing.T) {
 	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventSearch, Props: docsbot.EventProps{Empty: &found}}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventConvertDone,
 		Props: docsbot.EventProps{Operation: docsbot.ConvertCompress, Entry: docsbot.ConvertFromDocument}}))
+	require.NoError(t, events.Record(ctx, docsbot.Event{User: user, Name: docsbot.EventToolsOffer, Props: docsbot.EventProps{Entry: docsbot.ToolsFromHelp}}))
 	require.NoError(t, events.Record(ctx, docsbot.Event{Name: docsbot.EventDataDeleted}))
 
 	var bot, name, props string
@@ -69,6 +70,10 @@ func TestEvents_Record(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx,
 		"select props::text from events where user_id = $1 and name = 'convert_done'", string(user)).Scan(&props))
 	require.JSONEq(t, `{"operation":"compress","entry":"document"}`, props)
+
+	require.NoError(t, pool.QueryRow(ctx,
+		"select props::text from events where user_id = $1 and name = 'tools_offer'", string(user)).Scan(&props))
+	require.JSONEq(t, `{"entry":"help"}`, props)
 
 	var anonymous int
 	require.NoError(t, pool.QueryRow(ctx,

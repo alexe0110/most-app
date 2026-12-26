@@ -50,7 +50,7 @@ func TestConvert_recordsConvertDone(t *testing.T) {
 		name  string
 		run   func(t *testing.T, h *convHarness, album *docsbottest.FakeTimer)
 		want  docsbot.ConvertOp
-		entry docsbot.ConvertEntry
+		entry docsbot.EventEntry
 	}{
 		{"photos to pdf", func(t *testing.T, h *convHarness, _ *docsbottest.FakeTimer) {
 			ctx := user(t)

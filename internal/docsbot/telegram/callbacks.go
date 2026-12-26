@@ -68,6 +68,8 @@ const (
 	actCheckStop      = "cks" // stop the running copy check
 	actSettings       = "st"  // show the settings in place of the message: d:st, or a section d:st:<c|d|i>
 	actHelp           = "h"   // show the help in place of the message: d:h, or a topic d:h:<topic>
+	actTools          = "tl"  // the offer of Most Tools: d:tl:<entry>
+	actToolsClose     = "tlx" // close the offer opened from /convert, whose message stays above
 	actNoop           = "noop"
 )
 

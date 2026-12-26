@@ -42,7 +42,7 @@ type Deps struct {
 // out to be an ordinary message: keep the two in sync.
 func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	d := newDocs(deps.Svc, deps.Auth, deps.Log, opts...)
-	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d})
+	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d, StartButtons: d.toolsButton(docsbot.ToolsFromConvert)})
 	d.albumPDFs = conv
 
 	b.RegisterHandler(bot.HandlerTypeMessageText, "start", bot.MatchTypeCommand, d.leavingFeedback(d.start))

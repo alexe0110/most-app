@@ -31,6 +31,7 @@ func startUpdate(payload string) *models.Update {
 // and the catalog.
 func TestStart_answer(t *testing.T) {
 	const catalog, inlineOff = "📁 <b>Мои документы · 1</b>", "📤 <b>Отправка в другие чаты выключена</b>"
+	const fromTools = "📥 <b>Сохранить файл из Most Tools</b>\n\nСам я его не вижу"
 	saved := func(repo *docsbottest.FakeRepo) { seedPassport(repo, "Паспорт", "u1") }
 	pending := func(repo *docsbottest.FakeRepo) { seedPending(repo, 1) }
 	named := []telegram.Option{telegram.WithBotUsername("most_files_bot")}
@@ -48,6 +49,9 @@ func TestStart_answer(t *testing.T) {
 		{name: "the catalog cannot be read", seed: func(repo *docsbottest.FakeRepo) { saved(repo); repo.Reminders.Err = errors.New("db down") }, want: greeting},
 		{name: "campaign", payload: "ad_1", want: greeting},
 		{name: "campaign, returning user", payload: "ad_1", seed: saved, want: greeting},
+		{name: "from Most Tools", payload: "tools_save", want: fromTools},
+		{name: "from Most Tools, returning user", payload: "tools_save", seed: saved, want: fromTools},
+		{name: "nearly from Most Tools", payload: "tools_saved", seed: saved, want: greeting},
 		{name: "inline is off: its switch", payload: "inline", opts: named, want: inlineOff},
 		{name: "inline is off, returning user", payload: "inline", opts: named, seed: saved, want: inlineOff},
 		{name: "inline is on: how to use it", payload: "inline", opts: named, seed: inlineOn, want: "Набери @most_files_bot и слово из названия"},
@@ -85,6 +89,7 @@ func TestStart_recordsSource(t *testing.T) {
 		want    docsbot.EventProps
 	}{
 		{"campaign", "ad_1", docsbot.EventProps{Source: "ad_1", New: &yes}},
+		{"from Most Tools", "tools_save", docsbot.EventProps{Source: "tools_save", New: &yes}},
 		{"no payload", "", docsbot.EventProps{New: &yes}},
 		{"malformed payload", "Ad-1", docsbot.EventProps{New: &yes}},
 		{"inline button is navigation", "inline", docsbot.EventProps{New: &yes}},

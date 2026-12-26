@@ -116,6 +116,9 @@ func callbackCases() []struct {
 		{"h cloud", "d:h:cloud", d(actHelp, "", "cloud")},
 		{"h pdf", "d:h:pdf", d(actHelp, "", "pdf")},
 		{"h chats", "d:h:chats", d(actHelp, "", "chats")},
+		{"tl from /convert", "d:tl:convert", d(actTools, "", "convert")},
+		{"tl from the help", "d:tl:help", d(actTools, "", "help")},
+		{"tlx", "d:tlx", d(actToolsClose, "")},
 		{"noop", "d:noop", d(actNoop, "")},
 	}
 }

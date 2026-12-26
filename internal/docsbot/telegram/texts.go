@@ -49,6 +49,14 @@ const (
 		"Облако для копий — /settings"
 	// textStartInline answers ?start=inline when inline mode is already on: %s = bot username.
 	textStartInline = "Набери @%s и слово из названия в любом чате — я покажу документы, выбери нужный, и он отправится в этот чат."
+	// textStartToolsSave answers ?start=tools_save, the way here from Most Tools:
+	// iconInbox. The bot cannot see what the user has in the other chat.
+	textStartToolsSave = "%s <b>Сохранить файл из Most Tools</b>\n\n" +
+		"Сам я его не вижу: файлы между ботами не переходят.\n\n" +
+		"Перешли готовый файл из чата с Most Tools сюда или пришли его заново. " +
+		"Потом выбери категорию — и он сохранится в твоих документах."
+	// textStartLeftConvert follows it when a /convert dialogue was open.
+	textStartLeftConvert = "Из /convert вышел, чтобы этот файл сохранился, а не попал в преобразование."
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
 	textPrivacy = `<a href="%s">Как я храню данные</a>`
 
@@ -525,6 +533,23 @@ const (
 		"Открой /convert и выбери, что сделать. Результат пришлю новым файлом."
 	// textHelpChats: iconSend; textInlineHow and textInlineWho follow.
 	textHelpChats = "%s <b>Отправка в другие чаты</b>"
+)
+
+// The offer of Most Tools, from /convert and from the help on PDFs (HTML).
+const (
+	btnTools      = "Обработать в Most Tools"
+	btnToolsPhoto = "Фото"
+	btnToolsPDF   = "PDF"
+	btnToolsMeta  = "Метаданные"
+
+	// textTools: iconFile, btnCardSend. The links below it only open the other bot.
+	textTools = "%s <b>Most Tools</b>\n\n" +
+		"Это отдельный бот для разовой работы с файлами: сохранять их в документы не нужно.\n\n" +
+		"Файлы между ботами сами не переходят. Открой Most Tools кнопкой ниже и пришли файл туда. " +
+		"Если он уже сохранён здесь, открой документ, нажми «%s» и перешли файл.\n\n" +
+		"Команда /convert здесь тоже работает."
+	// toastToolsGone answers an offer whose button has outlived it.
+	toastToolsGone = "Эта кнопка больше не работает. Преобразовать файл можно здесь — /convert"
 )
 
 // /settings and its sections (HTML).
