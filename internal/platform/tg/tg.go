@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -144,18 +143,15 @@ func (b *Bot) DownloadLimited(ctx context.Context, fileID string, limit int) (da
 		return nil, "", ErrFileTooLarge
 	}
 
+	// The link holds the bot token and the file path: apiError keeps both out of
+	// the errors.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.api.FileDownloadLink(file), nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("build download request: %w", err)
+		return nil, "", apiError("build download request", err)
 	}
 	resp, err := b.http.Do(req)
 	if err != nil {
-		// The download URL embeds the bot token and the file path: keep the cause without it.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return nil, "", fmt.Errorf("download file: %w", err)
+		return nil, "", apiError("download file", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

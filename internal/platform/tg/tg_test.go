@@ -118,6 +118,9 @@ func TestBot_Download_errorsArePrivate(t *testing.T) {
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_id":"secret-id","file_path":"secret-path.jpg"`)
 		}, fileBody(1)},
 		{"getFile bad status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, fileBody(1)},
+		{"file path not fit for a link", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_id":"f","file_path":"secret%"}}`)
+		}, fileBody(1)},
 		{"file connection dropped", fileInfo(1), drop},
 		{"file bad status", fileInfo(1), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }},
 	}
