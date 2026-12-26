@@ -106,7 +106,6 @@ type statusTally struct {
 	saved    string
 	allSaved bool
 	photos   bool // every document is a photo
-	separate bool // some uploads made separate copies on Yandex Disk
 	// titles holds the uploaded documents per category (unknown categories fold
 	// into «Другое»), in upload order.
 	titles   map[docsbot.Category][]string
@@ -143,7 +142,6 @@ func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
 		case uploadRunning:
 		case uploadDone:
 			st.uploaded++
-			st.separate = st.separate || d.BackupReason == docsbot.BackupReasonIndependent
 			cat := d.Category
 			if !cat.Valid() {
 				cat = docsbot.CatOther

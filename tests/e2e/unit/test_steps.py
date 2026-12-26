@@ -1,4 +1,4 @@
-"""Steps that touch a chat other than the one with the dev bot."""
+"""Steps of Most Files with a stand-in for Telegram."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +10,7 @@ from telethon import types
 from config import ScenarioFailure
 from dump import Dump
 import screens_files
-from steps_files import send_inline_result
+from steps_files import check_copy, send_inline_result
 from telegram_local import BotChat
 
 
@@ -69,3 +69,45 @@ async def test_saved_messages_lose_only_the_sent_file(
     assert client.deleted == ([("me", [SAVED])] if deleted else [])
     dump.finish(failure)
     assert "Telegram: в «Избранном»" in (dump.path / "summary.md").read_text(encoding="utf-8")
+
+
+class ScriptedChat:
+    """Shows the next screen after every press, like a bot that edits one message."""
+
+    def __init__(self, screens: dict[str, str]) -> None:
+        self.screens = screens
+        self.shown = ""
+        self.pressed: list[str] = []
+
+    async def click(self, message: Any, label: str) -> None:
+        self.pressed.append(label)
+        self.shown = self.screens[label]
+
+    async def wait(self, since: Any, check: Any, expected: str) -> types.Message:
+        message = types.Message(1, types.PeerUser(1), message=self.shown)
+        if not check(message):
+            raise ScenarioFailure(expected)
+        return message
+
+
+@pytest.mark.parametrize(("cloud", "file", "pressed", "failure"), [
+    (screens_files.YANDEX, f"{RUN}.png", ["Ещё", "Копия в облаке", "К документу"], ""),
+    (screens_files.YANDEX, f"{RUN}-new.png", ["Ещё", "Копия в облаке"], "Имя и папка копии"),
+    (screens_files.GOOGLE, f"{RUN}.png", [], ""),
+])
+async def test_copy_is_checked_on_its_own_screen(
+    cloud: screens_files.Cloud, file: str, pressed: list[str], failure: str
+) -> None:
+    head = f"📁 {RUN}\nДругое · PNG"
+    chat: Any = ScriptedChat({
+        "Ещё": f"{head}\nСохранён 22.12.2026",
+        "Копия в облаке": screens_files.YANDEX.copy.format(file=f"{RUN}.png", folder="Другое"),
+        "К документу": f"{head}\n\n☁️ Telegram · Яндекс Диск",
+    })
+    card = types.Message(1, types.PeerUser(1), message=f"{head}\n\n{cloud.stored}")
+    if failure:
+        with pytest.raises(ScenarioFailure, match=failure):
+            await check_copy(chat, card, RUN, cloud, file, "Другое")
+    else:
+        assert screens_files.is_card(await check_copy(chat, card, RUN, cloud, file, "Другое"), RUN)
+    assert chat.pressed == pressed

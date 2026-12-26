@@ -27,6 +27,7 @@ const (
 	actCardBack       = "cb"  // back to the card from a screen in its place: d:cb:<docID>
 	actSend           = "snd" // resend the original file
 	actMore           = "m"   // the card's «Ещё»: d:m:<docID>
+	actCopy           = "cp"  // name and folder of the copy: d:cp:<docID> from «Ещё», d:cp:<docID>:c from the card
 	actRename         = "rn"  // ask for a new title: the card message becomes the prompt
 	actRenameCancel   = "rnc" // cancel the text prompt (title or expiry date): d:rnc:<docID>
 	actDeleteAsk      = "del" // ask to confirm deletion
@@ -84,7 +85,7 @@ type callbackData struct {
 func carriesDocID(action string) bool {
 	switch action {
 	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
-		actMore, actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
+		actMore, actCopy, actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
 		actRetry, actRetrySync, actExportMore, actCheckCopies,
 		actReminder, actReminderDate, actReminderLeads, actReminderSet, actReminderDelete:
 		return true

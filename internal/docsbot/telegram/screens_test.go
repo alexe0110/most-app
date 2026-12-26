@@ -332,12 +332,14 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 		name       string
 		doc        docsbot.Document
 		unverified bool
+		named      bool   // the text is the name of the copy, not of the document
 		press      string // "" searches for the text
 		caption    bool   // the text comes as the caption of a new file instead
 		want       string // a part of the screen, to know it is the right one
 	}{
 		{name: "card", doc: saved, press: "d:oc:", want: "Паспорт и ID"},
 		{name: "more", doc: saved, press: "d:m:", want: "Сохранён"},
+		{name: "copy", doc: inCloud(docsbot.ProviderYandex), named: true, press: "d:cp:", want: "Имя файла"},
 		{name: "rename prompt", doc: saved, press: "d:rn:", want: "Сейчас —"},
 		{name: "category picker", doc: saved, press: "d:chc:", want: "В какую категорию"},
 		{name: "reminder screen", doc: saved, press: "d:rm:", want: "Действует до"},
@@ -358,8 +360,12 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 					doc := tt.doc
 					doc.UserID, doc.Title = docsbottest.TestUserID, typed
 					update := textUpdate(typed)
-					if tt.press == "" {
+					if tt.press == "" || tt.named {
 						doc.Title = "Другой документ"
+					}
+					if tt.named {
+						typed = strings.ReplaceAll(typed, "/", "_") // a slash would end the folder name
+						doc.RemoteID = "app:/Работа/" + typed
 					}
 					if tt.caption {
 						update.Message.Text, update.Message.Caption = "", typed
@@ -392,18 +398,17 @@ func TestScreens_userTextIsEscapedOnce(t *testing.T) {
 
 func TestScreens_noticeTextIsEscapedOnce(t *testing.T) {
 	yandex := func(reason docsbot.BackupReason) docsbot.Document {
-		return docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: reason, BackupProvider: docsbot.ProviderYandex}
+		return docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: reason, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Работа/a.pdf"}
 	}
 	tests := []struct {
-		name  string
-		doc   docsbot.Document
-		named bool   // the text names the copy as well as the title
-		want  string // a part of the notice, to know it is the right one
+		name string
+		doc  docsbot.Document
+		want string // a part of the notice, to know it is the right one
 	}{
 		{name: "backed up", doc: docsbot.Document{BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "F1"}, want: "теперь на Google Диске"},
 		{name: "failed", doc: docsbot.Document{BackupStatus: docsbot.BackupFailed}, want: "Не удалось загрузить"},
-		{name: "separate Yandex copy", doc: yandex(docsbot.BackupReasonIndependent), named: true, want: "отдельная копия"},
-		{name: "unconfirmed Yandex copy", doc: yandex(docsbot.BackupReasonManual), named: true, want: "Не удалось проверить загрузку"},
+		{name: "separate Yandex copy", doc: yandex(docsbot.BackupReasonIndependent), want: "Telegram · Яндекс Диск"},
+		{name: "unconfirmed Yandex copy", doc: yandex(docsbot.BackupReasonManual), want: "Не удалось проверить загрузку"},
 	}
 	for _, tt := range tests {
 		for _, typed := range hostileTexts {
@@ -411,10 +416,6 @@ func TestScreens_noticeTextIsEscapedOnce(t *testing.T) {
 				e := newNotifierEnv(t)
 				doc := tt.doc
 				doc.UserID, doc.Title = docsbottest.TestUserID, typed
-				if tt.named {
-					typed = strings.ReplaceAll(typed, "/", "_") // a slash would end the folder name
-					doc.RemoteID = "app:/Работа/" + typed
-				}
 				doc = e.repo.Seed(doc)
 
 				require.NoError(t, e.n.UploadOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
@@ -422,6 +423,8 @@ func TestScreens_noticeTextIsEscapedOnce(t *testing.T) {
 				sends := e.api.callsOf("sendMessage")
 				require.Len(t, sends, 1)
 				require.Contains(t, sends[0].text, tt.want)
+				require.Equal(t, tt.doc.BackupReason == docsbot.BackupReasonManual, strings.Contains(sends[0].markup, `"d:cp:`+string(doc.ID)+`:c"`))
+				require.NotContains(t, sends[0].text, "a.pdf", "the copy is named on its own screen")
 				requireEscapedOnce(t, sends[0].text, sends[0].parseMode, typed)
 			})
 		}

@@ -124,13 +124,14 @@ func TestNotifier_SyncOutcome_yandexOpenFolder(t *testing.T) {
 			n := telegram.NewNotifier(e.bot, e.notifierDeps(), telegram.WithNotifierYandexFolder(folder))
 			doc := e.repo.Seed(docsbot.Document{
 				UserID: docsbottest.TestUserID, Title: "Doc", Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
-				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed,
+				RemoteID: "app:/Паспорт и ID/a.pdf", BackupProvider: docsbot.ProviderYandex, SyncStatus: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonUncertain,
 			})
 
 			require.NoError(t, n.SyncOutcome(t.Context(), docsbottest.TestUserID, doc.ID))
 
 			sends := e.api.callsOf("sendMessage")
 			require.Len(t, sends, 1)
+			require.Contains(t, sends[0].markup, `"d:cp:`+string(doc.ID)+`:c"`, "the way to the copy's name")
 			require.Equal(t, folder != "", strings.Contains(sends[0].markup, folderLink), sends[0].markup)
 			require.Equal(t, folder != "", strings.Contains(sends[0].markup, telegram.BtnCardOpenFolder), sends[0].markup)
 		})

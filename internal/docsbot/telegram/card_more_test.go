@@ -12,6 +12,10 @@ import (
 func TestRenderMore(t *testing.T) {
 	pdf := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance, FileSize: 340 * 1024, PageCount: 2}
 	word := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/msword", Category: docsbot.CatInsurance}
+	yandexCopy := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance, BackupStatus: docsbot.BackupFailed,
+		BackupReason: docsbot.BackupReasonIndependent, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Страховки/a.pdf"}
+	googleCopy := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance,
+		BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "f1"}
 	first := []string{"Переименовать", "Категория"}
 	tests := []struct {
 		name     string
@@ -34,6 +38,12 @@ func TestRenderMore(t *testing.T) {
 			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
 		{"heic is not converted", docsbot.Document{Kind: docsbot.KindDocument, MIME: "image/heic", Category: docsbot.CatInsurance}, false, "Страховки · HEIC",
 			[][]string{first, {"Указать срок"}, {"Удалить документ"}, {"К документу"}}},
+		{"a copy on Yandex Disk", yandexCopy, false, "Страховки · PDF",
+			[][]string{first, {"Указать срок", "Преобразовать"}, {"Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
+		{"a copy on Yandex Disk, with an expiry", yandexCopy, true, "Страховки · PDF",
+			[][]string{first, {"Срок и напоминание"}, {"Преобразовать"}, {"Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
+		{"a copy on Google Drive", googleCopy, false, "Страховки · PDF",
+			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

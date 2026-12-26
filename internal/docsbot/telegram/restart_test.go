@@ -71,6 +71,12 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 		require.NotContains(t, last(sent.editMarkups), telegram.BtnToList)
 	}
 
+	// the copy's screen is all in its button: it opens and leads back without memory.
+	yandexCopy(repo, doc.ID, docsbot.BackupReasonManual, "app:/Паспорт и ID/a.pdf")
+	b.ProcessUpdate(ctx, dataCallback("d:cp:"+id+":c"))
+	require.Contains(t, last(sent.edits), "<code>a.pdf</code>")
+	require.Contains(t, last(sent.editMarkups), "d:cb:"+id)
+
 	// searches are lost: "back to search" falls back to the catalog.
 	b.ProcessUpdate(ctx, dataCallback("d:sb"))
 	require.Contains(t, sent.edits[len(sent.edits)-1], fmt.Sprintf(telegram.TextCatalogTitle, 1))

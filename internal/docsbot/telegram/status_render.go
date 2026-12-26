@@ -85,9 +85,6 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, cut sta
 	if len(categories) > 0 {
 		parts = append(parts, strings.Join(categories, "\n"))
 	}
-	if st.separate && st.over() {
-		parts = append(parts, fmt.Sprintf(textStatusSeparate, cloudOf(docsbot.ProviderYandex).Loc))
-	}
 	return strings.Join(parts, "\n\n")
 }
 

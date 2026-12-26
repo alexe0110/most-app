@@ -212,6 +212,8 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onSend(ctx, b, p)
 	case actMore:
 		d.onMore(ctx, b, p)
+	case actCopy:
+		d.onCopy(ctx, b, p)
 	case actRename:
 		d.onRenamePrompt(ctx, b, p)
 	case actRenameCancel:

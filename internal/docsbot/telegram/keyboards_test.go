@@ -87,6 +87,14 @@ func cardKeyboards() keyboardList {
 	kbs.add(cardView{card: failed, status: docsbot.StatusMessageID(uuidDoc)}.keyboard())
 	yandexCopy := docsbot.Card{Doc: docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Авто/a.pdf"}}
 	kbs.add(cardView{card: yandexCopy, yandexFolder: "Most Files"}.keyboard())
+	kbs.addRender(renderMore(yandexCopy))
+	for _, fromCard := range []bool{true, false} {
+		text, kb, _ := renderCopy(yandexCopy, "Most Files", fromCard)
+		kbs.addRender(text, kb)
+	}
+	unverified := yandexCopy
+	unverified.Unverified = true
+	kbs.add(cardView{card: unverified, yandexFolder: "Most Files"}.keyboard())
 	kbs.addRender(renderDeleteConfirm(yandexCopy, cloudState{}, "Most Files"))
 	kbs.add(renameCancelKeyboard(uuidDoc))
 	kbs.add(categoryPickerKeyboard(uuidDoc))

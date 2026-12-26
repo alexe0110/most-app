@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"fmt"
-	"html"
 	"net/url"
 	"strings"
 
@@ -98,25 +97,6 @@ func yandexURL(appFolder string, folders ...string) string {
 		segs[i] = url.PathEscape(seg)
 	}
 	return "https://disk.yandex.ru/client/disk/" + strings.Join(segs, "/")
-}
-
-// yandexFile is a line (HTML) naming the file on Yandex Disk to look for, in full
-// so that it can be copied, and its folder; "" for a copy elsewhere or one the
-// bot has no name of. An upload that recorded no path may have used the
-// document's id for a name.
-func yandexFile(doc docsbot.Document) string {
-	if docCloud(doc, "") != docsbot.ProviderYandex {
-		return ""
-	}
-	text, name, folder := textYandexFile, string(doc.ID), yadisk.CopiesFolder
-	if dir, ok := yadisk.FolderOf(doc.RemoteID); ok {
-		name, folder = strings.TrimPrefix(doc.RemoteID, "app:/"+dir+"/"), dir
-	} else if doc.BackupReason == docsbot.BackupReasonManual {
-		text = textYandexFileMaybe
-	} else if doc.BackupReason != docsbot.BackupReasonIndependent {
-		return ""
-	}
-	return "\n" + fmt.Sprintf(text, html.EscapeString(name), html.EscapeString(folder))
 }
 
 // deletedRemoteText (HTML) tells where a deleted document's file stayed. A

@@ -188,6 +188,8 @@ func TestRename_otherButtonRestoresPromptCard(t *testing.T) {
 		{"open another card", func(docsbot.Document) string { return "d:lb" }},
 		{"delete ask", func(d docsbot.Document) string { return "d:del:" + string(d.ID) }},
 		{"category", func(d docsbot.Document) string { return "d:chc:" + string(d.ID) }},
+		{"the copy, from «Ещё»", func(d docsbot.Document) string { return "d:cp:" + string(d.ID) }},
+		{"the copy, from the card", func(d docsbot.Document) string { return "d:cp:" + string(d.ID) + ":c" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -40,6 +40,11 @@ func TestCardText(t *testing.T) {
 			"🛡️ <b>Полис для поездки</b>\nСтраховки · PDF · 2\u00a0стр. · 340\u00a0КБ\n\n" +
 				"<blockquote>📅 <b>Действует до 31.12.2027</b>\n🔔 Напомню 24.12.2027 в 10:00 (Алматы)</blockquote>\n\n" +
 				"☁️ Telegram · Google Диск"},
+		{"a separate copy on Yandex Disk, the title is a UUID, the expiry is over",
+			docsbot.Document{Title: "00000000-0000-4000-8000-000000000001", BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent,
+				BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Копии Most/00000000-0000-4000-8000-000000000002"},
+			expiry(func(r *docsbot.Reminder) { r.Expired = true }),
+			"📁 <b>00000000-0000-4000-8000-000000000001</b>\nДругое\n\n<blockquote>📅 <b>Срок истёк 31.12.2027</b></blockquote>\n\n☁️ Telegram · Яндекс Диск"},
 		{"the reminder is closed: the expiry stays, no bell",
 			docsbot.Document{Title: "a"}, expiry(func(r *docsbot.Reminder) { r.SentAt = r.RemindAt }),
 			"📁 <b>a</b>\nДругое\n\n<blockquote>📅 <b>Действует до 31.12.2027</b></blockquote>\n\n☁️ Telegram"},
@@ -184,6 +189,7 @@ const (
 	yandexAppURL      = "https://disk.yandex.ru/client/disk/%D0%9F%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F/Most%20Files/"
 	yandexPassportURL = yandexAppURL + "%D0%9F%D0%B0%D1%81%D0%BF%D0%BE%D1%80%D1%82%20%D0%B8%20ID" // «Паспорт и ID»
 	yandexAutoURL     = yandexAppURL + "%D0%90%D0%B2%D1%82%D0%BE"                                 // «Авто»
+	yandexWorkURL     = yandexAppURL + "%D0%A0%D0%B0%D0%B1%D0%BE%D1%82%D0%B0"                     // «Работа»
 	yandexOtherURL    = yandexAppURL + "%D0%94%D1%80%D1%83%D0%B3%D0%BE%D0%B5"                     // «Другое»
 )
 
