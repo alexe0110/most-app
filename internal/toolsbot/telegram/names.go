@@ -54,8 +54,7 @@ func (s source) title() string {
 }
 
 // resultName is the name of the file made from the user's ones: «Договор-сжатый.jpg»,
-// «Скан 10.11.2026.pdf». typ is the type of a cleaned one, which stays as it was. The
-// same names as in Most Files.
+// «Скан 10.11.2026.pdf». typ is the type of a cleaned one, which stays as it was.
 func resultName(from []source, a action, typ convert.FileType, now time.Time) string {
 	base := from[0].title()
 	switch a.op {

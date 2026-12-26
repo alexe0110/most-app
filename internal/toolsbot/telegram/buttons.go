@@ -53,8 +53,7 @@ const (
 	maxPairedText = 15
 )
 
-// compressTargets are the sizes to choose from, in megabytes: the same as in the
-// quick menu of Most Files.
+// compressTargets are the sizes to choose from, in megabytes.
 func compressTargets() []int { return []int{1, 2, 5} }
 
 // rotations are the angles to choose from, clockwise.

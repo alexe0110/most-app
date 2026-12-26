@@ -29,10 +29,13 @@ func answersFor(ops toolsbot.Operations) answers {
 
 // invited is what the greeting asks for, after «пришли»; the exact types are in /help.
 func invited(ops toolsbot.Operations) string {
+	images, pdfs, metadata := convertsImages(ops), takes(ops, kindPDF), readsMetadata(ops)
 	switch {
-	case convertsImages(ops):
+	case images && (pdfs || metadata):
 		return partSendAny
-	case readsMetadata(ops):
+	case images:
+		return partWantImages
+	case metadata:
 		return partSendFile
 	}
 	return partSendPDF
@@ -45,10 +48,12 @@ func startLines(ops toolsbot.Operations) string {
 	if images := startImages(ops); len(images) > 0 {
 		add(listed(images, partAnd))
 	}
-	switch {
-	case ops.Has(toolsbot.OpPDFRotate) || ops.Has(toolsbot.OpPDFPages):
+	switch pages, merge := ops.Has(toolsbot.OpPDFRotate) || ops.Has(toolsbot.OpPDFPages), ops.Has(toolsbot.OpPDFMerge); {
+	case pages && merge:
+		add(partStartPagesMerge)
+	case pages:
 		add(partStartPages)
-	case ops.Has(toolsbot.OpPDFMerge):
+	case merge:
 		add(partStartMerge)
 	}
 	switch info, clean := ops.Has(toolsbot.OpFileInfo), ops.Has(toolsbot.OpFileClean); {
@@ -71,7 +76,7 @@ func startImages(ops toolsbot.Operations) []string {
 	}{
 		{toolsbot.OpPhotoPDF, partStartToPDF, ""},
 		{toolsbot.OpCompress, partStartCompress, partStartCompressToo},
-		{toolsbot.OpWebPJPG, partStartFormat, partStartFormatToo},
+		{toolsbot.OpWebPJPG, partStartToJPG, partStartToJPG},
 	} {
 		switch {
 		case !ops.Has(i.op):

@@ -29,7 +29,7 @@ type Tools struct {
 	// PublicURL is the base for the webhook.
 	PublicURL string
 
-	CustomEmoji bool // custom emoji in texts and on buttons; false shows ordinary emoji instead
+	CustomEmoji bool // custom emoji in messages; false shows ordinary emoji instead
 
 	// Operations is the comma-separated allowlist of file operations; empty turns
 	// all of them off. The bot itself knows their names and checks them at startup.

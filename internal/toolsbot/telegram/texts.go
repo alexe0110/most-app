@@ -45,17 +45,18 @@ const (
 
 // With at least one operation allowed.
 const (
-	// textStartOn takes partSend* and the lines of the allowed operations (partStart*).
+	// textStartOn takes what to send (invited) and the lines of the allowed operations
+	// (partStart*).
 	textStartOn = "<b>Most Tools</b>\n\n" +
-		"Пришли %s — помогу его обработать.\n\n%s"
-	// textStartTask greets a user whom a link has brought for a task: partSend*, the lines
-	// of its allowed operations.
+		"Пришли %s — помогу обработать.\n\n%s"
+	// textStartTask greets a user whom a link has brought for a task. It takes the same,
+	// for the allowed operations of the task.
 	textStartTask = "<b>Most Tools</b>\n\n" +
-		"Пришли %s в этот чат — помогу его обработать. " +
+		"Пришли %s в этот чат — помогу обработать. " +
 		"Сами файлы сюда не попадают, даже если ты открыл меня по ссылке.\n\n%s\n\n" +
 		"Всё, что я умею, — в /help."
 
-	// What to send first, after «пришли».
+	// What to send first, after «пришли»; for photos alone it is partWantImages.
 	partSendAny  = "фото или файл"
 	partSendPDF  = "PDF"
 	partSendFile = "файл"
@@ -64,9 +65,9 @@ const (
 	partStartToPDF       = "Фото в PDF"
 	partStartCompress    = "Сжатие фото"
 	partStartCompressToo = "сжатие"
-	partStartFormat      = "Смена формата фото"
-	partStartFormatToo   = "смена формата"
+	partStartToJPG       = "WEBP в JPG"
 	partStartPages       = "Страницы PDF"
+	partStartPagesMerge  = "Страницы и склейка PDF"
 	partStartMerge       = "Склейка PDF"
 	partStartInfo        = "Просмотр метаданных"
 	partStartClean       = "Очистка метаданных"
@@ -262,12 +263,11 @@ const (
 	btnOpenFiles = "Открыть Most Files"
 )
 
-// Names of the results; the same as in Most Files. %s is the name of the user's
-// file or, in nameScan, the date.
+// Names of the results. %s is the name of the user's file or, in nameScan, the date.
 const (
 	nameFallback     = "фото"
 	nameFallbackFile = "файл"
-	nameScan         = "Скан %s.pdf"
+	nameScan         = "Скан %s.pdf" // the same as in Most Files
 	namePDF          = "%s-PDF.pdf"
 	nameJPG          = "%s-JPG.jpg"
 	nameCompressed   = "%s-сжатый.%s" // and the extension

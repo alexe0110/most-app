@@ -17,7 +17,7 @@ const (
 	toFiles    = "Сохранить в Most Files"
 	deadToast  = "Эта кнопка не работает. Список команд — в /help"
 	filesBot   = "most_files_dev_bot"
-	forTheTask = "в этот чат — помогу его обработать. Сами файлы сюда не попадают"
+	forTheTask = "в этот чат — помогу обработать. Сами файлы сюда не попадают"
 )
 
 // withFiles is the bot with a way to Most Files.
@@ -42,13 +42,13 @@ func TestStart_link(t *testing.T) {
 		task          string // in the log, "" for no record
 	}{
 		{name: "photos", payload: "files_photo", ops: everythingOn(), want: forTheTask, task: "photo",
-			with: []string{"Пришли фото или файл в этот чат", "• Фото в PDF, сжатие и смена формата\n\n"}, without: []string{"Страницы", "метаданных"}},
+			with: []string{"Пришли фото или картинку файлом в этот чат", "• Фото в PDF, сжатие и WEBP в JPG\n\n"}, without: []string{"Страницы", "метаданных"}},
 		{name: "PDFs", payload: "files_pdf", ops: everythingOn(), want: forTheTask, task: "pdf",
-			with: []string{"Пришли PDF в этот чат", "• Страницы PDF\n\n"}, without: []string{"сжатие", "метаданных"}},
+			with: []string{"Пришли PDF в этот чат", "• Страницы и склейка PDF\n\n"}, without: []string{"сжатие", "метаданных"}},
 		{name: "metadata", payload: "files_meta", ops: everythingOn(), want: forTheTask, task: "meta",
 			with: []string{"Пришли файл в этот чат", "• Просмотр и очистка метаданных\n\n"}, without: []string{"Страницы", "сжатие"}},
 		{name: "a part of the task", payload: "files_photo", ops: []toolsbot.Operation{toolsbot.OpCompress, toolsbot.OpPDFMerge}, want: forTheTask, task: "photo",
-			with: []string{"• Сжатие фото\n\n"}, without: []string{"в PDF", "формата", "Склейка"}},
+			with: []string{"• Сжатие фото\n\n"}, without: []string{"в PDF", "WEBP", "Склейка"}},
 		{name: "nothing of the task", payload: "files_pdf", ops: photosOn(), want: ordinary, task: "pdf"},
 		{name: "nothing at all", payload: "files_meta", want: greeting + " Меня создают", task: "meta"},
 		{name: "no payload", ops: everythingOn(), want: ordinary},
