@@ -3,7 +3,7 @@
 Как Most Files и Most Tools ведут пользователя друг к другу и почему файл между ними несёт он сам.
 Читать перед новой ссылкой между ботами, новым payload `/start` и правкой экранов перехода.
 
-Что видит пользователь — [Most Files](../products/most-files/converter.md#most-tools), [Most Tools](../products/most-tools.md#в-most-files). Что попадает в ссылку — [security.md](../security.md#ссылки-между-ботами). Включение и откат — [operations.md](../operations.md#ссылки-между-most-files-и-most-tools).
+Что видит пользователь — [Most Files](../products/most-files/converter.md#most-tools), [Most Tools](../products/most-tools.md#сохранить-в-most-files). Что попадает в ссылку — [security.md](../security.md#ссылки-между-ботами). Включение и откат — [operations.md](../operations.md#ссылки-между-most-files-и-most-tools).
 
 ```mermaid
 sequenceDiagram
@@ -16,8 +16,8 @@ sequenceDiagram
     U->>T: /start files_photo, files_pdf или files_meta
     T-->>U: приветствие под задачу
     U->>T: присылает или пересылает файл
-    T-->>U: результат, под ним «В Most Files»
-    U->>T: «В Most Files»
+    T-->>U: результат, под ним «Сохранить в Most Files»
+    U->>T: «Сохранить в Most Files»
     T-->>U: объяснение и ссылка
     U->>F: /start tools_save
     F-->>U: как прислать результат
@@ -41,7 +41,7 @@ sequenceDiagram
 ## Если процесс упал
 
 - **Most Files** между показом экрана и записью `tools_offer`: пользователь экран видит, событие потеряно. Другой записи нет.
-- **Most Tools** помнит в памяти только, что пользователь пришёл из Most Files, — для [одного слова в логе](../metrics.md#лог-most-tools). Кнопка «В Most Files» [памяти не требует](../products/most-tools.md#в-most-files).
+- **Most Tools** помнит в памяти только, что пользователь пришёл из Most Files, — для [одного слова в логе](../metrics.md#лог-most-tools). Кнопка «Сохранить в Most Files» [памяти не требует](../products/most-tools.md#сохранить-в-most-files).
 
 ## Где в коде
 
@@ -50,4 +50,4 @@ sequenceDiagram
 | Payload и сборка ссылки | `internal/platform/handoff` |
 | Проверка имени другого бота | `internal/platform/config/other_bot.go` |
 | Предложение в Most Files, `/start tools_save` | `internal/docsbot/telegram/docs_tools.go`, `docs_start.go` |
-| `/start` со ссылкой, «В Most Files», пометка о приходе | `internal/toolsbot/telegram/handoff.go`, клавиатура — `buttons.go` (`resultKeyboard`) |
+| `/start` со ссылкой, «Сохранить в Most Files», пометка о приходе | `internal/toolsbot/telegram/handoff.go`, клавиатура — `buttons.go` (`resultKeyboard`) |
