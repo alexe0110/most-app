@@ -303,6 +303,22 @@ where name = 'convert_done'
 group by 1, 2
 order by 1 desc, 2;
 
+-- name: tools_offers
+-- Что показывает: по неделям — сколько раз и сколько пользователей открыли
+-- предложение Most Tools, по экрану: convert — /convert, help — справка о PDF. Это
+-- намерение: открыл ли человек другой бот и отправил ли туда файл, отсюда не видно.
+select date_trunc('week', created_at at time zone 'UTC')::date as week,
+       props->>'entry'                                         as entry,
+       count(*)                                                as opened,
+       count(distinct user_id)                                 as users
+from events
+where name = 'tools_offer'
+  and bot = 'docs'
+  and user_id is not null
+  and created_at >= now() - interval '12 weeks'
+group by 1, 2
+order by 1 desc, 2;
+
 -- name: cloud_funnel
 -- Что показывает: какая доля новых пользователей, сохранивших документ, подключила
 -- облако не позже 7 дней после первого сохранения (можно и раньше него), по

@@ -49,6 +49,8 @@ linters:
               desc: "domain must not depend on the file converter"
             - pkg: github.com/alexe0110/most-app/internal/platform/fileop
               desc: "domain must not depend on the file converter"
+            - pkg: github.com/alexe0110/most-app/internal/platform/handoff
+              desc: "domain must not depend on Telegram links"
             - pkg: github.com/jackc/pgx
               desc: "domain must not depend on the database driver"
             - pkg: github.com/riverqueue/river
@@ -169,6 +171,16 @@ linters:
               desc: "fileinfo is a FileInfo in, text out: sending it and the buttons are the bots'"
             - pkg: github.com/alexe0110/most-app/internal/platform/
               desc: "fileinfo is a FileInfo in, text out: whether a file can be cleaned is the caller's to tell"
+        handoff:
+          list-mode: lax
+          files:
+            - "**/internal/platform/handoff/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/go-telegram/bot
+              desc: "handoff is a username and a payload in, a link out: buttons and texts are the bots'"
+            - pkg: github.com/alexe0110/most-app/internal/
+              desc: "handoff only names the links; what a payload does is for the bot that gets it"
         docsbotalone:
           list-mode: lax
           files:

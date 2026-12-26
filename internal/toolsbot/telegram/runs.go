@@ -56,7 +56,7 @@ func (s *dialogs) turn(user int64, token string, msg int, to step) (draft, tap) 
 	if res != tapOK {
 		return draft{}, res
 	}
-	d.step, d.token, d.msg = to, tg.NewToken(), msg
+	d.step, d.token, d.msg = to, tg.NewToken(), message{id: msg}
 	s.put(user, d)
 	return d, tapOK
 }
@@ -74,7 +74,7 @@ func (s *dialogs) claim(user int64, token string, msg int, cancel context.Cancel
 	if res != tapOK {
 		return draft{}, res
 	}
-	d.phase, d.token, d.msg = phaseRunning, tg.NewToken(), msg
+	d.phase, d.token, d.msg = phaseRunning, tg.NewToken(), message{id: msg}
 	s.put(user, d)
 	s.runs[user] = run{token: d.token, cancel: cancel}
 	return d, tapOK
@@ -105,8 +105,8 @@ func (s *dialogs) holds(user int64, token string) bool {
 type next struct {
 	phase phase
 	step  step
-	msg   int // with the live buttons
-	pages int // of the only file, if they have been counted
+	msg   message // with the live buttons
+	pages int     // of the only file, if they have been counted
 }
 
 // settle ends the run of token and moves its draft on. An open draft gets a new token,
@@ -153,9 +153,9 @@ func (s *dialogs) reopen(user int64, token string) (draft, tap) {
 
 // abandoned is what a cancel has ended.
 type abandoned struct {
-	running bool // an operation, which says so itself in its message
-	open    bool // a draft that waited for an action
-	msg     int  // the message with live buttons that nobody will change; 0: none
+	running bool    // an operation, which says so itself in its message
+	open    bool    // a draft that waited for an action
+	msg     message // with live buttons that nobody will change, if there is one
 }
 
 // cancel drops the user's draft and stops the running operation.

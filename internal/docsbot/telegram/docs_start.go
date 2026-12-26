@@ -10,11 +10,13 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/handoff"
 )
 
 // start greets a new user and shows the catalog to one with documents. A deep
-// link goes first: the button over inline results sends ?start=inline, any other
-// payload is a campaign, whose user is greeted.
+// link goes first: the button over inline results sends ?start=inline, the one under
+// a result of Most Tools ?start=tools_save, any other payload is a campaign, whose
+// user is greeted.
 func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 	chatID := u.Message.Chat.ID
 	payload := startPayload(u.Message.Text)
@@ -27,8 +29,23 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 			return
 		}
 	}
+	if payload == handoff.ToolsSave {
+		d.startToolsSave(ctx, b, u.Message)
+		return
+	}
 	text, kb := renderStart()
 	d.out(b).Send(ctx, chatID, text, kb)
+}
+
+// startToolsSave answers ?start=tools_save: how to save here a file made by Most
+// Tools. A /convert dialogue left open, often the one that led there, would take that
+// file for itself, so it ends.
+func (d *docs) startToolsSave(ctx context.Context, b *bot.Bot, m *models.Message) {
+	text := fmt.Sprintf(textStartToolsSave, iconInbox.tag())
+	if d.albumPDFs.Leave(ctx, b, m.Chat.ID, m.From.ID) {
+		text += "\n\n" + textStartLeftConvert
+	}
+	d.out(b).Send(ctx, m.Chat.ID, text)
 }
 
 // startInline answers ?start=inline: with inline mode off, the user lands on
@@ -93,7 +110,7 @@ func (d *docs) onHelp(ctx context.Context, b *bot.Bot, p press) {
 	case topic == helpCloud:
 		text, kb = renderHelpCloud(d.screenInfo())
 	case topic == helpPDF:
-		text, kb = renderHelpPDF()
+		text, kb = renderHelpPDF(d.toolsButton(docsbot.ToolsFromHelp)...)
 	case topic == helpChats && d.botUsername != "":
 		text, kb = renderHelpChats(d.screenInfo())
 	}

@@ -134,6 +134,7 @@ flowchart TD
 | `BOT does not match … binary` | `BOT` сменили без пересборки |
 | `usage: toolsbot (no arguments)` | У Most Tools нет команд, `migrate` тоже: убери Pre-Deploy Command |
 | `TELEGRAM_BOT_USERNAME is …, but the token belongs to …` | Токен или имя от другого бота |
+| `TOOLS_BOT_USERNAME: …`, `FILES_BOT_USERNAME: …` | Имя [другого бота](#ссылки-между-most-files-и-most-tools) с ошибкой или это имя самого бота |
 | `ping Postgres: …` | База недоступна или отказала (SQLSTATE). Проверь её и `DATABASE_URL` |
 | `get me: …` | Причину покажет `curl -s "https://api.telegram.org/bot$TELEGRAM_TOKEN/getMe"`: 401/404 — исправь `TELEGRAM_TOKEN`, иначе жди Telegram |
 | `set webhook: …` | Проверь `PUBLIC_URL` (публичный HTTPS) и [символы](https://core.telegram.org/bots/api#setwebhook) в `TELEGRAM_WEBHOOK_SECRET` |
@@ -534,7 +535,7 @@ SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status 
 
 ### Запуск Most Tools
 
-Список для владельца, сначала весь путь на dev, потом на prod. Что умеет бот — [products/most-tools.md](products/most-tools.md). Пока операции не включены в prod, бота не рекламируй: не ставь ссылок на него в других ботах, каналах и на сайте.
+Список для владельца, сначала весь путь на dev, потом на prod. Что умеет бот — [products/most-tools.md](products/most-tools.md). Пока операции не включены в prod, бота не рекламируй: ни в каналах, ни на сайте. Ссылка на него из Most Files — [отдельный шаг](#ссылки-между-most-files-и-most-tools), последний.
 
 **1. BotFather — два разных бота, dev и prod.**
 
@@ -581,6 +582,30 @@ SELECT id, user_id, set_name, created_at FROM stickers.mosaic_uses WHERE status 
 **Выключить:** очисти `TOOLS_OPERATIONS` и перезапусти. Черновики пропадут, старые кнопки ответят, что не работают.
 
 **6. Откат версии:** [Deploy prod](#откат) с прежним `ref`: данных у бота нет, терять нечего. Прежней версии ещё нет — останови сервис в Railway. Апдейты Telegram держит [до 24 часов](https://core.telegram.org/bots/api#getting-updates).
+
+### Ссылки между Most Files и Most Tools
+
+По умолчанию ссылок нет. Их включают две переменные, каждая у своего сервиса и в каждом окружении отдельно. Что они дают — [flows/handoff.md](flows/handoff.md).
+
+| Сервис | Переменная | В dev | В prod |
+|---|---|---|---|
+| Most Files | `TOOLS_BOT_USERNAME` | имя dev-бота Most Tools | имя prod-бота Most Tools |
+| Most Tools | `FILES_BOT_USERNAME` | имя dev-бота Most Files | имя prod-бота Most Files |
+
+Имя — с `@` или без. Бот не стартует, если это не похоже на имя в Telegram или это он сам. Что имя чужое, с опечаткой или из другого окружения, код не узнает: проверяет только человек, открыв ссылку.
+
+**Порядок** — сначала весь список на dev, потом на prod:
+
+1. [ ] Most Tools в этом окружении работает, нужные операции включены и [проверены](#запуск-most-tools).
+2. [ ] Most Tools: `FILES_BOT_USERNAME`, перезапуск. Под результатом есть «В Most Files», «Открыть Most Files» открывает бота **этого** окружения, он отвечает «Сохранить файл из Most Tools».
+3. [ ] Результат переслан туда, категория выбрана, документ открывается.
+4. [ ] Most Files: `TOOLS_BOT_USERNAME`, перезапуск. `/convert` и «Справка» → «Работа с PDF» показывают «Обработать в Most Tools». Каждая из трёх ссылок открывает бота **этого** окружения с приветствием под свою задачу.
+5. [ ] «Назад» с обоих экранов, начатый `/convert` продолжается.
+6. [ ] Есть событие `tools_offer`, в логе Most Tools — `started from another bot`.
+
+На сайте ссылки на Most Tools нет, пока prod-бот не прошёл этот список.
+
+**Откат** — очисти переменную и перезапусти сервис; переменные независимы. Кнопки пропадут, старые ответят, что не работают. Уже показанные ссылки в чатах остаются, отозвать их нельзя: они открывают другого бота, и он отвечает как на обычный `/start`, если задача у него выключена.
 
 ### Событие inline_sent
 

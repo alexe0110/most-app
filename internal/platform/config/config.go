@@ -30,6 +30,11 @@ type Config struct {
 	TelegramWebhookSecret string // X-Telegram-Bot-Api-Secret-Token, required in webhook mode
 	TelegramBotUsername   string // bot username, optional: checked against getMe at startup, empty takes getMe's
 
+	// ToolsBotUsername is the Most Tools of this environment that Most Files offers
+	// for one-off work, without the @; empty turns every offer off. Set by hand in
+	// each environment: nothing derives it or tells a dev bot from a prod one.
+	ToolsBotUsername string
+
 	// PublicURL is the base for the webhook and the OAuth callback.
 	PublicURL string
 
@@ -95,6 +100,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	toolsBot, err := otherBot("TOOLS_BOT_USERNAME", os.Getenv("TOOLS_BOT_USERNAME"))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		MediaSlots:     slots,
 		MigrateOnStart: migrateOnStart,
@@ -114,6 +123,8 @@ func Load() (Config, error) {
 		TelegramMode:          getenv("TELEGRAM_MODE", defaultTelegramMode),
 		TelegramWebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
+
+		ToolsBotUsername: toolsBot,
 
 		PublicURL: publicURL,
 
@@ -158,8 +169,17 @@ func (c Config) validate() error {
 	if (c.YandexClientID == "") != (c.YandexClientSecret == "") {
 		return fmt.Errorf("YANDEX_CLIENT_ID, YANDEX_CLIENT_SECRET: set both or neither")
 	}
+	if err := c.CheckToolsBot(); err != nil {
+		return err
+	}
 
 	return c.validateRole()
+}
+
+// CheckToolsBot refuses a Most Tools that is this very bot. Load calls it; call it
+// again once getMe has filled in an empty TelegramBotUsername.
+func (c Config) CheckToolsBot() error {
+	return notItself("TOOLS_BOT_USERNAME", c.ToolsBotUsername, c.TelegramBotUsername)
 }
 
 // validateRole checks the process role and the cloud capacity against each other.

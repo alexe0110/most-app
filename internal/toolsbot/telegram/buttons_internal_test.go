@@ -83,3 +83,38 @@ func TestActionOf_unknown(t *testing.T) {
 		require.False(t, ok, code)
 	}
 }
+
+func TestResultKeyboard(t *testing.T) {
+	token := tg.NewToken()
+	tests := []struct {
+		name, filesBot, token string
+		want                  []string // the codes
+	}{
+		{"both", "most_files_bot", token, []string{codeAgain, codeKeepIt}},
+		{"no draft", "most_files_bot", "", []string{codeKeepIt}},
+		{"no other bot", "", token, []string{codeAgain}},
+		{"neither", "", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &handlers{Deps: Deps{FilesBot: tt.filesBot}}
+
+			kb := h.resultKeyboard(tt.token)
+
+			if tt.want == nil {
+				require.Nil(t, kb)
+				return
+			}
+			require.Len(t, kb.InlineKeyboard, 1)
+			var codes []string
+			for _, b := range kb.InlineKeyboard[0] {
+				require.LessOrEqual(t, utf8.RuneCountInString(b.Text), maxPairedText)
+				require.LessOrEqual(t, len(b.CallbackData), 64, "the limit of Telegram")
+				code, _, ok := parseButton(b.CallbackData)
+				require.True(t, ok)
+				codes = append(codes, code)
+			}
+			require.Equal(t, tt.want, codes)
+		})
+	}
+}

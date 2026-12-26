@@ -31,7 +31,7 @@ func (h *handlers) redraw(ctx context.Context, b *bot.Bot, user int64, d draft, 
 	if note != "" {
 		text = note + "\n\n" + text
 	}
-	h.shown(ctx, b, user, d, h.show(ctx, b, d, text, kb))
+	h.shown(ctx, b, user, d, message{id: h.show(ctx, b, d, text, kb)})
 }
 
 // onAskPages asks which pages to keep or to remove. The user has to know how many
@@ -55,12 +55,12 @@ func (h *handlers) onAskPages(ctx context.Context, b *bot.Bot, cq *models.Callba
 	defer h.dialogs.end(user, d.token) // even if the count panics
 	h.out(b).Answer(ctx, cq.ID)
 	t := task{user: user, draft: d, action: action{op: toolsbot.OpPDFPages}, start: time.Now()}
-	t.draft.msg = h.progress(ctx, b, d, textCounting)
+	t.draft.msg = message{id: h.progress(ctx, b, d, textCounting)}
 
 	n, err := h.Svc.PageCount(work, userKey(user), d.files[0].fileID)
 	if err != nil {
 		h.logOutcome(ctx, t, toolsbot.Result{}, err)
-		h.report(ctx, b, t, 0, err)
+		h.report(ctx, b, t, message{}, err)
 		return
 	}
 	h.showCount(ctx, b, t, n, to)
@@ -105,7 +105,7 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	work, cancel := context.WithTimeout(ctx, operationWait)
 	defer cancel()
-	claimed, res := h.dialogs.claim(user, d.token, d.msg, cancel)
+	claimed, res := h.dialogs.claim(user, d.token, d.msg.id, cancel)
 	switch res {
 	case tapOK:
 	case tapBusy:
@@ -125,10 +125,8 @@ func (h *handlers) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 // text stay and lose their buttons.
 func (h *handlers) progress(ctx context.Context, b *bot.Bot, d draft, text string) int {
 	if d.step != stepMenu && d.step != stepRotate {
-		if d.msg != 0 {
-			h.out(b).ClearKeyboard(ctx, d.chat, d.msg)
-		}
-		d.msg = 0
+		h.retire(ctx, b, d.chat, d.msg)
+		d.msg = message{}
 	}
 	return h.show(ctx, b, d, text, oneButton(btnCancel, codeCancel, d.token))
 }

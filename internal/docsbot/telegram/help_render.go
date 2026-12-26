@@ -81,8 +81,9 @@ func renderHelpCloud(info screenInfo) (string, *models.InlineKeyboardMarkup) {
 	return fmt.Sprintf(textHelpCloud, iconCloud.tag(), listOr(clouds), docsbot.MaxDriveBytes>>20), topicKeyboard(settingsButton(btnCloud, settingsCloud))
 }
 
-func renderHelpPDF() (string, *models.InlineKeyboardMarkup) {
-	return fmt.Sprintf(textHelpPDF, iconFile.tag()), topicKeyboard()
+// renderHelpPDF explains the work with PDFs; tools is the offer of Most Tools, if any.
+func renderHelpPDF(tools ...models.InlineKeyboardButton) (string, *models.InlineKeyboardMarkup) {
+	return fmt.Sprintf(textHelpPDF, iconFile.tag()), topicKeyboard(tools...)
 }
 
 func renderHelpChats(info screenInfo) (string, *models.InlineKeyboardMarkup) {

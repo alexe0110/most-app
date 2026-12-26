@@ -31,7 +31,11 @@ type task struct {
 func (h *handlers) onButton(ctx context.Context, b *bot.Bot, u *models.Update) {
 	cq := u.CallbackQuery
 	code, token, ok := parseButton(cq.Data)
-	if !ok {
+	if ok && code == codeKeepIt {
+		h.onKeepIt(ctx, b, u)
+		return
+	}
+	if !ok || !h.on() {
 		h.onDeadButton(ctx, b, u)
 		return
 	}
@@ -91,7 +95,7 @@ func (h *handlers) onAction(ctx context.Context, b *bot.Bot, cq *models.Callback
 
 // operate does the claimed task within work and shows the outcome.
 func (h *handlers) operate(ctx, work context.Context, b *bot.Bot, t task) {
-	t.draft.msg = h.progress(ctx, b, t.draft, textWorking)
+	t.draft.msg = message{id: h.progress(ctx, b, t.draft, textWorking)}
 
 	out, err := h.Svc.Run(work, t.job())
 	defer out.Release()
@@ -123,29 +127,34 @@ func (t task) job() toolsbot.Job {
 
 // sent is a result that Telegram has taken.
 type sent struct {
-	live int  // the message with it if it has live buttons, 0 if not
-	cut  bool // «О файле»: not every field fit the message
+	live message // the one with it if the draft has buttons on it
+	cut  bool    // «О файле»: not every field fit the message
 }
 
 // deliver sends the result once: the screen «О файле» or a file, with a button for a
-// repeat while its draft lives. A failure is ErrNotSent if Telegram refused it; after
-// any other it may have arrived, so it is never sent again unasked.
+// repeat while its draft lives and the way to Most Files. A failure is ErrNotSent if
+// Telegram refused it; after any other it may have arrived, so it is never sent again
+// unasked.
 func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot.Result) (sent, error) {
 	if t.op == toolsbot.OpFileInfo {
 		return h.sendInfo(ctx, b, t, res.Found)
 	}
-	var opts []tg.MsgOpt
+	token := ""
 	repeatable := h.dialogs.holds(t.user, t.draft.token)
 	if repeatable {
-		opts = append(opts, tg.WithKeyboard(oneButton(btnAgain, codeAgain, t.draft.token)))
+		token = t.draft.token
+	}
+	var opts []tg.MsgOpt
+	if kb := h.resultKeyboard(token); kb != nil {
+		opts = append(opts, tg.WithKeyboard(kb))
 	}
 	doc := tg.Document{Name: resultName(t.draft.files, t.op, res.Found.Type, time.Now()), Data: res.Data}
 	msg, err := h.out(b).TrySendDocument(ctx, t.draft.chat, doc, caption(t.action, res), opts...)
-	return delivered(msg, repeatable, false, err)
+	return delivered(message{id: msg, file: true}, repeatable, false, err)
 }
 
-// delivered is what became of a result sent as msg; live: it has buttons.
-func delivered(msg int, live, cut bool, err error) (sent, error) {
+// delivered is what became of a result sent as msg; live: the draft has buttons on it.
+func delivered(msg message, live, cut bool, err error) (sent, error) {
 	switch {
 	case err == nil && live:
 		return sent{live: msg, cut: cut}, nil
@@ -160,8 +169,8 @@ func delivered(msg int, live, cut bool, err error) (sent, error) {
 // report turns the progress message into the outcome and moves the draft on: a
 // finished one waits for a repeat, one whose file was looked into for its next action,
 // and a failed one gets its actions back. live is the message of the result with
-// buttons, 0 if there is none.
-func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live int, err error) {
+// buttons, if there is one.
+func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live message, err error) {
 	d := t.draft
 	switch toolsbot.OutcomeOf(err) {
 	case toolsbot.OutcomeDone:
@@ -171,8 +180,8 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live int, err
 		}
 		h.dialogs.settle(t.user, d.token, afterResult(t.op, live))
 		h.shown(ctx, b, t.user, d, live)
-		if d.msg != 0 { // no new message in its place: it would come below the result
-			h.out(b).Edit(ctx, d.chat, d.msg, text, tg.WithKeyboard(nil))
+		if d.msg.id != 0 { // no new message in its place: it would come below the result
+			h.out(b).Edit(ctx, d.chat, d.msg.id, text, tg.WithKeyboard(nil))
 		}
 	case toolsbot.OutcomeCanceled:
 		h.dialogs.end(t.user, d.token)
@@ -180,7 +189,7 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live int, err
 	case toolsbot.OutcomeDeliveryUnknown:
 		if _, ok := h.dialogs.settle(t.user, d.token, afterResult(t.op, d.msg)); ok {
 			msg := h.show(ctx, b, d, textUnsure+" "+fmt.Sprintf(textUnsureAgain, btnAgain), oneButton(btnAgain, codeAgain, d.token))
-			h.shown(ctx, b, t.user, d, msg)
+			h.shown(ctx, b, t.user, d, message{id: msg})
 			return
 		}
 		h.show(ctx, b, d, textUnsure+" "+textUnsureResend, nil)
@@ -192,13 +201,13 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live int, err
 			return
 		}
 		msg := h.show(ctx, b, reopened, text+"\n\n"+textChooseAgain, menuKeyboard(reopened, h.Svc.Operations()))
-		h.shown(ctx, b, t.user, reopened, msg)
+		h.shown(ctx, b, t.user, reopened, message{id: msg})
 	}
 }
 
 // afterResult is what a result that is out, or may be, leaves of its draft: the buttons
 // of «О файле» act on the file at once, a file waits for a repeat.
-func afterResult(op toolsbot.Operation, msg int) next {
+func afterResult(op toolsbot.Operation, msg message) next {
 	if op == toolsbot.OpFileInfo {
 		return next{phase: phaseOpen, step: stepInfo, msg: msg}
 	}
@@ -208,11 +217,11 @@ func afterResult(op toolsbot.Operation, msg int) next {
 // show rewrites the draft's message, or sends another one if that fails, and
 // returns the id of the one the user sees.
 func (h *handlers) show(ctx context.Context, b *bot.Bot, d draft, text string, kb *models.InlineKeyboardMarkup) int {
-	if d.msg != 0 {
+	if d.msg.id != 0 {
 		out := h.out(b)
-		err := out.TryEdit(ctx, d.chat, d.msg, text, tg.WithKeyboard(kb))
+		err := out.TryEdit(ctx, d.chat, d.msg.id, text, tg.WithKeyboard(kb))
 		if err == nil {
-			return d.msg
+			return d.msg.id
 		}
 		out.LogFailure(ctx, slog.LevelWarn, "edit telegram message", err)
 		if tg.IsBlocked(err) {
@@ -240,7 +249,7 @@ func (h *handlers) onCancelButton(ctx context.Context, b *bot.Bot, cq *models.Ca
 	}
 	h.out(b).Answer(ctx, cq.ID)
 	if ended.open { // a running operation reports for itself
-		h.show(ctx, b, draft{chat: chatOf(cq), msg: messageOf(cq)}, textDropped, nil)
+		h.show(ctx, b, draft{chat: chatOf(cq), msg: message{id: messageOf(cq)}}, textDropped, nil)
 	}
 }
 
@@ -250,9 +259,7 @@ func (h *handlers) onCancel(ctx context.Context, b *bot.Bot, u *models.Update) {
 	chat := u.Message.Chat.ID
 	arriving := h.on() && h.albums.drop(chat) // before the draft: one that has just ended is in it
 	ended := h.dialogs.cancel(u.Message.From.ID)
-	if ended.msg != 0 {
-		h.out(b).ClearKeyboard(ctx, chat, ended.msg)
-	}
+	h.retire(ctx, b, chat, ended.msg)
 	text := textCancel
 	switch {
 	case ended.running:
@@ -273,6 +280,10 @@ func (h *handlers) logOutcome(ctx context.Context, t task, res toolsbot.Result, 
 	}
 	level := slog.LevelInfo
 	switch outcome {
+	case toolsbot.OutcomeDone:
+		if source := h.arrived.take(t.user); source != "" {
+			attrs = append(attrs, "first_after_start_from", source)
+		}
 	case toolsbot.OutcomeFailed:
 		level = slog.LevelError
 	case toolsbot.OutcomeDownloadFailed, toolsbot.OutcomeNotSent, toolsbot.OutcomeDeliveryUnknown,

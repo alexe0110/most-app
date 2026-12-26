@@ -215,7 +215,7 @@ func TestServe_operation(t *testing.T) {
 		return true
 	}
 	cfg := devConfig()
-	cfg.Operations, cfg.MediaSlots = "photo_pdf", 1
+	cfg.Operations, cfg.MediaSlots, cfg.FilesBotUsername = "photo_pdf", 1, "most_files_dev_bot"
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started := addrHandler{Handler: slog.DiscardHandler, addr: make(chan string, 1)}
@@ -233,6 +233,7 @@ func TestServe_operation(t *testing.T) {
 	res := receive(t, requests)
 	require.Equal(t, "sendDocument", path.Base(res.URL.Path))
 	require.Contains(t, res.FormValue("caption"), "Готово: 1\u00a0страница")
+	require.Contains(t, res.FormValue("reply_markup"), "В Most Files")
 	cancel()
 	require.NoError(t, receive(t, finished))
 }

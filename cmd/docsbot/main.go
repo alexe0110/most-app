@@ -135,6 +135,9 @@ func wire(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, log *slog.
 	if err != nil {
 		return application{}, err
 	}
+	if err := cfg.CheckToolsBot(); err != nil {
+		return application{}, err
+	}
 
 	connections, err := wireTelegram(cfg, botDeps{
 		bot: tgbot, log: log, users: users, documents: documents, queue: jobQueue, pool: pool,
@@ -218,7 +221,7 @@ func wireTelegram(cfg config.Config, d botDeps) (telegramConnections, error) {
 		Reminders: postgres.NewReminders(d.pool, d.queue),
 	}, docsbot.WithPageCounter(pageCounter{}), docsbot.WithLogger(d.log))
 
-	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithOrigins(origins), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google), telegram.WithCustomEmoji(cfg.CustomEmoji)}
+	tgOpts := []telegram.Option{telegram.WithRenames(renames), telegram.WithOrigins(origins), telegram.WithSettingsMessages(settingsMsgs), telegram.WithDriveFolder(cfg.DriveRootFolder), telegram.WithBotUsername(cfg.TelegramBotUsername), telegram.WithToolsBot(cfg.ToolsBotUsername), telegram.WithPrivacyURL(privacyURL), telegram.WithFeedbackChat(cfg.FeedbackChatID), telegram.WithConnectAuth(cl.google), telegram.WithCustomEmoji(cfg.CustomEmoji)}
 	notifierOpts := []telegram.NotifierOption{telegram.WithNotifierRenames(renames), telegram.WithNotifierOrigins(origins), telegram.WithNotifierLocker(d.documents.CloudLocks()), telegram.WithNotifierCustomEmoji(cfg.CustomEmoji)}
 	if cl.yandex != nil { // a nil *oauth.Service would make a non-nil Authorizer
 		tgOpts = append(tgOpts, telegram.WithYandex(cl.yandex, yandexAppFolder))

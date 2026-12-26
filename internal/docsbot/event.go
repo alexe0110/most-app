@@ -21,6 +21,9 @@ const (
 	EventExport            EventName = "export"
 	EventDataDeleted       EventName = "data_deleted"
 	EventFeedbackSent      EventName = "feedback_sent"
+	// EventToolsOffer: the user opened the offer of Most Tools. What they did after
+	// that, if anything, the bot does not see: it is an intention, not a transfer.
+	EventToolsOffer EventName = "tools_offer"
 )
 
 // ConvertOp names a converter operation in a convert_done event. Only these
@@ -39,17 +42,20 @@ const (
 	ConvertPDFMerge  ConvertOp = "pdf_merge"  // several PDFs merged
 )
 
-// ConvertEntry tells where the conversion of a convert_done event started. Only
-// these values reach the event props.
-type ConvertEntry string
+// EventEntry tells where what a convert_done or a tools_offer event records was
+// started. Only these values reach the event props.
+type EventEntry string
 
-// Conversion entry points.
+// Entry points.
 const (
 	// ConvertFromDocument: the buttons of documents the bot keeps — a card, the
 	// category picker of a new file, the album choice.
-	ConvertFromDocument ConvertEntry = "document"
+	ConvertFromDocument EventEntry = "document"
 	// ConvertStandalone: the /convert dialogue; its input is not kept as a document.
-	ConvertStandalone ConvertEntry = "standalone"
+	ConvertStandalone EventEntry = "standalone"
+
+	ToolsFromConvert EventEntry = "convert" // tools_offer: the start screen of /convert
+	ToolsFromHelp    EventEntry = "help"    // tools_offer: the help on PDFs
 )
 
 // FileFormat names the type of a file in a file_info or file_cleaned event. It
@@ -80,7 +86,7 @@ type EventProps struct {
 	Category  Category
 	Kind      Kind
 	Operation ConvertOp
-	Entry     ConvertEntry // convert_done: where the conversion started
+	Entry     EventEntry // convert_done, tools_offer: where it was started
 	Format    FileFormat
 	Provider  Provider // drive_connected, drive_disconnected: which cloud
 }

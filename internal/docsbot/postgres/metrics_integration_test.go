@@ -133,6 +133,8 @@ func seedEvents(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	ev("u3", "export", `{}`, "1 day")
 	ev("u3", "search", `{"empty":true}`, "1 day")
 	ev("u3", "drive_connected", `{"provider":"yandex"}`, "1 day")
+	ev("u3", "tools_offer", `{"entry":"convert"}`, "1 day")
+	ev("u3", "tools_offer", `{"entry":"convert"}`, "1 day")
 	ev("u4", "start", `{"source":"ad_old","new":true}`, "100 days")
 	ev("u4", "start", `{"source":"ad_2","new":false}`, "3 days")
 	ev("u5", "start", `{"new":true}`, "31 days")
@@ -140,6 +142,8 @@ func seedEvents(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	ev("u5", "drive_connected", `{"provider":"yandex"}`, "29 days")
 	ev("u5", "convert_done", `{"operation":"pdf_merge","entry":"document"}`, "29 days")
 	ev("u5", "search", `{"empty":false}`, "29 days")
+	ev("u5", "tools_offer", `{"entry":"help"}`, "29 days")
+	ev("u4", "tools_offer", `{"entry":"help"}`, "100 days")
 	ev("", "data_deleted", `{}`, "1 day")
 	return users
 }
@@ -251,6 +255,10 @@ func metricChecks() map[string]func(t *testing.T, rows []map[string]any) {
 			require.Equal(t, map[string]float64{"document": 2, "standalone": 2, "(unrecorded)": 1}, sumBy(rows, "conversions", "entry"))
 			require.Equal(t, map[string]float64{"document": 2, "standalone": 1, "(unrecorded)": 1}, sumBy(rows, "users", "entry"),
 				"u3's two standalone conversions are one user")
+		},
+		"tools_offers": func(t *testing.T, rows []map[string]any) {
+			require.Equal(t, map[string]float64{"convert": 2, "help": 1}, sumBy(rows, "opened", "entry"), "u4's was too long ago")
+			require.Equal(t, map[string]float64{"convert": 1, "help": 1}, sumBy(rows, "users", "entry"), "u3 opened it twice")
 		},
 		"cloud_funnel": func(t *testing.T, rows []map[string]any) {
 			require.Equal(t, map[string]float64{"google": 3, "yandex": 3}, sumBy(rows, "savers", "provider"))

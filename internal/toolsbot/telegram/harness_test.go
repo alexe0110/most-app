@@ -81,6 +81,7 @@ type env struct {
 	ops      toolsbot.Operations
 	download tg.FileDownloader  // nil: the bot's own, over the fake API
 	conv     toolsbot.Converter // nil: the real engine
+	filesBot string             // the username of Most Files; "": nothing leads there
 }
 
 // newEnv is the bot with the given operations allowed.
@@ -125,7 +126,7 @@ func (e *env) restart() {
 		conv = e.conv
 	}
 	svc := toolsbot.NewService(toolsbot.Ports{Files: telegram.Files{D: download}, Converter: conv, Media: e.media}, e.ops)
-	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc, Support: support, AlbumTimer: b.AfterFunc})
+	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc, Support: support, FilesBot: e.filesBot, AlbumTimer: b.AfterFunc})
 	e.bot = b
 }
 
@@ -236,6 +237,22 @@ func (e *env) outcomes() []string {
 		require.NoError(e.t, json.Unmarshal([]byte(line), &rec))
 		if rec.Msg == "file operation finished" {
 			out = append(out, rec.Outcome)
+		}
+	}
+	return out
+}
+
+// logged lists the records with this message, without their time and level.
+func (e *env) logged(msg string) []map[string]any {
+	var out []map[string]any
+	for line := range strings.Lines(e.logs.String()) {
+		var rec map[string]any
+		require.NoError(e.t, json.Unmarshal([]byte(line), &rec))
+		if rec["msg"] == msg {
+			delete(rec, "time")
+			delete(rec, "level")
+			delete(rec, "msg")
+			out = append(out, rec)
 		}
 	}
 	return out

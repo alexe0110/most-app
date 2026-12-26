@@ -64,15 +64,19 @@ func listed(items []string, last string) string {
 
 // helpText names the allowed operations and nothing else.
 func helpText(ops toolsbot.Operations) string {
-	lines := make([]string, len(ops))
-	for i, op := range ops {
-		lines[i] = helpLine(op)
-	}
 	limits := fmt.Sprintf(textHelpTypes, takenTypes(ops), megabytes(tg.MaxFileBytes))
 	if takes(ops, kindImage) {
 		limits += " " + textHelpPhoto
 	}
-	return fmt.Sprintf(textHelpOn, wanted(ops), strings.Join(lines, "\n"), limits)
+	return fmt.Sprintf(textHelpOn, wanted(ops), helpLines(ops), limits)
+}
+
+func helpLines(ops toolsbot.Operations) string {
+	lines := make([]string, len(ops))
+	for i, op := range ops {
+		lines[i] = helpLine(op)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func helpLine(op toolsbot.Operation) string {

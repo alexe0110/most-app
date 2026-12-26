@@ -29,14 +29,19 @@ func (c *Converter) reportable(text string, kb *models.InlineKeyboardMarkup, sce
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func actionKeyboard() *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+// actionKeyboard is the actions of /convert, then the buttons of others, a row each.
+func actionKeyboard(more ...models.InlineKeyboardButton) *models.InlineKeyboardMarkup {
+	rows := [][]models.InlineKeyboardButton{
 		{
 			{Text: btnPDF, CallbackData: cbPDF},
 			{Text: btnCompress, CallbackData: cbCompress},
 		},
 		{{Text: btnPDFActions, CallbackData: cbPDFActions}},
-	}}
+	}
+	for _, btn := range more {
+		rows = append(rows, []models.InlineKeyboardButton{btn})
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func pdfKeyboard() *models.InlineKeyboardMarkup {

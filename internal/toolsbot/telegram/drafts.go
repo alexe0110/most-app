@@ -33,6 +33,12 @@ const (
 	stepInfo               // «О файле», with buttons of its own
 )
 
+// message is one of the bot's with live buttons.
+type message struct {
+	id   int  // 0 when unknown
+	file bool // a result: its button to Most Files outlives the draft
+}
+
 // draft is what a user has sent to be worked on. Its values are never changed in
 // place, so a copy is safe to read outside the lock.
 type draft struct {
@@ -45,7 +51,7 @@ type draft struct {
 	// second tap finds nothing. It is random: a counter would repeat after a
 	// restart and wake up old buttons.
 	token string
-	msg   int         // the message with the live buttons; 0 when unknown
+	msg   message     // with the live buttons
 	stale *time.Timer // forgets the draft, see put
 }
 
@@ -166,16 +172,16 @@ func (s *dialogs) add(user, chat int64, in batch) added {
 }
 
 // shown records the message with the buttons of token and returns the one whose
-// buttons are dead now, 0 if there is none: the message before it or, when the
-// draft has changed meanwhile, msg itself.
-func (s *dialogs) shown(user int64, token string, msg int) (dead int) {
+// buttons are dead now, without an id if there is none: the message before it or,
+// when the draft has changed meanwhile, msg itself.
+func (s *dialogs) shown(user int64, token string, msg message) (dead message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.drafts.Get(user)
 	if !ok || d.token != token {
 		return msg
 	}
-	if d.msg != msg {
+	if d.msg.id != msg.id {
 		dead = d.msg
 	}
 	d.msg = msg

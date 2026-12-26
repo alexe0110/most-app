@@ -57,11 +57,14 @@ type docs struct {
 	driveFolder string
 	// botUsername is the bot's @username (without @), for what explains the inline mode; may be empty.
 	botUsername string
+	// toolsBot is the @username (without @) of Most Tools; empty: it is not offered.
+	toolsBot string
 	// privacyURL is the privacy page linked from /help and /settings; empty leaves the line out.
 	privacyURL string
 	// plainEmoji: custom emoji are off, see WithCustomEmoji.
 	plainEmoji bool
-	// albumPDFs makes the "one PDF" offer of an album; set by Register (the
+	// albumPDFs makes the "one PDF" offer of an album, and its /convert dialogue
+	// takes the user's files until it is left; set by Register (the
 	// converter owns the PDF work). Nil: albums are always saved one by one.
 	albumPDFs *converter.Converter
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
@@ -290,6 +293,10 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.showSettings(ctx, b, p, settingsCloud)
 	case actHelp:
 		d.onHelp(ctx, b, p)
+	case actTools:
+		d.onTools(ctx, b, p)
+	case actToolsClose:
+		d.onToolsClose(ctx, b, p)
 	case actNoop:
 	}
 }
@@ -298,7 +305,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 // on its own (to pick the toast from the outcome).
 func answersItself(c callbackData) bool {
 	switch c.action {
-	case actDeleteYes, actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies:
+	case actDeleteYes, actRetry, actRetrySync, actRetryBatch, actRetryAll, actTransfer, actTransferYes, actCheckCopies, actTools:
 		return true
 	}
 	return false
