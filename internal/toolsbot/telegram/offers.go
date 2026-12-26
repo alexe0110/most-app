@@ -14,17 +14,24 @@ import (
 // or PDFs to merge. Each is a download of its own within the time of one operation.
 const maxDraftFiles = fileop.MaxPhotos
 
-func hasAny(ops toolsbot.Operations, some ...toolsbot.Operation) bool {
-	return slices.ContainsFunc(some, ops.Has)
+// The operations by what they are about.
+func imageOps() toolsbot.Operations {
+	return toolsbot.Operations{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
 }
 
-func convertsImages(ops toolsbot.Operations) bool {
-	return hasAny(ops, toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG)
+func pdfOps() toolsbot.Operations {
+	return toolsbot.Operations{toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge}
 }
 
-func readsMetadata(ops toolsbot.Operations) bool {
-	return hasAny(ops, toolsbot.OpFileInfo, toolsbot.OpFileClean)
+func metadataOps() toolsbot.Operations {
+	return toolsbot.Operations{toolsbot.OpFileInfo, toolsbot.OpFileClean}
 }
+
+func hasAny(ops, some toolsbot.Operations) bool { return slices.ContainsFunc(some, ops.Has) }
+
+func convertsImages(ops toolsbot.Operations) bool { return hasAny(ops, imageOps()) }
+
+func readsMetadata(ops toolsbot.Operations) bool { return hasAny(ops, metadataOps()) }
 
 // takes reports whether there is an operation for files of the kind.
 func takes(ops toolsbot.Operations, k kind) bool {
@@ -32,7 +39,7 @@ func takes(ops toolsbot.Operations, k kind) bool {
 	case kindImage:
 		return convertsImages(ops) || readsMetadata(ops)
 	case kindPDF:
-		return hasAny(ops, toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge) || readsMetadata(ops)
+		return hasAny(ops, pdfOps()) || readsMetadata(ops)
 	}
 	return readsMetadata(ops)
 }

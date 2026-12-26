@@ -34,7 +34,7 @@ func (h *handlers) sendInfo(ctx context.Context, b *bot.Bot, t task, found tools
 	if err != nil && !tg.IsRefusal(err) {
 		err = tg.PrivateAPIError("sendMessage", err)
 	}
-	return delivered(msg, live, cut, err)
+	return delivered(message{id: msg}, live, cut, err)
 }
 
 // sendFieldList sends every field as a text file after a screen that did not hold them

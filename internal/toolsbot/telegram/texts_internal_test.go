@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -47,15 +48,17 @@ func TestTexts(t *testing.T) {
 		{"успешно", "docs/texts.md rules it out"},
 		{"скоро", "no promise of when a feature comes"},
 		{"сохранил", "the bot keeps no files"},
-		{"most files", "the bots do not lead to each other"},
-		{"most stickers", "the bots do not lead to each other"},
+		{"most stickers", "nothing leads there"},
 	}
+	// Most Files is named only on the way to it, which is there only when configured.
+	toFiles := []string{"textToFiles", "btnToFiles", "btnOpenFiles"}
 	fullStop := regexp.MustCompile(`[.!?]$`)
 	for name, text := range texts(t) {
 		t.Run(name, func(t *testing.T) {
 			for _, b := range banned {
 				require.NotContains(t, strings.ToLower(text), b.phrase, b.why)
 			}
+			require.Equal(t, slices.Contains(toFiles, name), strings.Contains(strings.ToLower(text), "most files"))
 			require.NotContains(t, text, "  ")
 			require.NotRegexp(t, `%[^s]`, text, "a number comes with its unit from units.go")
 			require.NotRegexp(t, `\d`, text, "a number comes from its constant, through a non-breaking space")

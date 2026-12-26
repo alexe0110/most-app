@@ -32,6 +32,10 @@ const (
 	codeBack   = "back"
 	codeCancel = "x"
 	codeAgain  = "again"
+
+	// codeKeepIt leads to Most Files, to keep a result there. It has no token: it is
+	// about its own message, so it lives as long as that.
+	codeKeepIt = "files"
 )
 
 // How wide a button of a pair may be; a wider one takes its own row.
@@ -144,6 +148,22 @@ func infoKeyboard(token string, cleanable bool) *models.InlineKeyboardMarkup {
 		kb.InlineKeyboard = append([][]models.InlineKeyboardButton{{button(btnClean, codeClean, token)}}, kb.InlineKeyboard...)
 	}
 	return kb
+}
+
+// resultKeyboard goes under a file: a repeat while its draft lives, token being "" if
+// it does not, and the way to Most Files if there is one. It is nil with neither.
+func (h *handlers) resultKeyboard(token string) *models.InlineKeyboardMarkup {
+	var row []models.InlineKeyboardButton
+	if token != "" {
+		row = append(row, button(btnAgain, codeAgain, token))
+	}
+	if h.FilesBot != "" {
+		row = append(row, button(btnToFiles, codeKeepIt, ""))
+	}
+	if len(row) == 0 {
+		return nil
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
 }
 
 func oneButton(text, code, token string) *models.InlineKeyboardMarkup {

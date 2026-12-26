@@ -49,6 +49,11 @@ const (
 		"• /cancel — остановить обработку и забыть присланные файлы.\n" +
 		"• /support — куда написать, если есть вопрос или идея.\n" +
 		"• /privacy — что я делаю с твоими сообщениями и файлами."
+	// textStartTask greets a user whom a link has brought for a task: the lines of the
+	// allowed operations, partWant*.
+	textStartTask = "Привет! Я Most Tools. Вот чем могу помочь:\n%s\n\n" +
+		"Пришли %s в этот чат: сами файлы сюда не попадают, даже если ты открыл меня по ссылке. " +
+		"Всё, что я умею, — в /help."
 	textHelpPDF      = "• Собрать PDF из одного или нескольких фото, до %s." // pageLimit
 	textHelpCompress = "• Сжать картинку до %s. Получится JPG."              // the sizes
 	partOr           = "%s или %s"
@@ -194,6 +199,16 @@ const (
 	btnAgain    = "Ещё раз"
 )
 
+// The way to Most Files, only while its username is configured (FILES_BOT_USERNAME).
+// No other text names a bot of the series.
+const (
+	// textToFiles goes under btnOpenFiles, which only opens the chat.
+	textToFiles = "Most Files — отдельный бот, он хранит документы. Сам я ему ничего не передаю.\n\n" +
+		"Перешли туда файл, под которым ты нажал кнопку. Если переслать не получится, скачай его и пришли в Most Files."
+	btnToFiles   = "В Most Files"
+	btnOpenFiles = "Открыть Most Files"
+)
+
 // Names of the results; the same as in Most Files. %s is the name of the user's
 // file or, in nameScan, the date.
 const (
@@ -251,9 +266,10 @@ const (
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях. Напиши мне в личку."
 
-	// textPrivacy takes the life of a draft (drafts.go). The album marks are albums
-	// (album.go), the Telegram id is the key of both and of the media budget, the log
-	// is what platform/tg writes about an update and logOutcome about an operation.
+	// textPrivacy takes the lives of a draft (drafts.go) and of the mark of a start from
+	// another bot (handoff.go). The album marks are albums (album.go), the Telegram id is
+	// the key of all of them and of the media budget, the log is what platform/tg writes
+	// about an update, logOutcome about an operation and handoff.go about the links.
 	textPrivacy = "У меня нет ни базы данных, ни аккаунтов: твои сообщения и файлы я нигде не храню.\n\n" +
 		"• Фото и файлы скачиваю, только когда ты выбрал, что с ними сделать. Держу их в оперативной памяти, " +
 		"пока обрабатываю и отправляю результат. Метаданные, которые нашёл, показываю в чате и у себя не оставляю. Всё, что есть в этом чате, хранит Telegram.\n" +
@@ -262,7 +278,10 @@ const (
 		"не дольше %s после последнего действия с ними.\n" +
 		"• Там же держу твой Telegram ID и номер альбома, чтобы отвечать на альбом один раз и не обрабатывать слишком много сразу. " +
 		"После перезапуска ничего из этого там нет.\n" +
+		"• Если тебя привела ссылка из другого бота, помню об этом вместе с твоим Telegram ID до первого готового результата, " +
+		"не дольше %s. Файлы и данные о тебе ссылка не передаёт.\n" +
 		"• В журнал работы пишу номер и вид события, а про обработку — какая она была, сколько заняла, " +
-		"сколько было файлов, их размер и чем всё кончилось. Твоих сообщений, файлов, их названий, имени и ника там нет.\n" +
+		"сколько было файлов, их размер и чем всё кончилось. Ещё пишу, что меня открыли по ссылке из другого бота и для какой задачи, " +
+		"что после этого получился первый результат и что нажали кнопку перехода в другой бот. Твоих сообщений, файлов, их названий, имени и ника там нет.\n" +
 		"• Поддержка из /support — это переписка вне бота. Что ты туда напишешь, я не вижу."
 )
