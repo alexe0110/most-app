@@ -11,7 +11,6 @@ import (
 
 func TestRenderMore(t *testing.T) {
 	pdf := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance, FileSize: 340 * 1024, PageCount: 2}
-	word := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/msword", Category: docsbot.CatInsurance}
 	yandexCopy := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance, BackupStatus: docsbot.BackupFailed,
 		BackupReason: docsbot.BackupReasonIndependent, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Страховки/a.pdf"}
 	googleCopy := docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/pdf", Category: docsbot.CatInsurance,
@@ -24,26 +23,18 @@ func TestRenderMore(t *testing.T) {
 		want     string // the line below the title
 		rows     [][]string
 	}{
-		{"convertible, no expiry", pdf, false, "Страховки · PDF · 2\u00a0стр. · 340\u00a0КБ",
-			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
-		{"convertible, with an expiry", pdf, true, "Страховки · PDF · 2\u00a0стр. · 340\u00a0КБ",
-			[][]string{first, {"Срок и напоминание"}, {"Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
-		{"not convertible, no expiry", word, false, "Страховки · DOC",
+		{"no expiry", pdf, false, "Страховки · PDF · 2\u00a0стр. · 340\u00a0КБ",
 			[][]string{first, {"Указать срок"}, {"Удалить документ"}, {"К документу"}}},
-		{"not convertible, with an expiry", word, true, "Страховки · DOC",
+		{"with an expiry", pdf, true, "Страховки · PDF · 2\u00a0стр. · 340\u00a0КБ",
 			[][]string{first, {"Срок и напоминание"}, {"Удалить документ"}, {"К документу"}}},
 		{"photo", docsbot.Document{Kind: docsbot.KindPhoto, Category: docsbot.CatInsurance}, false, "Страховки · Фото",
-			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
-		{"png", docsbot.Document{Kind: docsbot.KindDocument, MIME: "image/png", Category: docsbot.CatInsurance}, false, "Страховки · PNG",
-			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
-		{"heic is not converted", docsbot.Document{Kind: docsbot.KindDocument, MIME: "image/heic", Category: docsbot.CatInsurance}, false, "Страховки · HEIC",
 			[][]string{first, {"Указать срок"}, {"Удалить документ"}, {"К документу"}}},
 		{"a copy on Yandex Disk", yandexCopy, false, "Страховки · PDF",
-			[][]string{first, {"Указать срок", "Преобразовать"}, {"Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
+			[][]string{first, {"Указать срок", "Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
 		{"a copy on Yandex Disk, with an expiry", yandexCopy, true, "Страховки · PDF",
-			[][]string{first, {"Срок и напоминание"}, {"Преобразовать"}, {"Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
+			[][]string{first, {"Срок и напоминание"}, {"Копия в облаке"}, {"Удалить документ"}, {"К документу"}}},
 		{"a copy on Google Drive", googleCopy, false, "Страховки · PDF",
-			[][]string{first, {"Указать срок", "Преобразовать"}, {"Удалить документ"}, {"К документу"}}},
+			[][]string{first, {"Указать срок"}, {"Удалить документ"}, {"К документу"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

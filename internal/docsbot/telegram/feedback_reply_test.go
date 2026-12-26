@@ -72,20 +72,6 @@ func TestFeedbackReply_notFoundInAGroup(t *testing.T) {
 	}
 }
 
-func TestFeedbackReply_liveConvertSessionDoesNotSwallowIt(t *testing.T) {
-	e := newFeedbackEnv(t, feedbackChat)
-	sentFeedback(e)
-	e.send(commandUpdate("convert")) // user 100 is also the one answering, in the group
-	e.sent.texts, e.sent.sendChats = nil, nil
-	u := teamReply(sentMessageID, "ответ")
-	u.Message.From = &models.User{ID: 100}
-
-	e.send(u)
-
-	require.Equal(t, []string{telegram.TextFeedbackAnswer, telegram.TextFeedbackDelivered}, e.texts())
-	require.Equal(t, []string{"100<--1001:9"}, e.sent.copies)
-}
-
 func TestFeedbackReply_blockedUser(t *testing.T) {
 	e := newFeedbackEnv(t, feedbackChat)
 	sentFeedback(e)

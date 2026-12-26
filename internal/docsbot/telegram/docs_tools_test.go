@@ -17,7 +17,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-const toolsGone = "Эта кнопка больше не работает. Преобразовать файл можно здесь — /convert"
+const buttonGone = "Эта кнопка больше не работает. Подробнее — /convert"
 
 func newToolsBot(t *testing.T, tools string) (*bot.Bot, *capture, *docsbottest.FakeRepo) {
 	t.Helper()
@@ -48,40 +48,35 @@ func links(t *testing.T, markup string) []string {
 	return out
 }
 
-func requireOffer(t *testing.T, text, markup, back string) {
+// requireLinks checks the way to Most Tools: what to do with a file, and a link per
+// task.
+func requireLinks(t *testing.T, text, markup string) {
 	t.Helper()
-	for _, s := range []string{"отдельный бот", "сами не переходят", "/convert здесь тоже работает", "«Прислать файл»"} {
+	for _, s := range []string{"отдельный бот", "сами не переходят", "«Прислать файл»", "перешли"} {
 		require.Contains(t, text, s)
 	}
-	require.Equal(t, []string{"Фото", "PDF", "Метаданные", "Назад"}, telegram.Labels(t, markup))
 	require.Equal(t, []string{
 		"https://t.me/most_tools_dev_bot?start=files_photo", "https://t.me/most_tools_dev_bot?start=files_pdf",
 		"https://t.me/most_tools_dev_bot?start=files_meta",
 	}, links(t, markup))
-	require.Equal(t, back, last(buttonDatas(t, markup)))
 }
 
-// From /convert the offer is a message of its own: the dialogue above it goes on, and
-// the way back leaves it alone on the screen.
-func TestTools_fromConvert(t *testing.T) {
-	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	b.ProcessUpdate(ctx, commandUpdate("convert"))
-	require.Equal(t, []string{"conv:pdf", "conv:compress", "conv:pdfops", "d:tl:convert"}, buttonDatas(t, sent.markups[0]))
+// requireMoved checks the answer to /convert and to the buttons of the old converter.
+func requireMoved(t *testing.T, tools, text, markup string) {
+	t.Helper()
+	require.Contains(t, text, "отсюда убрал")
+	if tools == "" {
+		require.Contains(t, text, "Файлы больше не преобразую")
+		require.NotContains(t, text, "Most Tools")
+		require.Empty(t, markup)
+		return
+	}
+	requireLinks(t, text, markup)
+	require.Equal(t, []string{"Фото", "PDF", "Метаданные"}, telegram.Labels(t, markup), "there is nothing to go back to")
+}
 
-	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:tl:convert"))
-
-	require.Len(t, sent.texts, 2)
-	requireOffer(t, sent.texts[1], sent.markups[1], "d:tlx")
-	require.Empty(t, sent.edits)
-	require.Empty(t, sent.markupEdits, "the buttons of the dialogue stay")
-	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventToolsOffer, Props: docsbot.EventProps{Entry: docsbot.ToolsFromConvert}}}, repo.Events)
-
-	b.ProcessUpdate(ctx, dataCallbackMsg(900, "d:tlx"))
-	require.Equal(t, []int{900}, sent.deleteIDs)
-	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "conv:pdf"))
-	require.Contains(t, last(sent.edits), "Пришли фото — по одному или альбомом.", "the dialogue goes on")
-	require.Len(t, repo.Events, 1, "one event for one tap")
+func offered(entry docsbot.EventEntry) docsbot.Event {
+	return docsbot.Event{User: docsbottest.TestUserID, Name: docsbot.EventToolsOffer, Props: docsbot.EventProps{Entry: entry}}
 }
 
 // In the help the offer takes the place of the topic and leads back to it.
@@ -95,8 +90,25 @@ func TestTools_fromHelp(t *testing.T) {
 
 	require.Empty(t, sent.texts)
 	require.Equal(t, []int{7, 7}, sent.editIDs)
-	requireOffer(t, sent.edits[1], sent.editMarkups[1], "d:h:pdf")
-	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventToolsOffer, Props: docsbot.EventProps{Entry: docsbot.ToolsFromHelp}}}, repo.Events)
+	requireLinks(t, sent.edits[1], sent.editMarkups[1])
+	require.Equal(t, "d:h:pdf", last(buttonDatas(t, sent.editMarkups[1])))
+	require.Equal(t, []docsbot.Event{offered(docsbot.ToolsFromHelp)}, repo.Events)
+}
+
+// The button under an old /convert dialogue gets the answer /convert gives now; the
+// message above it stays, and an offer opened from there can still be closed.
+func TestTools_fromAnOldDialogue(t *testing.T) {
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+	b.ProcessUpdate(ctx, dataCallback("d:tl:convert"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(900, "d:tlx"))
+
+	require.Len(t, sent.texts, 1)
+	requireMoved(t, "most_tools_dev_bot", sent.texts[0], sent.markups[0])
+	require.Empty(t, sent.edits)
+	require.Equal(t, []int{900}, sent.deleteIDs)
+	require.Equal(t, []docsbot.Event{offered(docsbot.ToolsFromConvert)}, repo.Events)
 }
 
 // A press that shows no offer records none, and names a way that works.
@@ -109,15 +121,15 @@ func TestTools_nothingToShow(t *testing.T) {
 		fault string // of the API
 		toast string
 	}{
-		{name: "not configured any more, from /convert", press: dataCallback("d:tl:convert"), toast: toolsGone},
-		{name: "not configured any more, from the help", press: dataCallback("d:tl:help"), toast: toolsGone},
-		{name: "the message is too old", tools: "most_tools_dev_bot", press: inaccessible(dataCallback("d:tl:help")), toast: toolsGone},
-		{name: "an unknown screen", tools: "most_tools_dev_bot", press: dataCallback("d:tl:card"), toast: toolsGone},
-		{name: "no screen", tools: "most_tools_dev_bot", press: dataCallback("d:tl"), toast: toolsGone},
+		{name: "not configured any more, from /convert", press: dataCallback("d:tl:convert"), toast: buttonGone},
+		{name: "not configured any more, from the help", press: dataCallback("d:tl:help"), toast: buttonGone},
+		{name: "the message is too old", tools: "most_tools_dev_bot", press: inaccessible(dataCallback("d:tl:help")), toast: buttonGone},
+		{name: "an unknown screen", tools: "most_tools_dev_bot", press: dataCallback("d:tl:card"), toast: buttonGone},
+		{name: "no screen", tools: "most_tools_dev_bot", press: dataCallback("d:tl"), toast: buttonGone},
 		{name: "Telegram refused the message", tools: "most_tools_dev_bot", press: dataCallback("d:tl:convert"), fault: refused},
 		{name: "Telegram refused the edit", tools: "most_tools_dev_bot", press: dataCallback("d:tl:help"), fault: refused},
-		{name: "a screen with more after it", tools: "most_tools_dev_bot", press: dataCallback("d:tl:help\x00"), toast: toolsGone},
-		{name: "a screen in capitals", tools: "most_tools_dev_bot", press: dataCallback("d:tl:HELP"), toast: toolsGone},
+		{name: "a screen with more after it", tools: "most_tools_dev_bot", press: dataCallback("d:tl:help\x00"), toast: buttonGone},
+		{name: "a screen in capitals", tools: "most_tools_dev_bot", press: dataCallback("d:tl:HELP"), toast: buttonGone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,10 +158,11 @@ func TestTools_eventFailureChangesNothing(t *testing.T) {
 	require.Equal(t, []string{""}, sent.answers)
 }
 
-// The offer is made on two screens and nowhere else; with no bot to offer, on none.
+// The offer is made in the help and in the answer to /convert, and nowhere else; with
+// no bot to offer, nowhere. No screen has a button of the old converter.
 func TestTools_offeredOnlyWhereItBelongs(t *testing.T) {
 	presses := []string{"d:h", "d:h:exp", "d:h:cloud", "d:h:chats", "d:st", "d:st:c", "d:st:d", "d:st:i", "d:lb", "d:lc:passport:1", "d:rmu", "d:dd", "d:dca",
-		"d:oc:%s", "d:m:%s", "d:del:%s", "d:chc:%s", "d:rm:%s", "d:cat:missing:other", "conv:doc:%s"}
+		"d:oc:%s", "d:m:%s", "d:del:%s", "d:chc:%s", "d:rm:%s", "d:cat:missing:other"}
 	for _, tools := range []string{"", "most_tools_dev_bot"} {
 		t.Run("configured: "+tools, func(t *testing.T) {
 			b, sent, repo := newToolsBot(t, tools)
@@ -170,58 +183,44 @@ func TestTools_offeredOnlyWhereItBelongs(t *testing.T) {
 			require.Contains(t, all, "d:h:pdf", "the screens were shown")
 			require.NotContains(t, all, "d:tl")
 			require.NotContains(t, all, "most_tools_dev_bot")
+			require.NotContains(t, all, "conv:")
 
 			b.ProcessUpdate(ctx, commandUpdate("convert"))
 			b.ProcessUpdate(ctx, dataCallback("d:h:pdf"))
-			wantConvert, wantHelp := []string{"conv:pdf", "conv:compress", "conv:pdfops"}, []string{"d:h"}
+			requireMoved(t, tools, last(sent.texts), last(sent.markups))
+			wantHelp := []string{"d:h"}
 			if tools != "" {
-				wantConvert, wantHelp = append(wantConvert, "d:tl:convert"), []string{"d:tl:help", "d:h"}
+				wantHelp = []string{"d:tl:help", "d:h"}
 			}
-			require.Equal(t, wantConvert, buttonDatas(t, last(sent.markups)))
 			require.Equal(t, wantHelp, buttonDatas(t, last(sent.editMarkups)))
 		})
 	}
 }
 
 // A result of the other bot is a file like any other: forwarded here it comes with ids
-// of its own and with its origin, and gets its category the usual way. A dialogue of
-// /convert, where the user may have come from, does not take it.
+// of its own and with its origin, and gets its category the usual way.
 func TestTools_resultComesBack(t *testing.T) {
-	for _, dialogue := range []bool{false, true} {
-		name := "nothing open"
-		if dialogue {
-			name = "a /convert dialogue is open"
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedPassport(repo, "Паспорт", "u1") // the original, whose ids the result does not share
+	b.ProcessUpdate(ctx, startUpdate("tools_save"))
+	require.Contains(t, last(sent.texts), "Перешли готовый файл из чата с Most Tools")
+
+	file := pdfUpdate("result-id", "result-unique")
+	file.Message.ForwardOrigin = &models.MessageOrigin{Type: models.MessageOriginTypeUser,
+		MessageOriginUser: &models.MessageOriginUser{SenderUser: models.User{ID: 42, IsBot: true, Username: "most_tools_dev_bot"}}}
+	b.ProcessUpdate(ctx, file)
+
+	require.Contains(t, last(sent.texts), "Куда сохранить документ?")
+	require.Len(t, repo.Docs, 2)
+	for id, doc := range repo.Docs {
+		if doc.TgFileUniqueID != "result-unique" {
+			continue
 		}
-		t.Run(name, func(t *testing.T) {
-			b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			seedPassport(repo, "Паспорт", "u1") // the original, whose ids the result does not share
-			if dialogue {
-				b.ProcessUpdate(ctx, commandUpdate("convert"))
-			}
-
-			b.ProcessUpdate(ctx, startUpdate("tools_save"))
-			require.Contains(t, last(sent.texts), "Перешли готовый файл из чата с Most Tools")
-			require.Equal(t, dialogue, strings.Contains(last(sent.texts), "Из конвертера вышел"))
-			require.Equal(t, dialogue, len(sent.markupEdits) == 1, "the dead buttons are gone")
-
-			file := pdfUpdate("result-id", "result-unique")
-			file.Message.ForwardOrigin = &models.MessageOrigin{Type: models.MessageOriginTypeUser,
-				MessageOriginUser: &models.MessageOriginUser{SenderUser: models.User{ID: 42, IsBot: true, Username: "most_tools_dev_bot"}}}
-			b.ProcessUpdate(ctx, file)
-
-			require.Contains(t, last(sent.texts), "Куда сохранить документ?")
-			require.Len(t, repo.Docs, 2)
-			for id, doc := range repo.Docs {
-				if doc.TgFileUniqueID != "result-unique" {
-					continue
-				}
-				require.Equal(t, "result-id", doc.TgFileID)
-				b.ProcessUpdate(ctx, dataCallback("d:cat:"+string(id)+":other"))
-				require.Equal(t, docsbot.StatusSaved, repo.Docs[id].Status)
-				require.Equal(t, docsbot.CatOther, repo.Docs[id].Category)
-			}
-		})
+		require.Equal(t, "result-id", doc.TgFileID)
+		b.ProcessUpdate(ctx, dataCallback("d:cat:"+string(id)+":other"))
+		require.Equal(t, docsbot.StatusSaved, repo.Docs[id].Status)
+		require.Equal(t, docsbot.CatOther, repo.Docs[id].Category)
 	}
 }
 
@@ -294,39 +293,18 @@ func TestTools_blocked(t *testing.T) {
 	require.Equal(t, []string{"answerCallbackQuery", "deleteMessage", "editMessageReplyMarkup"}, sent.refused)
 }
 
-// The offer leaves the dialogue where it was: the next photo is its input, not a
-// document.
-func TestTools_dialogueTakesFilesAfterTheOffer(t *testing.T) {
+// A feedback prompt gives way to the file the user brings back, and a repeated link
+// changes nothing.
+func TestTools_saveLinkOverAWaitingPrompt(t *testing.T) {
 	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	b.ProcessUpdate(ctx, commandUpdate("convert"))
-	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "conv:pdf"))
-	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:tl:convert"))
-	b.ProcessUpdate(ctx, dataCallbackMsg(900, "d:tlx"))
+	b.ProcessUpdate(ctx, commandUpdate("feedback"))
 
-	b.ProcessUpdate(ctx, albumPhoto("", "p1"))
+	b.ProcessUpdate(ctx, startUpdate("tools_save"))
+	b.ProcessUpdate(ctx, startUpdate("tools_save"))
+	b.ProcessUpdate(ctx, pdfUpdate("result-id", "result-unique"))
 
-	require.Empty(t, repo.Docs)
-	require.NotContains(t, last(sent.texts), "Куда сохранить")
-}
-
-// Whatever waited for the user's input gives way to the file they bring back, and a
-// repeated link changes nothing.
-func TestTools_saveLinkOverAWaitingPrompt(t *testing.T) {
-	for _, prompt := range []string{"feedback", "convert"} {
-		t.Run(prompt, func(t *testing.T) {
-			b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			b.ProcessUpdate(ctx, commandUpdate(prompt))
-
-			b.ProcessUpdate(ctx, startUpdate("tools_save"))
-			b.ProcessUpdate(ctx, startUpdate("tools_save"))
-
-			require.NotContains(t, last(sent.texts), "Из конвертера вышел", "there is nothing left to leave")
-			b.ProcessUpdate(ctx, pdfUpdate("result-id", "result-unique"))
-			require.Contains(t, last(sent.texts), "Куда сохранить документ?")
-			require.Len(t, repo.Docs, 1)
-			require.Empty(t, sent.copies, "the file did not go to the feedback chat")
-		})
-	}
+	require.Contains(t, last(sent.texts), "Куда сохранить документ?")
+	require.Len(t, repo.Docs, 1)
+	require.Empty(t, sent.copies, "the file did not go to the feedback chat")
 }

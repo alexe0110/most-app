@@ -26,12 +26,12 @@
 <h3>2. Что мы не храним</h3>
 <ul>
 <li>Содержимое документов не хранится на наших серверах: файлы остаются в Telegram, у нас только <code>file_id</code>.</li>
-<li>При копировании на Google Диск или Яндекс Диск и при конвертации (<code>/convert</code>: фото в PDF, сжатие, операции с PDF) файлы скачиваются и обрабатываются только в памяти и не сохраняются на диск.</li>
+<li>При копировании на Google Диск или Яндекс Диск и при сборке альбома фото в один PDF файлы скачиваются и обрабатываются только в памяти и не сохраняются на диск.</li>
 <li>Токены доступа (access token) Google и Яндекса существуют только в памяти.</li>
 </ul>
 
 <h3>3. Зачем нужны данные</h3>
-<p>Для работы сервиса: каталог документов, поиск (в том числе inline-поиск), конвертация и копирование на ваш Google Диск или Яндекс Диск по вашему запросу.</p>
+<p>Для работы сервиса: каталог документов, поиск (в том числе inline-поиск), сборка альбома фото в PDF и копирование на ваш Google Диск или Яндекс Диск по вашему запросу.</p>
 
 <h3>4. Доступ к Google</h3>
 <p>Подключение Google Диска необязательно. Мы запрашиваем только одно разрешение: <code>https://www.googleapis.com/auth/drive.file</code>. Оно даёт доступ только к файлам и папкам, созданным самим приложением; другие файлы на вашем Диске мы видеть не можем. Разрешения на профиль и адрес электронной почты не запрашиваются.</p>
@@ -112,12 +112,12 @@
 <h3>2. What we do not store</h3>
 <ul>
 <li>Document contents are not stored on our servers: files stay in Telegram and we keep only the <code>file_id</code>.</li>
-<li>When copying to Google Drive or Yandex Disk or converting files (<code>/convert</code>: photo to PDF, compression, PDF operations), files are downloaded and processed in memory only and are not saved to disk.</li>
+<li>When copying to Google Drive or Yandex Disk or combining an album of photos into one PDF, files are downloaded and processed in memory only and are not saved to disk.</li>
 <li>Google and Yandex access tokens exist in memory only.</li>
 </ul>
 
 <h3>3. Why we process data</h3>
-<p>To operate the service (document catalog, search including inline search, conversion) and to copy documents to your Google Drive or Yandex Disk at your request.</p>
+<p>To operate the service (document catalog, search including inline search, combining photo albums into PDF) and to copy documents to your Google Drive or Yandex Disk at your request.</p>
 
 <h3>4. Google access</h3>
 <p>Connecting Google Drive is optional. We request a single scope: <code>https://www.googleapis.com/auth/drive.file</code>. It gives access only to files and folders created by the app; we cannot see any other files in your Drive. No profile or email scopes are requested.</p>

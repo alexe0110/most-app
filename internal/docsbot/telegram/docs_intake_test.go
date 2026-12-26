@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,24 +35,23 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 	categories := []string{"📥 Во входящие", "Паспорт и ID", "Справки", "Страховки", "Недвижимость", "Чеки и гарантии", "Авто",
 		"Медицина", "Путешествия", "Учёба", "Работа", "Другое"}
 	tests := []struct {
-		name    string
-		msg     models.Message
-		want    string // before the question
-		actions []string
+		name string
+		msg  models.Message
+		want string // before the question
 	}{
 		{"a PDF", document(models.Document{FileName: "Полис.pdf", MimeType: "application/pdf", FileSize: 340 << 10}),
-			"📄 <b>Полис</b>\nPDF · 340\u00a0КБ", []string{"Действия с PDF", "О файле"}},
+			"📄 <b>Полис</b>\nPDF · 340\u00a0КБ"},
 		{"an image file with a caption", func() models.Message {
 			m := document(models.Document{FileName: "scan.png", MimeType: "image/png", FileSize: 1 << 20})
 			m.Caption = "Справка <2>\nдля школы"
 			return m
-		}(), "📄 <b>Справка &lt;2&gt;</b>\nPNG · 1,0\u00a0МБ", []string{"Сжать или в PDF", "О файле"}},
-		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив</b>", nil},
-		{"nothing known at all", document(models.Document{}), "📄 <b>Файл</b>", nil},
+		}(), "📄 <b>Справка &lt;2&gt;</b>\nPNG · 1,0\u00a0МБ"},
+		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив</b>"},
+		{"nothing known at all", document(models.Document{}), "📄 <b>Файл</b>"},
 		{"a photo without a caption", models.Message{Photo: []models.PhotoSize{{FileID: "f1", FileUniqueID: "u1", Width: 1280, Height: 960, FileSize: 100 << 10}}},
-			"🖼️ <b>Фото</b>\n1280×960 · 100\u00a0КБ", []string{"Сжать или в PDF", "О файле"}},
+			"🖼️ <b>Фото</b>\n1280×960 · 100\u00a0КБ"},
 		{"a photo with a caption", models.Message{Caption: "Чек", Photo: []models.PhotoSize{{FileID: "f1", FileUniqueID: "u1"}}},
-			"🖼️ <b>Чек</b>\nФото", []string{"Сжать или в PDF", "О файле"}},
+			"🖼️ <b>Чек</b>\nФото"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,7 +62,7 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 
 			require.Len(t, sent.texts, 1)
 			require.Equal(t, tt.want+"\n\nКуда сохранить документ?", telegram.Glyphs(sent.texts[0]))
-			require.Equal(t, append(slices.Clone(categories), tt.actions...), telegram.Labels(t, sent.markups[0]))
+			require.Equal(t, categories, telegram.Labels(t, sent.markups[0]), "nothing but the categories")
 			require.Contains(t, sent.markups[0], ":inbox")
 			for _, doc := range repo.Docs {
 				require.Equal(t, docsbot.StatusPending, doc.Status)
@@ -254,40 +252,6 @@ func TestChooseCategory_savesAndShowsCard(t *testing.T) {
 			require.Equal(t, tt.cat, repo.Docs[doc.ID].Category)
 		})
 	}
-}
-
-func TestReceive_photoPickerOffersConvert(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-	b.ProcessUpdate(ctx, &models.Update{Message: &models.Message{
-		ID:    1,
-		From:  &models.User{ID: 100},
-		Chat:  models.Chat{ID: 100, Type: models.ChatTypePrivate},
-		Photo: []models.PhotoSize{{FileID: "large", FileUniqueID: "u1", Width: 1280, Height: 960}},
-	}})
-
-	require.Len(t, repo.Docs, 1)
-	for id := range repo.Docs {
-		require.Contains(t, sent.markups[0], "conv:doc:"+string(id))
-		require.Contains(t, sent.markups[0], "d:cat:"+string(id)+":passport", "category buttons stay")
-	}
-}
-
-func TestReceive_pdfPickerOffersActions(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-
-	b.ProcessUpdate(ctx, &models.Update{Message: &models.Message{
-		ID:       9,
-		From:     &models.User{ID: 100},
-		Chat:     models.Chat{ID: 100, Type: models.ChatTypePrivate},
-		Document: &models.Document{FileID: "pdf-x", FileUniqueID: "u-pdf-x", MimeType: "application/pdf", FileSize: 100},
-	}})
-
-	require.Len(t, repo.Docs, 1)
-	require.Contains(t, sent.markups[0], "conv:doc:")
-	require.Contains(t, sent.markups[0], "Действия с PDF")
 }
 
 // firstDocHints counts the "how to find it" hints among sent messages.

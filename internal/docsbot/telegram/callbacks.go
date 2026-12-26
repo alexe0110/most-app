@@ -14,7 +14,7 @@ import (
 )
 
 // cbPrefix tags every inline button the docs feature owns, keeping it clear of
-// the /convert buttons ("conv:", see the converter package).
+// the album PDF buttons ("conv:", see the converter package).
 const cbPrefix = "d:"
 
 // Callback actions. Data is "d:<action>" or "d:<action>:<docID>[:<arg>]".
@@ -69,7 +69,7 @@ const (
 	actSettings       = "st"  // show the settings in place of the message: d:st, or a section d:st:<c|d|i>
 	actHelp           = "h"   // show the help in place of the message: d:h, or a topic d:h:<topic>
 	actTools          = "tl"  // the offer of Most Tools: d:tl:<entry>
-	actToolsClose     = "tlx" // close the offer opened from /convert, whose message stays above
+	actToolsClose     = "tlx" // close the offer: on messages sent while /convert was a dialogue above it
 	actNoop           = "noop"
 )
 

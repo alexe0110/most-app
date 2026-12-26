@@ -89,9 +89,8 @@ func (d *docs) ReportButton(scenario string) models.InlineKeyboardButton {
 	}
 }
 
-// DropFeedback leaves the feedback mode of the user. It implements
-// converter.ProblemReporter: /convert ends it like the docs commands do.
-func (d *docs) DropFeedback(tgUser int64) { d.feedback.Drop(tgUser) }
+// dropFeedback leaves the feedback mode of the user.
+func (d *docs) dropFeedback(tgUser int64) { d.feedback.Drop(tgUser) }
 
 // problemKeyboard is the keyboard of an error message: the report button alone.
 func (d *docs) problemKeyboard(scenario string) *models.InlineKeyboardMarkup {
@@ -102,7 +101,7 @@ func (d *docs) problemKeyboard(scenario string) *models.InlineKeyboardMarkup {
 func (d *docs) leavingFeedback(h bot.HandlerFunc) bot.HandlerFunc {
 	return func(ctx context.Context, b *bot.Bot, u *models.Update) {
 		if u.Message != nil && u.Message.From != nil {
-			d.DropFeedback(u.Message.From.ID)
+			d.dropFeedback(u.Message.From.ID)
 		}
 		h(ctx, b, u)
 	}

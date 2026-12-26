@@ -8,6 +8,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/emoji"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 )
 
 // Topics of the help, the argument of actHelp.
@@ -82,9 +83,14 @@ func renderHelpCloud(info screenInfo) (string, *models.InlineKeyboardMarkup) {
 	return fmt.Sprintf(textHelpCloud, emoji.Cloud.Tag(), listOr(clouds), docsbot.MaxDriveBytes>>20), topicKeyboard(settingsButton(btnCloud, settingsCloud))
 }
 
-// renderHelpPDF explains the work with PDFs; tools is the offer of Most Tools, if any.
-func renderHelpPDF(tools ...models.InlineKeyboardButton) (string, *models.InlineKeyboardMarkup) {
-	return fmt.Sprintf(textHelpPDF, emoji.File.Tag()), topicKeyboard(tools...)
+// renderHelpPDF explains the PDF of an album; tools: Most Tools can be offered for
+// the rest.
+func renderHelpPDF(tools bool) (string, *models.InlineKeyboardMarkup) {
+	text := fmt.Sprintf(textHelpPDF, emoji.File.Tag(), fileop.MaxPhotos, fileop.MaxPhotosBytes>>20) + "\n\n"
+	if tools {
+		return text + textHelpPDFTools, topicKeyboard(toolsButton())
+	}
+	return text + textHelpPDFOnly, topicKeyboard()
 }
 
 func renderHelpChats(info screenInfo) (string, *models.InlineKeyboardMarkup) {

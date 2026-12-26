@@ -1,5 +1,5 @@
-// Package converter is the /convert inbound adapter of docsbot: the dialogue that
-// turns photos into a PDF, compresses an image or edits a PDF, the convert menu of
-// stored documents and the "О файле" metadata view with cleaning. The work itself
-// is done by platform/fileop; the docs adapter renders what saving a result produced.
+// Package converter is the "one PDF" part of saving an album in Most Files: it
+// makes a PDF of the album's photos, sends it and, when asked, saves it as a
+// document. The work itself is done by platform/fileop; the docs adapter makes the
+// offer and renders what saving produced. Standalone work with files is in Most Tools.
 package converter

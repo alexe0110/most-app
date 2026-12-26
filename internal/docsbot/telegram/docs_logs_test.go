@@ -141,10 +141,10 @@ func TestLogs_blockedUserIsNotAnErrorInHandlers(t *testing.T) {
 			seedPassport(repo, "СекретныйДокумент", "u1")
 			b.ProcessUpdate(ctx, dataCallback("d:exp"))
 		}, "editMessageReplyMarkup"},
-		{"converter start", func(ctx context.Context, b *bot.Bot, _ *docsbottest.FakeRepo) {
+		{"the answer to /convert", func(ctx context.Context, b *bot.Bot, _ *docsbottest.FakeRepo) {
 			b.ProcessUpdate(ctx, commandUpdate("convert"))
 		}, "sendMessage"},
-		{"converter stale button", func(ctx context.Context, b *bot.Bot, _ *docsbottest.FakeRepo) {
+		{"a button of the old converter", func(ctx context.Context, b *bot.Bot, _ *docsbottest.FakeRepo) {
 			b.ProcessUpdate(ctx, dataCallback("conv:cancel"))
 		}, "editMessageReplyMarkup"},
 	}

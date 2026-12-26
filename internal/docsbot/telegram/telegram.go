@@ -35,14 +35,14 @@ type Deps struct {
 // It wires the docsbot handlers onto b. Order matters: the first matching
 // handler wins. Commands come first so they always work; then a user in the
 // feedback mode, whose next message is feedback and nothing else; then the
-// team's replies in the feedback chat, so no live /convert session can swallow
-// them; then the /convert session claims its user's messages; then document
-// callbacks, unsupported media and files; the catch-all text handler (search) is
-// last. docs.route repeats the order of the last handlers for a reply that turns
-// out to be an ordinary message: keep the two in sync.
+// team's replies in the feedback chat; then the buttons of the album PDF, those
+// of the converter that is gone and the document callbacks; then unsupported media
+// and files; the catch-all text handler (search) is last. docs.route repeats the
+// order of the last handlers for a reply that turns out to be an ordinary message:
+// keep the two in sync.
 func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	d := newDocs(deps.Svc, deps.Auth, deps.Log, opts...)
-	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d, StartButtons: d.toolsButton(docsbot.ToolsFromConvert)})
+	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d})
 	d.albumPDFs = conv
 
 	b.RegisterHandler(bot.HandlerTypeMessageText, "start", bot.MatchTypeCommand, d.leavingFeedback(d.start))
@@ -50,10 +50,12 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	b.RegisterHandler(bot.HandlerTypeMessageText, "settings", bot.MatchTypeCommand, d.leavingFeedback(d.settings))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "list", bot.MatchTypeCommand, d.leavingFeedback(d.list))
 	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.leavingFeedback(d.exportCmd)) // not in Commands(): the settings and the delete-data prompt lead to it
+	b.RegisterHandler(bot.HandlerTypeMessageText, "convert", bot.MatchTypeCommand, d.leavingFeedback(d.convert))  // not in Commands(): it only says where the work has moved
 	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.feedbackCmd)
-	b.RegisterHandlerMatchFunc(d.feedback.Owns, d.feedback.OnMessage) // before the converter: the feedback prompt wins over a live /convert session
+	b.RegisterHandlerMatchFunc(d.feedback.Owns, d.feedback.OnMessage)
 	b.RegisterHandlerMatchFunc(d.feedback.OwnsReply, d.onFeedbackReply)
-	conv.Register(b) // /convert, /cancel, its buttons and in-session messages
+	conv.Register(b)
+	b.RegisterHandlerMatchFunc(ownsRetired, d.onRetired) // after the converter: every "conv:" button it did not take
 	b.RegisterHandlerMatchFunc(ownsInline, d.inline)
 	b.RegisterHandlerMatchFunc(ownsChosenInline, d.chosenInline)
 	b.RegisterHandlerMatchFunc(d.ownsCallback, d.callback)
@@ -82,7 +84,6 @@ func Commands() []models.BotCommand {
 	return []models.BotCommand{
 		{Command: "start", Description: cmdDescStart},
 		{Command: "list", Description: cmdDescList},
-		{Command: "convert", Description: cmdDescConvert},
 		{Command: "settings", Description: cmdDescSettings},
 		{Command: "feedback", Description: cmdDescFeedback},
 		{Command: "help", Description: cmdDescHelp},

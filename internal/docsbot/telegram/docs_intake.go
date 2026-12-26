@@ -89,7 +89,7 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch r := rep.(type) {
 	case docsbot.NeedCategory:
 		d.logReceived(ctx, user, rep)
-		d.out(b).Send(ctx, chatID, pickerText(r.Doc), pickerKeyboard(r.Doc))
+		d.out(b).Send(ctx, chatID, pickerText(r.Doc), categoryKeyboard(actCategory, r.Doc.ID))
 	case docsbot.AlreadySaved:
 		d.logReceived(ctx, user, rep)
 		d.SendAlreadySaved(ctx, b, chatID, user, r.Doc.ID)
@@ -101,7 +101,8 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 }
 
-// SendAlreadySaved shows the card of a document the user already has.
+// SendAlreadySaved shows the card of a document the user already has. With
+// SendNotice it implements converter.SavedView.
 func (d *docs) SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID) {
 	card, err := d.svc.Card(ctx, user, id)
 	if err != nil {
@@ -109,31 +110,6 @@ func (d *docs) SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, u
 		return
 	}
 	d.sendCard(ctx, b, chatID, card, textAlreadySaved)
-}
-
-// SendCard shows the plain card of a saved document.
-func (d *docs) SendCard(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID) {
-	card, err := d.svc.Card(ctx, user, id)
-	if err != nil {
-		d.fail(ctx, b, chatID, "load card", err)
-		return
-	}
-	d.sendCard(ctx, b, chatID, card, "")
-}
-
-// SendReplaced shows the card of a document whose file the converter replaced.
-func (d *docs) SendReplaced(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID) {
-	card, err := d.svc.Card(ctx, user, id)
-	if err != nil {
-		d.fail(ctx, b, chatID, "load card", err)
-		return
-	}
-	d.log.InfoContext(ctx, "original replaced", "user_id", user, "doc_id", id)
-	caption := textReplacedDone
-	if card.Doc.BackupReason.Manual() {
-		caption += "\n" + manualEditNote(card.Doc)
-	}
-	d.sendCard(ctx, b, chatID, card, caption)
 }
 
 // SendNotice answers a reply the converter does not own: the category picker of a
@@ -186,7 +162,7 @@ func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 		}
 		return
 	}
-	d.RenderSaved(ctx, b, chatID, msgID, user, saved)
+	d.renderSaved(ctx, b, chatID, msgID, user, saved)
 }
 
 // pickerLeft reports that the pressed message is a category picker left over
@@ -227,9 +203,9 @@ func (d *docs) showSavedBefore(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, p.chatID, p.msgID, textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
 }
 
-// RenderSaved turns the text message msgID into the saved document's card (storage
+// renderSaved turns the text message msgID into the saved document's card (storage
 // off) or a live upload card / batch status (storage on), then offers cloud storage.
-func (d *docs) RenderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID int, user docsbot.UserID, saved docsbot.Saved) {
+func (d *docs) renderSaved(ctx context.Context, b *bot.Bot, chatID int64, msgID int, user docsbot.UserID, saved docsbot.Saved) {
 	d.log.InfoContext(ctx, "document saved", "user_id", user, "doc_id", saved.Doc.ID,
 		"category", saved.Doc.Category, "backup_status", saved.Doc.BackupStatus)
 	if saved.Doc.BackupStatus == docsbot.BackupPending {

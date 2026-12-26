@@ -2,7 +2,9 @@ package converter_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -58,8 +60,9 @@ func TestConvertAlbum_shuffledPhotosMakeOnePDFInOrder(t *testing.T) {
 	require.True(t, strings.HasPrefix(h.docs[0].filename, "Скан "))
 	require.Empty(t, h.repo.Docs, "the album's pending documents are dropped")
 	require.NotNil(t, resultToken.FindStringSubmatch(h.docMarkups[0]), "the PDF can be saved")
-	require.Contains(t, h.docMarkups[0], converter.BtnSavePDF, "the album has no stored document to replace")
-	require.NotContains(t, h.docMarkups[0], "Заменить")
+	require.Equal(t, "Готово: 4 страницы.", h.docs[0].caption)
+	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventConvertDone,
+		Props: docsbot.EventProps{Operation: docsbot.ConvertAlbumPDF, Entry: docsbot.ConvertFromDocument}}}, h.repo.Events)
 }
 
 func TestConvertAlbum_saveOneByOneShowsGroupPicker(t *testing.T) {
@@ -129,7 +132,7 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 			} else {
 				h.bot.ProcessUpdate(ctx, callbackOn(category, 5))
 
-				require.Contains(t, h.editTexts, "5:Этого документа уже нет.")
+				require.Contains(t, h.events, "edit:5:Этого документа уже нет.")
 				require.Len(t, h.repo.Docs, 1)
 				require.Equal(t, late, h.repo.Docs[late.ID])
 			}
@@ -137,22 +140,31 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 	}
 }
 
-// Without a delivered PDF the album stays as it was: the new photos wait for a
-// category, or keep the one chosen meanwhile, and a photo saved before the album
-// is not touched.
+// Without a confirmed delivery of the PDF the album stays as it was: the new photos
+// wait for a category, or keep the one chosen meanwhile, and a photo saved before the
+// album is not touched. The offer is back and still works.
 func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
 	creation := func(h *convHarness) { h.serve("img01", []byte("invalid image")) }
+	refused := func(h *convHarness) { h.failDocs = http.StatusBadRequest }
+	broken := func(h *convHarness) { h.failDocs = http.StatusInternalServerError }
+	unanswered := func(h *convHarness) { h.dropDocs = true }
+	unsure := fmt.Sprintf(converter.TextSendUnsure, converter.BtnAlbumPDF)
 	tests := []struct {
 		name  string
 		save  bool // a category is chosen before the PDF
 		fail  func(h *convHarness)
 		sends int
+		says  string
 	}{
-		{"PDF creation", false, creation, 0},
-		{"PDF creation, photos saved meanwhile", true, creation, 0},
-		{"canceled download", false, func(h *convHarness) { h.downloadErr = context.Canceled }, 0},
-		{"delivery", false, func(h *convHarness) { h.failDocs = true }, 1},
-		{"delivery, photos saved meanwhile", true, func(h *convHarness) { h.failDocs = true }, 1},
+		{"PDF creation", false, creation, 0, "С таким файлом не справлюсь"},
+		{"PDF creation, photos saved meanwhile", true, creation, 0, "С таким файлом не справлюсь"},
+		{"download", false, func(h *convHarness) { h.downloadErr = errors.New("connection reset") }, 0, converter.TextDownloadFailed},
+		{"canceled download", false, func(h *convHarness) { h.downloadErr = context.Canceled }, 0, converter.TextDownloadFailed},
+		{"refused delivery", false, refused, 1, converter.TextSendFailed},
+		{"refused delivery, photos saved meanwhile", true, refused, 1, converter.TextSendFailed},
+		{"no answer: the PDF may have been delivered", false, unanswered, 1, unsure},
+		{"no answer, photos saved meanwhile", true, unanswered, 1, unsure},
+		{"an error of the server says nothing about the delivery", false, broken, 1, unsure},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,10 +188,17 @@ func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
 				h.bot.ProcessUpdate(ctx, callbackUpdate("d:ga:"+pick[1]+":passport"))
 			}
 			tt.fail(h)
+			tap := onOffer(tok[0])
 
-			h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
+			h.bot.ProcessUpdate(ctx, tap)
 
 			require.Len(t, h.docs, tt.sends)
+			require.Contains(t, h.lastShown(), tt.says)
+			require.Equal(t, tt.says == converter.TextSendFailed, strings.Contains(h.lastShown(), "Не удалось отправить"), "claimed only when refused")
+			offer := h.editMarkups[len(h.editMarkups)-1]
+			require.Contains(t, offer, tok[0], "the buttons are back")
+			require.Equal(t, tt.sends > 0, strings.Contains(offer, "d:fb:e:convert_album:"), "a problem to report")
+			require.Zero(t, converted(h), "only a delivered PDF counts")
 			require.Len(t, h.repo.Docs, 3)
 			require.Equal(t, before, h.repo.Docs[before.ID])
 			for id, original := range h.repo.Docs {
@@ -187,8 +206,99 @@ func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
 					require.Equal(t, want, original.Status)
 				}
 			}
+
+			h.failDocs, h.dropDocs, h.downloadErr = 0, false, nil
+			h.serve("img01", h.photo)
+			h.bot.ProcessUpdate(ctx, tap)
+			require.Len(t, h.docs, tt.sends+1, "the offer still works")
+			require.Equal(t, 1, converted(h))
 		})
 	}
+}
+
+// converted counts the recorded conversions.
+func converted(h *convHarness) int {
+	n := 0
+	for _, e := range h.repo.Events {
+		if e.Name == docsbot.EventConvertDone {
+			n++
+		}
+	}
+	return n
+}
+
+// The album is remembered again before its button is shown, so a tap that comes at
+// once finds it.
+func TestConvertAlbum_retryAtOnce(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			h, ft := albumHarness(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for n := 1; n <= 2; n++ {
+				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+			}
+			ft.Fire()
+			tap := onOffer(albumToken.FindString(h.albumMarkup()))
+			h.failDocs = status
+			tapped := false
+			h.onEdit = func(markup string) { // the user sees the button before the bot learns that it is shown
+				if !tapped && strings.Contains(markup, tap.CallbackQuery.Data) {
+					tapped = true
+					h.bot.ProcessUpdate(ctx, tap)
+				}
+			}
+
+			h.bot.ProcessUpdate(ctx, tap)
+
+			require.True(t, tapped)
+			require.NotContains(t, h.allTexts(), converter.TextAlbumOld)
+		})
+	}
+}
+
+// Telegram took the PDF but did not echo the file: it is delivered, so the photos go,
+// and the buttons that could not save it go too.
+func TestConvertAlbum_deliveredWithoutTheStoredFile(t *testing.T) {
+	t.Parallel()
+	h, ft := albumHarness(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	for n := 1; n <= 2; n++ {
+		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+	}
+	ft.Fire()
+	h.noDocument = true
+
+	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
+
+	require.Len(t, h.docs, 1)
+	require.Equal(t, 1, h.edits, "the buttons of the PDF are removed")
+	require.Empty(t, h.repo.Docs)
+}
+
+func TestConvertAlbum_eventFailureChangesNothing(t *testing.T) {
+	t.Parallel()
+	h, ft := albumHarness(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	h.repo.EventsErr = errors.New("db down")
+	for n := 1; n <= 2; n++ {
+		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+	}
+	ft.Fire()
+
+	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
+
+	require.Len(t, h.docs, 1)
+	require.Empty(t, h.repo.Docs)
+}
+
+// onOffer is a press on the offer of an album, whose message has its button.
+func onOffer(data string) *models.Update {
+	u := callbackOn(data, 5)
+	u.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{
+		InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "PDF", CallbackData: data}}},
+	}
+	return u
 }
 
 func TestConvertAlbum_tooBigRefused(t *testing.T) {
@@ -237,10 +347,7 @@ func TestConvertAlbum_realSizeOverLimitKeepsTheOffer(t *testing.T) {
 			for id, size := range tt.sizes {
 				h.serve(id, make([]byte, size))
 			}
-			tap := callbackOn(offer[0], 5)
-			tap.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{
-				InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "PDF", CallbackData: offer[0]}}},
-			}
+			tap := onOffer(offer[0])
 
 			h.bot.ProcessUpdate(ctx, tap)
 
@@ -298,7 +405,7 @@ func TestConvertAlbum_singlePhotoKeepsPicker(t *testing.T) {
 	ft.Fire()
 
 	require.Contains(t, h.albumMarkup(), "d:cat:")
-	require.Contains(t, h.albumMarkup(), "conv:doc:")
+	require.NotContains(t, h.albumMarkup(), "conv:")
 }
 
 func TestConvertAlbum_tokenBelongsToTheTelegramUserWhoSentIt(t *testing.T) {

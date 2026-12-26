@@ -30,7 +30,8 @@ const (
 // values reach the event props.
 type ConvertOp string
 
-// Converter operations.
+// Converter operations. The bot makes only ConvertAlbumPDF; the rest name what
+// events recorded earlier hold.
 const (
 	ConvertPhotoPDF  ConvertOp = "photo_pdf"  // photos or one stored photo -> PDF
 	ConvertAlbumPDF  ConvertOp = "album_pdf"  // an album -> one PDF
@@ -48,20 +49,21 @@ type EventEntry string
 
 // Entry points.
 const (
-	// ConvertFromDocument: the buttons of documents the bot keeps — a card, the
-	// category picker of a new file, the album choice.
+	// ConvertFromDocument: the buttons of documents the bot keeps, now the album
+	// choice alone.
 	ConvertFromDocument EventEntry = "document"
-	// ConvertStandalone: the /convert dialogue; its input is not kept as a document.
+	// ConvertStandalone: the /convert dialogue there was; only in events recorded
+	// earlier.
 	ConvertStandalone EventEntry = "standalone"
 
-	ToolsFromConvert EventEntry = "convert" // tools_offer: the start screen of /convert
+	ToolsFromConvert EventEntry = "convert" // tools_offer: the answer to /convert and to the buttons of the converter there was
 	ToolsFromHelp    EventEntry = "help"    // tools_offer: the help on PDFs
 )
 
 // FileFormat names the type of a file in a file_info or file_cleaned event. It
 // is the type found from the content, never the name or the declared MIME type.
-// It mirrors convert.FileType: the domain does not import platform/convert, so
-// the converter adapter maps one to the other.
+// It mirrors convert.FileType: the domain does not import platform/convert. The bot
+// records these events no more; the values name what earlier ones hold.
 type FileFormat string
 
 // File formats of the «О файле» screen.

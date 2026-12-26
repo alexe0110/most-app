@@ -133,7 +133,7 @@ func TestRenderCommandsDocCoversEveryBot(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "## Most Files")
 	require.Contains(t, out, "(../products/most-files.md)")
-	require.Contains(t, out, "| `/convert` |")
+	require.Contains(t, out, "| `/list` |")
 	require.Contains(t, out, "## Most Stickers")
 	require.Contains(t, out, "(../products/most-stickers.md)")
 	require.Contains(t, out, "| `/paysupport` |")

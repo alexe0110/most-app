@@ -8,8 +8,8 @@ package fileinfo
 const (
 	textInfoTitle = "ℹ️ О файле"
 	// TextClean is the summary of a file without the metadata the inspector knows:
-	// what it knows is the scope line under it. Most Files also refuses to clean with
-	// it; Most Tools has a refusal of its own.
+	// what it knows is the scope line under it. The refusal to clean such a file is a
+	// text of the bot.
 	TextClean        = "Не нашёл метаданных, которые умею проверять"
 	textInfoNoValues = "Нашёл метаданные, но ни одного поля из них показать не могу"
 	// TextEncrypted is a PDF behind a user password: nothing could be read.
@@ -71,7 +71,7 @@ const (
 
 // What the screen checks and cleaning removes, by format, and what may
 // remain in the cleaned copy. The inspector and the writers of platform/convert
-// decide it; docs/products/most-files/converter.md has the table.
+// decide it; docs/products/most-tools.md has the table.
 const (
 	// The copy of a JPEG, PNG or WEBP keeps a minimal EXIF with a non-trivial
 	// orientation; HEIC keeps it in irot, outside EXIF.
