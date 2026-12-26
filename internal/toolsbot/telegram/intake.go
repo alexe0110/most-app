@@ -104,18 +104,27 @@ func (h *handlers) refusals(r received, res added) []string {
 func (h *handlers) present(ctx context.Context, b *bot.Bot, user int64, d draft, notes []string) {
 	text, kb := h.screen(d)
 	msg := h.send(ctx, b, d.chat, strings.Join(append(notes, text), "\n\n"), tg.WithKeyboard(kb))
-	h.shown(ctx, b, user, d, msg)
+	h.shown(ctx, b, user, d, message{id: msg})
 }
 
-// shown records msg, 0 if none was sent, as the one with the buttons of d. The
-// draft may have changed while msg was on its way: only the message of the latest
-// change keeps its buttons.
-func (h *handlers) shown(ctx context.Context, b *bot.Bot, user int64, d draft, msg int) {
-	if msg == 0 {
-		return
+// shown records msg, if one was sent, as the one with the buttons of d. The draft may
+// have changed while msg was on its way: only the message of the latest change keeps
+// its buttons.
+func (h *handlers) shown(ctx context.Context, b *bot.Bot, user int64, d draft, msg message) {
+	if msg.id != 0 {
+		h.retire(ctx, b, d.chat, h.dialogs.shown(user, d.token, msg))
 	}
-	if dead := h.dialogs.shown(user, d.token, msg); dead != 0 {
-		h.out(b).ClearKeyboard(ctx, d.chat, dead)
+}
+
+// retire takes the dead buttons off msg, if there is one. A file keeps the way to
+// Most Files, which needs no draft.
+func (h *handlers) retire(ctx context.Context, b *bot.Bot, chat int64, msg message) {
+	switch {
+	case msg.id == 0:
+	case msg.file:
+		h.out(b).SetKeyboard(ctx, chat, msg.id, h.resultKeyboard(""))
+	default:
+		h.out(b).ClearKeyboard(ctx, chat, msg.id)
 	}
 }
 

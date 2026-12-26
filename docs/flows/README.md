@@ -46,6 +46,7 @@ flowchart LR
 | Подписки Stars | [stars.md](stars.md#подписки) |
 | Очереди, приоритет, число воркеров, повторы задач | [queue.md](queue.md#очередь) |
 | `/feedback`, `/paysupport`, ответ команды | [feedback.md](feedback.md#обратная-связь) |
+| Ссылки между Most Files и Most Tools | [handoff.md](handoff.md#правила) |
 
 ## Общие правила
 

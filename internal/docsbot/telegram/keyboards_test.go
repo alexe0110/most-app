@@ -178,6 +178,11 @@ func helpKeyboards() keyboardList {
 	kbs.addRender(renderHelpExpiry(docsbot.Date{}, []docsbot.ReminderOption{{LeadDays: 0}}))
 	kbs.addRender(renderHelpCloud(info))
 	kbs.addRender(renderHelpPDF())
+	offers := &docs{toolsBot: "most_tools_bot"}
+	for _, entry := range []docsbot.EventEntry{docsbot.ToolsFromConvert, docsbot.ToolsFromHelp} {
+		kbs.addRender(renderHelpPDF(offers.toolsButton(entry)...))
+		kbs.addRender(renderTools(offers.toolsBot, entry))
+	}
 	kbs.addRender(renderHelpChats(info))
 	return kbs
 }

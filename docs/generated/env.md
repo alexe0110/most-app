@@ -31,6 +31,7 @@
 | `TELEGRAM_TOKEN` | да | — | bot API token, required |
 | `TELEGRAM_WEBHOOK_SECRET` | при TELEGRAM_MODE=webhook | — | X-Telegram-Bot-Api-Secret-Token, required in webhook mode |
 | `TOKEN_ENC_KEY` | да | — | base64-encoded 32-byte key, required |
+| `TOOLS_BOT_USERNAME` | нет | — | ToolsBotUsername is the Most Tools of this environment that Most Files offers for one-off work, without the @; empty turns every offer off. Set by hand in each environment: nothing derives it or tells a dev bot from a prod one. |
 | `YANDEX_CLIENT_ID` | парой (оба или ни одного) | — | Yandex OAuth: both empty turns Yandex Disk off, see YandexEnabled. |
 | `YANDEX_CLIENT_SECRET` | парой (оба или ни одного) | — | — |
 
@@ -65,6 +66,7 @@
 | Переменная | Обязательна | По умолчанию | Описание |
 |---|---|---|---|
 | `APP_ENV` | да | — | dev \| prod: each environment is a Telegram bot of its own |
+| `FILES_BOT_USERNAME` | нет | — | FilesBotUsername is the Most Files of this environment that a result can be taken to, without the @; empty hides the button. Set by hand in each environment: nothing derives it or tells a dev bot from a prod one. |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `PORT` | нет | есть | listen address, ":" + PORT |

@@ -35,12 +35,12 @@ func TestLoadTools(t *testing.T) {
 			},
 		},
 		{
-			name:  "operations on",
-			extra: map[string]string{"TOOLS_OPERATIONS": "photo_pdf, compress", "MEDIA_SLOTS": "2"},
+			name:  "operations and the way to the other bot on",
+			extra: map[string]string{"TOOLS_OPERATIONS": "photo_pdf, compress", "MEDIA_SLOTS": "2", "FILES_BOT_USERNAME": "@most_files_dev_bot"},
 			want: Tools{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com",
-				Operations: "photo_pdf, compress", MediaSlots: 2,
+				Operations: "photo_pdf, compress", MediaSlots: 2, FilesBotUsername: "most_files_dev_bot",
 			},
 		},
 		{name: "too many slots", extra: map[string]string{"MEDIA_SLOTS": "99"}, wantErr: "MEDIA_SLOTS"},
@@ -56,6 +56,8 @@ func TestLoadTools(t *testing.T) {
 		{name: "unknown mode", extra: map[string]string{"TELEGRAM_MODE": "bogus"}, wantErr: "TELEGRAM_MODE: unknown value"},
 		{name: "no username", extra: map[string]string{"TELEGRAM_BOT_USERNAME": ""}, wantErr: "TELEGRAM_BOT_USERNAME: must not be empty"},
 		{name: "a username of the @ alone", extra: map[string]string{"TELEGRAM_BOT_USERNAME": "@"}, wantErr: "TELEGRAM_BOT_USERNAME: must not be empty"},
+		{name: "a bad username of the other bot", extra: map[string]string{"FILES_BOT_USERNAME": "@"}, wantErr: "FILES_BOT_USERNAME: \"@\" is not a Telegram username"},
+		{name: "the other bot is this one", extra: map[string]string{"FILES_BOT_USERNAME": "@Most_Tools_dev_bot"}, wantErr: "FILES_BOT_USERNAME: \"Most_Tools_dev_bot\" is this bot itself"},
 		{name: "no support contact", extra: map[string]string{"TOOLS_SUPPORT": ""}, wantErr: "TOOLS_SUPPORT: must not be empty"},
 		{name: "a support contact of spaces", extra: map[string]string{"TOOLS_SUPPORT": " \n"}, wantErr: "TOOLS_SUPPORT: must not be empty"},
 		{
@@ -74,7 +76,7 @@ func TestLoadTools(t *testing.T) {
 			env := map[string]string{
 				"LOG_LEVEL": "", "PORT": "", "TELEGRAM_MODE": "", "TELEGRAM_WEBHOOK_SECRET": "", "PUBLIC_URL": "",
 				"DATABASE_URL": "", "MIGRATE_ON_START": "", "INTAKE_GUARD": "", "MEDIA_SLOTS": "", "FEEDBACK_CHAT_ID": "", "PROCESS_ROLE": "",
-				"TOOLS_OPERATIONS": "",
+				"TOOLS_OPERATIONS": "", "FILES_BOT_USERNAME": "",
 			}
 			maps.Copy(env, valid)
 			maps.Copy(env, tt.extra)

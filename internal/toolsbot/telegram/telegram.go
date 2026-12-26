@@ -21,6 +21,9 @@ type Deps struct {
 	Svc *toolsbot.Service
 	// Support is the non-personal support contact that /support shows.
 	Support string
+	// FilesBot is the username of Most Files, where a result can be taken to keep;
+	// empty: nothing leads there.
+	FilesBot string
 	// AlbumTimer times the end of an album: tg.Bot.AfterFunc, which shutdown
 	// waits for; nil: time.AfterFunc.
 	AlbumTimer tg.AfterFunc
@@ -31,6 +34,7 @@ type handlers struct {
 	texts   answers
 	albums  *albums
 	dialogs *dialogs
+	arrived *arrivals
 }
 
 // on reports whether any file operation is allowed.
@@ -40,19 +44,20 @@ func (h *handlers) on() bool { return len(h.Svc.Operations()) > 0 }
 // commands, buttons, then messages by what they carry, and plain text last. What
 // matches nothing, like an edited or a service message, stays unanswered.
 func Register(b *bot.Bot, deps Deps) {
-	h := &handlers{Deps: deps, texts: answersFor(deps.Svc.Operations()), albums: newAlbums(deps.AlbumTimer), dialogs: newDialogs()}
+	h := &handlers{Deps: deps, texts: answersFor(deps.Svc.Operations()), albums: newAlbums(deps.AlbumTimer), dialogs: newDialogs(), arrived: newArrivals()}
 	for cmd, text := range map[string]string{
-		"start": h.texts.start, "help": h.texts.help, "privacy": fmt.Sprintf(textPrivacy, minutes(draftTTL)),
+		"help": h.texts.help, "privacy": fmt.Sprintf(textPrivacy, minutes(draftTTL), minutes(arrivalTTL)),
 		"support": fmt.Sprintf(textSupport, deps.Support),
 	} {
 		b.RegisterHandlerMatchFunc(owns(isCommand(cmd)), h.reply(text))
 	}
+	b.RegisterHandlerMatchFunc(owns(isCommand("start")), h.onStart)
 	b.RegisterHandlerMatchFunc(owns(isCommand("cancel")), h.onCancel)
-	onButton, onFile, onText := h.onDeadButton, h.reply(textFile), h.reply(h.texts.unknown)
+	onFile, onText := h.reply(textFile), h.reply(h.texts.unknown)
 	if h.on() {
-		onButton, onFile, onText = h.onButton, h.onFile, h.onText
+		onFile, onText = h.onFile, h.onText
 	}
-	b.RegisterHandlerMatchFunc(ownsCallback, onButton)
+	b.RegisterHandlerMatchFunc(ownsCallback, h.onButton)
 	b.RegisterHandlerMatchFunc(owns(isAlbumPart), h.onAlbumPart) // before other media: an album gets one answer
 	b.RegisterHandlerMatchFunc(owns(isOther), h.reply(h.texts.otherMedia))
 	b.RegisterHandlerMatchFunc(owns(isFile), onFile)

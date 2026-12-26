@@ -87,3 +87,25 @@ func TestDialogs_forgets(t *testing.T) {
 		require.Zero(t, s.drafts.Len())
 	})
 }
+
+// The same about the bot a user came from.
+func TestArrivals_forgets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newArrivals()
+		require.Equal(t, tg.MaxStoreEntries, a.users.Limit())
+		a.mark(1, "files")
+		time.Sleep(arrivalTTL / 2)
+		a.mark(1, "files")
+		a.mark(2, "files")
+		require.Equal(t, "files", a.take(2))
+		require.Empty(t, a.take(2))
+
+		time.Sleep(arrivalTTL - time.Second)
+		synctest.Wait()
+		require.Equal(t, 1, a.users.Len(), "the term counts from the last start")
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.Zero(t, a.users.Len())
+	})
+}

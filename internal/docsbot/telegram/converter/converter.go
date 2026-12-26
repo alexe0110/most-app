@@ -58,7 +58,8 @@ type ProblemReporter interface {
 }
 
 // Deps are the collaborators of the converter. Problems is optional: without it
-// errors carry no report button.
+// errors carry no report button. StartButtons go below the actions of /convert, a
+// row each; the presses are for whoever made them, the session does not see them.
 type Deps struct {
 	Log      *slog.Logger
 	Media    *admission.Budget
@@ -66,6 +67,8 @@ type Deps struct {
 	Files    tg.FileDownloader
 	Saved    SavedView
 	Problems ProblemReporter
+
+	StartButtons []models.InlineKeyboardButton
 }
 
 // Converter runs the /convert dialogue. State lives in sessions; the image work
@@ -96,6 +99,8 @@ type Converter struct {
 	docs SavedView
 	// problems adds the report button to error messages; may be nil.
 	problems ProblemReporter
+	// startButtons are more buttons of the start screen, see Deps.
+	startButtons []models.InlineKeyboardButton
 }
 
 // New makes the converter.
@@ -118,6 +123,8 @@ func New(deps Deps) *Converter {
 		svc:      deps.Svc,
 		docs:     deps.Saved,
 		problems: deps.Problems,
+
+		startButtons: deps.StartButtons,
 	}
 }
 
@@ -162,7 +169,7 @@ func (c *Converter) start(ctx context.Context, b *bot.Bot, update *models.Update
 		c.out(b).Send(ctx, update.Message.Chat.ID, textConvertBusy)
 		return
 	}
-	id := c.out(b).Send(ctx, update.Message.Chat.ID, textConvertStart, tg.WithKeyboard(actionKeyboard())) // 0: no dialogue message
+	id := c.out(b).Send(ctx, update.Message.Chat.ID, textConvertStart, tg.WithKeyboard(actionKeyboard(c.startButtons...))) // 0: no dialogue message
 	c.sessions.setMsg(user, id)
 }
 
@@ -176,13 +183,20 @@ func (c *Converter) cancel(ctx context.Context, b *bot.Bot, update *models.Updat
 		c.problems.DropFeedback(user)
 	}
 	text := textConvertNothing
-	if sess, ok := c.sessions.claim(user, 0); ok {
+	if c.Leave(ctx, b, update.Message.Chat.ID, user) {
 		text = textConvertCancelled
-		if sess.msgID != 0 {
-			c.out(b).ClearKeyboard(ctx, update.Message.Chat.ID, sess.msgID)
-		}
 	}
 	c.out(b).Send(ctx, update.Message.Chat.ID, text)
+}
+
+// Leave ends the user's dialogue, so that their next file is a document again; false
+// when there is none.
+func (c *Converter) Leave(ctx context.Context, b *bot.Bot, chatID, user int64) bool {
+	sess, ok := c.sessions.claim(user, 0)
+	if ok && sess.msgID != 0 {
+		c.out(b).ClearKeyboard(ctx, chatID, sess.msgID)
+	}
+	return ok
 }
 
 // message routes an in-session message by content and step.
