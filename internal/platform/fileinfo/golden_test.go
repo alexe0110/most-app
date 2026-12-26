@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"flag"
@@ -16,9 +16,9 @@ import (
 // on it.
 var update = flag.Bool("update", false, "rewrite the golden renders of the info screen")
 
-// The two examples of issue #128, rendered from the fixtures of platform/convert.
+// The two examples of the screen, rendered from the fixtures of platform/convert.
 // A change in the output shows up here as a diff of the golden file.
-func TestRenderInfo_goldenIssueExamples(t *testing.T) {
+func TestRenderInfo_golden(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, file, title, golden string
@@ -32,7 +32,7 @@ func TestRenderInfo_goldenIssueExamples(t *testing.T) {
 			info, err := convert.Inspect(t.Context(), convertFixture(t, tt.file))
 			require.NoError(t, err)
 
-			got, cut := renderInfo(tt.title, info)
+			got, cut := Render(tt.title, info, "")
 
 			require.False(t, cut, "the example fits one message")
 			assertTelegramHTML(t, got)

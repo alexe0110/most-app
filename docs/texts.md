@@ -3,7 +3,7 @@
 Голос, термины, эмодзи и типографика пользовательских текстов. Читать перед правкой любой такой строки.
 Голос, кнопки, типографика и инварианты общие; термины и иконки ниже — Most Files, у Most Stickers [свои](#most-stickers), о Most Tools — [отдельно](#most-tools).
 
-Тексты живут в `internal/<бот>/telegram/texts.go` и `internal/docsbot/telegram/converter/texts.go`. Исключения Most Files: названия полей «О файле» (`converter/info_labels.go`), названия категорий (`internal/docsbot/category.go`: они же имена папок в облаке) и публичные страницы (`internal/docsbot/web/templates/`).
+Тексты живут в `internal/<бот>/telegram/texts.go` и `internal/docsbot/telegram/converter/texts.go`. Экран «О файле» общий: его тексты — `internal/platform/fileinfo/texts.go`, названия полей — `labels.go` там же. Исключения Most Files: названия категорий (`internal/docsbot/category.go`: они же имена папок в облаке) и публичные страницы (`internal/docsbot/web/templates/`).
 
 ## Голос
 - Имя бота — **Most Files**, **Most Stickers** или **Most Tools**, везде.
@@ -158,5 +158,6 @@
 
 ## Где в коде
 - Most Files: `internal/docsbot/telegram/texts.go`, `cloud.go` (`cloudName`), `emoji.go` (иконки), `render.go` (`plural`), `texts_test.go`, `keyboards_test.go`; `converter/texts.go`, `format.go` (`plural`), `keyboards_test.go`.
+- Экран «О файле» всех ботов: `internal/platform/fileinfo/texts.go`, `labels.go` (поля), `values.go` (значения).
 - Most Stickers: `internal/stickerbot/telegram/texts.go`, `units.go` (числа с единицами), `texts_internal_test.go`, `keyboards_internal_test.go`, `api_test.go` (`requireTidyTexts`).
 - Most Tools: `internal/toolsbot/telegram/texts.go`, `answers.go` (выбор вида), `units.go`, `texts_internal_test.go`, `buttons_internal_test.go`.

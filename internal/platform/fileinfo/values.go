@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"fmt"

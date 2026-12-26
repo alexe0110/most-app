@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"fmt"
@@ -19,23 +19,25 @@ const maxMessageUnits = 4096
 
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
-// renderInfo is the HTML of the info screen. Every value from the file goes
-// through html.EscapeString; the labels and group titles come from texts.go and
-// info_labels.go. cut reports that fields did not fit the message limit and were
-// replaced by «…и ещё N полей»: the caller sends the whole list as a file.
-func renderInfo(title string, info convert.FileInfo) (text string, cut bool) {
+// Render is the HTML of the screen. Every value from the file goes through
+// html.EscapeString; the labels and group titles come from texts.go and labels.go.
+// title is the name of the file, plain. note is a line of the bot under the scope,
+// plain, "" for none: why the file cannot be cleaned. cut reports that fields did
+// not fit the message limit and were replaced by «…и ещё N полей»: the caller sends
+// the whole list (Plain) as a file.
+func Render(title string, info convert.FileInfo, note string) (text string, cut bool) {
 	head := infoHeader(title, info)
 	// A user password hides the rest; with an owner password alone the file reads
 	// in full and is shown like any other.
 	if info.NeedsPassword {
-		return head + "\n\n" + textInfoEncrypted, false
+		return head + "\n\n" + TextEncrypted, false
 	}
 	head += "\n\n" + infoSummary(info)
 	if checked, remain := cleanScope(info.Type); checked != "" {
 		head += "\n\n" + fmt.Sprintf(textInfoScope, checked, remain)
 	}
-	if note := withheldNote(info); note != "" {
-		head += "\n" + note
+	if note != "" {
+		head += "\n" + html.EscapeString(note)
 	}
 
 	shown := make([]int, len(info.Groups))
@@ -76,14 +78,15 @@ func renderInfo(title string, info convert.FileInfo) (text string, cut bool) {
 	return render(), true
 }
 
-// maxCleanedKinds is how many kinds of sensitive data the caption names.
+// maxCleanedKinds is how many kinds of sensitive data the summary names.
 const maxCleanedKinds = 3
 
-// cleanedCaption says how many fields were removed (those the check of the copy
-// no longer finds) and what the sensitive ones gave away, what the check looked
-// for in vain and what may remain.
-func cleanedCaption(before, after convert.FileInfo) string {
-	lines := []string{textCleanedCaption}
+// CleanedSummary says how many fields were removed (those the check of the copy no
+// longer finds) and what the sensitive ones gave away, what the check looked for in
+// vain and what may remain. Plain text, a line for each; "" for a type the package
+// does not know with nothing removed.
+func CleanedSummary(before, after convert.FileInfo) string {
+	var lines []string
 	if removed := before.FieldCount() - after.FieldCount(); removed > 0 {
 		line := fmt.Sprintf(textCleanedRemoved, removed, plural(removed, pluralFieldOne, pluralFieldFew, pluralFieldMany))
 		if kinds := sensitiveKinds(before); len(kinds) > 0 {
@@ -94,7 +97,7 @@ func cleanedCaption(before, after convert.FileInfo) string {
 	if checked, remain := cleanScope(before.Type); checked != "" {
 		lines = append(lines, fmt.Sprintf(textCleanedScope, checked, remain))
 	}
-	return strings.Join(append(lines, textCleanedKeep), "\n")
+	return strings.Join(lines, "\n")
 }
 
 // cleanScope is what the inspector checks and the writer removes in a file of
@@ -128,7 +131,7 @@ func infoSummary(info convert.FileInfo) string {
 	n := info.FieldCount()
 	switch {
 	case info.Clean():
-		return "<b>" + textInfoClean + "</b>" // no ✅: not finding is no promise of a clean file
+		return "<b>" + TextClean + "</b>" // no ✅: not finding is no promise of a clean file
 	case n == 0:
 		return "⚠️ <b>" + textInfoNoValues + "</b>" // metadata is there, but none of it can be shown
 	}
@@ -298,26 +301,4 @@ func titleText(s string) string {
 func capitalize(s string) string {
 	r, n := utf8.DecodeRuneInString(s)
 	return string(unicode.ToUpper(r)) + s[n:]
-}
-
-func typeName(t convert.FileType) string {
-	switch t {
-	case convert.FileJPEG:
-		return typeJPEG
-	case convert.FilePNG:
-		return typePNG
-	case convert.FileWebP:
-		return typeWebP
-	case convert.FileHEIC:
-		return typeHEIC
-	case convert.FilePDF:
-		return typePDF
-	case convert.FileDOCX:
-		return typeDOCX
-	case convert.FileXLSX:
-		return typeXLSX
-	case convert.FilePPTX:
-		return typePPTX
-	}
-	return ""
 }

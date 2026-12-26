@@ -109,7 +109,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
 | Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter`), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Порты поверх `sqlc`: `Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`, `Reminders`, `CloudLocks` |
-| Платформа | `internal/platform/*` | Общее для всех ботов. `platform/stars` — протокол платежей Stars без I/O. `platform/feedback` — обратная связь поверх `platform/tg`; хранение ссылок, тексты и источники остаются у бота |
+| Платформа | `internal/platform/*` | Общее для всех ботов. `platform/stars` — протокол платежей Stars без I/O. `platform/feedback` — обратная связь поверх `platform/tg`; хранение ссылок, тексты и источники остаются у бота. `platform/fileinfo` — экран «О файле» вместе с его текстами: он один на всех ботов, кнопки и отказы у каждого свои |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest`, `platform/stars/starstest` | Фейки портов и фикстуры платежей, только для `_test.go` |
 
@@ -126,6 +126,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | `docsbottest`, `stickerbottest`, `starstest` | домен, `stars`, SDK | — ; сами импортируются только из `_test.go` | одноимённые |
 | `internal/platform/*` | stdlib, SDK, другие `platform/*` | любой бот | `platform` |
 | `internal/platform/fileop` | stdlib, `platform/convert` | `go-telegram/bot`, другие `platform/*`: слот и скачивание — у вызывающего | `fileop` |
+| `internal/platform/fileinfo` | stdlib, `platform/convert` | `go-telegram/bot`, другие `platform/*`: можно ли очистить файл, говорит вызывающий | `fileinfo` |
 | `internal/platform/stars` | stdlib | `go-telegram/bot`, другие `platform/*`: его импортирует домен бота | `stars` |
 | `internal/<бот>`, `cmd/<бот>` | свой бот, `platform/*`, SDK | другой бот; Most Tools — ещё `migrations`, `platform/db`, `jobs`, `oauth`, `gdrive`, `yadisk`, `stars`, `pgx`, River | `docsbotalone`, `stickerbotalone`, `toolsbotalone` |
 | `cmd/docsgen` | stdlib | весь `internal/`: env и меню команд читает из исходников | `docsgen` |
@@ -279,7 +280,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
 - Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
 - Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `stores.go`, `notifier.go`, `connect.go`, `screens.go`, `emoji.go`, экраны — `card*.go` и `*_render.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
-- Обработка файлов: `internal/platform/admission/budget.go`, `internal/platform/tg/download_media.go`, `internal/platform/fileop`, `internal/platform/convert`.
+- Обработка файлов: `internal/platform/admission/budget.go`, `internal/platform/tg/download_media.go`, `internal/platform/fileop`, `internal/platform/fileinfo`, `internal/platform/convert`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
 - Очередь: `internal/platform/jobs/jobs.go`, `internal/docsbot/jobs/queue.go`.

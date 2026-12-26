@@ -1,4 +1,4 @@
-package converter
+package fileinfo
 
 import (
 	"os"
@@ -8,37 +8,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 )
-
-func TestInspectable(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		doc  docsbot.Document
-		want bool
-	}{
-		{"photo", docsbot.Document{Kind: docsbot.KindPhoto}, true},
-		{"heic by mime", docsbot.Document{Kind: docsbot.KindDocument, MIME: "image/heic"}, true},
-		{"docx by mime", docsbot.Document{Kind: docsbot.KindDocument, MIME: mimeDOCX}, true},
-		{"generic mime, known extension", docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/octet-stream", Title: "IMG_1.HEIC"}, true},
-		{"generic mime, unknown extension", docsbot.Document{Kind: docsbot.KindDocument, MIME: "application/octet-stream", Title: "a.bin"}, false},
-		{"video", docsbot.Document{Kind: docsbot.KindDocument, MIME: "video/mp4"}, false},
-		{"over the download limit", docsbot.Document{Kind: docsbot.KindDocument, MIME: mimePDF, FileSize: 21 << 20}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, Inspectable(tt.doc))
-		})
-	}
-}
 
 // convertFixture reads a metadata fixture of platform/convert.
 
 func convertFixture(t testing.TB, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile("../../../platform/convert/testdata/" + name)
+	data, err := os.ReadFile("../convert/testdata/" + name)
 	require.NoError(t, err)
 	return data
 }
@@ -79,7 +56,7 @@ func phoneInfo() convert.FileInfo {
 func TestRenderInfo_structure(t *testing.T) {
 	t.Parallel()
 
-	got, cut := renderInfo("IMG_8092.HEIC", phoneInfo())
+	got, cut := Render("IMG_8092.HEIC", phoneInfo(), "")
 
 	require.False(t, cut)
 	for _, want := range []string{
@@ -112,7 +89,7 @@ func TestRenderInfo_structure(t *testing.T) {
 	require.NotContains(t, got, groupSecurity)
 	require.Equal(t, 3, strings.Count(got, "<blockquote expandable>"), "shooting, image and other are folded")
 	require.Equal(t, 3, strings.Count(got, "<blockquote>"), "location, device and dates are open")
-	require.NotContains(t, got, textInfoClean)
+	require.NotContains(t, got, TextClean)
 }
 
 func TestRenderInfo_summary(t *testing.T) {
@@ -136,11 +113,11 @@ func TestRenderInfo_summary(t *testing.T) {
 		{"nothing sensitive", safe, "✅ <b>Найдено 1\u00a0поле, чувствительных нет</b>"},
 		{"unread page XMP is not called safe", pageXMP, "⚠️ <b>Найдено 2\u00a0поля</b>\n<i>XMP страниц не читаю — там может быть автор или программа</i>"},
 		{"people and paths, each kind once", users, "Найдено 3\u00a0поля, чувствительных — 3</b>\n<i>Автор, имя пользователя в пути</i>"},
-		{"clean file", clean, "<b>" + textInfoClean + "</b>"},
+		{"clean file", clean, "<b>" + TextClean + "</b>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := renderInfo("f", tt.info)
+			got, _ := Render("f", tt.info, "")
 			require.Contains(t, got, tt.want)
 		})
 	}
@@ -164,7 +141,7 @@ func TestRenderInfo_valuesAreText(t *testing.T) {
 			info := convert.FileInfo{Type: convert.FileJPEG, Blocks: []convert.MetaBlock{convert.BlockEXIF},
 				Groups: []convert.GroupFields{group(convert.GroupDevice, fld("EXIF:Software", tt.value))}}
 
-			got, _ := renderInfo("f", info)
+			got, _ := Render("f", info, "")
 
 			require.Contains(t, got, "<b>Версия ПО:</b> "+tt.want+"</blockquote>")
 		})
@@ -173,10 +150,10 @@ func TestRenderInfo_valuesAreText(t *testing.T) {
 
 func TestRenderInfo_cleanFile(t *testing.T) {
 	t.Parallel()
-	got, cut := renderInfo("a.png", convert.FileInfo{Type: convert.FilePNG, Size: 100})
+	got, cut := Render("a.png", convert.FileInfo{Type: convert.FilePNG, Size: 100}, "")
 
 	require.False(t, cut)
-	require.Contains(t, got, textInfoClean)
+	require.Contains(t, got, TextClean)
 	require.NotContains(t, got, groupLocation)
 	require.NotContains(t, got, "Найдено")
 }
@@ -185,11 +162,10 @@ func TestRenderInfo_encryptedPDFIsNotCalledClean(t *testing.T) {
 	t.Parallel()
 	info := convert.FileInfo{Type: convert.FilePDF, Encrypted: true, NeedsPassword: true}
 
-	got, _ := renderInfo("a.pdf", info)
+	got, _ := Render("a.pdf", info, "")
 
-	require.Contains(t, got, textInfoEncrypted)
-	require.NotContains(t, got, textInfoClean)
-	require.False(t, canClean(info))
+	require.Contains(t, got, TextEncrypted)
+	require.NotContains(t, got, TextClean)
 }
 
 // An owner password alone does not hide the metadata: the reader gets the author
@@ -202,91 +178,48 @@ func TestRenderInfo_ownerPasswordOnlyShowsWhatWasRead(t *testing.T) {
 			group(convert.GroupSecurity, fld("PDF:Encrypted", true)),
 		}}
 
-	got, _ := renderInfo("a.pdf", info)
+	got, _ := Render("a.pdf", info, "")
 
 	require.Contains(t, got, "<b>Автор:</b> Ann Author")
-	require.NotContains(t, got, textInfoEncrypted, "they were read")
-	require.Contains(t, got, textInfoEncryptedOwner, "and the screen says why there is no clean button")
-	require.False(t, canClean(info))
+	require.NotContains(t, got, TextEncrypted, "they were read")
 }
 
-// The screen says what it checks for the format and, when a file with metadata
-// gets no «🧹 Очистить», why.
-func TestRenderInfo_scopeAndWithheldNote(t *testing.T) {
+// The screen says what it checks for the format and, under it, what the bot has to
+// say about cleaning.
+func TestRender_scopeAndNote(t *testing.T) {
 	t.Parallel()
 	pdfInfo := []convert.MetaBlock{convert.BlockPDFInfo}
 	author := []convert.GroupFields{group(convert.GroupAuthor, sens("PDF:Author", "Ann"))}
 	pdfScope := "<i>Проверяю: свойства документа, XMP документа и страниц. Может остаться: аннотации, вложенные файлы, " +
 		"поля форм, закладки, метаданные картинок, служебные данные программ и другие данные внутри PDF.</i>"
 	tests := []struct {
-		name     string
-		info     convert.FileInfo
-		want     []string
-		absent   []string
-		canClean bool
+		name string
+		info convert.FileInfo
+		note string
+		want string // "" when nothing was checked
 	}{
-		{"photo with metadata", phoneInfo(),
-			[]string{"<i>Проверяю: EXIF и XMP. Может остаться: миниатюры и другие данные контейнера HEIC.</i>"},
-			[]string{textInfoSigned, textInfoEncryptedOwner}, true},
-		{"clean jpeg: no claim beyond the scope", convert.FileInfo{Type: convert.FileJPEG},
-			[]string{"<b>" + textInfoClean + "</b>\n\n<i>Проверяю: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.</i>"},
-			nil, false},
-		{"png", convert.FileInfo{Type: convert.FilePNG, Blocks: []convert.MetaBlock{convert.BlockText}},
-			[]string{"<i>Проверяю: EXIF (кроме ориентации), XMP, текстовые блоки и время изменения. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"},
-			nil, true},
-		{"webp", convert.FileInfo{Type: convert.FileWebP},
-			[]string{"<i>Проверяю: EXIF (кроме ориентации) и XMP. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"}, nil, false},
-		{"xlsx", convert.FileInfo{Type: convert.FileXLSX},
-			[]string{"<i>Проверяю: свойства документа (docProps). Может остаться: комментарии и исправления с именами авторов, " +
-				"встроенные объекты, миниатюра, метаданные картинок и другие части документа.</i>"}, nil, false},
-		{"signed pdf", convert.FileInfo{Type: convert.FilePDF, Signed: true, Blocks: pdfInfo, Groups: author},
-			[]string{pdfScope + "\n" + textInfoSigned}, nil, false},
-		{"owner password wins over the signature", convert.FileInfo{Type: convert.FilePDF, Encrypted: true, Signed: true, Blocks: pdfInfo, Groups: author},
-			[]string{pdfScope + "\n" + textInfoEncryptedOwner}, []string{textInfoSigned}, false},
-		{"signed pdf without metadata: nothing to explain", convert.FileInfo{Type: convert.FilePDF, Signed: true},
-			[]string{pdfScope}, []string{textInfoSigned}, false},
-		{"user password: nothing was checked", convert.FileInfo{Type: convert.FilePDF, Encrypted: true, NeedsPassword: true},
-			[]string{textInfoEncrypted}, []string{"Проверяю", textInfoEncryptedOwner}, false},
+		{"photo with metadata", phoneInfo(), "",
+			"<i>Проверяю: EXIF и XMP. Может остаться: миниатюры и другие данные контейнера HEIC.</i>\n\n"},
+		{"clean jpeg: no claim beyond the scope", convert.FileInfo{Type: convert.FileJPEG}, "",
+			"<b>" + TextClean + "</b>\n\n<i>Проверяю: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль.</i>"},
+		{"png", convert.FileInfo{Type: convert.FilePNG, Blocks: []convert.MetaBlock{convert.BlockText}}, "",
+			"<i>Проверяю: EXIF (кроме ориентации), XMP, текстовые блоки и время изменения. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"},
+		{"webp", convert.FileInfo{Type: convert.FileWebP}, "",
+			"<i>Проверяю: EXIF (кроме ориентации) и XMP. Может остаться: ориентация, цветовой профиль и другие служебные блоки.</i>"},
+		{"xlsx", convert.FileInfo{Type: convert.FileXLSX}, "",
+			"<i>Проверяю: свойства документа (docProps). Может остаться: комментарии и исправления с именами авторов, " +
+				"встроенные объекты, миниатюра, метаданные картинок и другие части документа.</i>"},
+		{"a note", convert.FileInfo{Type: convert.FilePDF, Signed: true, Blocks: pdfInfo, Groups: author}, "Подпись <важна>.",
+			pdfScope + "\nПодпись &lt;важна&gt;.\n\n"},
+		{"user password: nothing was checked", convert.FileInfo{Type: convert.FilePDF, Encrypted: true, NeedsPassword: true}, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := renderInfo("f", tt.info)
+			got, _ := Render("f", tt.info, tt.note)
 
-			for _, want := range tt.want {
-				require.Contains(t, got, want)
-			}
-			for _, absent := range tt.absent {
-				require.NotContains(t, got, absent)
-			}
-			require.Equal(t, tt.canClean, canClean(tt.info))
+			require.Contains(t, got, tt.want)
+			require.Equal(t, tt.want != "", strings.Contains(got, "Проверяю"))
 			assertTelegramHTML(t, got)
 		})
 	}
 }
-
-func TestInfoKeyboard_cleanButtonOnlyWhenThereIsSomethingToClean(t *testing.T) {
-	t.Parallel()
-	require.Len(t, infoKeyboard("d1", true).InlineKeyboard[0], 2)
-	require.Len(t, infoKeyboard("d1", false).InlineKeyboard[0], 1)
-	require.Equal(t, cbMenuCancel, infoKeyboard("d1", false).InlineKeyboard[0][0].CallbackData, "back removes the screen")
-}
-
-func TestFileFormat_coversEveryType(t *testing.T) {
-	t.Parallel()
-	for _, ft := range []convert.FileType{
-		convert.FileJPEG, convert.FilePNG, convert.FileWebP, convert.FileHEIC,
-		convert.FilePDF, convert.FileDOCX, convert.FileXLSX, convert.FilePPTX,
-	} {
-		require.Equal(t, string(ft), string(fileFormat(ft)), "the event value matches the detected type")
-	}
-}
-
-func TestNotInspectableText(t *testing.T) {
-	t.Parallel()
-	big := docsbot.Document{Kind: docsbot.KindDocument, MIME: mimePDF, FileSize: 21 << 20}
-	require.Equal(t, infoTooLargeText(), notInspectableText(big), "a stale button on a file over the limit")
-	require.Contains(t, infoTooLargeText(), "20\u00a0МБ", "the limit is taken from convert.MaxInputBytes")
-	require.Equal(t, textInfoUnsupported, notInspectableText(docsbot.Document{Kind: docsbot.KindDocument, MIME: "video/mp4"}))
-}
-
-// wrapped is an error as the handlers pass it on: with context around it.

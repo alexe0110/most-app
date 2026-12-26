@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -12,6 +13,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -87,7 +89,7 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 
-	name := resultFileName(doc.Title, nameFallbackDocument, nameTagClean, fileExt(before.Type))
+	name := resultFileName(doc.Title, nameFallbackDocument, nameTagClean, fileinfo.Ext(before.Type))
 	file := cleanedFile{name: name, caption: cleanedCaption(before, after), file: cleaned, sourceDoc: id}
 	if !c.sendCleaned(ctx, b, chatID, p.tgUser, file) {
 		c.show(ctx, b, chatID, msgID, textSendFailed, c.reportable(textSendFailed, infoKeyboard(id, true), scenarioInfo))
@@ -97,6 +99,16 @@ func (c *Converter) onClean(ctx context.Context, b *bot.Bot, p press) {
 		"in_bytes", len(data), "out_bytes", len(cleaned.Data))
 	c.track(ctx, docsbot.EventFileCleaned, before.Type)
 	c.finish(ctx, b, chatID, msgID)
+}
+
+// cleanedCaption is the caption of the cleaned copy: what was removed and what may
+// remain.
+func cleanedCaption(before, after convert.FileInfo) string {
+	lines := []string{textCleanedCaption}
+	if summary := fileinfo.CleanedSummary(before, after); summary != "" {
+		lines = append(lines, summary)
+	}
+	return strings.Join(append(lines, textCleanedKeep), "\n")
 }
 
 // cleanedFile is a cleaned copy ready to be sent.
@@ -205,12 +217,4 @@ func (c *Converter) showKept(ctx context.Context, b *bot.Bot, chatID int64, user
 	default:
 		c.docs.SendCard(ctx, b, chatID, user, doc.ID)
 	}
-}
-
-// fileExt is the extension of a file of the given type.
-func fileExt(t convert.FileType) string {
-	if t == convert.FileJPEG {
-		return "jpg"
-	}
-	return string(t)
 }

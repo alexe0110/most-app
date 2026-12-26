@@ -124,4 +124,4 @@ flowchart TD
 |---|---|
 | Роутинг, порядок обработчиков, меню | `telegram.Register`, `telegram.Commands`, `docs.go: onText, onUnsupported` |
 | Старт, /help, группы | `docs_start.go: start, onHelp`, `help_render.go`; `platform/tg: privateOnly, leaveGroup`; `docsbot.Service.Start` |
-| Тексты | `telegram/texts.go`, `converter/texts.go`, правила — [texts.md](../texts.md) |
+| Тексты | `telegram/texts.go`, `converter/texts.go`, `platform/fileinfo/texts.go` («О файле»), правила — [texts.md](../texts.md) |
