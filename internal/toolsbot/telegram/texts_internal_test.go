@@ -57,7 +57,7 @@ func TestTexts(t *testing.T) {
 				require.NotContains(t, strings.ToLower(text), b.phrase, b.why)
 			}
 			require.NotContains(t, text, "  ")
-			require.NotContains(t, text, "%v", "use a typed verb")
+			require.NotRegexp(t, `%[^s]`, text, "a number comes with its unit from units.go")
 			require.NotRegexp(t, `\d`, text, "a number comes from its constant, through a non-breaking space")
 			switch {
 			case strings.HasPrefix(name, "text"):
@@ -73,8 +73,11 @@ func TestTexts(t *testing.T) {
 			case strings.HasPrefix(name, "cmdDesc"):
 				require.NotRegexp(t, fullStop, text)
 				require.LessOrEqual(t, utf8.RuneCountInString(text), 25, "one line of the menu, like a button")
+			case strings.HasPrefix(name, "caption"), strings.HasPrefix(name, "btn"), strings.HasPrefix(name, "part"):
+				require.NotRegexp(t, fullStop, text, "a caption, a button and a part of a phrase have no full stop")
+			case strings.HasPrefix(name, "unit"), strings.HasPrefix(name, "name"):
 			default:
-				t.Errorf("%s: name it text, toast or cmdDesc, so that its rules are checked", name)
+				t.Errorf("%s: name it by its kind, so that its rules are checked", name)
 			}
 		})
 	}
@@ -88,6 +91,7 @@ func TestTexts_commands(t *testing.T) {
 		menu["/"+c.Command] = true
 		if c.Command != "start" && c.Command != "help" {
 			require.Contains(t, textHelp, "/"+c.Command)
+			require.Contains(t, textHelpOn, "/"+c.Command)
 		}
 	}
 	for name, text := range texts(t) {

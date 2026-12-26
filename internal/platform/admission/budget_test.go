@@ -3,6 +3,7 @@ package admission
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,6 +32,54 @@ func TestBudgetUserBurstAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	release()
 	require.Len(t, b.users, 1)
+}
+
+func TestBudgetRateRetryAfter(t *testing.T) {
+	tests := []struct {
+		name    string
+		spent   []int
+		elapsed time.Duration // since the last operation, less than a refill
+		cost    int
+		want    time.Duration // 0: admitted
+	}{
+		{"empty, one file", slices.Repeat([]int{Batch}, burst/Batch), 0, Single, refill},
+		{"empty, a batch", slices.Repeat([]int{Batch}, burst/Batch), 0, Batch, 3 * refill},
+		{"a part of the wait has passed", slices.Repeat([]int{Batch}, burst/Batch), 2 * time.Second, Batch, 3*refill - 2*time.Second},
+		{"a refill has passed", slices.Repeat([]int{Batch}, burst/Batch), refill + time.Second, Batch, 2*refill - time.Second},
+		{"some credit left", slices.Repeat([]int{Single}, burst-1), time.Second, Batch, 2*refill - time.Second},
+		{"enough credit", slices.Repeat([]int{Single}, burst-Batch), 0, Batch, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Unix(0, 0)
+			b := New(1, nil, func() time.Time { return now })
+			for _, cost := range tt.spent {
+				_, release, err := b.Acquire(t.Context(), "a", cost)
+				require.NoError(t, err)
+				release()
+			}
+			now = now.Add(tt.elapsed)
+
+			_, _, err := b.Acquire(t.Context(), "a", tt.cost)
+
+			if tt.want == 0 {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrRate)
+			require.True(t, Rejected(err))
+			var rate *RateError
+			require.ErrorAs(t, err, &rate)
+			require.Equal(t, tt.want, rate.RetryAfter)
+
+			now = now.Add(rate.RetryAfter - 1)
+			_, _, err = b.Acquire(t.Context(), "a", tt.cost)
+			require.ErrorIs(t, err, ErrRate, "not a moment too early")
+			now = now.Add(1)
+			_, _, err = b.Acquire(t.Context(), "a", tt.cost)
+			require.NoError(t, err, "nor too late")
+		})
+	}
 }
 
 func TestBudgetUserCardinality(t *testing.T) {

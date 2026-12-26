@@ -2,13 +2,16 @@ package telegram_test
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/toolsbot"
 	"github.com/alexe0110/most-app/internal/toolsbot/telegram"
 )
 
@@ -22,6 +25,15 @@ const (
 	noFiles    = "Обрабатывать фото и файлы я пока не умею"
 	otherMedia = "Голосовые, видео, стикеры и похожие сообщения я не обрабатываю."
 	unknown    = "Я понимаю только команды"
+	dropped    = "Отменил."
+)
+
+// How the answers begin when operations are allowed.
+const (
+	greetingOn   = "Привет! Я Most Tools. Помогаю"
+	helpOn       = "Пришли фото или картинку файлом, и я предложу"
+	otherMediaOn = "Голосовые, видео, стикеры и похожие сообщения я не обрабатываю. Пришли"
+	unknownOn    = "Текст я не разбираю"
 )
 
 func TestAnswers(t *testing.T) {
@@ -94,6 +106,48 @@ func TestAnswers(t *testing.T) {
 			require.Equal(t, "sendMessage", calls[0].method)
 			require.Equal(t, strconv.FormatInt(userTg, 10), calls[0].chat)
 			require.True(t, len(calls[0].text) > len(tt.want) && calls[0].text[:len(tt.want)] == tt.want, calls[0].text)
+			require.Empty(t, e.files.all())
+		})
+	}
+}
+
+// With operations allowed the commands describe them, and the rest that the bot
+// does not take is answered as before.
+func TestAnswers_operationsOn(t *testing.T) {
+	const pdf, compress, jpg = "Собрать PDF", "Сжать картинку до 1, 2 или 5\u00a0МБ", "Перевести WEBP в JPG"
+	one := []toolsbot.Operation{toolsbot.OpCompress}
+	tests := []struct {
+		name    string
+		ops     []toolsbot.Operation
+		update  *models.Update
+		want    string   // how the only answer begins
+		with    []string // what it names
+		without []string
+	}{
+		{name: "/start", ops: allOn(), update: text("/start x"), want: greetingOn},
+		{name: "/help", ops: allOn(), update: text("/help"), want: helpOn, with: []string{pdf, compress, jpg, "до 20\u00a0страниц", "до 20\u00a0МБ"}},
+		{name: "/help with one operation", ops: one, update: text("/help"), want: helpOn, with: []string{compress}, without: []string{pdf, jpg}},
+		{name: "/cancel", ops: allOn(), update: text("/cancel"), want: cancelled},
+		{name: "/support", ops: allOn(), update: text("/support"), want: contact},
+		{name: "/privacy", ops: allOn(), update: text("/privacy"), want: privacy, with: []string{"не дольше 15\u00a0минут"}},
+		{name: "plain text", ops: allOn(), update: text("привет"), want: unknownOn},
+		{name: "a voice message", ops: allOn(), update: message(func(m *models.Message) { m.Voice = &models.Voice{} }), want: otherMediaOn},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, tt.ops...)
+
+			e.send(tt.update)
+
+			require.Len(t, e.api.all(), 1)
+			answer := e.last().text
+			require.True(t, strings.HasPrefix(answer, tt.want), answer)
+			for _, s := range tt.with {
+				require.Contains(t, answer, s)
+			}
+			for _, s := range tt.without {
+				require.NotContains(t, answer, s)
+			}
 		})
 	}
 }
@@ -202,6 +256,12 @@ func TestDeadButton(t *testing.T) {
 // What /privacy says about the log: it holds nothing of the user, whether the
 // answer went through or not. Nor does it hold the token.
 func TestLogsNameNobody(t *testing.T) {
+	for name, ops := range map[string][]toolsbot.Operation{"off": nil, "on": allOn()} {
+		t.Run(name, func(t *testing.T) { testLogsNameNobody(t, ops) })
+	}
+}
+
+func testLogsNameNobody(t *testing.T, ops []toolsbot.Operation) {
 	tests := []struct {
 		name, answer string // of Telegram to a message
 		down         bool   // the network is down
@@ -218,8 +278,8 @@ func TestLogsNameNobody(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				e := newEnv(t)
-				e.api.answer, e.api.down = tt.answer, tt.down
+				e := newEnv(t, ops...)
+				e.api.answers["sendMessage"], e.api.down = tt.answer, tt.down
 				who := func(m *models.Message) {
 					m.From = &models.User{ID: userTg, FirstName: "secret first", Username: "secret_name"}
 				}
@@ -229,16 +289,18 @@ func TestLogsNameNobody(t *testing.T) {
 					message(func(m *models.Message) { who(m); photo(m); m.Caption = "secret caption" }),
 					message(func(m *models.Message) {
 						who(m)
-						m.Document = &models.Document{FileID: "secret-id", FileName: "secret.pdf"}
+						m.ID = 2
+						m.Document = &models.Document{FileID: "secret-id", FileName: "secret.png", MimeType: "image/png"}
 					}),
-					part("secret-album", func(m *models.Message) { who(m); photo(m); m.Caption = "secret caption" }),
+					part("secret-album", func(m *models.Message) { who(m); photo(m); m.ID, m.Caption = 3, "secret caption" }),
 					pressed(models.ChatTypePrivate),
 				} {
 					e.send(u)
 				}
 				wait(longerThanAnAlbum) // the album is answered by a timer
 
-				require.Len(t, e.api.all(), 5)
+				answered := slices.DeleteFunc(e.api.all(), func(c call) bool { return c.method == "editMessageReplyMarkup" })
+				require.Len(t, answered, 5)
 				logs := e.logs.String()
 				require.Contains(t, logs, tt.wantLogged)
 				require.NotContains(t, logs, "secret")

@@ -70,6 +70,34 @@ func (s Sender) TryEditPhoto(ctx context.Context, chatID int64, msgID int, png [
 	return editError("editMessageMedia", err)
 }
 
+// Document is a file to send, with the name the user sees.
+type Document struct {
+	Name string
+	Data []byte
+}
+
+// TrySendDocument uploads a file with a caption, with the keyboard of
+// WithKeyboard, and returns the message id.
+func (s Sender) TrySendDocument(ctx context.Context, chatID int64, doc Document, caption string, opts ...MsgOpt) (int, error) {
+	o := collect(opts)
+	params := &bot.SendDocumentParams{
+		ChatID: chatID, Caption: caption, Document: &models.InputFileUpload{Filename: doc.Name, Data: bytes.NewReader(doc.Data)},
+	}
+	if o.kb != nil {
+		params.ReplyMarkup = o.kb
+	}
+	start := time.Now()
+	msg, err := s.api.SendDocument(ctx, params)
+	TraceAPI(ctx, s.log, "sendDocument", start)
+	if err != nil {
+		return 0, messageError("sendDocument", err)
+	}
+	if msg == nil {
+		return 0, nil
+	}
+	return msg.ID, nil
+}
+
 // IsRefusal reports an answer by which Telegram refused a call, a 4xx or a
 // flood limit: it did nothing. After any other error it may have acted.
 func IsRefusal(err error) bool {

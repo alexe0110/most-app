@@ -178,6 +178,19 @@ linters:
               desc: "bots never import each other"
             - pkg: github.com/alexe0110/most-app/internal/toolsbot
               desc: "bots never import each other"
+        toolsdomain:
+          list-mode: lax
+          files:
+            - "**/internal/toolsbot/*.go"
+          allow:
+            - github.com/alexe0110/most-app/internal/platform/admission$ # pure in-memory concurrency primitive
+          deny:
+            - pkg: github.com/alexe0110/most-app/internal/toolsbot/
+              desc: "domain must not import its adapters"
+            - pkg: github.com/alexe0110/most-app/internal/platform
+              desc: "domain must not depend on Telegram or the converter"
+            - pkg: github.com/go-telegram/bot
+              desc: "domain must not depend on the Telegram SDK"
         toolsbotalone:
           list-mode: lax
           files:
