@@ -269,3 +269,44 @@ func TestAlbum_latePartOfRefused(t *testing.T) {
 		})
 	}
 }
+
+// The second tap on a button does nothing: no download, no message, no operation.
+func TestDraft_doubleTap(t *testing.T) {
+	pdf := func(e *env) { e.send(e.pdf(1, 100, 110)) }
+	tests := []struct {
+		name   string
+		send   func(*env)
+		before []string // taps that lead to the button
+		button string
+	}{
+		{"rotate", pdf, nil, "Повернуть"},
+		{"an angle", pdf, []string{"Повернуть"}, "90°"},
+		{"keep", pdf, nil, keep},
+		{"drop", pdf, nil, drop},
+		{"back", pdf, []string{"Повернуть"}, "Назад"},
+		{"merge", func(e *env) { pdf(e); e.send(e.pdf(2, 100)) }, nil, "Склеить"},
+		{"info", pdf, nil, info},
+		{"clean", func(e *env) { e.document("word.pdf") }, nil, clean},
+		{"clean on the screen", func(e *env) { e.document("word.pdf") }, []string{info}, clean},
+		{"to the actions", pdf, []string{info}, "К действиям"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, everythingOn()...)
+			tt.send(e)
+			for _, label := range tt.before {
+				e.tap(label)
+			}
+			tapped := e.live()
+			e.send(e.press(tapped, tt.button))
+			calls, downloads, outcomes := len(e.api.all()), len(e.files.all()), e.outcomes()
+
+			e.send(e.press(tapped, tt.button))
+
+			require.Equal(t, moved, e.toast())
+			require.Len(t, e.api.all(), calls+1, "only the toast")
+			require.Len(t, e.files.all(), downloads)
+			require.Equal(t, outcomes, e.outcomes())
+		})
+	}
+}

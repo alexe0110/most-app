@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
+	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
 const (
@@ -40,6 +41,7 @@ func TestPages_chosen(t *testing.T) {
 		{"repeated", keep, "2, 2, 1-2", five, []int{100, 110}},
 		{"one removed", drop, "2", five, []int{100, 120, 130, 140}},
 		{"all but one removed", drop, "1-4", five, []int{140}},
+		{"spaces and line breaks around", keep, " 2 - 3 ,\u00a0005\n", five, []int{110, 120, 140}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +75,15 @@ func TestPages_refused(t *testing.T) {
 		{"zero", drop, "0", wrong},
 		{"an unknown command", keep, "/pages", wrong},
 		{"everything removed", drop, "1-3", "Так в PDF не останется ни одной страницы."},
+		{"full-width digits", keep, "\uff11", wrong},
+		{"a typographic dash", keep, "1\u20132", wrong},
+		{"an emoji", keep, "1\ufe0f\u20e3", wrong},
+		{"a control character", keep, "1\x00", wrong},
+		{"HTML", keep, "<b>1</b>", wrong},
+		{"negative", drop, "-1", wrong},
+		{"a number over int", keep, "99999999999999999999", wrong},
+		{"a huge range", keep, "1-999999", wrong},
+		{"a very long answer", keep, strings.Repeat("1,", 2047) + "x", wrong},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,11 +126,34 @@ func TestPages_back(t *testing.T) {
 }
 
 func TestPages_onlyOne(t *testing.T) {
-	e := newEnv(t, pdfsOn()...)
-	e.send(e.pdf(1, 100))
-	e.tap(keep)
-	require.True(t, strings.HasPrefix(e.live().text, "В этом PDF одна страница, выбирать не из чего."), e.live().text)
-	require.Equal(t, []string{"Повернуть", "Отмена"}, labels(e.live()))
+	const onePage = "В этом PDF одна страница, выбирать не из чего."
+	tests := []struct {
+		name string
+		ops  []toolsbot.Operation
+		want string
+		menu []string // nil: no buttons
+	}{
+		{"other actions are left", pdfsOn(), onePage + "\n\nЧто сделать с PDF?", []string{"Повернуть", "Отмена"}},
+		{"it can still be merged", []toolsbot.Operation{toolsbot.OpPDFPages, toolsbot.OpPDFMerge}, onePage + "\n\nПришли ещё PDF", []string{"Отмена"}},
+		{"nothing is left", []toolsbot.Operation{toolsbot.OpPDFPages}, onePage + " Пришли PDF, где страниц больше.", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, tt.ops...)
+			e.send(e.pdf(1, 100))
+			e.tap(keep)
+
+			require.True(t, strings.HasPrefix(e.last().text, tt.want), e.last().text)
+			require.ElementsMatch(t, tt.menu, labels(e.last()))
+			if tt.menu == nil {
+				e.send(text("/cancel"))
+				require.True(t, strings.HasPrefix(e.last().text, cancelled), "nothing is waiting")
+			}
+
+			e.send(e.pdf(2, 100, 110))
+			require.NotEmpty(t, e.live().buttons)
+		})
+	}
 }
 
 // What ends the question without an answer: the text after it is just a text.
@@ -226,5 +260,56 @@ func TestPages_userBusy(t *testing.T) {
 		require.Contains(t, e.live().text, "Ещё не закончил прошлую обработку.")
 		require.Equal(t, []string{"busy"}, e.outcomes())
 		release()
+	})
+}
+
+// The count is made once for a file and goes with it.
+func TestPages_countKeptWithFile(t *testing.T) {
+	e := newEnv(t, pdfsOn()...)
+	asked(t, e, keep, 100, 110)
+	e.send(text("1"))
+	e.tap("Ещё раз")
+
+	e.tap(drop)
+
+	require.Contains(t, e.live().text, "В этом PDF 2\u00a0страницы.")
+	require.Len(t, e.files.all(), 2, "the count and the first operation")
+
+	e.send(e.pdf(2, 100, 110, 120))
+	e.tap("Склеить")
+	e.send(e.pdf(3, 100, 110, 120))
+	e.tap(keep)
+	require.Contains(t, e.live().text, "В этом PDF 3\u00a0страницы.")
+	require.Equal(t, []string{"file-id-1", "file-id-1", "file-id-1", "file-id-2", "file-id-3"}, e.files.all(), "a new file is counted anew")
+}
+
+// While the bot waits for the answer it holds neither the slot nor the run of the user.
+func TestPages_noSlotWhileAsking(t *testing.T) {
+	e := newEnv(t, pdfsOn()...)
+	asked(t, e, keep, 100, 110)
+
+	freeSlot(t, e)
+}
+
+func TestPages_limit(t *testing.T) {
+	t.Run("500 pages", func(t *testing.T) {
+		e := newEnv(t, pdfsOn()...)
+		asked(t, e, keep, make([]int, 500)...)
+		require.Contains(t, e.live().text, "В этом PDF 500\u00a0страниц.")
+
+		e.send(text("500"))
+
+		require.Equal(t, []string{"done"}, e.outcomes())
+	})
+	t.Run("501 pages", func(t *testing.T) {
+		e := newEnv(t, pdfsOn()...)
+		e.send(e.pdf(1, make([]int, 501)...))
+
+		e.tap(keep)
+
+		require.Contains(t, e.live().text, "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц.")
+		require.Equal(t, []string{"too_many_pages"}, e.outcomes())
+		e.send(text("1"))
+		require.True(t, strings.HasPrefix(e.last().text, unknownOn), "nothing is asked")
 	})
 }

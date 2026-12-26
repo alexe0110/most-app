@@ -63,16 +63,32 @@ func (h *handlers) onAskPages(ctx context.Context, b *bot.Bot, cq *models.Callba
 		h.report(ctx, b, t, 0, err)
 		return
 	}
+	h.showCount(ctx, b, t, n, to)
+}
+
+// showCount asks which of the n pages just counted to keep or to remove. With one page
+// there is nothing to choose from: the other actions come back, and when there are none
+// the draft is done with.
+func (h *handlers) showCount(ctx context.Context, b *bot.Bot, t task, n int, to step) {
 	after, note := next{phase: phaseOpen, step: to, msg: t.draft.msg, pages: n}, ""
-	if n == 1 { // there is nothing to choose from
+	useless := false
+	if n == 1 {
 		after.step, note = stepMenu, textOnePage
+		only, ops := t.draft.files[0], h.Svc.Operations()
+		only.pages = n
+		if useless = len(choicesFor([]source{only}, ops)) == 0 && !together(ops, kindPDF); useless {
+			after = next{phase: phaseDone}
+		}
 	}
-	asked, ok := h.dialogs.settle(user, d.token, after)
-	if !ok {
+	asked, ok := h.dialogs.settle(t.user, t.draft.token, after)
+	switch {
+	case !ok:
 		h.show(ctx, b, t.draft, textNotAsking, nil)
-		return
+	case useless:
+		h.show(ctx, b, t.draft, textOnePage+" "+textSendLonger, nil)
+	default:
+		h.redraw(ctx, b, t.user, asked, note)
 	}
-	h.redraw(ctx, b, user, asked, note)
 }
 
 // onText takes a text for the answer to the question about the pages, if one is asked.

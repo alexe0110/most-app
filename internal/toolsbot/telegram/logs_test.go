@@ -98,3 +98,22 @@ func TestLogsNameNobody_documents(t *testing.T) {
 		})
 	}
 }
+
+// An answer of Telegram that cannot be read quotes the message, with what was found in it.
+func TestLogsNameNobody_screen(t *testing.T) {
+	const cutShort = `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret author"`
+	for _, method := range []string{"sendMessage", "sendDocument"} {
+		t.Run(method, func(t *testing.T) {
+			e := newEnv(t, metadataOn()...)
+			e.send(e.file(1, "secret.png", "image/png", pngWithText(t, 300), 0))
+			e.api.answers[method] = cutShort
+
+			e.tap(info)
+
+			require.Len(t, e.outcomes(), 1)
+			for _, s := range []string{"secret", "key1", "vvvv", "file-id", strconv.FormatInt(userTg, 10), token} {
+				require.NotContains(t, e.logs.String(), s)
+			}
+		})
+	}
+}

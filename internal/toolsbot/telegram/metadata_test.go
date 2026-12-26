@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/convert"
@@ -159,6 +160,16 @@ func TestClean(t *testing.T) {
 	}
 }
 
+// The copy is named by what is inside, not by the declared type.
+func TestClean_otherInside(t *testing.T) {
+	e := newEnv(t, metadataOn()...)
+	e.send(e.file(1, "a.docx", "", fixture(t, "gps.jpg"), 0))
+
+	e.tap(clean)
+
+	require.Equal(t, "a-очищен.jpg", e.result().name)
+}
+
 // Why there is no copy, each in its own words; the screen says it before it is asked.
 func TestClean_refused(t *testing.T) {
 	cleaned, err := convert.Strip(t.Context(), fixture(t, "gps.jpg"))
@@ -202,6 +213,7 @@ func TestMetadata_otherInside(t *testing.T) {
 		outcome    string
 	}{
 		{"a JPG called a DOCX", "", fixture(t, "gps.jpg"), "<code>a</code> · JPG", "done"},
+		{"a JPG called a PDF", "application/pdf", fixture(t, "gps.jpg"), "<code>a</code> · JPG", "done"},
 		{"not a known format", "", []byte("text"), "Внутри файла не тот формат", "unsupported"},
 		{"a broken PDF", "application/pdf", []byte("%PDF-1.4 text"), "Не смог прочитать файл", "unreadable"},
 	}
@@ -212,6 +224,63 @@ func TestMetadata_otherInside(t *testing.T) {
 			e.tap(info)
 			require.Contains(t, e.live().text, tt.want)
 			require.Equal(t, []string{tt.outcome}, e.outcomes())
+		})
+	}
+}
+
+// Control characters of a value do not reach the screen.
+func TestInfo_controlCharacters(t *testing.T) {
+	e := newEnv(t, metadataOn()...)
+	p := fpdf.New("P", "mm", "A4", "")
+	p.SetAuthor("before\x00\x07\x1b\u202eafter", true)
+	p.AddPage()
+	var data bytes.Buffer
+	require.NoError(t, p.Output(&data))
+	e.send(e.file(1, "a\x00\u202e\nb.pdf", "application/pdf", data.Bytes(), 0))
+
+	e.tap(info)
+
+	require.Contains(t, e.live().text, "before")
+	require.Contains(t, e.live().text, "<code>a b</code>")
+	require.NotRegexp(t, `[\x00-\x09\x0b-\x1f\x{202e}]`, e.live().text)
+}
+
+// «О файле» is an operation like any other: a file sent after it starts a new draft.
+func TestInfo_thenAnotherFile(t *testing.T) {
+	const noAnswer = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
+	jpg := func(e *env, msg int) *models.Update {
+		return e.file(msg, "a.jpg", "image/jpeg", fixture(e.t, "gps.jpg"), 0)
+	}
+	pdf := func(e *env, msg int) *models.Update { return e.pdf(msg, 100) }
+	tests := []struct {
+		name   string
+		file   func(e *env, msg int) *models.Update
+		answer string // of Telegram to the screen
+		want   string
+	}{
+		{"a JPG", jpg, "", "Что сделать с картинкой?"},
+		{"a PDF", pdf, "", "Что сделать с PDF?"},
+		{"a JPG, the screen may not have arrived", jpg, noAnswer, "Что сделать с картинкой?"},
+		{"a PDF, the screen may not have arrived", pdf, noAnswer, "Что сделать с PDF?"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, everythingOn()...)
+			e.send(tt.file(e, 1))
+			e.api.answers["sendMessage"] = tt.answer
+			e.tap(info)
+			delete(e.api.answers, "sendMessage")
+			old := e.live()
+
+			e.send(tt.file(e, 2))
+
+			require.Contains(t, e.live().text, tt.want)
+			for _, label := range labels(old) {
+				e.send(e.press(old, label))
+				require.Equal(t, moved, e.toast())
+			}
+			e.tap(info)
+			require.Equal(t, []string{"file-id-1", "file-id-2"}, e.files.all())
 		})
 	}
 }

@@ -9,8 +9,8 @@ import (
 // The numbers of the texts, with their units. A number comes from the constant
 // that enforces it, and a non-breaking space keeps its unit on the same line.
 
-// plural picks the Russian noun form for n. Each bot has its own copy: bots share
-// no code, and platform keeps no texts.
+// plural picks the Russian noun form for n. Each bot has a copy for its own texts:
+// sharing it would make platform a place for the bots' texts.
 func plural(n int, one, few, many string) string {
 	switch {
 	case n%100 >= 11 && n%100 <= 14:

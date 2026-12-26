@@ -121,7 +121,9 @@ type batch struct {
 
 // add puts files into the user's open draft, each once and as many as fit. With no
 // open draft, with one of another kind or when only one file can be worked on, they
-// start a new one; but a late part of an album never replaces the album.
+// start a new one. So they do after «О файле», which has given its file a result, as a
+// finished operation has. A late part of an album of another kind never replaces the
+// album.
 func (s *dialogs) add(user, chat int64, in batch) added {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -133,7 +135,7 @@ func (s *dialogs) add(user, chat int64, in batch) added {
 	if ok && old.phase == phaseOpen {
 		same := old.files[0].kind == in.files[0].kind
 		switch {
-		case same && in.together:
+		case same && in.together && old.step != stepInfo:
 			d.files = slices.Clone(old.files)
 		case !same && in.late:
 			return added{otherKind: len(in.files)}
