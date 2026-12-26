@@ -26,6 +26,8 @@ type posted struct {
 	name    string // of the file, "" if there is none
 	data    []byte
 	buttons []models.InlineKeyboardButton
+	html    bool
+	preview bool // of a link in the text
 }
 
 // api is the Bot API without a network, so a test may run it on a fake clock.
@@ -73,7 +75,8 @@ func (a *api) apply(method string, r *http.Request) (string, error) {
 	const ok = `{"ok":true,"result":true}`
 	switch method {
 	case "sendMessage", "sendDocument":
-		m := &posted{id: 100 + len(a.chat), text: r.FormValue("text") + r.FormValue("caption"), buttons: buttonsOf(r)}
+		m := &posted{id: 100 + len(a.chat), text: r.FormValue("text") + r.FormValue("caption"), buttons: buttonsOf(r),
+			html: r.FormValue("parse_mode") == string(models.ParseModeHTML), preview: !strings.Contains(r.FormValue("link_preview_options"), `"is_disabled":true`)}
 		if method == "sendDocument" {
 			for _, part := range r.MultipartForm.File {
 				f, err := part[0].Open()

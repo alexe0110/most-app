@@ -91,10 +91,23 @@ func newEnv(t *testing.T, ops ...toolsbot.Operation) *env {
 	return e
 }
 
-// allOn is every operation.
-func allOn() []toolsbot.Operation {
+// photosOn is every operation on photos.
+func photosOn() []toolsbot.Operation {
 	return []toolsbot.Operation{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
 }
+
+// pdfsOn is every operation on PDFs.
+func pdfsOn() []toolsbot.Operation {
+	return []toolsbot.Operation{toolsbot.OpPDFRotate, toolsbot.OpPDFPages, toolsbot.OpPDFMerge}
+}
+
+// metadataOn is every operation on metadata.
+func metadataOn() []toolsbot.Operation {
+	return []toolsbot.Operation{toolsbot.OpFileInfo, toolsbot.OpFileClean}
+}
+
+// everythingOn is every operation.
+func everythingOn() []toolsbot.Operation { return slices.Concat(photosOn(), pdfsOn(), metadataOn()) }
 
 // restart is the bot in a new process: its memory is gone.
 func (e *env) restart() {

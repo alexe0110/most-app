@@ -12,6 +12,7 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 )
 
+// wrapped is an error as the handlers pass it on: with context around it.
 func wrapped(err error) error { return fmt.Errorf("operation: %w", err) }
 
 func TestMetaFailure_namesTheClassOfTheError(t *testing.T) {

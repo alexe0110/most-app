@@ -9,8 +9,8 @@ import (
 // The numbers of the texts, with their units. A number comes from the constant
 // that enforces it, and a non-breaking space keeps its unit on the same line.
 
-// plural picks the Russian noun form for n. Each bot has its own copy: bots share
-// no code, and platform keeps no texts.
+// plural picks the Russian noun form for n. Each bot has a copy for its own texts:
+// sharing it would make platform a place for the bots' texts.
 func plural(n int, one, few, many string) string {
 	switch {
 	case n%100 >= 11 && n%100 <= 14:
@@ -32,6 +32,12 @@ func pages(n int) string { return counted(n, unitPageOne, unitPageFew, unitPageM
 
 // pageLimit is a number of pages after «до»: «20 страниц», «21 страницы».
 func pageLimit(n int) string { return counted(n, unitPageFew, unitPageMany, unitPageMany) }
+
+// files is «3 файла».
+func files(n int) string { return counted(n, unitFileOne, unitFileFew, unitFileMany) }
+
+// fileLimit is a number of files after «до»: «20 файлов», «21 файла».
+func fileLimit(n int) string { return counted(n, unitFileFew, unitFileMany, unitFileMany) }
 
 // waitText is how long to wait, after «подожди»: «10 секунд», «1 секунду». It is
 // rounded up: a user who comes back in time must not be early.

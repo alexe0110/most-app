@@ -48,15 +48,15 @@ func Register(b *bot.Bot, deps Deps) {
 		b.RegisterHandlerMatchFunc(owns(isCommand(cmd)), h.reply(text))
 	}
 	b.RegisterHandlerMatchFunc(owns(isCommand("cancel")), h.onCancel)
-	onButton, onFile := h.onDeadButton, h.reply(textFile)
+	onButton, onFile, onText := h.onDeadButton, h.reply(textFile), h.reply(h.texts.unknown)
 	if h.on() {
-		onButton, onFile = h.onButton, h.onFile
+		onButton, onFile, onText = h.onButton, h.onFile, h.onText
 	}
 	b.RegisterHandlerMatchFunc(ownsCallback, onButton)
 	b.RegisterHandlerMatchFunc(owns(isAlbumPart), h.onAlbumPart) // before other media: an album gets one answer
 	b.RegisterHandlerMatchFunc(owns(isOther), h.reply(h.texts.otherMedia))
 	b.RegisterHandlerMatchFunc(owns(isFile), onFile)
-	b.RegisterHandlerMatchFunc(owns(isText), h.reply(h.texts.unknown))
+	b.RegisterHandlerMatchFunc(owns(isText), onText)
 }
 
 // GroupNotice is the text sent to a group before the bot leaves it.

@@ -158,6 +158,17 @@ linters:
               desc: "fileop is bytes in, result out: downloads are platform/tg, texts and names are the bots'"
             - pkg: github.com/alexe0110/most-app/internal/platform/
               desc: "fileop only wraps platform/convert; the slot and the downloads are the caller's"
+        fileinfo:
+          list-mode: lax
+          files:
+            - "**/internal/platform/fileinfo/*.go"
+          allow:
+            - github.com/alexe0110/most-app/internal/platform/convert$ # its FileInfo is what the screen shows
+          deny:
+            - pkg: github.com/go-telegram/bot
+              desc: "fileinfo is a FileInfo in, text out: sending it and the buttons are the bots'"
+            - pkg: github.com/alexe0110/most-app/internal/platform/
+              desc: "fileinfo is a FileInfo in, text out: whether a file can be cleaned is the caller's to tell"
         docsbotalone:
           list-mode: lax
           files:
@@ -184,6 +195,7 @@ linters:
             - "**/internal/toolsbot/*.go"
           allow:
             - github.com/alexe0110/most-app/internal/platform/admission$ # pure in-memory concurrency primitive
+            - github.com/alexe0110/most-app/internal/platform/convert$ # for FileInfo, what a file carries; the work is behind the Converter port
           deny:
             - pkg: github.com/alexe0110/most-app/internal/toolsbot/
               desc: "domain must not import its adapters"

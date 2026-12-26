@@ -17,12 +17,12 @@ func TestDownload_totalBytes(t *testing.T) {
 		{"one file at the limit", []int{20 * mb}, "unsupported", "Не смог прочитать картинку"},
 		{"one file over it", []int{20*mb + 1}, "too_large", "Файл больше 20\u00a0МБ"},
 		{"two at the limit", []int{10 * mb, 10 * mb}, "unsupported", "PDF не собрал"},
-		{"two over it", []int{10 * mb, 10*mb + 1}, "too_large", "Фото вместе больше 20\u00a0МБ"},
-		{"nothing left for the second", []int{20 * mb, 1}, "too_large", "Фото вместе больше 20\u00a0МБ"},
+		{"two over it", []int{10 * mb, 10*mb + 1}, "too_large", "Файлы вместе больше 20\u00a0МБ"},
+		{"nothing left for the second", []int{20 * mb, 1}, "too_large", "Файлы вместе больше 20\u00a0МБ"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv(t, allOn()...)
+			e := newEnv(t, photosOn()...)
 			for i, size := range tt.sizes {
 				e.send(e.file(i+1, "a.png", "image/png", make([]byte, size), 0))
 			}

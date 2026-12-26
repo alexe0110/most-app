@@ -1,7 +1,7 @@
 # Конвертер и метаданные
 
 Что Most Files делает с файлом по просьбе пользователя: PDF, сжатие, замена оригинала, экран «О файле» и очистка метаданных.
-Читать перед изменением `telegram/converter`, `platform/fileop` или `platform/convert`.
+Читать перед изменением `telegram/converter`, `platform/fileop`, `platform/fileinfo` или `platform/convert`.
 
 См. также: [черновик действий с PDF](../../flows/files-saving.md#черновик-действий-с-pdf), [PDF из альбома](../../flows/files-saving.md#pdf-из-альбома), [альбом](saving.md#альбом), [обработка файлов](../../architecture.md#обработка-файлов), [общие правила](../most-files.md#общие-правила).
 
@@ -173,4 +173,4 @@ flowchart TD
 | Сценарий | Код |
 |---|---|
 | Конвертер | `telegram/converter`: `converter.go`, `callback.go`, `intake.go`, `compress.go`, `pdf.go`, `menu.go`, `result.go`; `platform/fileop`, `platform/convert`; `docsbot.Service.ReplaceContent` |
-| О файле | `converter/info*.go`, `clean.go`; `platform/fileop/clean.go` (отказ и проверка копии), `platform/convert` |
+| О файле | `converter/info*.go`, `clean.go`; `platform/fileinfo` (экран и его тексты), `platform/fileop/clean.go` (отказ и проверка копии), `platform/convert` |

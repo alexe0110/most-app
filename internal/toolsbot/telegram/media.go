@@ -3,55 +3,107 @@ package telegram
 import (
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
-// image is a picture the bot may work on, as Telegram described it: the bytes
-// are downloaded only when an operation runs.
-type image struct {
+// kind is what files of one draft have in common: what can be done with them. The
+// order is the one in which a mixed album is taken.
+type kind int
+
+const (
+	kindImage kind = iota
+	kindPDF
+	kindOther // only its metadata is of use: HEIC, Office
+	kinds     // how many there are
+)
+
+// source is a file the bot may work on, as Telegram described it: the bytes are
+// downloaded only when an operation runs, and only they tell the real type.
+type source struct {
 	msgID  int // orders the pages: updates come out of order
 	fileID string
 	size   int64  // declared; 0 when unknown
 	name   string // of the user's file, made safe by baseName; "" for a photo
-	webp   bool
+	kind   kind
+	typ    convert.FileType // declared; "" for a photo: Telegram has made it anew, without metadata
+	pages  int              // of a PDF, once they are counted
 }
 
 // received is what one message or one album brought.
 type received struct {
-	images []image
-	files  bool // there is a photo or a file at all
+	files [kinds][]source
+	any   bool // there is a photo or a file at all
 	// What is not taken, by the reason.
 	large, undecodable, foreign int
 }
 
-// take sorts out one message. The declared size is checked here, before any
-// download; an unknown one is left to the download.
-func (r *received) take(m *models.Message) {
-	r.files = r.files || isFile(m)
-	img := image{msgID: m.ID}
-	switch sizes, doc := stillOf(m), m.Document; {
-	case !isFile(m):
+// count is how many files there are, taken or not.
+func (r received) count() int {
+	n := r.large + r.undecodable + r.foreign
+	for _, files := range r.files {
+		n += len(files)
+	}
+	return n
+}
+
+// take sorts out one message by what ops can do. The declared size is checked here,
+// before any download; an unknown one is left to the download.
+func (r *received) take(m *models.Message, ops toolsbot.Operations) {
+	r.any = r.any || isFile(m)
+	if !isFile(m) {
 		r.foreign++
 		return
-	case len(sizes) > 0:
-		largest := sizes[len(sizes)-1]
-		img.fileID, img.size = largest.FileID, int64(largest.FileSize)
-	case doc != nil && fileop.KnownUndecodableImage(doc.MimeType, doc.FileName):
+	}
+	src, ok := sourceOf(m)
+	switch {
+	case ok && takes(ops, src.kind):
+	case undecodable(m.Document) && convertsImages(ops) && !readsMetadata(ops):
 		r.undecodable++
 		return
-	case doc != nil && fileop.SupportedImageMIME(doc.MimeType):
-		img.fileID, img.size, img.name = doc.FileID, doc.FileSize, baseName(doc.FileName)
-		img.webp = doc.MimeType == "image/webp"
 	default:
 		r.foreign++
 		return
 	}
-	if img.size > tg.MaxFileBytes {
+	if src.size > tg.MaxFileBytes {
 		r.large++
 		return
 	}
-	r.images = append(r.images, img)
+	r.files[src.kind] = append(r.files[src.kind], src)
+}
+
+// undecodable reports an image that no operation on images can read.
+func undecodable(doc *models.Document) bool {
+	return doc != nil && fileop.KnownUndecodableImage(doc.MimeType, doc.FileName)
+}
+
+// sourceOf describes the photo or the file of a message; ok is false for a type the
+// bot has nothing for.
+func sourceOf(m *models.Message) (src source, ok bool) {
+	src.msgID = m.ID
+	if sizes := stillOf(m); len(sizes) > 0 {
+		largest := sizes[len(sizes)-1]
+		src.fileID, src.size = largest.FileID, int64(largest.FileSize)
+		return src, true
+	}
+	doc := m.Document
+	if doc == nil {
+		return source{}, false
+	}
+	src.fileID, src.size, src.name = doc.FileID, doc.FileSize, baseName(doc.FileName)
+	src.typ = fileinfo.DeclaredType(doc.MimeType, doc.FileName)
+	switch {
+	case src.typ == "":
+		return source{}, false
+	case src.typ == convert.FilePDF:
+		src.kind = kindPDF
+	case !fileop.SupportedImageMIME(doc.MimeType) || undecodable(doc):
+		src.kind = kindOther
+	}
+	return src, true
 }
 
 // stillOf is the photo of a message in all its sizes, the largest last. A live

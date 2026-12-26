@@ -11,7 +11,7 @@ import (
 // A restart forgets the drafts: their buttons say to send the file again, and the
 // file sent again works. The new process does not take an old button for its own.
 func TestRestart_draft(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	old := e.live()
 
@@ -54,4 +54,39 @@ func TestRestart(t *testing.T) {
 		require.Len(t, calls, 3)
 		require.True(t, strings.HasPrefix(calls[2].text, cancelled), "there is still nothing to cancel")
 	})
+}
+
+// The same for the screens of PDFs and of metadata, with the question about the pages.
+func TestRestart_screens(t *testing.T) {
+	pdf := func(e *env) { e.send(e.pdf(1, 100, 110)) }
+	tests := []struct {
+		name string
+		taps []string
+	}{
+		{"the actions", nil},
+		{"the angles", []string{"Повернуть"}},
+		{"the question", []string{keep}},
+		{"the screen of metadata", []string{info}},
+		{"a result", []string{"Повернуть", "90°"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, everythingOn()...)
+			pdf(e)
+			for _, label := range tt.taps {
+				e.tap(label)
+			}
+			old, downloads := e.live(), len(e.files.all())
+
+			e.restart()
+
+			for _, label := range labels(old) {
+				e.send(e.press(old, label))
+				require.Equal(t, gone, e.toast(), label)
+			}
+			e.send(text("1"))
+			require.True(t, strings.HasPrefix(e.last().text, unknownOn), e.last().text)
+			require.Len(t, e.files.all(), downloads)
+		})
+	}
 }

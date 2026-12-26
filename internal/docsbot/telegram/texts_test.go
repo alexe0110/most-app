@@ -19,8 +19,11 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
 
+// fileinfoDir is the «О файле» screen, which the bots share.
+var fileinfoDir = filepath.Join("..", "..", "platform", "fileinfo")
+
 // userTextFiles hold every text the bot shows (docs/texts.md).
-var userTextFiles = []string{"texts.go", filepath.Join("converter", "texts.go")}
+var userTextFiles = []string{"texts.go", filepath.Join("converter", "texts.go"), filepath.Join(fileinfoDir, "texts.go")}
 
 // bannedInTexts are phrases that docs/texts.md rules out; compared in lower case.
 var bannedInTexts = []struct{ phrase, why string }{
@@ -110,9 +113,9 @@ var numberThenPlainSpace = regexp.MustCompile(`(\d|%d) (МБ|КБ|стр\.)`)
 
 // A user-facing string spelled out in code instead of texts.go skips the
 // glossary check above, so the phrases are looked for in every literal of the
-// adapter and the converter, not only in the text files.
+// adapter, the converter and the shared screen, not only in the text files.
 func TestTexts_noBannedPhraseInAnyLiteral(t *testing.T) {
-	for _, dir := range []string{".", "converter"} {
+	for _, dir := range []string{".", "converter", fileinfoDir} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		require.NoError(t, err)
 		for _, path := range files {
