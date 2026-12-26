@@ -118,9 +118,12 @@ func TestCloudLocks_ownerSlotsHeldUntilTheSessionCloses(t *testing.T) {
 	require.False(t, won, "both slots are held")
 
 	releaseFirst()
-	won, err = locks.TryOwnerSlot(thirdCtx, user, 2)
-	require.NoError(t, err)
-	require.True(t, won, "closing the session frees its slot")
+	// Closing a connection does not wait for its backend to exit, and only the exit
+	// frees the session's locks.
+	require.Eventually(t, func() bool {
+		won, err := locks.TryOwnerSlot(thirdCtx, user, 2)
+		return err == nil && won
+	}, 5*time.Second, 10*time.Millisecond, "closing the session frees its slot")
 	releaseSecond()
 
 	_, err = locks.TryOwnerSlot(t.Context(), user, 1)
