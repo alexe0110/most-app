@@ -13,6 +13,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -118,7 +119,7 @@ func (d *docs) feedbackCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 
 // feedbackButton starts feedback from a screen: fbSettings or fbHelp.
 func feedbackButton(from string) models.InlineKeyboardButton {
-	return iconChat.on(models.InlineKeyboardButton{Text: btnFeedback, CallbackData: docCB(actFeedback, "", from)})
+	return emoji.Chat.On(models.InlineKeyboardButton{Text: btnFeedback, CallbackData: docCB(actFeedback, "", from)})
 }
 
 // onFeedbackButton starts feedback from the button of the settings or the help,

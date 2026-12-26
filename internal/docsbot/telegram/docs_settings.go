@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -113,7 +114,7 @@ func (d *docs) onDeleteData(ctx context.Context, b *bot.Bot, p press) {
 		d.log.InfoContext(ctx, "delete data requested", "user_id", p.user)
 	}
 	d.confirms.Set(p.tgUser, struct{}{})
-	d.out(b).Send(ctx, chatID, iconTrash.tag()+" "+fmt.Sprintf(textDeleteDataPrompt, confirmWord), deleteDataKeyboard())
+	d.out(b).Send(ctx, chatID, emoji.Trash.Tag()+" "+fmt.Sprintf(textDeleteDataPrompt, confirmWord), deleteDataKeyboard())
 }
 
 // onDeleteDataNo drops the armed confirmation and turns its prompt into the cancel

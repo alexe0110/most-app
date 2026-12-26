@@ -7,6 +7,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // cloudState is the user's connected cloud ("" for none); known is false when it
@@ -21,7 +22,7 @@ type cloudState struct {
 // folder is one press away while the bot still knows it.
 func renderDeleteConfirm(card docsbot.Card, cloud cloudState, yandexFolder string) (string, *models.InlineKeyboardMarkup) {
 	doc := card.Doc
-	text := iconTrash.tag() + " " + fmt.Sprintf(textDeleteConfirm, html.EscapeString(doc.Title)) + "\n\n" + textDeleteCatalog
+	text := emoji.Trash.Tag() + " " + fmt.Sprintf(textDeleteConfirm, html.EscapeString(doc.Title)) + "\n\n" + textDeleteCatalog
 	if card.Reminder != nil && card.Reminder.Ahead {
 		text += " " + textDeleteReminder
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -46,7 +47,7 @@ type notificationLocker interface {
 // It satisfies docsbot/jobs.Notifier and the other notifiers of the workers
 // (checked where it is bound to them in cmd).
 type Notifier struct {
-	out     screens
+	out     emoji.Screens
 	users   userLookup
 	auth    Authorizer
 	svc     notifierService
@@ -75,7 +76,7 @@ type NotifierDeps struct {
 
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
 func NewNotifier(b *tg.Bot, d NotifierDeps, opts ...NotifierOption) *Notifier {
-	n := &Notifier{out: screens{Sender: tg.NewSender(b.Client(), d.Log)}, users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
+	n := &Notifier{out: emoji.NewScreens(tg.NewSender(b.Client(), d.Log), true), users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
 	for _, opt := range opts {
 		opt(n)
 	}
@@ -103,7 +104,7 @@ func WithNotifierYandexFolder(folder string) NotifierOption {
 
 // WithNotifierCustomEmoji is WithCustomEmoji for the Notifier's messages.
 func WithNotifierCustomEmoji(on bool) NotifierOption {
-	return func(n *Notifier) { n.out.plain = !on }
+	return func(n *Notifier) { n.out = emoji.NewScreens(n.out.Sender, on) }
 }
 
 // WithNotifierLocker serializes redraws of the same user's status messages
@@ -283,7 +284,7 @@ func (n *Notifier) ExpiryReminder(ctx context.Context, user docsbot.UserID, doc 
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	_, err = n.out.TrySend(ctx, chatID, iconBell.tag()+" "+textReminderDue, reminderDueKeyboard(doc))
+	_, err = n.out.TrySend(ctx, chatID, emoji.Bell.Tag()+" "+textReminderDue, reminderDueKeyboard(doc))
 	if tg.IsBlocked(err) {
 		return fmt.Errorf("send reminder: %w", docsbot.ErrChatUnreachable)
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // renderCatalog (HTML) lists «Входящие» and the categories with counts, then the
@@ -15,12 +16,12 @@ import (
 func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	total := c.Total()
 	if total == 0 {
-		return iconFolder.tag() + " " + textCatalogEmpty, nil
+		return emoji.Folder.Tag() + " " + textCatalogEmpty, nil
 	}
 	var rows [][]models.InlineKeyboardButton
 	if c.Inbox > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{
-			iconInbox.on(countButton(docsbot.CatInbox.Label(), c.Inbox, categoryCB(docsbot.CatInbox, 1))),
+			emoji.Inbox.On(countButton(docsbot.CatInbox.Label(), c.Inbox, categoryCB(docsbot.CatInbox, 1))),
 		})
 	}
 	categories := make([]models.InlineKeyboardButton, len(c.Counts))
@@ -30,10 +31,10 @@ func renderCatalog(c docsbot.Catalog) (string, *models.InlineKeyboardMarkup) {
 	rows = append(rows, pairRows(categories)...)
 	if c.Expiries > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{
-			iconCal.on(countButton(textUpcoming, c.Expiries, docCB(actUpcoming, ""))),
+			emoji.Cal.On(countButton(textUpcoming, c.Expiries, docCB(actUpcoming, ""))),
 		})
 	}
-	text := iconFolder.tag() + " " + fmt.Sprintf(textCatalogTitle, total) + "\n" + iconSearch.tag() + " " + textCatalogSearch
+	text := emoji.Folder.Tag() + " " + fmt.Sprintf(textCatalogTitle, total) + "\n" + emoji.Search.Tag() + " " + textCatalogSearch
 	return text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
@@ -59,7 +60,7 @@ func documentRows(docs []docsbot.Document, from ...string) [][]models.InlineKeyb
 	for i, label := range documentLabels(docs) {
 		btn := models.InlineKeyboardButton{Text: label, CallbackData: docCB(actOpenCard, docs[i].ID, from...)}
 		if needsUser(docs[i]) {
-			btn = iconWarn.on(btn)
+			btn = emoji.Warn.On(btn)
 		}
 		rows[i] = []models.InlineKeyboardButton{btn}
 	}
@@ -82,7 +83,7 @@ func renderCategoryPage(p docsbot.CategoryPage) (string, *models.InlineKeyboardM
 		rows = append(rows, []models.InlineKeyboardButton{folder})
 	}
 	rows = append(rows, toCatalogRow())
-	return categoryIcon(p.Category).tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return categoryIcon(p.Category).Tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 // paginationRow shows ◀ page/pages ▶; arrows appear only where there is a page.
@@ -140,7 +141,7 @@ func renderFound(f docsbot.Found) (string, *models.InlineKeyboardMarkup) {
 		rows = append(rows, pagerRow(page, prev, next))
 	}
 	rows = append(rows, toCatalogRow())
-	return iconSearch.tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return emoji.Search.Tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 // foundTitle heads a search page: the exact count when it is known (a single

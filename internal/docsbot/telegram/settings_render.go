@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // settingsSection is a part of the settings screen, the argument of actSettings.
@@ -62,7 +63,7 @@ func settingsButton(label string, section settingsSection) models.InlineKeyboard
 // settingsText is the first screen: the cloud, inline mode and the documents.
 func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	b := &strings.Builder{}
-	paragraph(b, iconSliders.tag()+" "+textSettings)
+	paragraph(b, emoji.Sliders.Tag()+" "+textSettings)
 	paragraph(b, cloudHead(v)+"\n"+inlineState(v))
 	paragraph(b, documentCounts(v))
 	uploads := uploadLines(v)
@@ -205,16 +206,16 @@ func cloudSectionRows(v docsbot.SettingsView, connectURL string, info screenInfo
 
 func dataSection(v docsbot.SettingsView, info screenInfo) (string, [][]models.InlineKeyboardButton) {
 	b := &strings.Builder{}
-	paragraph(b, iconFolder.tag()+" "+textMyData)
+	paragraph(b, emoji.Folder.Tag()+" "+textMyData)
 	paragraph(b, privacyLink(info))
 	var rows [][]models.InlineKeyboardButton
 	if v.Total > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{
-			iconSend.on(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "", exportFromSettings)}),
+			emoji.Send.On(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "", exportFromSettings)}),
 		})
 	}
 	return b.String(), append(rows, []models.InlineKeyboardButton{
-		iconTrash.on(models.InlineKeyboardButton{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")}),
+		emoji.Trash.On(models.InlineKeyboardButton{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")}),
 	})
 }
 
@@ -226,7 +227,7 @@ func inlineSection(v docsbot.SettingsView, info screenInfo) (string, [][]models.
 		btn = models.InlineKeyboardButton{Text: btnTurnInlineOff, CallbackData: docCB(actInline, "", "0")}
 	}
 	b := &strings.Builder{}
-	paragraph(b, iconSend.tag()+" <b>"+inlineState(v)+"</b>")
+	paragraph(b, emoji.Send.Tag()+" <b>"+inlineState(v)+"</b>")
 	paragraph(b, inlineHow(info))
 	return b.String(), [][]models.InlineKeyboardButton{{btn}}
 }

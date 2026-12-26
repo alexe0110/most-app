@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -63,7 +64,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 	for _, opt := range opts {
 		opt(&cs)
 	}
-	out := screens{Sender: tg.NewSender(b.Client(), log), plain: cs.plainEmoji}
+	out := emoji.NewScreens(tg.NewSender(b.Client(), log), !cs.plainEmoji)
 	return func(ctx context.Context, notice oauth.Notice) error {
 		chatID, err := users.TgUserID(ctx, notice.UserID)
 		if err != nil {
@@ -116,7 +117,7 @@ func NotifyConnected(b *tg.Bot, users userLookup, svc *docsbot.Service, log *slo
 }
 
 // refresh edits a remembered /settings message only while its grant is current.
-func (c connectSettings) refresh(ctx context.Context, out screens, chatID int64, notice oauth.Notice) {
+func (c connectSettings) refresh(ctx context.Context, out emoji.Screens, chatID int64, notice oauth.Notice) {
 	if c.msgs == nil || c.svc == nil {
 		return
 	}

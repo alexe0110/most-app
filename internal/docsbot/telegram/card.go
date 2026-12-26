@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // cardText describes one document (HTML):
@@ -35,7 +36,7 @@ func cardHead(doc docsbot.Document) string {
 
 // cardTitle (HTML) is a document's title under the icon of its category.
 func cardTitle(doc docsbot.Document) string {
-	return fmt.Sprintf("%s <b>%s</b>", categoryIcon(doc.Category).tag(), html.EscapeString(doc.Title))
+	return fmt.Sprintf("%s <b>%s</b>", categoryIcon(doc.Category).Tag(), html.EscapeString(doc.Title))
 }
 
 // cardFacts are the details of a saved document: its category, then the file's.
@@ -141,10 +142,10 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 }
 
 // placeLine is a storage line that only says where the document is.
-func placeLine(text string) string { return iconCloud.tag() + " " + text }
+func placeLine(text string) string { return emoji.Cloud.Tag() + " " + text }
 
 // troubleLine is a storage line about a copy that needs the user.
-func troubleLine(text string) string { return iconWarn.tag() + " " + text }
+func troubleLine(text string) string { return emoji.Warn.Tag() + " " + text }
 
 // mimeTypeLabels names the content types a card shows, by MIME.
 var mimeTypeLabels = map[string]string{

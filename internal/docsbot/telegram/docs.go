@@ -12,6 +12,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/gdrive"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -323,8 +324,8 @@ func toastFor(c callbackData) string {
 }
 
 // out is the one way this handler talks to Telegram's message API.
-func (d *docs) out(b *bot.Bot) screens {
-	return screens{Sender: tg.NewSender(b, d.log), plain: d.plainEmoji}
+func (d *docs) out(b *bot.Bot) emoji.Screens {
+	return emoji.NewScreens(tg.NewSender(b, d.log), !d.plainEmoji)
 }
 
 // fail logs the real error once and shows the user a generic message.

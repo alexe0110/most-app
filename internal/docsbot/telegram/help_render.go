@@ -7,6 +7,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // Topics of the help, the argument of actHelp.
@@ -19,7 +20,7 @@ const (
 
 // renderStart greets a user without documents (HTML).
 func renderStart() (string, *models.InlineKeyboardMarkup) {
-	return fmt.Sprintf(textStart, iconFolder.tag(), iconClip.tag()), &models.InlineKeyboardMarkup{
+	return fmt.Sprintf(textStart, emoji.Folder.Tag(), emoji.Clip.Tag()), &models.InlineKeyboardMarkup{
 		InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: btnHowItWorks, CallbackData: docCB(actHelp, "")}}},
 	}
 }
@@ -27,7 +28,7 @@ func renderStart() (string, *models.InlineKeyboardMarkup) {
 // renderHelp is the help (HTML) with a button per topic. Sending to other chats
 // needs the bot's name, so without one there is no such topic.
 func renderHelp(info screenInfo) (string, *models.InlineKeyboardMarkup) {
-	text := fmt.Sprintf(textHelp, iconHelp.tag(), iconSearch.tag(), iconInbox.tag())
+	text := fmt.Sprintf(textHelp, emoji.Help.Tag(), emoji.Search.Tag(), emoji.Inbox.Tag())
 	if link := privacyLink(info); link != "" {
 		text += "\n\n" + link
 	}
@@ -54,8 +55,8 @@ func renderHelpExpiry(date docsbot.Date, opts []docsbot.ReminderOption) (string,
 		leads[i] = helpLead(o.LeadDays)
 	}
 	at := opts[0].At
-	text := fmt.Sprintf(textHelpExpiry, iconCal.tag(), formatDay(date), listOr(leads), iconBell.tag(), formatClock(at), zoneShort(at))
-	return text, topicKeyboard(iconFolder.on(models.InlineKeyboardButton{
+	text := fmt.Sprintf(textHelpExpiry, emoji.Cal.Tag(), formatDay(date), listOr(leads), emoji.Bell.Tag(), formatClock(at), zoneShort(at))
+	return text, topicKeyboard(emoji.Folder.On(models.InlineKeyboardButton{
 		Text: btnMyDocs, CallbackData: docCB(actListBack, ""), Style: stylePrimary,
 	}))
 }
@@ -78,16 +79,16 @@ func renderHelpCloud(info screenInfo) (string, *models.InlineKeyboardMarkup) {
 	for i, p := range info.clouds {
 		clouds[i] = cloudOf(p).Nom
 	}
-	return fmt.Sprintf(textHelpCloud, iconCloud.tag(), listOr(clouds), docsbot.MaxDriveBytes>>20), topicKeyboard(settingsButton(btnCloud, settingsCloud))
+	return fmt.Sprintf(textHelpCloud, emoji.Cloud.Tag(), listOr(clouds), docsbot.MaxDriveBytes>>20), topicKeyboard(settingsButton(btnCloud, settingsCloud))
 }
 
 // renderHelpPDF explains the work with PDFs; tools is the offer of Most Tools, if any.
 func renderHelpPDF(tools ...models.InlineKeyboardButton) (string, *models.InlineKeyboardMarkup) {
-	return fmt.Sprintf(textHelpPDF, iconFile.tag()), topicKeyboard(tools...)
+	return fmt.Sprintf(textHelpPDF, emoji.File.Tag()), topicKeyboard(tools...)
 }
 
 func renderHelpChats(info screenInfo) (string, *models.InlineKeyboardMarkup) {
-	return fmt.Sprintf(textHelpChats, iconSend.tag()) + "\n\n" + inlineHow(info), topicKeyboard(settingsButton(btnInline, settingsInline))
+	return fmt.Sprintf(textHelpChats, emoji.Send.Tag()) + "\n\n" + inlineHow(info), topicKeyboard(settingsButton(btnInline, settingsInline))
 }
 
 // topicKeyboard is the action of a topic, if it has one, and the way back.

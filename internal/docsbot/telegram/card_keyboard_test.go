@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // googleCard is the card of doc for a user whose chosen cloud is Google Drive.
@@ -18,7 +19,8 @@ func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
 // labels are the button texts per row, as buttonTexts, of a keyboard drawn with
 // ordinary emoji.
 func labels(kb *models.InlineKeyboardMarkup) [][]string {
-	return buttonTexts(plainKeyboard(kb).InlineKeyboard)
+	_, plain := emoji.PlainForm("", kb)
+	return buttonTexts(plain.InlineKeyboard)
 }
 
 // Every state of the copy has a line of its own and at most one action that can

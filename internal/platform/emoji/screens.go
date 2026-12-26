@@ -1,4 +1,4 @@
-package telegram
+package emoji
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// screens is the way out for every text message of the adapter: a tg.Sender
-// whose Send and Edit take a screen, an HTML text (whoever builds it escapes the
+// Screens is the way out for the text messages of a bot: a tg.Sender whose
+// Send and Edit take a screen, an HTML text (whoever builds it escapes the
 // values in it) and its keyboard, drawn with Most Emoji. The screen goes out in
 // its plain form when custom emoji are off or Telegram refuses them. The other
 // calls (Answer, Delete, ClearKeyboard, LogFailure, ...) are tg.Sender's own;
@@ -21,20 +21,23 @@ import (
 //
 // kb is at most one keyboard. As with tg.WithKeyboard, an edit without one keeps
 // the message's keyboard, and a nil one removes it.
-type screens struct {
+type Screens struct {
 	tg.Sender
 	plain bool // custom emoji are off
 }
 
+// NewScreens makes Screens over out; custom false draws ordinary emoji from the start.
+func NewScreens(out tg.Sender, custom bool) Screens { return Screens{Sender: out, plain: !custom} }
+
 // Send posts a screen and returns the message id, 0 if it failed (logged here).
-func (s screens) Send(ctx context.Context, chatID int64, text string, kb ...*models.InlineKeyboardMarkup) int {
+func (s Screens) Send(ctx context.Context, chatID int64, text string, kb ...*models.InlineKeyboardMarkup) int {
 	id, err := s.TrySend(ctx, chatID, text, kb...)
 	s.LogFailure(ctx, slog.LevelError, "send telegram message", err)
 	return id
 }
 
 // TrySend is Send that returns the error instead of logging it.
-func (s screens) TrySend(ctx context.Context, chatID int64, text string, kb ...*models.InlineKeyboardMarkup) (int, error) {
+func (s Screens) TrySend(ctx context.Context, chatID int64, text string, kb ...*models.InlineKeyboardMarkup) (int, error) {
 	var id int
 	err := s.draw(ctx, text, kb, func(text string, opts []tg.MsgOpt) (err error) {
 		id, err = s.Sender.TrySend(ctx, chatID, text, opts...)
@@ -44,13 +47,13 @@ func (s screens) TrySend(ctx context.Context, chatID int64, text string, kb ...*
 }
 
 // Edit turns a message into the screen; a failure is logged here.
-func (s screens) Edit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) {
+func (s Screens) Edit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) {
 	s.LogFailure(ctx, slog.LevelError, "edit telegram message", s.TryEdit(ctx, chatID, msgID, text, kb...))
 }
 
 // TryEdit is Edit that returns the error instead of logging it; a message that
 // already looks as asked is success.
-func (s screens) TryEdit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) error {
+func (s Screens) TryEdit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) error {
 	return s.draw(ctx, text, kb, func(text string, opts []tg.MsgOpt) error {
 		return s.Sender.TryEdit(ctx, chatID, msgID, text, opts...)
 	})
@@ -59,7 +62,7 @@ func (s screens) TryEdit(ctx context.Context, chatID int64, msgID int, text stri
 // draw makes the call with the screen. Only when Telegram refused it because of
 // a custom emoji, so that nothing was delivered, it makes the call once more
 // with the plain form; any other error may hide a delivered message.
-func (s screens) draw(ctx context.Context, text string, kb []*models.InlineKeyboardMarkup, call func(text string, opts []tg.MsgOpt) error) error {
+func (s Screens) draw(ctx context.Context, text string, kb []*models.InlineKeyboardMarkup, call func(text string, opts []tg.MsgOpt) error) error {
 	var markup *models.InlineKeyboardMarkup
 	if len(kb) > 0 {
 		markup = kb[0]
@@ -76,12 +79,12 @@ func (s screens) draw(ctx context.Context, text string, kb []*models.InlineKeybo
 	}
 	if !s.plain {
 		err := call(text, opts(markup))
-		if !emojiRefused(err) || !hasCustomEmoji(text, markup) {
+		if !emojiRefused(err) || !hasCustom(text, markup) {
 			return err
 		}
 		s.LogFailure(ctx, slog.LevelWarn, "custom emoji refused, falling back to ordinary ones", err)
 	}
-	text, markup = plainForm(text, markup)
+	text, markup = PlainForm(text, markup)
 	return call(text, opts(markup))
 }
 

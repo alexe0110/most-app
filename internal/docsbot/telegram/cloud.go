@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
@@ -111,13 +112,13 @@ func deletedRemoteText(d docsbot.Deleted) string {
 	case d.OtherAccount:
 		text = fmt.Sprintf(textDeletedOtherAccount, cloudOf(d.Provider).Loc)
 	}
-	return iconTrash.tag() + " " + text
+	return emoji.Trash.Tag() + " " + text
 }
 
 // trashUnconfirmedText (HTML) is about a file in p that may still be there after
 // its document was deleted.
 func trashUnconfirmedText(p docsbot.Provider) string {
-	return iconWarn.tag() + " " + fmt.Sprintf(textTrashUnconfirmed, cloudOf(p).Loc)
+	return emoji.Warn.Tag() + " " + fmt.Sprintf(textTrashUnconfirmed, cloudOf(p).Loc)
 }
 
 func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard *models.InlineKeyboardMarkup) *models.InlineKeyboardMarkup {

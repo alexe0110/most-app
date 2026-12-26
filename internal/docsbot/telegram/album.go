@@ -12,6 +12,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/feedback"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
@@ -124,9 +125,9 @@ func albumText(st albumState, question string) string {
 	case n == 1:
 		parts = append(parts, pickerHead(st.pick))
 	case n > 1 && len(st.images) == n:
-		parts = append(parts, iconPhotos.tag()+" "+fmt.Sprintf(textAlbumHead, n, plural(n, pluralPhotoOne, pluralPhotoFew, pluralPhotoMany)))
+		parts = append(parts, emoji.Photos.Tag()+" "+fmt.Sprintf(textAlbumHead, n, plural(n, pluralPhotoOne, pluralPhotoFew, pluralPhotoMany)))
 	case n > 1:
-		parts = append(parts, iconFile.tag()+" "+fmt.Sprintf(textAlbumHead, n, plural(n, pluralFileOne, pluralFileFew, pluralFileMany)))
+		parts = append(parts, emoji.File.Tag()+" "+fmt.Sprintf(textAlbumHead, n, plural(n, pluralFileOne, pluralFileFew, pluralFileMany)))
 	}
 	if st.dups > 0 {
 		rest = append(rest, fmt.Sprintf(textAlbumDuplicates, st.dups))
@@ -177,7 +178,7 @@ func (d *docs) onGroupPick(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
-	text := iconPhotos.tag() + " <b>" + textChooseCategoryPhotos + "</b>"
+	text := emoji.Photos.Tag() + " <b>" + textChooseCategoryPhotos + "</b>"
 	d.out(b).Edit(ctx, chatID, msgID, text, categoryKeyboard(actCategoryGroup, id))
 }
 

@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // everyCategory is a catalog where each regular category has n documents.
@@ -205,7 +207,8 @@ func TestDocumentRows_warnIcon(t *testing.T) {
 	rows := documentRows([]docsbot.Document{ok, gone, failed}, "s", "1")
 
 	require.Equal(t, [][]string{{"Полис · PDF"}, {"Полис · PNG"}, {"ВНЖ"}}, buttonTexts(rows))
-	for i, icon := range []string{"", mostEmoji[iconWarn].id, mostEmoji[iconWarn].id} {
+	warn := emoji.Warn.On(models.InlineKeyboardButton{}).IconCustomEmojiID
+	for i, icon := range []string{"", warn, warn} {
 		require.Equal(t, icon, rows[i][0].IconCustomEmojiID)
 	}
 }
