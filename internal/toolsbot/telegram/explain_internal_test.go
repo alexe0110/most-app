@@ -4,8 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"html"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 
@@ -96,4 +100,46 @@ func TestFailureText(t *testing.T) {
 			require.Equal(t, tt.want, failureText(job, fmt.Errorf("wrapped: %w", tt.err)))
 		})
 	}
+}
+
+// A caption holds 1024 characters: the longest there is, of a cleaned file, fits.
+func TestCaption_fits(t *testing.T) {
+	// A field of each thing a sensitive one can give away.
+	kinds := []struct {
+		group convert.Group
+		key   string
+	}{
+		{convert.GroupLocation, "exif:GPSLatitude"}, {convert.GroupLocation, "exif:GPSImgDirection"},
+		{convert.GroupAuthor, "exif:Artist"}, {convert.GroupAuthor, "exif:OwnerName"},
+		{convert.GroupDevice, "exif:Model"}, {convert.GroupDevice, "exif:BodySerialNumber"},
+		{convert.GroupDevice, "exif:HostComputer"}, {convert.GroupDocument, "app:Template"},
+	}
+	types := []convert.FileType{
+		convert.FileJPEG, convert.FilePNG, convert.FileWebP, convert.FileHEIC,
+		convert.FilePDF, convert.FileDOCX, convert.FileXLSX, convert.FilePPTX,
+	}
+	tags := regexp.MustCompile(`</?b>`)
+	longest := 0
+	for _, typ := range types {
+		for _, a := range kinds {
+			for _, b := range kinds {
+				for _, c := range kinds {
+					before := convert.FileInfo{Type: typ}
+					for _, k := range append(kinds[:0:0], a, b, c) {
+						fields := slices.Repeat([]convert.Field{{Key: k.key, Sensitive: true}}, 400)
+						before.Groups = append(before.Groups, convert.GroupFields{Group: k.group, Fields: fields})
+					}
+					res := toolsbot.Result{
+						File:  toolsbot.File{Data: make([]byte, 19<<20), Pages: 500},
+						Found: toolsbot.Found{FileInfo: before}, Left: convert.FileInfo{Type: typ},
+					}
+
+					shown := html.UnescapeString(tags.ReplaceAllString(caption(action{op: toolsbot.OpFileClean}, res), ""))
+
+					longest = max(longest, len(utf16.Encode([]rune(shown))))
+				}
+			}
+		}
+	}
+	require.LessOrEqual(t, longest, 1024)
 }

@@ -81,6 +81,31 @@ func TestDelivery_unknown(t *testing.T) {
 	require.Equal(t, []string{"delivery_unknown", "done"}, e.outcomes())
 }
 
+// The progress message goes only after a delivery Telegram has confirmed, and the file
+// is uploaded once.
+func TestDelivery_progressStays(t *testing.T) {
+	for name, answer := range map[string]string{
+		"refused":   `{"ok":false,"error_code":400,"description":"Bad Request: file is wrong"}`,
+		"no answer": `{"ok":false,"error_code":502,"description":"Bad Gateway"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, photosOn()...)
+			e.send(e.picture(1, 20, 40))
+			e.api.answers["sendDocument"] = answer
+
+			e.tap(toPDF)
+
+			calls := map[string]int{}
+			for _, c := range e.api.all() {
+				calls[c.method]++
+			}
+			require.Equal(t, 1, calls["sendDocument"])
+			require.Zero(t, calls["deleteMessage"])
+			require.NotContains(t, e.live().text, "Готово")
+		})
+	}
+}
+
 // Whatever an operation is, it ends before its handler has to, so the user still gets
 // the outcome.
 func TestOperation_outOfTime(t *testing.T) {
