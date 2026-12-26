@@ -64,8 +64,9 @@ func TestRetiredButtons(t *testing.T) {
 		"conv:fmtjpeg", "conv:fmtpng", "conv:p:rotate", "conv:p:merge", "conv:q:%s:pdf", "conv:q:%s:c1", "conv:x", "conv:cl:%s",
 		"conv:kc:0123456789abcdef", "conv:ko:0123456789abcdef", "conv:save:0123456789abcdef", "conv:rp:0123456789abcdef",
 		"conv:rpy:0123456789abcdef", "conv:rpn:0123456789abcdef", "conv:", "conv:q", "conv:nonsense:\x00",
+		"conv::", "conv:album:x", "conv:ALB:x", "conv:DOC:%s", "conv:docs:%s",
 	}
-	shared := []string{"conv:doc:%s", "conv:i:%s", "conv:doc", "conv:i:missing"}
+	shared := []string{"conv:doc:%s", "conv:i:%s", "conv:doc", "conv:i:missing", "conv:i", "conv:doc:%s:extra:parts"}
 	for _, tools := range []string{"", "most_tools_dev_bot"} {
 		for _, data := range slices.Concat(own, shared) {
 			t.Run(fmt.Sprintf("%q, configured: %s", data, tools), func(t *testing.T) {
@@ -106,6 +107,39 @@ func TestRetiredButtons(t *testing.T) {
 			require.Empty(t, repo.Events)
 		})
 	}
+}
+
+// /convert with words after it is the same command, and it ends the feedback mode:
+// the next file is a document again.
+func TestConvert_leavesTheFeedbackMode(t *testing.T) {
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	b.ProcessUpdate(ctx, commandUpdate("feedback"))
+	convert := commandUpdate("convert")
+	convert.Message.Text += " pdf"
+
+	b.ProcessUpdate(ctx, convert)
+	requireMoved(t, "most_tools_dev_bot", last(sent.texts), last(sent.markups))
+	b.ProcessUpdate(ctx, pdfUpdate("f1", "u1"))
+
+	require.Len(t, repo.Docs, 1)
+	require.Empty(t, sent.copies)
+}
+
+// Nothing reaches a user who blocked the bot: no offer is counted and no document
+// changes.
+func TestRetiredButtons_blocked(t *testing.T) {
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	seedPending(repo, 1)
+	before := maps.Clone(repo.Docs)
+	sent.forbidden = true
+
+	b.ProcessUpdate(ctx, dataCallback("conv:compress"))
+	b.ProcessUpdate(ctx, commandUpdate("convert"))
+
+	require.Empty(t, repo.Events)
+	require.Equal(t, before, repo.Docs)
 }
 
 // A document that the converter once made or replaced is a document like any other.

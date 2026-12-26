@@ -63,6 +63,9 @@ type convHarness struct {
 	// dropDocs makes sendDocument close the connection instead of answering (after
 	// recording the upload): the file may have been delivered.
 	dropDocs bool
+	// onDocument, when set, is called after an upload is recorded, before it is
+	// answered.
+	onDocument func(r *http.Request)
 	// onEdit, when set, is called with the reply markup of every editMessageText before
 	// it is answered.
 	onEdit func(markup string)
@@ -128,6 +131,9 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			h.mu.Lock()
 			fail, drop := h.failDocs, h.dropDocs
 			h.mu.Unlock()
+			if h.onDocument != nil {
+				h.onDocument(r)
+			}
 			if drop {
 				panic(http.ErrAbortHandler)
 			}

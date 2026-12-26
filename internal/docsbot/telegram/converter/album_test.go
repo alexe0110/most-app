@@ -162,6 +162,8 @@ func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
 		{"canceled download", false, func(h *convHarness) { h.downloadErr = context.Canceled }, 0, converter.TextDownloadFailed},
 		{"refused delivery", false, refused, 1, converter.TextSendFailed},
 		{"refused delivery, photos saved meanwhile", true, refused, 1, converter.TextSendFailed},
+		{"the user blocked the bot", false, func(h *convHarness) { h.failDocs = http.StatusForbidden }, 1, converter.TextSendFailed},
+		{"flood limit", false, func(h *convHarness) { h.failDocs = http.StatusTooManyRequests }, 1, converter.TextSendFailed},
 		{"no answer: the PDF may have been delivered", false, unanswered, 1, unsure},
 		{"no answer, photos saved meanwhile", true, unanswered, 1, unsure},
 		{"an error of the server says nothing about the delivery", false, broken, 1, unsure},
@@ -290,6 +292,105 @@ func TestConvertAlbum_eventFailureChangesNothing(t *testing.T) {
 
 	require.Len(t, h.docs, 1)
 	require.Empty(t, h.repo.Docs)
+}
+
+// A press that arrives while the PDF is being made or sent: what was saved one by
+// one meanwhile survives the clean-up, and a second tap makes no second PDF.
+func TestConvertAlbum_pressesWhileTheWorkRuns(t *testing.T) {
+	stages := map[string]func(h *convHarness, press func()){
+		"while the photos are fetched": func(h *convHarness, press func()) { h.onEdit = func(string) { press() } },
+		"while the PDF is uploaded":    func(h *convHarness, press func()) { h.onDocument = func(*http.Request) { press() } },
+	}
+	for stage, at := range stages {
+		for _, save := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, saving one by one: %t", stage, save), func(t *testing.T) {
+				t.Parallel()
+				h, ft := albumHarness(t)
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				for n := 1; n <= 2; n++ {
+					h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+				}
+				ft.Fire()
+				pick := regexp.MustCompile(`d:gpk:([^"]+)"`).FindStringSubmatch(h.albumMarkup())
+				require.NotNil(t, pick)
+				tap := onOffer(albumToken.FindString(h.albumMarkup()))
+				pressed := false
+				at(h, func() {
+					if pressed {
+						return
+					}
+					pressed = true
+					if !save {
+						h.bot.ProcessUpdate(ctx, tap)
+						return
+					}
+					h.bot.ProcessUpdate(ctx, callbackOn("d:gpk:"+pick[1], 5))
+					h.bot.ProcessUpdate(ctx, callbackOn("d:ga:"+pick[1]+":passport", 5))
+				})
+
+				h.bot.ProcessUpdate(ctx, tap)
+
+				require.True(t, pressed)
+				require.Len(t, h.docs, 1, "one PDF")
+				require.Equal(t, []string{"img01", "img02"}, h.downloads)
+				require.Equal(t, 1, converted(h))
+				if !save {
+					require.Empty(t, h.repo.Docs)
+					return
+				}
+				require.Len(t, h.repo.Docs, 2)
+				for _, d := range h.repo.Docs {
+					require.Equal(t, docsbot.StatusSaved, d.Status)
+				}
+			})
+		}
+	}
+}
+
+// The handler is cancelled while the upload waits for its answer: the PDF may have
+// arrived, so the originals stay.
+func TestConvertAlbum_cancelledDeliveryKeepsOriginals(t *testing.T) {
+	t.Parallel()
+	h, ft := albumHarness(t)
+	ctx, cancel := context.WithCancel(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID))
+	defer cancel()
+	for n := 1; n <= 2; n++ {
+		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+	}
+	ft.Fire()
+	answer := make(chan struct{})
+	h.onDocument = func(*http.Request) {
+		cancel()
+		<-answer
+	}
+	t.Cleanup(func() { close(answer) }) // runs before the server is closed
+
+	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
+
+	require.Len(t, h.repo.Docs, 2)
+	require.Zero(t, converted(h))
+}
+
+// The PDF is delivered but the originals cannot be removed: they stay waiting for a
+// category, and the PDF can still be saved.
+func TestConvertAlbum_discardFailureKeepsTheResultSavable(t *testing.T) {
+	t.Parallel()
+	h, ft := albumHarness(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	for n := 1; n <= 2; n++ {
+		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
+	}
+	ft.Fire()
+	h.repo.DiscardAlbumErr = errors.New("db down")
+
+	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
+
+	require.Len(t, h.docs, 1)
+	require.Len(t, h.repo.Docs, 2)
+	token := resultToken.FindStringSubmatch(h.docMarkups[0])
+	require.NotNil(t, token)
+	h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token[1], 7))
+	require.Len(t, h.repo.Docs, 3)
 }
 
 // onOffer is a press on the offer of an album, whose message has its button.

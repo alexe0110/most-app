@@ -83,6 +83,19 @@ func TestSave_refusals(t *testing.T) {
 				h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, TgFileUniqueID: fmt.Sprintf("p%d", i)})
 			}
 		}, "Этот файл я не сохранил: сначала выбери категорию"},
+		{"the quota of documents", func(h *convHarness) {
+			for i := range docsbot.MaxDocumentsPerUser {
+				h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, TgFileUniqueID: fmt.Sprintf("q%d", i)})
+			}
+		}, "это максимум"},
+		{"too many files within a minute", func(h *convHarness) {
+			for i := range 30 {
+				h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, TgFileUniqueID: fmt.Sprintf("r%d", i), CreatedAt: time.Now()})
+			}
+		}, "слишком много сразу"},
+		{"the account is deleted", func(h *convHarness) {
+			h.repo.GoneUsers = map[docsbot.UserID]bool{docsbottest.TestUserID: true}
+		}, "Что-то пошло не так"},
 		{"already a document", func(h *convHarness) {
 			h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatWork, TgFileUniqueID: "res-uniq-0"})
 		}, "Уже есть в твоих документах."},
@@ -98,6 +111,28 @@ func TestSave_refusals(t *testing.T) {
 
 			require.Contains(t, h.lastText(), tt.says)
 			require.Len(t, h.repo.Docs, before)
+		})
+	}
+}
+
+// A press of another Telegram user neither saves the PDF nor drops the choice of its
+// owner.
+func TestSave_anotherUsersPress(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"sv", "skip"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			h, token := madePDF(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			stranger := callbackOn("conv:"+action+":"+token, 7)
+			stranger.CallbackQuery.From.ID = testUser + 1
+
+			h.bot.ProcessUpdate(ctx, stranger)
+
+			require.Equal(t, converter.TextResultOld, h.lastText())
+			require.Empty(t, h.repo.Docs)
+			h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token, 7))
+			require.Len(t, h.repo.Docs, 1)
 		})
 	}
 }
