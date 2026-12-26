@@ -39,7 +39,8 @@ func copyFile(doc docsbot.Document) (folder, name string, ok bool) {
 // or there is nothing to show.
 func findCopyButton(card docsbot.Card) (models.InlineKeyboardButton, bool) {
 	doc := card.Doc
-	unsynced := doc.SyncStatus == docsbot.SyncFailed &&
+	// The line about another account stands in for the one about the sync.
+	unsynced := !card.OtherAccount && doc.SyncStatus == docsbot.SyncFailed &&
 		(doc.SyncReason == docsbot.SyncReasonUncertain || doc.SyncReason == docsbot.SyncReasonManual)
 	byHand := doc.BackupReason == docsbot.BackupReasonManual || doc.InDrive() && (card.Unverified || unsynced)
 	_, _, ok := copyFile(doc)
@@ -83,12 +84,23 @@ func copyNotes(card docsbot.Card) string {
 		title = textCopyTitleUnknown
 		notes = append(notes, textCopyMaybe)
 	}
-	if doc.SyncReason == docsbot.SyncReasonUncertain {
-		notes = append(notes, textCopyChangeUnknown)
+	syncNote := ""
+	if doc.SyncStatus == docsbot.SyncFailed {
+		switch doc.SyncReason {
+		case docsbot.SyncReasonUncertain:
+			syncNote = textCopyChangeUnknown
+		case docsbot.SyncReasonManual:
+			syncNote = textCopyUnmatched
+		}
+	}
+	if syncNote != "" {
+		notes = append(notes, syncNote)
 	}
 	switch {
-	case card.Unverified:
+	case card.Unverified && syncNote != "": // it asks to check the file already
 		notes = append(notes, textCopyUnverified)
+	case card.Unverified:
+		notes = append(notes, textCopyUnverified+" "+textCopyCheck)
 	case card.OtherAccount && unknown:
 		notes = append(notes, textUploadOtherAccount)
 	case card.OtherAccount:

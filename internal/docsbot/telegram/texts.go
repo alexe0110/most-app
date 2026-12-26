@@ -202,7 +202,12 @@ const (
 	textCopyMaybe        = "Возможно, копия уже там."
 	// textCopyChangeUnknown: the last change of the file may have landed or not.
 	textCopyChangeUnknown = "Последнее изменение файла не подтверждено. Проверь копию вручную."
+	// textCopyUnmatched: the file at the path was not confirmed as the document's,
+	// or a change was not applied to it; which of the two is not recorded.
+	textCopyUnmatched = "Не удалось подтвердить, что файл совпадает с документом. Проверь его вручную."
 	// textCopyUnverified claims no copy: the upload may be of unknown outcome.
+	// textCopyCheck follows it unless a note above asks for the same.
+	textCopyCheck        = "Проверь файл вручную."
 	textCopyUnverified   = "Не удалось подтвердить аккаунт, в который загружал файл."
 	textCopyOtherAccount = "Копия в другом аккаунте, не в подключённом."
 	textCopyFile         = "Папка «%s»\nИмя файла\n<code>%s</code>"                                      // folder, name
