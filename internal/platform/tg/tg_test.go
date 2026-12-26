@@ -99,8 +99,9 @@ func TestBot_Download_getFileTooBig(t *testing.T) {
 	require.ErrorIs(t, err, ErrFileTooLarge)
 }
 
-// A failed download must not carry the download link, which holds the bot token.
-func TestBot_Download_errorsDoNotLeakToken(t *testing.T) {
+// A failed download must not carry the download link, which holds the bot token
+// and the file path, nor what Telegram said about the file.
+func TestBot_Download_errorsArePrivate(t *testing.T) {
 	drop := func(w http.ResponseWriter, _ *http.Request) {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err == nil {
@@ -113,6 +114,9 @@ func TestBot_Download_errorsDoNotLeakToken(t *testing.T) {
 		file    http.HandlerFunc
 	}{
 		{"getFile connection dropped", drop, fileBody(1)},
+		{"getFile answer cut short", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_id":"secret-id","file_path":"secret-path.jpg"`)
+		}, fileBody(1)},
 		{"getFile bad status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, fileBody(1)},
 		{"file connection dropped", fileInfo(1), drop},
 		{"file bad status", fileInfo(1), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }},
@@ -125,6 +129,7 @@ func TestBot_Download_errorsDoNotLeakToken(t *testing.T) {
 
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), testToken)
+			require.NotContains(t, err.Error(), "secret")
 		})
 	}
 }

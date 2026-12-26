@@ -135,6 +135,9 @@ func (b *Bot) DownloadLimited(ctx context.Context, fileID string, limit int) (da
 		if strings.Contains(strings.ToLower(err.Error()), "too big") {
 			return nil, "", ErrFileTooLarge
 		}
+		if !IsRefusal(err) { // the SDK quotes an answer it cannot decode, file id and path in it
+			err = PrivateAPIError("getFile", err)
+		}
 		return nil, "", fmt.Errorf("get file: %w", err)
 	}
 	if file.FileSize > int64(limit) {
@@ -147,10 +150,10 @@ func (b *Bot) DownloadLimited(ctx context.Context, fileID string, limit int) (da
 	}
 	resp, err := b.http.Do(req)
 	if err != nil {
-		// The download URL embeds the bot token; redact it before it can be logged.
+		// The download URL embeds the bot token and the file path: keep the cause without it.
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			ue.URL = strings.ReplaceAll(ue.URL, b.cfg.Token, "***")
+			err = ue.Err
 		}
 		return nil, "", fmt.Errorf("download file: %w", err)
 	}
