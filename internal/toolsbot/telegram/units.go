@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,7 +38,7 @@ func pageLimit(n int) string { return counted(n, unitPageFew, unitPageMany, unit
 func files(n int) string { return counted(n, unitFileOne, unitFileFew, unitFileMany) }
 
 // fileLimit is a number of files after «до»: «20 файлов», «21 файла».
-func fileLimit(n int) string { return counted(n, unitFileFew, unitFileMany, unitFileMany) }
+func fileLimit() string { return counted(maxDraftFiles, unitFileFew, unitFileMany, unitFileMany) }
 
 // waitText is how long to wait, after «подожди»: «10 секунд», «1 секунду». It is
 // rounded up: a user who comes back in time must not be early.
@@ -49,6 +50,28 @@ func waitText(d time.Duration) string {
 // minutes is a period in whole minutes after «через»: «15 минут».
 func minutes(d time.Duration) string {
 	return counted(int(d/time.Minute), unitMinuteOne, unitMinuteFew, unitMinuteMany)
+}
+
+// shortPages is a number of pages among other facts: «4 стр.».
+func shortPages(n int) string { return fmt.Sprintf("%d\u00a0%s", n, unitPageShort) }
+
+// dimensions is the size of a picture in pixels: «1600×1200».
+func dimensions(w, h int) string { return fmt.Sprintf("%d×%d", w, h) }
+
+// facts joins what is known about a file into one line: «PDF · 4 стр. · 620 КБ».
+func facts(known ...string) string {
+	return strings.Join(slices.DeleteFunc(known, func(s string) bool { return s == "" }), " · ")
+}
+
+// kilobytes is a limit in kilobytes: «300 КБ».
+func kilobytes(kb int) string { return fmt.Sprintf("%d\u00a0%s", kb, unitKilobyte) }
+
+// targetSize is a size to compress to, in bytes, as it was chosen: «2 МБ», «300 КБ».
+func targetSize(n int) string {
+	if n%(1<<20) == 0 {
+		return megabytes(n)
+	}
+	return kilobytes(n >> 10)
 }
 
 // megabytes is a limit in whole megabytes: «20 МБ».

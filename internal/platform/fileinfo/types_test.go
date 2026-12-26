@@ -40,6 +40,6 @@ func TestTypes_named(t *testing.T) {
 	for ft, ext := range exts {
 		require.Equal(t, ext, Ext(ft))
 		require.Equal(t, ft, DeclaredType("", "a."+ext), "the extension reads back")
-		require.NotEmpty(t, typeName(ft))
+		require.NotEmpty(t, TypeName(ft))
 	}
 }

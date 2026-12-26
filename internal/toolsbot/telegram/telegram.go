@@ -3,12 +3,14 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"html"
 	"log/slog"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
@@ -24,6 +26,8 @@ type Deps struct {
 	// FilesBot is the username of Most Files, where a result can be taken to keep;
 	// empty: nothing leads there.
 	FilesBot string
+	// CustomEmoji draws the icons with Most Emoji; false: with ordinary emoji.
+	CustomEmoji bool
 	// AlbumTimer times the end of an album: tg.Bot.AfterFunc, which shutdown
 	// waits for; nil: time.AfterFunc.
 	AlbumTimer tg.AfterFunc
@@ -47,7 +51,7 @@ func Register(b *bot.Bot, deps Deps) {
 	h := &handlers{Deps: deps, texts: answersFor(deps.Svc.Operations()), albums: newAlbums(deps.AlbumTimer), dialogs: newDialogs(), arrived: newArrivals()}
 	for cmd, text := range map[string]string{
 		"help": h.texts.help, "privacy": fmt.Sprintf(textPrivacy, minutes(draftTTL), minutes(arrivalTTL)),
-		"support": fmt.Sprintf(textSupport, deps.Support),
+		"support": fmt.Sprintf(textSupport, html.EscapeString(deps.Support)),
 	} {
 		b.RegisterHandlerMatchFunc(owns(isCommand(cmd)), h.reply(text))
 	}
@@ -130,12 +134,13 @@ func (h *handlers) reply(text string) bot.HandlerFunc {
 	}
 }
 
-// send posts text, returns the id of the message (0 if it failed) and logs a failure without the user in it, as /privacy says:
+// send posts a screen (HTML) with at most one keyboard, returns the id of the message (0
+// if it failed) and logs a failure without the user in it, as /privacy says:
 // the SDK quotes an answer it cannot decode, and Telegram answers with the message
 // and its chat. A refusal has only Telegram's description of what is wrong.
-func (h *handlers) send(ctx context.Context, b *bot.Bot, chat int64, text string, opts ...tg.MsgOpt) int {
+func (h *handlers) send(ctx context.Context, b *bot.Bot, chat int64, text string, kb ...*models.InlineKeyboardMarkup) int {
 	out := h.out(b)
-	id, err := out.TrySend(ctx, chat, text, opts...)
+	id, err := out.TrySend(ctx, chat, text, kb...)
 	if err != nil && !tg.IsRefusal(err) {
 		err = tg.PrivateAPIError("sendMessage", err)
 	}
@@ -148,4 +153,6 @@ func (h *handlers) onDeadButton(ctx context.Context, b *bot.Bot, u *models.Updat
 	h.out(b).Answer(ctx, u.CallbackQuery.ID, tg.WithToast(toastDeadButton))
 }
 
-func (h *handlers) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, h.Log) }
+func (h *handlers) out(b *bot.Bot) emoji.Screens {
+	return emoji.NewScreens(tg.NewSender(b, h.Log), h.CustomEmoji)
+}

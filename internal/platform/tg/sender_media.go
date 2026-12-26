@@ -77,11 +77,14 @@ type Document struct {
 }
 
 // TrySendDocument uploads a file with a caption, with the keyboard of
-// WithKeyboard, and returns the message id.
+// WithKeyboard and WithHTML for the caption, and returns the message id.
 func (s Sender) TrySendDocument(ctx context.Context, chatID int64, doc Document, caption string, opts ...MsgOpt) (int, error) {
 	o := collect(opts)
 	params := &bot.SendDocumentParams{
 		ChatID: chatID, Caption: caption, Document: &models.InputFileUpload{Filename: doc.Name, Data: bytes.NewReader(doc.Data)},
+	}
+	if o.html {
+		params.ParseMode = models.ParseModeHTML
 	}
 	if o.kb != nil {
 		params.ReplyMarkup = o.kb

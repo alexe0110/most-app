@@ -22,7 +22,7 @@ const (
 func TestDraft_concurrentTaps(t *testing.T) {
 	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
-	tapped := e.press(e.live(), "PDF")
+	tapped := e.press(e.live(), toPDF)
 
 	var taps sync.WaitGroup
 	for range 16 {
@@ -57,7 +57,7 @@ func TestDraft_tapAgainstPhoto(t *testing.T) {
 	for range 20 {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
-		tapped, more := e.press(e.live(), "PDF"), e.picture(2, 20, 40)
+		tapped, more := e.press(e.live(), toPDF), e.picture(2, 20, 40)
 
 		var both sync.WaitGroup
 		both.Go(func() { e.send(tapped) })
@@ -94,7 +94,7 @@ func TestDraft_replacedWhileRunning(t *testing.T) {
 				e := newEnv(t, photosOn()...)
 				e.send(e.picture(1, 20, 40))
 				e.files.err = tt.broken
-				letGo := blocked(t, e, "PDF")
+				letGo := blocked(t, e, toPDF)
 				progress := e.live()
 				e.send(e.picture(2, 40, 20))
 				menu := e.last()
@@ -124,8 +124,8 @@ func TestDraft_photoWhileFailureShown(t *testing.T) {
 		{"a failure", func(e *env) { e.files.data["file-id-1"] = []byte("text") }, "editMessageText", 2, "В PDF будет 2\u00a0страницы", "unsupported"},
 		{"nobody knows if the file has arrived", func(e *env) {
 			e.api.answers["sendDocument"] = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
-		}, "editMessageText", 2, "Что сделать с картинкой?", "delivery_unknown"},
-		{"the file itself", func(*env) {}, "sendDocument", 1, "Что сделать с картинкой?", "done"},
+		}, "editMessageText", 2, "Что сделать с фото?", "delivery_unknown"},
+		{"the file itself", func(*env) {}, "sendDocument", 1, "Что сделать с фото?", "done"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestDraft_photoWhileFailureShown(t *testing.T) {
 				}
 			}
 
-			e.tap("PDF")
+			e.tap(toPDF)
 
 			require.Equal(t, []string{tt.outcome}, e.outcomes())
 			require.Contains(t, e.live().text, tt.want)
@@ -154,27 +154,27 @@ func TestDraft_againWhileSending(t *testing.T) {
 	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	e.api.on["sendDocument"] = func(r *http.Request) {
-		e.send(e.press(posted{id: 101, buttons: buttonsOf(r)}, "Ещё раз"))
+		e.send(e.press(posted{id: 101, buttons: buttonsOf(r)}, again))
 		require.Equal(t, "Уже обрабатываю. Остановить — /cancel", e.toast())
 	}
 
-	e.tap("PDF")
+	e.tap(toPDF)
 
 	require.Equal(t, []string{"done"}, e.outcomes())
-	require.Equal(t, "Готово, файл ниже.", e.messages()[0].text)
+	require.Len(t, e.messages(), 1, "the progress message has gone")
 	require.Equal(t, e.result(), e.live())
-	e.tap("Ещё раз")
-	require.Equal(t, []string{"PDF", "Отмена"}, labels(e.live()))
+	e.tap(again)
+	require.Equal(t, []string{toPDF, "Отмена"}, labels(e.live()))
 }
 
 func TestDraft_againAfterExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
-		e.tap("PDF")
+		e.tap(toPDF)
 		time.Sleep(15*time.Minute + time.Second)
 
-		e.tap("Ещё раз")
+		e.tap(again)
 
 		require.Equal(t, gone, e.toast())
 	})
@@ -202,7 +202,7 @@ func TestDraft_photoDeliveredTwice(t *testing.T) {
 	e.send(u)
 
 	require.Len(t, e.api.all(), 1)
-	e.send(e.press(menu, "PDF"))
+	e.send(e.press(menu, toPDF))
 	require.Equal(t, []string{"done"}, e.outcomes())
 }
 
@@ -273,6 +273,7 @@ func TestAlbum_latePartOfRefused(t *testing.T) {
 // The second tap on a button does nothing: no download, no message, no operation.
 func TestDraft_doubleTap(t *testing.T) {
 	pdf := func(e *env) { e.send(e.pdf(1, 100, 110)) }
+	picture := func(e *env) { e.send(e.file(1, "a.png", "image/png", fixture(e.t, "text.png"), 3*mb)) }
 	tests := []struct {
 		name   string
 		send   func(*env)
@@ -284,6 +285,11 @@ func TestDraft_doubleTap(t *testing.T) {
 		{"keep", pdf, nil, keep},
 		{"drop", pdf, nil, drop},
 		{"back", pdf, []string{"Повернуть"}, "Назад"},
+		{"compress", picture, nil, compress},
+		{"a size", picture, []string{compress}, "1\u00a0МБ"},
+		{"a size of one's own", picture, []string{compress}, ownSize},
+		{"a format", picture, []string{compress, "1\u00a0МБ"}, "PNG"},
+		{"back to the sizes", picture, []string{compress, "1\u00a0МБ"}, "Назад"},
 		{"merge", func(e *env) { pdf(e); e.send(e.pdf(2, 100)) }, nil, "Склеить"},
 		{"info", pdf, nil, info},
 		{"clean", func(e *env) { e.document("word.pdf") }, nil, clean},

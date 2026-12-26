@@ -24,16 +24,17 @@ func TestChoicesFor(t *testing.T) {
 		ops   toolsbot.Operations
 		want  []string // the codes
 	}{
-		{"a small one", []source{{size: 1000}}, all, []string{"pdf"}},
-		{"of an unknown size", []source{{}}, all, []string{"pdf", "c1", "c2", "c5"}},
-		{"exactly a target", []source{{size: 2 << 20}}, all, []string{"pdf", "c1"}},
-		{"over a target", []source{{size: 2<<20 + 1}}, all, []string{"pdf", "c1", "c2"}},
-		{"a large WebP", []source{{size: 6 << 20, typ: webp}}, images, []string{"pdf", "jpg", "c1", "c2", "c5"}},
+		{"a small one", []source{{size: 2000}}, all, []string{"pdf", "size"}},
+		{"too small to compress", []source{{size: 1 << 10}}, all, []string{"pdf"}},
+		{"of an unknown size", []source{{}}, all, []string{"pdf", "size"}},
+		{"exactly a target", []source{{size: 2 << 20}}, all, []string{"pdf", "size"}},
+		{"over a target", []source{{size: 2<<20 + 1}}, all, []string{"pdf", "size"}},
+		{"a large WebP", []source{{size: 6 << 20, typ: webp}}, images, []string{"pdf", "size", "jpg"}},
 		{"several", []source{{size: 6 << 20, typ: webp}, {}}, all, []string{"pdf"}},
-		{"compression only", []source{{typ: webp}}, toolsbot.Operations{toolsbot.OpCompress}, []string{"c1", "c2", "c5"}},
+		{"compression only", []source{{typ: webp}}, toolsbot.Operations{toolsbot.OpCompress}, []string{"size"}},
 		{"nothing fits", []source{{size: 1000}}, toolsbot.Operations{toolsbot.OpCompress, toolsbot.OpWebPJPG}, nil},
 		{"everything is off", []source{{typ: webp}}, nil, nil},
-		{"an image with everything on", []source{{size: 3 << 20, typ: webp}}, all, []string{"pdf", "jpg", "c1", "c2", "info", "clean"}},
+		{"an image with everything on", []source{{size: 3 << 20, typ: webp}}, all, []string{"pdf", "size", "jpg", "info", "clean"}},
 		{"a photo has no metadata", []source{{size: 1000}}, all, []string{"pdf"}},
 		{"a PDF", []source{{kind: kindPDF, typ: pdf}}, all, []string{"rot", "keep", "drop", "info", "clean"}},
 		{"a PDF of one page", []source{{kind: kindPDF, typ: pdf, pages: 1}}, all, []string{"rot", "info", "clean"}},
@@ -52,7 +53,7 @@ func TestChoicesFor(t *testing.T) {
 				if a, ok := actionOf(c.code); ok {
 					require.Equal(t, c.code, a.code(), "the code names the action")
 				} else {
-					require.Contains(t, []string{codeRotate, codeKeep, codeDrop}, c.code, "it asks for more")
+					require.Contains(t, []string{codeRotate, codeKeep, codeDrop, codeSize}, c.code, "it asks for more")
 				}
 			}
 			require.Equal(t, tt.want, codes)
@@ -60,9 +61,18 @@ func TestChoicesFor(t *testing.T) {
 			// docs/texts.md: how wide a button may be, by the number in its row.
 			d := draft{files: tt.files, token: tg.NewToken()}
 			rows := menuKeyboard(d, tt.ops).InlineKeyboard
-			for _, kb := range []*models.InlineKeyboardMarkup{rotateKeyboard(d.token), infoKeyboard(d.token, true)} {
+			for _, kb := range []*models.InlineKeyboardMarkup{
+				rotateKeyboard(d.token), infoKeyboard(d.token, true), sizeKeyboard(d), formatKeyboard(d.token), backKeyboard(d.token),
+			} {
 				rows = append(rows, kb.InlineKeyboard...)
 			}
+			primary := 0
+			for _, row := range menuKeyboard(d, tt.ops).InlineKeyboard {
+				for _, b := range row {
+					primary += len(b.Style) / len(stylePrimary)
+				}
+			}
+			require.LessOrEqual(t, primary, 1, "one main action at most")
 			for _, row := range rows {
 				width := map[int]int{1: 25, 2: 15, 3: 10}[len(row)]
 				for _, b := range row {
@@ -105,10 +115,12 @@ func TestResultKeyboard(t *testing.T) {
 				require.Nil(t, kb)
 				return
 			}
-			require.Len(t, kb.InlineKeyboard, 1)
 			var codes []string
-			for _, b := range kb.InlineKeyboard[0] {
-				require.LessOrEqual(t, utf8.RuneCountInString(b.Text), maxPairedText)
+			for _, row := range kb.InlineKeyboard {
+				require.Len(t, row, 1)
+				b := row[0]
+				require.LessOrEqual(t, utf8.RuneCountInString(b.Text), 25)
+				require.Empty(t, b.IconCustomEmojiID, "nothing would replace a refused one")
 				require.LessOrEqual(t, len(b.CallbackData), 64, "the limit of Telegram")
 				code, _, ok := parseButton(b.CallbackData)
 				require.True(t, ok)

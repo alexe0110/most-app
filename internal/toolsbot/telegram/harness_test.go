@@ -29,8 +29,16 @@ import (
 
 const (
 	userTg  = int64(700100200300) // no timestamp or duration in a log contains it
-	support = "support@most.example"
+	support = "https://most.example/support?a=1&b=2"
 	token   = "123:abc"
+)
+
+// Buttons that most of the tests press.
+const (
+	toPDF    = "В PDF"
+	compress = "Сжать"
+	ownSize  = "Свой размер"
+	again    = "Обработать ещё"
 )
 
 // files is the download of Telegram: the bytes by file id.
@@ -82,6 +90,7 @@ type env struct {
 	download tg.FileDownloader  // nil: the bot's own, over the fake API
 	conv     toolsbot.Converter // nil: the real engine
 	filesBot string             // the username of Most Files; "": nothing leads there
+	custom   bool               // custom emoji are on; off, the texts are easier to read
 }
 
 // newEnv is the bot with the given operations allowed.
@@ -126,7 +135,7 @@ func (e *env) restart() {
 		conv = e.conv
 	}
 	svc := toolsbot.NewService(toolsbot.Ports{Files: telegram.Files{D: download}, Converter: conv, Media: e.media}, e.ops)
-	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc, Support: support, FilesBot: e.filesBot, AlbumTimer: b.AfterFunc})
+	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc, Support: support, FilesBot: e.filesBot, CustomEmoji: e.custom, AlbumTimer: b.AfterFunc})
 	e.bot = b
 }
 
@@ -152,9 +161,11 @@ func (b *syncBuffer) String() string {
 func (e *env) messages() []posted {
 	e.api.mu.Lock()
 	defer e.api.mu.Unlock()
-	out := make([]posted, len(e.api.chat))
-	for i, m := range e.api.chat {
-		out[i] = *m
+	var out []posted
+	for _, m := range e.api.chat {
+		if !m.deleted {
+			out = append(out, *m)
+		}
 	}
 	return out
 }
@@ -304,7 +315,7 @@ func (e *env) file(msg int, name, mime string, data []byte, size int) *models.Up
 // picture is a message with a photo of w×h pixels.
 func (e *env) picture(msg, w, h int) *models.Update {
 	u := e.file(msg, "", "", testJPEG(e.t, w, h), 0)
-	u.Message.Photo = []models.PhotoSize{{FileID: "thumbnail"}, {FileID: u.Message.Document.FileID, FileSize: 1000}}
+	u.Message.Photo = []models.PhotoSize{{FileID: "thumbnail"}, {FileID: u.Message.Document.FileID, FileSize: 1000, Width: w, Height: h}}
 	u.Message.Document = nil
 	return u
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/handoff"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
@@ -49,7 +50,7 @@ func (h *handlers) onStart(ctx context.Context, b *bot.Bot, u *models.Update) {
 		h.Log.InfoContext(ctx, "started from another bot", "source", l.source, "task", l.task, "offered", len(allowed) > 0)
 		if len(allowed) > 0 {
 			h.arrived.mark(u.Message.From.ID, l.source)
-			text = fmt.Sprintf(textStartTask, helpLines(allowed), wanted(allowed))
+			text = fmt.Sprintf(textStartTask, invited(allowed), startLines(allowed))
 		}
 	}
 	h.send(ctx, b, u.Message.Chat.ID, text)
@@ -64,9 +65,9 @@ func (h *handlers) onKeepIt(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	h.Log.InfoContext(ctx, "way to another bot asked", "target", "files")
 	h.out(b).Answer(ctx, u.CallbackQuery.ID)
-	h.send(ctx, b, chatOf(u.CallbackQuery), textToFiles, tg.WithKeyboard(&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+	h.send(ctx, b, chatOf(u.CallbackQuery), fmt.Sprintf(textToFiles, emoji.Inbox.Tag()), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 		{{Text: btnOpenFiles, URL: handoff.Link(h.FilesBot, handoff.ToolsSave)}},
-	}}))
+	}})
 }
 
 // arrivals remembers which bot a user came from until their first result, so that the

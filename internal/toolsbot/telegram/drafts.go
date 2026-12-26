@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -19,7 +20,7 @@ type phase int
 const (
 	phaseOpen    phase = iota // takes files and waits for an action
 	phaseRunning              // an operation works on it
-	phaseDone                 // the result was sent; «Ещё раз» opens it again
+	phaseDone                 // the result was sent; «Обработать ещё» opens it again
 )
 
 // step is what an open draft shows the user.
@@ -31,7 +32,21 @@ const (
 	stepKeep               // the question which pages to keep: the next text answers it
 	stepDrop               // the same about the pages to remove
 	stepInfo               // «О файле», with buttons of its own
+	stepSize               // the sizes to compress to
+	stepCustom             // the question about a size of the user's own: the next text answers it
+	stepFormat             // the formats to compress a PNG in
 )
+
+// asks reports whether the next text answers the step.
+func (s step) asks() bool { return s == stepKeep || s == stepDrop || s == stepCustom }
+
+// before is where «Назад» leads.
+func (s step) before() step {
+	if s == stepCustom || s == stepFormat {
+		return stepSize
+	}
+	return stepMenu
+}
 
 // message is one of the bot's with live buttons.
 type message struct {
@@ -46,6 +61,7 @@ type draft struct {
 	files []source // of one kind, by message id; never empty
 	phase phase
 	step  step // of phaseOpen
+	limit int  // of stepFormat: the size to compress to, in bytes
 	// token is in the data of the draft's live buttons. Each change of the draft
 	// makes a new one, so a button acts only on what its message described, and a
 	// second tap finds nothing. It is random: a counter would repeat after a
@@ -54,6 +70,10 @@ type draft struct {
 	msg   message     // with the live buttons
 	stale *time.Timer // forgets the draft, see put
 }
+
+// asksFormat reports whether there is a format to choose when compressing: a PNG may
+// stay one, anything else becomes a JPG.
+func (d draft) asksFormat() bool { return len(d.files) == 1 && d.files[0].typ == convert.FilePNG }
 
 func (d draft) bytes() int64 {
 	var sum int64

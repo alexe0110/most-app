@@ -39,9 +39,10 @@ type Job struct {
 	// so it is the Telegram id; it is never logged.
 	User      string
 	Operation Operation
-	Files     []string // Telegram file ids; for a PDF in the order of the pages
-	MaxBytes  int      // the size to compress to
-	Degrees   int      // to rotate by, clockwise
+	Files     []string       // Telegram file ids; for a PDF in the order of the pages
+	MaxBytes  int            // the size to compress to
+	Format    convert.Format // to compress in
+	Degrees   int            // to rotate by, clockwise
 	Pages     PageSelection
 }
 
@@ -155,7 +156,7 @@ func (s *Service) produce(ctx context.Context, job Job, sources [][]byte, res *R
 	case OpPhotoPDF:
 		res.File, err = s.conv.PhotosToPDF(ctx, sources)
 	case OpCompress:
-		res.File, err = s.conv.Compress(ctx, sources[0], job.MaxBytes)
+		res.File, err = s.conv.Compress(ctx, sources[0], job.MaxBytes, job.Format)
 		res.Missed = len(res.Data) > job.MaxBytes
 	case OpWebPJPG:
 		res.File, err = s.conv.ToJPG(ctx, sources[0])

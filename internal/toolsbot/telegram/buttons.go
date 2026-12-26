@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
@@ -29,6 +30,10 @@ const (
 	codeRotate = "rot"
 	codeKeep   = "keep"
 	codeDrop   = "drop"
+	codeSize   = "size"
+	codeCustom = "own"
+	codeAsJPG  = "asjpg"
+	codeAsPNG  = "aspng"
 	codeBack   = "back"
 	codeCancel = "x"
 	codeAgain  = "again"
@@ -37,6 +42,10 @@ const (
 	// about its own message, so it lives as long as that.
 	codeKeepIt = "files"
 )
+
+// stylePrimary marks the main action of a screen, at most one (docs/texts.md). It is a
+// value of the Bot API, which the SDK does not name.
+const stylePrimary = "primary"
 
 // How wide a button of a pair may be; a wider one takes its own row.
 const (
@@ -51,16 +60,17 @@ func compressTargets() []int { return []int{1, 2, 5} }
 // rotations are the angles to choose from, clockwise.
 func rotations() []int { return []int{90, 180, 270} }
 
-func compressLabel(mb int) string { return fmt.Sprintf(btnCompress, megabytes(mb<<20)) }
-
 // action is an operation with its settings.
 type action struct {
 	op       toolsbot.Operation
 	maxBytes int                    // of a compressed image
+	format   convert.Format         // of a compressed image
 	degrees  int                    // to rotate a PDF by
 	pages    toolsbot.PageSelection // of a PDF, typed by the user: no button names it
 }
 
+// code is the button of the action. A size typed by the user has none, and neither has
+// compressing in PNG: they come out of steps.
 func (a action) code() string {
 	switch a.op {
 	case toolsbot.OpPhotoPDF:
@@ -88,7 +98,7 @@ func actionOf(code string) (action, bool) {
 		{op: toolsbot.OpFileInfo}, {op: toolsbot.OpFileClean},
 	}
 	for _, mb := range compressTargets() {
-		known = append(known, action{op: toolsbot.OpCompress, maxBytes: mb << 20})
+		known = append(known, action{op: toolsbot.OpCompress, maxBytes: mb << 20, format: convert.JPEG})
 	}
 	for _, degrees := range rotations() {
 		known = append(known, action{op: toolsbot.OpPDFRotate, degrees: degrees})
@@ -105,12 +115,15 @@ func button(text, code, token string) models.InlineKeyboardButton {
 	return models.InlineKeyboardButton{Text: text, CallbackData: cbPrefix + code + ":" + token}
 }
 
-// menuKeyboard is the actions of a draft and the way out.
+// menuKeyboard is the actions of a draft and the way out. Several files have one action.
 func menuKeyboard(d draft, ops toolsbot.Operations) *models.InlineKeyboardMarkup {
 	var rows [][]models.InlineKeyboardButton
 	paired := false // the last row has room
 	for _, c := range choicesFor(d.files, ops) {
 		b, short := button(c.label, c.code, d.token), utf8.RuneCountInString(c.label) <= maxPairedText
+		if len(d.files) > 1 {
+			b.Style = stylePrimary
+		}
 		if paired && short {
 			rows[len(rows)-1] = append(rows[len(rows)-1], b)
 		} else {
@@ -133,7 +146,33 @@ func rotateKeyboard(token string) *models.InlineKeyboardMarkup {
 	return kb
 }
 
-// backKeyboard is the ways back to the actions and out.
+// sizeKeyboard is the sizes that can change the image of the draft, with the ways back
+// and out.
+func sizeKeyboard(d draft) *models.InlineKeyboardMarkup {
+	var rows [][]models.InlineKeyboardButton
+	var sizes []models.InlineKeyboardButton
+	for _, mb := range sizesFor(d.files[0]) {
+		sizes = append(sizes, button(megabytes(mb<<20), action{op: toolsbot.OpCompress, maxBytes: mb << 20}.code(), d.token))
+	}
+	if len(sizes) > 0 {
+		rows = append(rows, sizes)
+	}
+	rows = append(rows, []models.InlineKeyboardButton{button(btnCustomSize, codeCustom, d.token)})
+	kb := backKeyboard(d.token)
+	kb.InlineKeyboard = append(rows, kb.InlineKeyboard...)
+	return kb
+}
+
+// formatKeyboard is the formats to compress a PNG in, with the ways back and out.
+func formatKeyboard(token string) *models.InlineKeyboardMarkup {
+	kb := backKeyboard(token)
+	kb.InlineKeyboard = append([][]models.InlineKeyboardButton{
+		{button(nameTypeJPG, codeAsJPG, token), button(nameTypePNG, codeAsPNG, token)},
+	}, kb.InlineKeyboard...)
+	return kb
+}
+
+// backKeyboard is the ways back and out.
 func backKeyboard(token string) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 		{button(btnBack, codeBack, token), button(btnCancel, codeCancel, token)},
@@ -151,19 +190,20 @@ func infoKeyboard(token string, cleanable bool) *models.InlineKeyboardMarkup {
 }
 
 // resultKeyboard goes under a file: a repeat while its draft lives, token being "" if
-// it does not, and the way to Most Files if there is one. It is nil with neither.
+// it does not, and the way to Most Files if there is one. It is nil with neither. No
+// icons here: what sends files and changes keyboards has no fallback for them.
 func (h *handlers) resultKeyboard(token string) *models.InlineKeyboardMarkup {
-	var row []models.InlineKeyboardButton
+	var rows [][]models.InlineKeyboardButton
 	if token != "" {
-		row = append(row, button(btnAgain, codeAgain, token))
+		rows = append(rows, []models.InlineKeyboardButton{button(btnAgain, codeAgain, token)})
 	}
 	if h.FilesBot != "" {
-		row = append(row, button(btnToFiles, codeKeepIt, ""))
+		rows = append(rows, []models.InlineKeyboardButton{button(btnToFiles, codeKeepIt, "")})
 	}
-	if len(row) == 0 {
+	if len(rows) == 0 {
 		return nil
 	}
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func oneButton(text, code, token string) *models.InlineKeyboardMarkup {

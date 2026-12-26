@@ -26,11 +26,13 @@ const (
 type source struct {
 	msgID  int // orders the pages: updates come out of order
 	fileID string
-	size   int64  // declared; 0 when unknown
-	name   string // of the user's file, made safe by baseName; "" for a photo
-	kind   kind
-	typ    convert.FileType // declared; "" for a photo: Telegram has made it anew, without metadata
-	pages  int              // of a PDF, once they are counted
+	size   int64 // declared; 0 when unknown
+	// width and height in pixels are declared for a photo only.
+	width, height int
+	name          string // of the user's file, made safe by baseName; "" for a photo
+	kind          kind
+	typ           convert.FileType // declared; "" for a photo: Telegram has made it anew, without metadata
+	pages         int              // of a PDF, once they are counted
 }
 
 // received is what one message or one album brought.
@@ -87,6 +89,7 @@ func sourceOf(m *models.Message) (src source, ok bool) {
 	if sizes := stillOf(m); len(sizes) > 0 {
 		largest := sizes[len(sizes)-1]
 		src.fileID, src.size = largest.FileID, int64(largest.FileSize)
+		src.width, src.height = largest.Width, largest.Height
 		return src, true
 	}
 	doc := m.Document
@@ -104,6 +107,25 @@ func sourceOf(m *models.Message) (src source, ok bool) {
 		src.kind = kindOther
 	}
 	return src, true
+}
+
+// facts is what Telegram declared of the file: «JPG · 1600×1200 · 840 КБ». The file is
+// never downloaded for it.
+func (s source) facts() string {
+	name, pixels, count, size := fileinfo.TypeName(s.typ), "", "", ""
+	if s.kind == kindImage && s.typ == "" {
+		name = nameTypeJPG // of any photo: Telegram makes it one
+	}
+	if s.width > 0 && s.height > 0 {
+		pixels = dimensions(s.width, s.height)
+	}
+	if s.pages > 0 {
+		count = shortPages(s.pages)
+	}
+	if s.size > 0 {
+		size = humanSize(int(s.size))
+	}
+	return facts(name, pixels, count, size)
 }
 
 // stillOf is the photo of a message in all its sizes, the largest last. A live

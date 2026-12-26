@@ -56,9 +56,9 @@ func (s source) title() string {
 // resultName is the name of the file made from the user's ones: «Договор-сжатый.jpg»,
 // «Скан 10.11.2026.pdf». typ is the type of a cleaned one, which stays as it was. The
 // same names as in Most Files.
-func resultName(from []source, op toolsbot.Operation, typ convert.FileType, now time.Time) string {
+func resultName(from []source, a action, typ convert.FileType, now time.Time) string {
 	base := from[0].title()
-	switch op {
+	switch a.op {
 	case toolsbot.OpPhotoPDF:
 		if len(from) > 1 || from[0].name == "" {
 			return fmt.Sprintf(nameScan, now.Format("02.01.2006"))
@@ -71,6 +71,14 @@ func resultName(from []source, op toolsbot.Operation, typ convert.FileType, now 
 	case toolsbot.OpFileClean:
 		return fmt.Sprintf(nameCleaned, base, fileinfo.Ext(typ))
 	default:
-		return fmt.Sprintf(nameCompressed, base)
+		return fmt.Sprintf(nameCompressed, base, fileinfo.Ext(madeType(a.format)))
 	}
+}
+
+// madeType is the type of an image made in the format; all but a compressed PNG are JPG.
+func madeType(f convert.Format) convert.FileType {
+	if f == convert.PNG {
+		return convert.FilePNG
+	}
+	return convert.FileJPEG
 }

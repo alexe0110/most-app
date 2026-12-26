@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"testing"
@@ -14,7 +15,8 @@ import (
 )
 
 func TestCaption(t *testing.T) {
-	a := action{op: toolsbot.OpCompress, maxBytes: 1 << 20}
+	a := action{op: toolsbot.OpCompress, maxBytes: 1 << 20, format: convert.JPEG}
+	toPNG := action{op: toolsbot.OpCompress, maxBytes: 300 << 10, format: convert.PNG}
 	half, large := make([]byte, 512<<10), make([]byte, 3<<20/2)
 	gps := convert.FileInfo{Type: convert.FileJPEG, Groups: []convert.GroupFields{{Group: convert.GroupLocation, Fields: make([]convert.Field, 2)}}}
 	clean := action{op: toolsbot.OpFileClean}
@@ -24,12 +26,15 @@ func TestCaption(t *testing.T) {
 		res  toolsbot.Result
 		want string
 	}{
-		{"compressed", a, toolsbot.Result{File: toolsbot.File{Data: half}, InBytes: 3 << 20}, "Готово: 512\u00a0КБ (было 3,0\u00a0МБ)"},
+		{"compressed", a, toolsbot.Result{File: toolsbot.File{Data: half}, InBytes: 3 << 20}, "<b>Готово</b>\nJPG · 512\u00a0КБ · было 3,0\u00a0МБ"},
 		{"the size is out of reach", a, toolsbot.Result{File: toolsbot.File{Data: large}, InBytes: 6 << 20, Missed: true},
-			"До 1\u00a0МБ сжать не вышло, меньше всего получилось 1,5\u00a0МБ (было 6,0\u00a0МБ)"},
-		{"a PDF", action{op: toolsbot.OpPDFMerge}, toolsbot.Result{File: toolsbot.File{Data: half, Pages: 2}, InBytes: 1}, "Готово: 2\u00a0страницы, 512\u00a0КБ"},
-		{"cleaned", clean, toolsbot.Result{File: toolsbot.File{Data: half, Pages: 2}, Found: toolsbot.Found{FileInfo: gps}, Left: convert.FileInfo{Type: convert.FileJPEG}},
-			"Очищенная копия, 512\u00a0КБ. Оригинал остался в чате\nУбрал 2\u00a0поля\n" +
+			"<b>Готово</b>\nJPG · 1,5\u00a0МБ · было 6,0\u00a0МБ\nДо 1\u00a0МБ сжать не вышло: меньше не получилось"},
+		{"a PNG, a size of one's own is out of reach", toPNG, toolsbot.Result{File: toolsbot.File{Data: half}, InBytes: 6 << 20, Missed: true},
+			"<b>Готово</b>\nPNG · 512\u00a0КБ · было 6,0\u00a0МБ\nДо 300\u00a0КБ сжать не вышло: меньше не получилось"},
+		{"to JPG", action{op: toolsbot.OpWebPJPG}, toolsbot.Result{File: toolsbot.File{Data: half}, InBytes: 1 << 10}, "<b>Готово</b>\nJPG · 512\u00a0КБ · было 1\u00a0КБ"},
+		{"a PDF", action{op: toolsbot.OpPDFMerge}, toolsbot.Result{File: toolsbot.File{Data: half, Pages: 2}, InBytes: 1}, "<b>Готово</b>\nPDF · 2\u00a0стр. · 512\u00a0КБ"},
+		{"cleaned", clean, toolsbot.Result{File: toolsbot.File{Data: half}, Found: toolsbot.Found{FileInfo: gps}, Left: convert.FileInfo{Type: convert.FileJPEG}},
+			"<b>Готово</b>\nJPG · 512\u00a0КБ\nЭто очищенная копия, оригинал остался в чате\nУбрал 2\u00a0поля\n" +
 				"Проверил копию — не нашёл: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль."},
 	}
 	for _, tt := range tests {
@@ -49,43 +54,45 @@ func TestFailureText(t *testing.T) {
 		op    toolsbot.Operation
 		files int
 		want  string
+		limit int // to compress to, 2 MB if it is not set
 	}{
-		{&admission.RateError{RetryAfter: 9*time.Second + 1}, compress, 1, "Слишком много обработок подряд. Подожди 10\u00a0секунд и попробуй ещё раз."},
-		{admission.ErrUserBusy, compress, 1, textUserBusy},
-		{admission.ErrBusy, compress, 1, textBusy},
-		{toolsbot.ErrNotSent, compress, 1, textNotSent},
-		{toolsbot.ErrTimeout, compress, 1, textTimeout},
-		{toolsbot.ErrFileTooLarge, compress, 1, "Файл больше 20\u00a0МБ, такие Telegram мне не отдаёт. Пришли файл поменьше."},
-		{toolsbot.ErrFileTooLarge, merge, 2, "Файлы вместе больше 20\u00a0МБ, в один PDF не поместятся. Отмени и пришли меньше файлов."},
-		{toolsbot.ErrDownload, compress, 1, textDownloadFailed},
-		{toolsbot.ErrUnsupported, compress, 1, textUnreadable},
-		{toolsbot.ErrUnsupported, toolsbot.OpPhotoPDF, 2, textUnreadableOne},
-		{toolsbot.ErrImageTooLarge, compress, 1, "Слишком большая картинка: беру до 25\u00a0мегапикселей. Пришли поменьше."},
-		{toolsbot.ErrResultTooLarge, compress, 1, textResultTooLarge},
-		{toolsbot.ErrNoGain, compress, 1, "Сжимать нечего: картинка уже меньше 2\u00a0МБ или после сжатия меньше не станет."},
-		{errors.New("anything else"), compress, 1, textFailed},
+		{err: &admission.RateError{RetryAfter: 9*time.Second + 1}, op: compress, files: 1, want: "Слишком много обработок подряд. Подожди 10\u00a0секунд и попробуй ещё раз."},
+		{err: admission.ErrUserBusy, op: compress, files: 1, want: textUserBusy},
+		{err: admission.ErrBusy, op: compress, files: 1, want: textBusy},
+		{err: toolsbot.ErrNotSent, op: compress, files: 1, want: textNotSent},
+		{err: toolsbot.ErrTimeout, op: compress, files: 1, want: textTimeout},
+		{err: toolsbot.ErrFileTooLarge, op: compress, files: 1, want: "Файл больше 20\u00a0МБ, такие Telegram мне не отдаёт. Пришли файл поменьше."},
+		{err: toolsbot.ErrFileTooLarge, op: merge, files: 2, want: "Файлы вместе больше 20\u00a0МБ, в один PDF не поместятся. Отмени и пришли меньше файлов."},
+		{err: toolsbot.ErrDownload, op: compress, files: 1, want: textDownloadFailed},
+		{err: toolsbot.ErrUnsupported, op: compress, files: 1, want: textUnreadable},
+		{err: toolsbot.ErrUnsupported, op: toolsbot.OpPhotoPDF, files: 2, want: textUnreadableOne},
+		{err: toolsbot.ErrImageTooLarge, op: compress, files: 1, want: "Слишком большая картинка: беру до 25\u00a0мегапикселей. Пришли поменьше."},
+		{err: toolsbot.ErrResultTooLarge, op: compress, files: 1, want: textResultTooLarge},
+		{err: toolsbot.ErrNoGain, op: compress, files: 1, want: "Сжимать нечего: картинка уже меньше 2\u00a0МБ или после сжатия меньше не станет."},
+		{err: toolsbot.ErrNoGain, op: compress, files: 1, limit: 300 << 10, want: "Сжимать нечего: картинка уже меньше 300\u00a0КБ или после сжатия меньше не станет."},
+		{err: errors.New("anything else"), op: compress, files: 1, want: textFailed},
 
-		{toolsbot.ErrUnreadable, rotate, 1, textUnreadablePDF},
-		{toolsbot.ErrUnreadable, merge, 2, textUnreadablePDFOne},
-		{toolsbot.ErrTooManyPages, rotate, 1, "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц. Пришли PDF поменьше."},
-		{toolsbot.ErrTooManyPages, merge, 2, "Вместе слишком много страниц: в один PDF помещается до 500\u00a0страниц. Отмени и пришли меньше PDF."},
-		{errors.New("anything else"), merge, 2, textFailed},
+		{err: toolsbot.ErrUnreadable, op: rotate, files: 1, want: textUnreadablePDF},
+		{err: toolsbot.ErrUnreadable, op: merge, files: 2, want: textUnreadablePDFOne},
+		{err: toolsbot.ErrTooManyPages, op: rotate, files: 1, want: "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц. Пришли PDF поменьше."},
+		{err: toolsbot.ErrTooManyPages, op: merge, files: 2, want: "Вместе слишком много страниц: в один PDF помещается до 500\u00a0страниц. Отмени и пришли меньше PDF."},
+		{err: errors.New("anything else"), op: merge, files: 2, want: textFailed},
 
-		{toolsbot.ErrUnsupported, clean, 1, textUnsupportedInside},
-		{toolsbot.ErrUnreadable, clean, 1, textUnreadableFile},
-		{toolsbot.ErrTooManyPages, clean, 1, "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц. Пришли PDF поменьше."},
-		{toolsbot.ErrEncrypted, clean, 1, textEncrypted},
-		{toolsbot.ErrNothingToClean, clean, 1, textNothingToClean},
-		{toolsbot.ErrOwnerPassword, clean, 1, textOwnerPassword},
-		{toolsbot.ErrSigned, clean, 1, textSigned},
-		{toolsbot.ErrCleanFailed, clean, 1, textCleanFailed},
-		{toolsbot.ErrStillDirty, clean, 1, textStillDirty},
-		{toolsbot.ErrVerifyFailed, clean, 1, textVerifyFailed},
-		{errors.New("anything else"), toolsbot.OpFileInfo, 1, textFailed},
+		{err: toolsbot.ErrUnsupported, op: clean, files: 1, want: textUnsupportedInside},
+		{err: toolsbot.ErrUnreadable, op: clean, files: 1, want: textUnreadableFile},
+		{err: toolsbot.ErrTooManyPages, op: clean, files: 1, want: "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц. Пришли PDF поменьше."},
+		{err: toolsbot.ErrEncrypted, op: clean, files: 1, want: textEncrypted},
+		{err: toolsbot.ErrNothingToClean, op: clean, files: 1, want: textNothingToClean},
+		{err: toolsbot.ErrOwnerPassword, op: clean, files: 1, want: textOwnerPassword},
+		{err: toolsbot.ErrSigned, op: clean, files: 1, want: textSigned},
+		{err: toolsbot.ErrCleanFailed, op: clean, files: 1, want: textCleanFailed},
+		{err: toolsbot.ErrStillDirty, op: clean, files: 1, want: textStillDirty},
+		{err: toolsbot.ErrVerifyFailed, op: clean, files: 1, want: textVerifyFailed},
+		{err: errors.New("anything else"), op: toolsbot.OpFileInfo, files: 1, want: textFailed},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s/%v/%d", tt.op, tt.err, tt.files), func(t *testing.T) {
-			job := task{draft: draft{files: make([]source, tt.files)}, action: action{op: tt.op, maxBytes: 2 << 20}}
+			job := task{draft: draft{files: make([]source, tt.files)}, action: action{op: tt.op, maxBytes: cmp.Or(tt.limit, 2<<20)}}
 			require.Equal(t, tt.want, failureText(job, fmt.Errorf("wrapped: %w", tt.err)))
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,15 +24,15 @@ func TestRestart_draft(t *testing.T) {
 	require.Empty(t, e.files.all())
 
 	e.send(e.picture(1, 20, 40))
-	e.send(e.press(old, "PDF"))
+	e.send(e.press(old, toPDF))
 	require.Equal(t, "Кнопка устарела. Нажми кнопку в последнем сообщении", e.toast())
-	e.send(e.press(e.last(), "PDF"))
+	e.send(e.press(e.last(), toPDF))
 	require.Equal(t, []string{"done"}, e.outcomes())
 
 	e.ops = nil // the operations are turned off
 	result := e.result()
 	e.restart()
-	e.send(e.press(result, "Ещё раз"))
+	e.send(e.press(result, again))
 	require.Equal(t, "Эта кнопка не работает. Список команд — в /help", e.toast())
 }
 
@@ -56,23 +57,28 @@ func TestRestart(t *testing.T) {
 	})
 }
 
-// The same for the screens of PDFs and of metadata, with the question about the pages.
+// The same for the screens of PDFs, of metadata and of compressing, with the questions.
 func TestRestart_screens(t *testing.T) {
-	pdf := func(e *env) { e.send(e.pdf(1, 100, 110)) }
+	pdf := func(e *env) *models.Update { return e.pdf(1, 100, 110) }
+	picture := func(e *env) *models.Update { return e.file(1, "a.png", "image/png", nil, 3*mb) }
 	tests := []struct {
 		name string
+		file func(e *env) *models.Update
 		taps []string
 	}{
-		{"the actions", nil},
-		{"the angles", []string{"Повернуть"}},
-		{"the question", []string{keep}},
-		{"the screen of metadata", []string{info}},
-		{"a result", []string{"Повернуть", "90°"}},
+		{"the actions", pdf, nil},
+		{"the angles", pdf, []string{"Повернуть"}},
+		{"the question about pages", pdf, []string{keep}},
+		{"the screen of metadata", pdf, []string{info}},
+		{"a result", pdf, []string{"Повернуть", "90°"}},
+		{"the sizes", picture, []string{compress}},
+		{"the question about the size", picture, []string{compress, ownSize}},
+		{"the formats", picture, []string{compress, "1\u00a0МБ"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t, everythingOn()...)
-			pdf(e)
+			e.send(tt.file(e))
 			for _, label := range tt.taps {
 				e.tap(label)
 			}

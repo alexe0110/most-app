@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ type posted struct {
 	buttons []models.InlineKeyboardButton
 	html    bool
 	preview bool // of a link in the text
+	deleted bool
 }
 
 // api is the Bot API without a network, so a test may run it on a fake clock.
@@ -70,9 +72,21 @@ func (a *api) Do(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
+// The HTML Telegram takes, as far as the bot uses it.
+var (
+	knownTag    = regexp.MustCompile(`</?(b|i|code|blockquote|tg-emoji)>|<blockquote expandable>|<tg-emoji emoji-id="\d+">|<a href="[^"<>]*">|</a>`)
+	knownEntity = regexp.MustCompile(`&(lt|gt|amp|quot|#\d+);`)
+)
+
 // apply changes the chat as Telegram would and returns the answer.
 func (a *api) apply(method string, r *http.Request) (string, error) {
 	const ok = `{"ok":true,"result":true}`
+	if r.FormValue("parse_mode") == string(models.ParseModeHTML) {
+		rest := knownEntity.ReplaceAllString(knownTag.ReplaceAllString(r.FormValue("text")+r.FormValue("caption"), ""), "")
+		if strings.ContainsAny(rest, "<>&") {
+			return `{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities"}`, nil
+		}
+	}
 	switch method {
 	case "sendMessage", "sendDocument":
 		m := &posted{id: 100 + len(a.chat), text: r.FormValue("text") + r.FormValue("caption"), buttons: buttonsOf(r),
@@ -91,13 +105,17 @@ func (a *api) apply(method string, r *http.Request) (string, error) {
 		}
 		a.chat = append(a.chat, m)
 		return fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, m.id), nil
-	case "editMessageText", "editMessageReplyMarkup":
+	case "editMessageText", "editMessageReplyMarkup", "deleteMessage":
 		for _, m := range a.chat {
-			if strconv.Itoa(m.id) != r.FormValue("message_id") {
+			if strconv.Itoa(m.id) != r.FormValue("message_id") || m.deleted {
 				continue
 			}
-			if method == "editMessageText" {
-				m.text = r.FormValue("text")
+			switch method {
+			case "deleteMessage":
+				m.deleted = true
+				return ok, nil
+			case "editMessageText":
+				m.text, m.html = r.FormValue("text"), r.FormValue("parse_mode") == string(models.ParseModeHTML)
 			}
 			m.buttons = buttonsOf(r)
 			return ok, nil

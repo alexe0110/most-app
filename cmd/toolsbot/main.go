@@ -74,7 +74,7 @@ func serve(ctx context.Context, cfg config.Tools, log *slog.Logger, opts ...bot.
 		Media:     admission.New(cfg.MediaSlots, log, nil),
 	}, ops)
 	telegram.Register(tgbot.Client(), telegram.Deps{
-		Log: log, Svc: svc, Support: cfg.Support, FilesBot: cfg.FilesBotUsername, AlbumTimer: tgbot.AfterFunc,
+		Log: log, Svc: svc, Support: cfg.Support, FilesBot: cfg.FilesBotUsername, CustomEmoji: cfg.CustomEmoji, AlbumTimer: tgbot.AfterFunc,
 	})
 	if err := tgbot.SetCommands(ctx, telegram.Commands()); err != nil {
 		log.Error("set bot commands", "err", err) // not fatal

@@ -92,22 +92,25 @@ func choicesFor(files []source, ops toolsbot.Operations) []choice {
 	return out
 }
 
-// imageChoices are the conversions that can change the image. A size it already fits
-// is not offered; when Telegram did not declare the size, all are.
+// imageChoices are the conversions that can change the image.
 func imageChoices(img source, ops toolsbot.Operations) []choice {
 	var out []choice
 	if ops.Has(toolsbot.OpPhotoPDF) {
 		out = append(out, choice{btnPDF, codePDF})
 	}
+	if ops.Has(toolsbot.OpCompress) && !img.fits(minCompressKB<<10) {
+		out = append(out, choice{btnCompress, codeSize})
+	}
 	if img.typ == convert.FileWebP && ops.Has(toolsbot.OpWebPJPG) {
 		out = append(out, choice{btnJPG, codeJPG})
 	}
-	if ops.Has(toolsbot.OpCompress) {
-		for _, mb := range compressTargets() {
-			if img.size == 0 || img.size > int64(mb)<<20 {
-				out = append(out, choice{compressLabel(mb), action{op: toolsbot.OpCompress, maxBytes: mb << 20}.code()})
-			}
-		}
-	}
 	return out
 }
+
+// sizesFor are the sizes in megabytes that can change the image.
+func sizesFor(img source) []int {
+	return slices.DeleteFunc(compressTargets(), func(mb int) bool { return img.fits(mb << 20) })
+}
+
+// fits reports whether the file is known to be within limit bytes already.
+func (s source) fits(limit int) bool { return s.size > 0 && s.size <= int64(limit) }

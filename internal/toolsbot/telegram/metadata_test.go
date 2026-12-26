@@ -56,12 +56,12 @@ func TestInfo_screen(t *testing.T) {
 			require.True(t, screen.html)
 			require.False(t, screen.preview, "no address of the file is opened")
 			require.Equal(t, []string{clean, "К действиям"}, labels(screen))
-			require.Equal(t, "Готово, показал ниже.", e.messages()[0].text)
+			require.Len(t, e.messages(), 1, "nothing else says that it is done")
 			require.Equal(t, []string{"done"}, e.outcomes())
 
 			e.tap(clean)
-			require.Contains(t, e.result().text, "Очищенная копия, ")
-			require.Equal(t, screen.text, e.messages()[1].text, "what was found stays in the chat")
+			require.Contains(t, e.result().text, "Это очищенная копия, оригинал остался в чате")
+			require.Equal(t, screen.text, e.messages()[0].text, "what was found stays in the chat")
 			require.Equal(t, []string{"done", "done"}, e.outcomes())
 		})
 	}
@@ -76,7 +76,7 @@ func TestInfo_actions(t *testing.T) {
 
 	e.tap("К действиям")
 
-	require.Equal(t, screen.text, e.messages()[1].text)
+	require.Equal(t, screen.text, e.messages()[0].text)
 	require.Contains(t, labels(e.live()), info)
 	require.Contains(t, labels(e.live()), "Повернуть")
 }
@@ -90,12 +90,12 @@ func TestInfo_escapes(t *testing.T) {
 	p.AddPage()
 	var data bytes.Buffer
 	require.NoError(t, p.Output(&data))
-	e.send(e.file(1, `<b>x.pdf`, "application/pdf", data.Bytes(), 0))
+	e.send(e.file(1, `<b>&x.pdf`, "application/pdf", data.Bytes(), 0))
 
 	e.tap(info)
 
 	require.Contains(t, e.live().text, html.EscapeString(author))
-	require.Contains(t, e.live().text, "<code>&lt;b&gt;x</code>")
+	require.Contains(t, e.live().text, "<code>&lt;b&gt;&amp;x</code>")
 	require.NotContains(t, e.live().text, "<a href")
 }
 
@@ -151,7 +151,7 @@ func TestClean(t *testing.T) {
 
 			res := e.result()
 			require.Equal(t, tt.wantName, res.name)
-			require.Regexp(t, `^Очищенная копия, \d+\x{a0}КБ\. Оригинал остался в чате\nУбрал \d+\x{a0}пол.*\nПроверил копию — не нашёл: .*Может остаться: `, res.text)
+			require.Regexp(t, `^<b>Готово</b>\n(JPG|HEIC|PDF · 1\x{a0}стр\.|DOCX) · \d+\x{a0}КБ\nЭто очищенная копия, оригинал остался в чате\nУбрал \d+\x{a0}пол.*\nПроверил копию — не нашёл: .*Может остаться: `, res.text)
 			left, err := convert.Inspect(t.Context(), res.data)
 			require.NoError(t, err)
 			require.True(t, left.Clean())
@@ -197,7 +197,7 @@ func TestClean_refused(t *testing.T) {
 			e.tap("К действиям")
 			e.tap(clean)
 
-			require.True(t, strings.HasPrefix(e.live().text, tt.want), e.live().text)
+			require.True(t, strings.HasPrefix(e.live().text, "⚠️ <b>Не получилось</b>\n"+tt.want), e.live().text)
 			require.Equal(t, []string{info, clean, "Отмена"}, labels(e.live()))
 			require.Equal(t, []string{"done", tt.outcome}, e.outcomes())
 		})
@@ -258,9 +258,9 @@ func TestInfo_thenAnotherFile(t *testing.T) {
 		answer string // of Telegram to the screen
 		want   string
 	}{
-		{"a JPG", jpg, "", "Что сделать с картинкой?"},
+		{"a JPG", jpg, "", "Что сделать с фото?"},
 		{"a PDF", pdf, "", "Что сделать с PDF?"},
-		{"a JPG, the screen may not have arrived", jpg, noAnswer, "Что сделать с картинкой?"},
+		{"a JPG, the screen may not have arrived", jpg, noAnswer, "Что сделать с фото?"},
 		{"a PDF, the screen may not have arrived", pdf, noAnswer, "Что сделать с PDF?"},
 	}
 	for _, tt := range tests {
@@ -296,7 +296,7 @@ func TestInfo_delivery(t *testing.T) {
 		{"refused", `{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities"}`,
 			"Результат готов, но отправить не вышло", []string{info, clean, "Отмена"}, "not_sent"},
 		{"no answer", `{"ok":false,"error_code":502,"description":"Bad Gateway"}`,
-			"Не знаю, дошёл ли результат", []string{"Ещё раз"}, "delivery_unknown"},
+			"Не знаю, дошёл ли результат", []string{again}, "delivery_unknown"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -312,7 +312,7 @@ func TestInfo_delivery(t *testing.T) {
 
 			delete(e.api.answers, "sendMessage")
 			if tt.outcome == "delivery_unknown" {
-				e.tap("Ещё раз")
+				e.tap(again)
 			}
 			e.tap(info)
 			require.Equal(t, []string{tt.outcome, "done"}, e.outcomes())

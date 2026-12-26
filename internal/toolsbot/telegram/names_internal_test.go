@@ -12,6 +12,7 @@ import (
 )
 
 func TestResultName(t *testing.T) {
+	const compressPNG = toolsbot.OpCompress + " to PNG" // of the test alone: the format is not a part of the operation
 	now := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name string
@@ -22,6 +23,7 @@ func TestResultName(t *testing.T) {
 		typ  convert.FileType
 	}{
 		{"compressed", toolsbot.OpCompress, []string{"Паспорт.png"}, "Паспорт-сжатый.jpg", kindImage, ""},
+		{"compressed in PNG", compressPNG, []string{"Паспорт.png"}, "Паспорт-сжатый.png", kindImage, ""},
 		{"to JPG", toolsbot.OpWebPJPG, []string{"cat.WEBP"}, "cat-JPG.jpg", kindImage, ""},
 		{"one file to PDF", toolsbot.OpPhotoPDF, []string{"Договор.jpg"}, "Договор-PDF.pdf", kindImage, ""},
 		{"a photo to PDF", toolsbot.OpPhotoPDF, []string{""}, "Скан 10.11.2026.pdf", kindImage, ""},
@@ -48,7 +50,11 @@ func TestResultName(t *testing.T) {
 			for i, name := range tt.file {
 				from[i] = source{name: baseName(name), kind: tt.kind}
 			}
-			require.Equal(t, tt.want, resultName(from, tt.op, tt.typ, now))
+			a := action{op: tt.op, format: convert.JPEG}
+			if tt.op == compressPNG {
+				a = action{op: toolsbot.OpCompress, format: convert.PNG}
+			}
+			require.Equal(t, tt.want, resultName(from, a, tt.typ, now))
 		})
 	}
 }

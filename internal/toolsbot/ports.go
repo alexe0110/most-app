@@ -47,9 +47,9 @@ type Converter interface {
 type Images interface {
 	// PhotosToPDF puts each image on its own page, in order.
 	PhotosToPDF(ctx context.Context, images [][]byte) (File, error)
-	// Compress makes a JPG that fits maxBytes, or the smallest one it can;
-	// ErrNoGain if that is not smaller than the image, or the image fits already.
-	Compress(ctx context.Context, image []byte, maxBytes int) (File, error)
+	// Compress makes an image of the format that fits maxBytes, or the smallest one it
+	// can; ErrNoGain if that is not smaller than the source, or the source fits already.
+	Compress(ctx context.Context, image []byte, maxBytes int, format convert.Format) (File, error)
 	// ToJPG converts an image to JPG.
 	ToJPG(ctx context.Context, image []byte) (File, error)
 }

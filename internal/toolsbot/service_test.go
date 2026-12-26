@@ -56,8 +56,8 @@ func (p *ports) PhotosToPDF(ctx context.Context, images [][]byte) (toolsbot.File
 	return p.made(ctx, "pdf:"+strings.Join(names, "+"), len(images))
 }
 
-func (p *ports) Compress(ctx context.Context, image []byte, _ int) (toolsbot.File, error) {
-	return p.made(ctx, "small:"+string(image), 0)
+func (p *ports) Compress(ctx context.Context, image []byte, _ int, format convert.Format) (toolsbot.File, error) {
+	return p.made(ctx, string(format)+":"+string(image), 0)
 }
 
 func (p *ports) ToJPG(ctx context.Context, image []byte) (toolsbot.File, error) {
@@ -110,8 +110,9 @@ func TestService_Run(t *testing.T) {
 	}{
 		{name: "photos in the order given", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF, Files: []string{"b", "a"}}, want: "pdf:b+a", pages: 2, in: 2},
 		{name: "to JPG", ops: all, job: toolsbot.Job{Operation: toolsbot.OpWebPJPG, Files: []string{"a"}}, want: "jpg:a", in: 1},
-		{name: "compressed", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 7}, want: "small:a", in: 1},
-		{name: "the size is out of reach", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 6}, want: "small:a", in: 1, missed: true},
+		{name: "compressed", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 6, Format: convert.JPEG}, want: "jpeg:a", in: 1},
+		{name: "compressed in PNG", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 6, Format: convert.PNG}, want: "png:a", in: 1},
+		{name: "the size is out of reach", ops: all, job: toolsbot.Job{Operation: toolsbot.OpCompress, Files: []string{"a"}, MaxBytes: 5, Format: convert.JPEG}, want: "jpeg:a", in: 1, missed: true},
 		{name: "rotated", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFRotate, Files: []string{"a"}, Degrees: 90}, want: "turned 90:a", in: 1},
 		{name: "pages kept", ops: pdfs, job: toolsbot.Job{Operation: toolsbot.OpPDFPages, Files: []string{"a"}, Pages: toolsbot.PageSelection{Range: "1-2", Keep: true}},
 			want: "1-2 keep=true:a", in: 1},

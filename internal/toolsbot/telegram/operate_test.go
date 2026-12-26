@@ -35,8 +35,8 @@ func TestDuplicateTap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
-		tapped := e.press(e.live(), "PDF")
-		letGo := blocked(t, e, "PDF")
+		tapped := e.press(e.live(), toPDF)
+		letGo := blocked(t, e, toPDF)
 
 		e.send(tapped)
 		require.Equal(t, "Уже обрабатываю. Остановить — /cancel", e.toast())
@@ -73,18 +73,18 @@ func TestNewDraft_whileRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
-		letGo := blocked(t, e, "PDF")
+		letGo := blocked(t, e, toPDF)
 
 		e.send(e.picture(2, 40, 20))
 		menu := e.last()
-		require.Equal(t, []string{"PDF", "Отмена"}, labels(menu))
-		e.send(e.press(menu, "PDF"))
+		require.Equal(t, []string{toPDF, "Отмена"}, labels(menu))
+		e.send(e.press(menu, toPDF))
 		require.Equal(t, "Уже обрабатываю. Остановить — /cancel", e.toast())
 
 		letGo()
 		require.Empty(t, e.result().buttons, "the draft of the result is gone")
 		require.Equal(t, menu.id, e.live().id)
-		e.tap("PDF")
+		e.tap(toPDF)
 		require.InDeltaSlice(t, []float64{2}, pageAspects(t, e.result().data), 0.01)
 	})
 }
@@ -94,7 +94,7 @@ func TestDraft_expires(t *testing.T) {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
 		time.Sleep(15*time.Minute + time.Second)
-		e.tap("PDF")
+		e.tap(toPDF)
 		require.Equal(t, "Этот файл я уже не помню. Пришли его ещё раз", e.toast())
 		require.Empty(t, e.files.all())
 	})

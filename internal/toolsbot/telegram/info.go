@@ -30,7 +30,7 @@ func (h *handlers) sendInfo(ctx context.Context, b *bot.Bot, t task, found tools
 	if live {
 		opts = append(opts, tg.WithKeyboard(infoKeyboard(t.draft.token, cleans && found.Refusal == nil)))
 	}
-	msg, err := h.out(b).TrySend(ctx, t.draft.chat, text, opts...)
+	msg, err := h.out(b).Sender.TrySend(ctx, t.draft.chat, text, opts...) // its icons are ordinary emoji
 	if err != nil && !tg.IsRefusal(err) {
 		err = tg.PrivateAPIError("sendMessage", err)
 	}
