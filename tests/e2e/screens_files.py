@@ -32,6 +32,8 @@ SET_EXPIRY = "Указать срок"
 EXPIRY = "Срок и напоминание"
 CHANGE_DATE = "Изменить дату"
 DELETE_REMINDER = "Удалить напоминание"
+COPY = "Копия в облаке"
+TO_CARD = "К документу"
 DELETE = "Удалить документ"
 CONFIRM_DELETE = "Да, удалить"
 BACK = "К списку"
@@ -39,7 +41,8 @@ BACK = "К списку"
 # Only what the scenarios press: a wrong step then stops at the guard, not at a document of the owner.
 CLICKABLE = frozenset({
     OTHER, WORK, f"{WORK} · N", f"{INBOX} · N", TO_INBOX, ONE_BY_ONE, SEND, MORE, RENAME, CHANGE_CATEGORY,
-    SET_EXPIRY, EXPIRY, "За N дней · N.N.N", CHANGE_DATE, DELETE_REMINDER, DELETE, CONFIRM_DELETE, BACK,
+    SET_EXPIRY, EXPIRY, "За N дней · N.N.N", CHANGE_DATE, DELETE_REMINDER, COPY, TO_CARD, DELETE, CONFIRM_DELETE,
+    BACK,
 })
 
 WORDS = BotWords(
@@ -51,7 +54,7 @@ WORDS = BotWords(
         "Облако", "Отмена", "билет", "Копии Most",
     },
     labels=CLICKABLE | CATEGORIES | {f"{category} · N" for category in CATEGORIES} | {
-        SORT, "К категориям", "К документу", "К настройкам", "К облаку", "К справке",
+        SORT, "К категориям", "Как найти копию", "Назад", "К настройкам", "К облаку", "К справке",
         "Отмена", "Мои документы", "Открыть документ", "Сообщить о проблеме", "Написать разработчикам",
         "Преобразовать", "Сжать или в PDF", "Действия с PDF", "О файле", "Собрать в один PDF",
         "За N день · N.N.N", "В день срока · N.N.N", "Когда напомнить", "Сроки · N", "N", "N/N",
@@ -87,6 +90,7 @@ class Cloud:
         connected: What /settings says about it.
         place: Its counter in /settings.
         stored: What the card of a loaded document says.
+        copy: The screen «Копия в облаке»; empty if the cloud has none.
         edited: What the bot may say about the copy right after an edit, one of these. Errors are not here.
         edited_file: The name of the copy after the document got a new title.
         edited_folder: Its folder after the document moved from «Другое» to «Работа».
@@ -99,6 +103,7 @@ class Cloud:
     connected: str
     place: str
     stored: str
+    copy: str
     edited: tuple[str, ...]
     edited_file: str
     edited_folder: str
@@ -112,6 +117,7 @@ GOOGLE = Cloud(
     connected="☁ Google Диск подключён",
     place="На Google Диске",
     stored="☁ Telegram · Google Диск",
+    copy="",
     edited=("☁ Обновляю на Google Диске…", "☁ Telegram · Google Диск"),
     edited_file="{new}.png",
     edited_folder=WORK,
@@ -123,7 +129,9 @@ YANDEX = Cloud(
     name="Яндекс Диск",
     connected="☁ Яндекс Диск подключён",
     place="На Яндекс Диске",
-    stored="☁ Telegram · Яндекс Диск, отдельная копия\nФайл {file} в папке «{folder}».",
+    stored="☁ Telegram · Яндекс Диск",
+    copy="☁ Копия на Яндекс Диске\n\nПапка «{folder}»\nИмя файла\n{file}\n\n"
+         "Если изменишь или удалишь документ в боте, файл на Яндекс Диске останется без изменений.",
     edited=("Изменение сохранено в Telegram. Если копия есть на Яндекс Диске, измени её вручную.",),
     edited_file="{old}.png",
     edited_folder=OTHER,
@@ -203,9 +211,14 @@ def is_more(message: Message, title: str) -> bool:
     return _is_about(text, title, "") and bool(re.search(r"(?m)^Сохранён \d\d\.\d\d\.\d{4}$", text))
 
 
-def is_stored(card: Message, cloud: Cloud, file: str, folder: str) -> bool:
-    """True once the card says that the copy is in the cloud; Yandex Disk also names the file and its folder."""
-    return cloud.stored.format(file=file, folder=folder) in text_of(card)
+def is_stored(card: Message, cloud: Cloud) -> bool:
+    """True once the card says that the copy is in the cloud."""
+    return cloud.stored in text_of(card).splitlines()
+
+
+def is_copy(message: Message, cloud: Cloud, file: str, folder: str) -> bool:
+    """True for the screen that names exactly this file and folder and warns about nothing."""
+    return bool(cloud.copy) and text_of(message) == cloud.copy.format(file=file, folder=folder)
 
 
 def is_edited(card: Message, cloud: Cloud) -> bool:

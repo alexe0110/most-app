@@ -8,9 +8,9 @@ from typing import Any
 from telethon.tl.custom import Message
 
 from config import ScenarioFailure, require
-from screens_files import (BACK, CHANGE_CATEGORY, CHANGE_DATE, CONFIRM_DELETE, DELETE, EXPIRY, MORE, NO_CLOUD, ONE_BY_ONE,
-                           OTHER, RENAME, Cloud, Counts, counts, document_label, is_card, is_deleted, is_more,
-                           is_settings, is_stored)
+from screens_files import (BACK, CHANGE_CATEGORY, CHANGE_DATE, CONFIRM_DELETE, COPY, DELETE, EXPIRY, MORE, NO_CLOUD,
+                           ONE_BY_ONE, OTHER, RENAME, TO_CARD, Cloud, Counts, counts, document_label, is_card, is_copy,
+                           is_deleted, is_more, is_settings, is_stored)
 from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, rpc, starts, text_of
 
 
@@ -86,11 +86,12 @@ async def open_card(chat: BotChat, page: Message, title: str) -> Message:
     return await chat.wait(page, lambda m: is_card(m, title) and has_button(m, BACK), "Карточка из списка")
 
 
-async def reopen_until_stored(chat: BotChat, title: str, cloud: Cloud, file: str, folder: str) -> None:
+async def reopen_until_stored(chat: BotChat, title: str, cloud: Cloud) -> Message:
     """Opens the card again and again: the docs do not promise that an open one follows the update of the copy."""
     for _ in range(SYNC_CHECKS):
-        if is_stored(await open_card(chat, await find(chat, title), title), cloud, file, folder):
-            return
+        card = await open_card(chat, await find(chat, title), title)
+        if is_stored(card, cloud):
+            return card
         await asyncio.sleep(SYNC_PAUSE)
     raise ScenarioFailure("Карточка так и не показала копию в облаке после правки.")
 
@@ -104,6 +105,17 @@ async def open_more(chat: BotChat, card: Message, title: str) -> Message:
     """Opens the other actions with a document in place of its card."""
     await chat.click(card, MORE)
     return await chat.wait(card, lambda m: is_more(m, title), "Другие действия с документом")
+
+
+async def check_copy(chat: BotChat, card: Message, title: str, cloud: Cloud, file: str, folder: str) -> Message:
+    """Checks the name and the folder of the copy where the bot shows them and returns to the card."""
+    if not cloud.copy:
+        return card
+    more = await open_more(chat, card, title)
+    await chat.click(more, COPY)
+    screen = await chat.wait(more, lambda m: is_copy(m, cloud, file, folder), "Имя и папка копии")
+    await chat.click(screen, TO_CARD)
+    return await chat.wait(screen, lambda m: is_card(m, title), "Снова карточка")
 
 
 async def rename(chat: BotChat, card: Message, old: str, new: str) -> Message:

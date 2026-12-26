@@ -11,8 +11,8 @@ from screens_files import (ALREADY_SAVED, BACK, CHANGE_DATE, DELETE_REMINDER, EX
                            SEND, SET_EXPIRY, SORT, TO_INBOX, TOO_LARGE, WORK, YANDEX, Cloud, Counts, category_count,
                            counts, document_label, inline_result, is_all_loaded, is_card, is_edited, is_file_left,
                            is_saved, is_stored)
-from steps_files import (change_category, delete_document, find, open_card, open_catalog, open_expiry, open_more,
-                         open_settings, pick_category, read_counts, rename, reopen_until_stored,
+from steps_files import (change_category, check_copy, delete_document, find, open_card, open_catalog, open_expiry,
+                         open_more, open_settings, pick_category, read_counts, rename, reopen_until_stored,
                          save_images_one_by_one, save_one, send_group, send_inline_result, set_reminder)
 from synthetic import large_pdf, pdf, png
 from telegram_local import UPLOAD_TIMEOUT, BotChat, has_button, starts, text_of
@@ -175,8 +175,9 @@ async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
 
     chat.stage("Один документ")
     sent = await save_one(chat, png(title), title)
-    await chat.wait(sent, lambda m: is_card(m, title, OTHER) and is_stored(m, cloud, f"{title}.png", OTHER),
-                    "Карточка с копией в облаке", UPLOAD_TIMEOUT)
+    card = await chat.wait(sent, lambda m: is_card(m, title, OTHER) and is_stored(m, cloud),
+                           "Карточка с копией в облаке", UPLOAD_TIMEOUT)
+    await check_copy(chat, card, title, cloud, f"{title}.png", OTHER)
 
     chat.stage("Альбом")
     album, titles = await save_images_one_by_one(chat, [png(f"{images}-{i}") for i in range(3)], images)
@@ -184,7 +185,8 @@ async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
                     UPLOAD_TIMEOUT)
     for name in titles:
         card = await open_card(chat, await find(chat, name), name)
-        require(is_stored(card, cloud, f"{name}.png", OTHER), "Файл альбома загружен, а карточка об этом не говорит.")
+        require(is_stored(card, cloud), "Файл альбома загружен, а карточка об этом не говорит.")
+        await check_copy(chat, card, name, cloud, f"{name}.png", OTHER)
         chat.dump.check_by_hand(cloud.check.format(file=f"{name}.png", folder=OTHER))
 
     chat.stage("Название и категория")
@@ -192,7 +194,8 @@ async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
     card = await change_category(chat, card, renamed, WORK)
     chat.dump.check_by_hand(cloud.check.format(file=edited_file, folder=cloud.edited_folder))
     await chat.wait(card, lambda m: is_edited(m, cloud), "Что с копией после правки")
-    await reopen_until_stored(chat, renamed, cloud, edited_file, cloud.edited_folder)
+    card = await reopen_until_stored(chat, renamed, cloud)
+    await check_copy(chat, card, renamed, cloud, edited_file, cloud.edited_folder)
 
     chat.stage("Файл больше 20 МБ")
     await save_one(chat, large_pdf(large), large, timeout=LARGE_UPLOAD_TIMEOUT)
@@ -207,7 +210,8 @@ async def cloud_path(chat: BotChat, run_name: str, cloud: Cloud) -> None:
     chat.stage("Копия после правки")
     # Right after the edit the card may still be the old one, so an update that failed shows only now.
     card = await open_card(chat, await find(chat, renamed), renamed)
-    require(is_stored(card, cloud, edited_file, cloud.edited_folder), "Копия в облаке не обновилась после правки.")
+    require(is_stored(card, cloud), "Копия в облаке не обновилась после правки.")
+    card = await check_copy(chat, card, renamed, cloud, edited_file, cloud.edited_folder)
 
     chat.stage("Удаление")
     for name in (renamed, *titles):

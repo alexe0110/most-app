@@ -22,7 +22,9 @@ HEAD = f"📁 {RUN}\nДругое · PNG · 64×64 · 1\u00a0КБ"
 CARD = f"{HEAD}\n\n☁️ Telegram"
 SCREEN_MORE = f"{HEAD}\nСохранён 22.12.2026"
 ON_GOOGLE = "☁️ Telegram · Google Диск"
-ON_YANDEX = f"☁️ Telegram · Яндекс Диск, отдельная копия\nФайл {RUN}.png в папке «Другое»."
+ON_YANDEX = "☁️ Telegram · Яндекс Диск"
+COPY = (f"☁️ Копия на Яндекс Диске\n\nПапка «Другое»\nИмя файла\n{RUN}.png\n\n"
+        "Если изменишь или удалишь документ в боте, файл на Яндекс Диске останется без изменений.")
 SYNC_FAILED = "⚠️ Не удалось обновить файл на Google Диске. Изменения сохранены в Telegram."
 
 
@@ -122,13 +124,27 @@ def test_is_more(text: str, expected: bool) -> None:
     (SYNC_FAILED, GOOGLE, False),
     (ON_GOOGLE, YANDEX, False),
     (ON_YANDEX, YANDEX, True),
-    # Yandex Disk keeps the name and the folder of the copy, so another name is another copy.
-    (ON_YANDEX.replace(RUN, f"{RUN}-new"), YANDEX, False),
-    (ON_YANDEX.replace("Другое", "Работа"), YANDEX, False),
+    (f"{ON_YANDEX}\n\nИзменение сохранено в Telegram. Если копия есть на Яндекс Диске, измени её вручную.", YANDEX, True),
+    ("⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске.", YANDEX, False),
     ("☁️ Загружаю на Яндекс Диск…", YANDEX, False),
 ])
 def test_is_stored(place: str, cloud: Cloud, expected: bool) -> None:
-    assert screens_files.is_stored(screen(f"{HEAD}\n\n{place}"), cloud, f"{RUN}.png", "Другое") is expected
+    assert screens_files.is_stored(screen(f"{HEAD}\n\n{place}"), cloud) is expected
+
+
+@pytest.mark.parametrize(("text", "cloud", "expected"), [
+    (COPY, YANDEX, True),
+    # The copy keeps its name and folder, so another name is another copy.
+    (COPY.replace(RUN, f"{RUN}-new"), YANDEX, False),
+    (COPY.replace(".png", " (2).png"), YANDEX, False),
+    (COPY.replace("Другое", "Работа"), YANDEX, False),
+    (COPY.replace("\n\nПапка", "\n\nКопия в другом аккаунте, не в подключённом.\n\nПапка"), YANDEX, False),
+    (f"{HEAD}\n\n{ON_YANDEX}", YANDEX, False),
+    # Google Drive has no such screen.
+    (COPY, GOOGLE, False),
+])
+def test_is_copy(text: str, cloud: Cloud, expected: bool) -> None:
+    assert screens_files.is_copy(screen(text), cloud, f"{RUN}.png", "Другое") is expected
 
 
 @pytest.mark.parametrize(("place", "cloud", "expected"), [
@@ -159,8 +175,7 @@ def test_every_cloud_describes_the_copy_after_an_edit() -> None:
     # A document saved just before the batch may join it.
     ("☁️ Загрузил 5 документов на Google Диск\n\n📁 Работа · 1\n📁 Другое · 4", GOOGLE, True),
     ("☁️ Загрузил 2 фото на Google Диск\n\n📁 Другое · 2", GOOGLE, True),
-    ("☁️ Загрузил 2 документа на Яндекс Диск\n\n📁 Другое · 2\n\nКопии на Яндекс Диске отдельные: если изменишь "
-     "документ здесь, они не обновятся.", YANDEX, True),
+    ("☁️ Загрузил 2 документа на Яндекс Диск\n\n📁 Другое · 2", YANDEX, True),
     ("☁️ Загрузил 2 документа на Яндекс Диск\n\n📁 Другое · 2", GOOGLE, False),
     ("☁️ Загрузил 1 документ на Google Диск\n\n📁 Другое · 1", GOOGLE, False),
     ("☁️ Загрузил 2 документа на Google Диск\n\n📁 Работа · 1\n📁 Другое · 1", GOOGLE, False),

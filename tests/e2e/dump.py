@@ -23,9 +23,10 @@ TITLE_BUTTON = re.compile(r"(?:[^\w\s]+ )*(?:\d\d\.\d\d\.\d{4} · )?(.*)", re.DO
 # A title stands under the icon of its category or of a new file; so do headings, see BotWords.titles.
 CARD_LINE = re.compile(r"(\s*[🪪📄🛡🏠🧾🚗🩺✈🎓💼📁📥🖼] )(.+)")
 LIST_LINE = re.compile(r"(\s*• )(.+)")
-# The name of a copy is a title too, and it has no quotes around it.
-FILE_LINES = (re.compile(r"(\s*Файл )(.+)( в папке «.*)"),
-              re.compile(r"(\s*Копия может называться )(.+)( и лежать в папке «.*)"))
+# The name of a copy is a title too, and it has no quotes around it: in the question about a deletion and on
+# a line of its own on the screen «Копия в облаке».
+FILE_LINE = re.compile(r"(\s*Файл )(.+)( в папке «.*)")
+FILE_NAME = re.compile(r"(?m)^(Имя файла\n)(.+)$")
 # The first alternative keeps run names: their hex part may look like a long number.
 SENSITIVE = re.compile(
     r"(?P<run>e2e-[fs]\d-[0-9a-f]{8})"
@@ -122,7 +123,8 @@ class Redactor:
         return self.scrub(label) if own or self._known(button_title(label)) else FOREIGN
 
     def text(self, text: str) -> str:
-        return self._by_lines(text, self._line)
+        named = FILE_NAME.sub(lambda m: m[1] + self.title(m[2]), text)
+        return self._by_lines(named, self._line)
 
     def caption(self, text: str) -> str:
         return self._by_lines(text, self._caption_line)
@@ -154,9 +156,8 @@ class Redactor:
             return card[1] + self.title(card[2])
         if self.words.lists_titles and (listed := LIST_LINE.fullmatch(line)):
             return line if numberless(listed[2]) in self.words.list_lines else listed[1] + self.title(listed[2])
-        for pattern in FILE_LINES:
-            if file := pattern.fullmatch(line):
-                return file[1] + self.title(file[2]) + file[3]
+        if file := FILE_LINE.fullmatch(line):
+            return file[1] + self.title(file[2]) + file[3]
         return line
 
     def _caption_line(self, line: str) -> str:
