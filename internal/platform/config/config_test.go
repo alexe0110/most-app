@@ -58,7 +58,7 @@ func TestLoad(t *testing.T) {
 				"DRIVE_ROOT_FOLDER": "Most Docs Test",
 				"FEEDBACK_CHAT_ID":  "-1001234567890",
 				"PROCESS_ROLE":      "worker", "CLOUD_WORKERS": "4", "CLOUD_WORKERS_PER_OWNER": "2",
-				"CUSTOM_EMOJI": "false",
+				"CUSTOM_EMOJI": "false", "TOOLS_BOT_USERNAME": "@Most_Tools_bot",
 			},
 			want: Config{
 				MigrateOnStart: false,
@@ -73,6 +73,7 @@ func TestLoad(t *testing.T) {
 				TokenEncKey:        "key",
 				DriveRootFolder:    "Most Docs Test",
 				FeedbackChatID:     -1001234567890,
+				ToolsBotUsername:   "Most_Tools_bot",
 			},
 		},
 		{

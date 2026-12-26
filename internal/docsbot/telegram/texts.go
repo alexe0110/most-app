@@ -55,8 +55,9 @@ const (
 		"Сам я его не вижу: файлы между ботами не переходят.\n\n" +
 		"Перешли готовый файл из чата с Most Tools сюда или пришли его заново. " +
 		"Потом выбери категорию — и он сохранится в твоих документах."
-	// textStartLeftConvert follows it when a /convert dialogue was open.
-	textStartLeftConvert = "Из /convert вышел, чтобы этот файл сохранился, а не попал в преобразование."
+	// textStartLeftConvert follows it when a converter dialogue was open, from
+	// /convert or from a document.
+	textStartLeftConvert = "Из конвертера вышел, чтобы этот файл сохранился, а не попал в преобразование."
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
 	textPrivacy = `<a href="%s">Как я храню данные</a>`
 
@@ -546,7 +547,8 @@ const (
 	textTools = "%s <b>Most Tools</b>\n\n" +
 		"Это отдельный бот для разовой работы с файлами: сохранять их в документы не нужно.\n\n" +
 		"Файлы между ботами сами не переходят. Открой Most Tools кнопкой ниже и пришли файл туда. " +
-		"Если он уже сохранён здесь, открой документ, нажми «%s» и перешли файл.\n\n" +
+		"Если он уже сохранён здесь, открой документ, нажми «%s» и перешли файл. " +
+		"Не получается переслать — скачай его и пришли туда.\n\n" +
 		"Команда /convert здесь тоже работает."
 	// toastToolsGone answers an offer whose button has outlived it.
 	toastToolsGone = "Эта кнопка больше не работает. Преобразовать файл можно здесь — /convert"

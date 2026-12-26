@@ -116,6 +116,8 @@ func TestTools_nothingToShow(t *testing.T) {
 		{name: "no screen", tools: "most_tools_dev_bot", press: dataCallback("d:tl"), toast: toolsGone},
 		{name: "Telegram refused the message", tools: "most_tools_dev_bot", press: dataCallback("d:tl:convert"), fault: refused},
 		{name: "Telegram refused the edit", tools: "most_tools_dev_bot", press: dataCallback("d:tl:help"), fault: refused},
+		{name: "a screen with more after it", tools: "most_tools_dev_bot", press: dataCallback("d:tl:help\x00"), toast: toolsGone},
+		{name: "a screen in capitals", tools: "most_tools_dev_bot", press: dataCallback("d:tl:HELP"), toast: toolsGone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,8 +173,12 @@ func TestTools_offeredOnlyWhereItBelongs(t *testing.T) {
 
 			b.ProcessUpdate(ctx, commandUpdate("convert"))
 			b.ProcessUpdate(ctx, dataCallback("d:h:pdf"))
-			require.Equal(t, tools != "", strings.Contains(last(sent.markups), "d:tl:convert"))
-			require.Equal(t, tools != "", strings.Contains(last(sent.editMarkups), "d:tl:help"))
+			wantConvert, wantHelp := []string{"conv:pdf", "conv:compress", "conv:pdfops"}, []string{"d:h"}
+			if tools != "" {
+				wantConvert, wantHelp = append(wantConvert, "d:tl:convert"), []string{"d:tl:help", "d:h"}
+			}
+			require.Equal(t, wantConvert, buttonDatas(t, last(sent.markups)))
+			require.Equal(t, wantHelp, buttonDatas(t, last(sent.editMarkups)))
 		})
 	}
 }
@@ -196,7 +202,7 @@ func TestTools_resultComesBack(t *testing.T) {
 
 			b.ProcessUpdate(ctx, startUpdate("tools_save"))
 			require.Contains(t, last(sent.texts), "Перешли готовый файл из чата с Most Tools")
-			require.Equal(t, dialogue, strings.Contains(last(sent.texts), "Из /convert вышел"))
+			require.Equal(t, dialogue, strings.Contains(last(sent.texts), "Из конвертера вышел"))
 			require.Equal(t, dialogue, len(sent.markupEdits) == 1, "the dead buttons are gone")
 
 			file := pdfUpdate("result-id", "result-unique")
@@ -215,6 +221,112 @@ func TestTools_resultComesBack(t *testing.T) {
 				require.Equal(t, docsbot.StatusSaved, repo.Docs[id].Status)
 				require.Equal(t, docsbot.CatOther, repo.Docs[id].Category)
 			}
+		})
+	}
+}
+
+// The bot does not tell two taps apart: each shows the offer and counts as an
+// opening, also when the second edit changes nothing.
+func TestTools_doubleTap(t *testing.T) {
+	const same = `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`
+	for _, entry := range []docsbot.EventEntry{docsbot.ToolsFromConvert, docsbot.ToolsFromHelp} {
+		t.Run(string(entry), func(t *testing.T) {
+			b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+			b.ProcessUpdate(ctx, dataCallback("d:tl:"+string(entry)))
+			if entry == docsbot.ToolsFromHelp {
+				sent.script(same)
+			}
+			b.ProcessUpdate(ctx, dataCallback("d:tl:"+string(entry)))
+
+			require.Len(t, repo.Events, 2)
+			require.Equal(t, []string{"", ""}, sent.answers)
+			if entry == docsbot.ToolsFromHelp {
+				require.Empty(t, sent.texts, "no second message in place of the edit")
+			}
+		})
+	}
+}
+
+// «Назад» leads to where the offer was opened, and records nothing.
+func TestTools_back(t *testing.T) {
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	t.Run("to the help on PDFs", func(t *testing.T) {
+		b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+		b.ProcessUpdate(ctx, dataCallback("d:h:pdf"))
+		b.ProcessUpdate(ctx, dataCallback("d:tl:help"))
+
+		b.ProcessUpdate(ctx, dataCallback("d:h:pdf"))
+
+		require.Equal(t, sent.edits[0], sent.edits[2])
+		require.Equal(t, []string{"d:tl:help", "d:h"}, buttonDatas(t, sent.editMarkups[2]))
+		require.Len(t, repo.Events, 1)
+	})
+	t.Run("the bot is not offered any more", func(t *testing.T) {
+		b, sent, _ := newToolsBot(t, "")
+		b.ProcessUpdate(ctx, dataCallbackMsg(900, "d:tlx"))
+		require.Equal(t, []int{900}, sent.deleteIDs)
+	})
+	t.Run("a message too old to reach", func(t *testing.T) {
+		b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+		b.ProcessUpdate(ctx, inaccessible(dataCallback("d:tlx")))
+		require.Empty(t, sent.deleteIDs)
+		require.Empty(t, sent.texts)
+		require.Equal(t, []string{""}, sent.answers)
+		require.Empty(t, repo.Events)
+	})
+}
+
+// A user who has blocked the bot: nothing is shown, so nothing is counted, and a
+// message that cannot be deleted loses its buttons instead.
+func TestTools_blocked(t *testing.T) {
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	sent.forbidden = true
+
+	b.ProcessUpdate(ctx, dataCallback("d:tl:convert"))
+	b.ProcessUpdate(ctx, dataCallback("d:tl:help"))
+	require.Empty(t, repo.Events)
+
+	sent.refused = nil
+	b.ProcessUpdate(ctx, dataCallback("d:tlx"))
+	require.Equal(t, []string{"answerCallbackQuery", "deleteMessage", "editMessageReplyMarkup"}, sent.refused)
+}
+
+// The offer leaves the dialogue where it was: the next photo is its input, not a
+// document.
+func TestTools_dialogueTakesFilesAfterTheOffer(t *testing.T) {
+	b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	b.ProcessUpdate(ctx, commandUpdate("convert"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "conv:pdf"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:tl:convert"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(900, "d:tlx"))
+
+	b.ProcessUpdate(ctx, albumPhoto("", "p1"))
+
+	require.Empty(t, repo.Docs)
+	require.NotContains(t, last(sent.texts), "Куда сохранить")
+}
+
+// Whatever waited for the user's input gives way to the file they bring back, and a
+// repeated link changes nothing.
+func TestTools_saveLinkOverAWaitingPrompt(t *testing.T) {
+	for _, prompt := range []string{"feedback", "convert"} {
+		t.Run(prompt, func(t *testing.T) {
+			b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			b.ProcessUpdate(ctx, commandUpdate(prompt))
+
+			b.ProcessUpdate(ctx, startUpdate("tools_save"))
+			b.ProcessUpdate(ctx, startUpdate("tools_save"))
+
+			require.NotContains(t, last(sent.texts), "Из конвертера вышел", "there is nothing left to leave")
+			b.ProcessUpdate(ctx, pdfUpdate("result-id", "result-unique"))
+			require.Contains(t, last(sent.texts), "Куда сохранить документ?")
+			require.Len(t, repo.Docs, 1)
+			require.Empty(t, sent.copies, "the file did not go to the feedback chat")
 		})
 	}
 }
