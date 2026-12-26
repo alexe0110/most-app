@@ -16,23 +16,38 @@ import (
 // onFile takes a photo or a file sent on its own.
 func (h *handlers) onFile(ctx context.Context, b *bot.Bot, u *models.Update) {
 	var r received
-	r.take(u.Message)
+	r.take(u.Message, h.Svc.Operations())
 	user, chat := u.Message.From.ID, u.Message.Chat.ID
-	h.answerReceived(ctx, b, user, chat, r, h.accept(user, chat, r))
+	h.answerReceived(ctx, b, user, chat, r, h.accept(user, chat, r, false))
 }
 
-// accept puts the images into the user's draft. It only decides: an album is
-// marked by the decision before the answer to it is on its way.
-func (h *handlers) accept(user, chat int64, r received) added {
+// accept puts the files into the user's draft: those of one kind, the first there is.
+// late: the rest of their album is there already. It only decides: an album is marked
+// by the decision before the answer to it is on its way.
+func (h *handlers) accept(user, chat int64, r received, late bool) added {
 	ops := h.Svc.Operations()
-	together := ops.Has(toolsbot.OpPhotoPDF) // the only operation on several images
-	switch n := len(r.images); {
-	case n > 1 && !together:
-		return added{refusal: textOneByOne}
-	case n == 1 && len(actionsFor(r.images, ops)) == 0:
-		return added{refusal: textNoActions}
+	var in batch
+	others := 0
+	for k, files := range r.files {
+		switch {
+		case len(files) == 0:
+		case in.files == nil:
+			in = batch{files: files, together: together(ops, kind(k)), late: late}
+		default:
+			others += len(files)
+		}
 	}
-	return h.dialogs.add(user, chat, r.images, together)
+	switch n := len(in.files); {
+	case n == 0:
+		return added{}
+	case n > 1 && !in.together:
+		return added{refusal: textOneByOne}
+	case n == 1 && !in.together && len(choicesFor(in.files, ops)) == 0:
+		return added{refusal: noActionsText(in.files[0], ops)}
+	}
+	res := h.dialogs.add(user, chat, in)
+	res.otherKind += others
+	return res
 }
 
 // answerReceived shows what can be done with the draft. What is not taken is
@@ -42,7 +57,7 @@ func (h *handlers) answerReceived(ctx context.Context, b *bot.Bot, user, chat in
 		h.send(ctx, b, chat, res.refusal)
 		return
 	}
-	notes := refusals(r, res)
+	notes := h.refusals(r, res)
 	if res.taken > 0 {
 		h.present(ctx, b, user, res.draft, notes)
 		return
@@ -51,15 +66,15 @@ func (h *handlers) answerReceived(ctx context.Context, b *bot.Bot, user, chat in
 		return // the same message once more
 	}
 	hint := textRefusedHint
-	if h.dialogs.open(user) {
+	if _, open := h.dialogs.open(user); open {
 		hint = textDraftStays
 	}
 	h.send(ctx, b, chat, strings.Join(append(notes, hint), "\n\n"))
 }
 
 // refusals names what was not taken, a line for each reason.
-func refusals(r received, res added) []string {
-	single := len(r.images)+r.large+r.undecodable+r.foreign == 1
+func (h *handlers) refusals(r received, res added) []string {
+	single := r.count() == 1
 	var notes []string
 	note := func(n int, format string, args ...any) {
 		if n == 0 {
@@ -67,23 +82,28 @@ func refusals(r received, res added) []string {
 		}
 		lead := partNotTakenOne
 		if !single {
-			lead = fmt.Sprintf(partNotTakenMany, counted(n, unitFileOne, unitFileFew, unitFileMany))
+			lead = fmt.Sprintf(partNotTakenMany, files(n))
 		}
 		notes = append(notes, fmt.Sprintf(format, append([]any{lead}, args...)...))
 	}
 	note(r.large, textNoteLarge, megabytes(tg.MaxFileBytes))
 	note(r.undecodable, textNoteUndecodable)
-	note(r.foreign, textNoteForeign)
-	note(res.extra, textNoteExtra, pageLimit(fileop.MaxPhotos))
+	note(r.foreign, textNoteForeign, takenTypes(h.Svc.Operations()))
+	note(res.otherKind, textNoteOtherKind)
+	if len(r.files[kindImage]) > 0 {
+		note(res.extra, textNoteExtra, pageLimit(maxDraftFiles))
+	} else {
+		note(res.extra, textNoteExtraPDF, fileLimit(maxDraftFiles))
+	}
 	note(res.tooMuch, textNoteTooMuch, megabytes(fileop.MaxPhotosBytes))
 	return notes
 }
 
-// present sends the draft's actions as a new message, after notes, and takes the
+// present sends what the draft is at as a new message, after notes, and takes the
 // buttons off the one before it.
 func (h *handlers) present(ctx context.Context, b *bot.Bot, user int64, d draft, notes []string) {
-	text := strings.Join(append(notes, h.draftText(d)), "\n\n")
-	msg := h.send(ctx, b, d.chat, text, tg.WithKeyboard(menuKeyboard(d, h.Svc.Operations())))
+	text, kb := h.screen(d)
+	msg := h.send(ctx, b, d.chat, strings.Join(append(notes, text), "\n\n"), tg.WithKeyboard(kb))
 	h.shown(ctx, b, user, d, msg)
 }
 
@@ -99,15 +119,63 @@ func (h *handlers) shown(ctx context.Context, b *bot.Bot, user int64, d draft, m
 	}
 }
 
+// screen is the text and the buttons of an open draft at its step. stepInfo is not
+// here: its screen is made of what an operation has found.
+func (h *handlers) screen(d draft) (string, *models.InlineKeyboardMarkup) {
+	switch d.step {
+	case stepRotate:
+		return textAskRotate, rotateKeyboard(d.token)
+	case stepKeep, stepDrop:
+		return questionText(d), backKeyboard(d.token)
+	}
+	ops := h.Svc.Operations()
+	return draftText(d, ops), menuKeyboard(d, ops)
+}
+
 // draftText says what the draft is and what can be added to it.
-func (h *handlers) draftText(d draft) string {
-	switch n := len(d.images); {
-	case n >= fileop.MaxPhotos:
+func draftText(d draft, ops toolsbot.Operations) string {
+	first, n := d.files[0], len(d.files)
+	switch {
+	case first.kind == kindPDF:
+		return pdfDraftText(d, ops)
+	case first.kind == kindOther:
+		return textDraftOther
+	case n >= maxDraftFiles:
 		return fmt.Sprintf(textDraftFull, pages(n), btnBuildPDF)
 	case n > 1:
-		return fmt.Sprintf(textDraftMany, pages(n), pageLimit(fileop.MaxPhotos), btnBuildPDF)
-	case h.Svc.Operations().Has(toolsbot.OpPhotoPDF):
-		return textDraftOne + " " + fmt.Sprintf(textDraftAdd, pageLimit(fileop.MaxPhotos))
+		return fmt.Sprintf(textDraftMany, pages(n), pageLimit(maxDraftFiles), btnBuildPDF)
 	}
-	return textDraftOne
+	text := textDraftOne
+	if ops.Has(toolsbot.OpPhotoPDF) {
+		text += " " + fmt.Sprintf(textDraftAdd, pageLimit(maxDraftFiles))
+	}
+	if first.typ == "" && readsMetadata(ops) {
+		text += "\n\n" + textCompressedPhoto
+	}
+	return text
+}
+
+func pdfDraftText(d draft, ops toolsbot.Operations) string {
+	n := len(d.files)
+	limit := fileLimit(maxDraftFiles)
+	switch {
+	case n >= maxDraftFiles:
+		return fmt.Sprintf(textDraftFullPDF, files(n), btnMerge)
+	case n > 1:
+		return fmt.Sprintf(textDraftManyPDF, files(n), limit, btnMerge)
+	case ops.Has(toolsbot.OpPDFMerge) && len(choicesFor(d.files, ops)) == 0: // merging is all there is, and one file is not enough
+		return fmt.Sprintf(textDraftMergeOnly, limit)
+	case ops.Has(toolsbot.OpPDFMerge):
+		return textDraftPDF + " " + fmt.Sprintf(textDraftAddPDF, limit)
+	}
+	return textDraftPDF
+}
+
+// noActionsText answers a single file of a known type when no allowed operation can
+// change it.
+func noActionsText(f source, ops toolsbot.Operations) string {
+	if f.kind == kindImage && f.typ == "" && readsMetadata(ops) {
+		return textCompressedPhoto
+	}
+	return textNoActions
 }

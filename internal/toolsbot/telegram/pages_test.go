@@ -1,0 +1,230 @@
+package telegram_test
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/admission"
+)
+
+const (
+	keep = "Оставить страницы"
+	drop = "Убрать страницы"
+)
+
+// asked is the bot at the question about the pages of a PDF with a page per width.
+func asked(t *testing.T, e *env, label string, widths ...int) {
+	t.Helper()
+	e.send(e.pdf(1, widths...))
+	e.tap(label)
+	require.Contains(t, e.live().text, "Например: ")
+}
+
+func TestPages_chosen(t *testing.T) {
+	five := []int{100, 110, 120, 130, 140}
+	tests := []struct {
+		name, label, answer string
+		widths              []int
+		want                []int
+	}{
+		{"one", keep, "2", five, []int{110}},
+		{"a range and a page", keep, "1-3, 5", five, []int{100, 110, 120, 140}},
+		{"in the order of the file", keep, "5,1", five, []int{100, 140}},
+		{"all of them", keep, "1-5", five, five},
+		{"repeated", keep, "2, 2, 1-2", five, []int{100, 110}},
+		{"one removed", drop, "2", five, []int{100, 120, 130, 140}},
+		{"all but one removed", drop, "1-4", five, []int{140}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, pdfsOn()...)
+			asked(t, e, tt.label, tt.widths...)
+			require.Contains(t, e.live().text, "В этом PDF 5\u00a0страниц.")
+			question := e.live()
+
+			e.send(text(tt.answer))
+
+			widths, _ := pagesOf(t, e.result().data)
+			require.Equal(t, tt.want, widths)
+			require.Equal(t, "Файл 1-изменён.pdf", e.result().name)
+			require.Equal(t, []string{"done"}, e.outcomes(), "counting is a step of the operation, not one more")
+			require.Equal(t, []string{"Ещё раз"}, labels(e.live()))
+			require.Equal(t, question.text, e.messages()[0].text, "the question answered stays")
+		})
+	}
+}
+
+// A selection that does not fit is refused without a download, with the number of pages,
+// and the question stays.
+func TestPages_refused(t *testing.T) {
+	const wrong = "Такие страницы не подходят: в PDF 3\u00a0страницы."
+	tests := []struct{ name, label, answer, want string }{
+		{"words", keep, "первую", wrong},
+		{"an empty part", keep, "1,,2", wrong},
+		{"spaces only", keep, " ", wrong},
+		{"reversed", keep, "3-1", wrong},
+		{"out of range", keep, "2-4", wrong},
+		{"zero", drop, "0", wrong},
+		{"an unknown command", keep, "/pages", wrong},
+		{"everything removed", drop, "1-3", "Так в PDF не останется ни одной страницы."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, pdfsOn()...)
+			asked(t, e, tt.label, 100, 110, 120)
+
+			e.send(text(tt.answer))
+
+			require.True(t, strings.HasPrefix(e.live().text, tt.want), e.live().text)
+			require.Contains(t, e.live().text, "Например: 1, 3.")
+			require.Equal(t, []string{"Назад", "Отмена"}, labels(e.live()))
+			require.Len(t, e.files.all(), 1, "only the count")
+			require.Empty(t, e.outcomes())
+
+			e.send(text("2"))
+			require.Equal(t, []string{"done"}, e.outcomes())
+		})
+	}
+}
+
+// The way back, another question about the same file, and the pages are counted once.
+func TestPages_back(t *testing.T) {
+	e := newEnv(t, pdfsOn()...)
+	asked(t, e, keep, 100, 110)
+	old := e.live()
+	e.tap("Назад")
+	require.Equal(t, []string{"Повернуть", keep, drop, "Отмена"}, labels(e.live()))
+	e.send(text("1"))
+	require.True(t, strings.HasPrefix(e.last().text, unknownOn), "nothing is asked any more")
+
+	e.tap(drop)
+	require.Contains(t, e.live().text, "Какие страницы убрать? Например: 2.")
+	require.Len(t, e.files.all(), 1)
+	e.send(e.press(old, "Назад"))
+	require.Equal(t, "Кнопка устарела. Нажми кнопку в последнем сообщении", e.toast())
+
+	e.send(text("1"))
+	widths, _ := pagesOf(t, e.result().data)
+	require.Equal(t, []int{110}, widths)
+}
+
+func TestPages_onlyOne(t *testing.T) {
+	e := newEnv(t, pdfsOn()...)
+	e.send(e.pdf(1, 100))
+	e.tap(keep)
+	require.True(t, strings.HasPrefix(e.live().text, "В этом PDF одна страница, выбирать не из чего."), e.live().text)
+	require.Equal(t, []string{"Повернуть", "Отмена"}, labels(e.live()))
+}
+
+// What ends the question without an answer: the text after it is just a text.
+func TestPages_abandoned(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(*env)
+	}{
+		{"/cancel", func(e *env) { e.send(text("/cancel")) }},
+		{"the button", func(e *env) { e.tap("Отмена") }},
+		{"one more file", func(e *env) { e.send(e.pdf(2, 100)) }},
+		{"it expired", func(*env) { time.Sleep(15*time.Minute + time.Second) }},
+		{"a restart", func(e *env) { e.restart() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, pdfsOn()...)
+				asked(t, e, keep, 100, 110)
+				question := e.live()
+
+				tt.end(e)
+				e.send(text("1"))
+
+				require.True(t, strings.HasPrefix(e.last().text, unknownOn), e.last().text)
+				require.Len(t, e.files.all(), 1, "only the count")
+				require.Empty(t, e.outcomes())
+				e.send(e.press(posted{id: question.id, buttons: question.buttons}, "Назад"))
+				require.Contains(t, []string{"Этот файл я уже не помню. Пришли его ещё раз", "Кнопка устарела. Нажми кнопку в последнем сообщении"}, e.toast())
+				e.send(text("/cancel"))
+			})
+		})
+	}
+}
+
+// Commands are answered in the middle of the question, which waits on.
+func TestPages_commandMeanwhile(t *testing.T) {
+	e := newEnv(t, pdfsOn()...)
+	asked(t, e, keep, 100, 110)
+	e.send(text("/help"))
+	require.True(t, strings.HasPrefix(e.last().text, helpOn))
+	e.send(text("2"))
+	require.Equal(t, []string{"done"}, e.outcomes())
+}
+
+func TestPages_endedWhileCounting(t *testing.T) {
+	tests := []struct {
+		name    string
+		end     func(e *env, letGo func())
+		want    string // what the message about the count says
+		outcome []string
+	}{
+		{"canceled", func(e *env, _ func()) { e.send(text("/cancel")) }, "Остановил обработку.", []string{"canceled"}},
+		{"replaced", func(e *env, letGo func()) { e.send(e.picture(2, 20, 40)); letGo() }, "Про страницы уже не спрашиваю", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, everythingOn()...)
+				e.send(e.pdf(1, 100, 110))
+				letGo := blocked(t, e, keep)
+				require.Contains(t, e.live().text, "Считаю страницы.")
+
+				tt.end(e, letGo)
+				synctest.Wait()
+
+				require.True(t, strings.HasPrefix(e.messages()[0].text, tt.want), e.messages()[0].text)
+				require.Equal(t, tt.outcome, e.outcomes())
+				e.send(text("/cancel"))
+			})
+		})
+	}
+}
+
+// Two answers at once run one operation.
+func TestPages_answeredTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, pdfsOn()...)
+		asked(t, e, keep, 100, 110)
+		free := make(chan struct{})
+		e.files.block = func(context.Context) error { <-free; return nil }
+		go e.send(text("1"))
+		synctest.Wait()
+
+		e.send(text("1"))
+		require.True(t, strings.HasPrefix(e.last().text, unknownOn), e.last().text)
+
+		close(free)
+		synctest.Wait()
+		require.Equal(t, []string{"done"}, e.outcomes())
+	})
+}
+
+// An operation on an older draft is running: the answer is not lost to it.
+func TestPages_userBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, pdfsOn()...)
+		asked(t, e, keep, 100, 110)
+		_, release, err := e.media.Acquire(t.Context(), strconv.FormatInt(userTg, 10), admission.Single)
+		require.NoError(t, err)
+
+		e.send(text("1"))
+
+		require.Contains(t, e.live().text, "Ещё не закончил прошлую обработку.")
+		require.Equal(t, []string{"busy"}, e.outcomes())
+		release()
+	})
+}

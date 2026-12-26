@@ -33,6 +33,12 @@ func pages(n int) string { return counted(n, unitPageOne, unitPageFew, unitPageM
 // pageLimit is a number of pages after «до»: «20 страниц», «21 страницы».
 func pageLimit(n int) string { return counted(n, unitPageFew, unitPageMany, unitPageMany) }
 
+// files is «3 файла».
+func files(n int) string { return counted(n, unitFileOne, unitFileFew, unitFileMany) }
+
+// fileLimit is a number of files after «до»: «20 файлов», «21 файла».
+func fileLimit(n int) string { return counted(n, unitFileFew, unitFileMany, unitFileMany) }
+
 // waitText is how long to wait, after «подожди»: «10 секунд», «1 секунду». It is
 // rounded up: a user who comes back in time must not be early.
 func waitText(d time.Duration) string {

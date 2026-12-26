@@ -31,7 +31,7 @@ const (
 // How the answers begin when operations are allowed.
 const (
 	greetingOn   = "Привет! Я Most Tools. Помогаю"
-	helpOn       = "Пришли фото или картинку файлом, и я предложу"
+	helpOn       = "Пришли "
 	otherMediaOn = "Голосовые, видео, стикеры и похожие сообщения я не обрабатываю. Пришли"
 	unknownOn    = "Текст я не разбираю"
 )
@@ -124,14 +124,24 @@ func TestAnswers_operationsOn(t *testing.T) {
 		with    []string // what it names
 		without []string
 	}{
-		{name: "/start", ops: allOn(), update: text("/start x"), want: greetingOn},
-		{name: "/help", ops: allOn(), update: text("/help"), want: helpOn, with: []string{pdf, compress, jpg, "до 20\u00a0страниц", "до 20\u00a0МБ"}},
+		{name: "/start", ops: photosOn(), update: text("/start x"), want: greetingOn},
+		{name: "/help", ops: photosOn(), update: text("/help"), want: helpOn, with: []string{pdf, compress, jpg, "до 20\u00a0страниц", "до 20\u00a0МБ"}},
 		{name: "/help with one operation", ops: one, update: text("/help"), want: helpOn, with: []string{compress}, without: []string{pdf, jpg}},
-		{name: "/cancel", ops: allOn(), update: text("/cancel"), want: cancelled},
-		{name: "/support", ops: allOn(), update: text("/support"), want: contact},
-		{name: "/privacy", ops: allOn(), update: text("/privacy"), want: privacy, with: []string{"не дольше 15\u00a0минут"}},
-		{name: "plain text", ops: allOn(), update: text("привет"), want: unknownOn},
-		{name: "a voice message", ops: allOn(), update: message(func(m *models.Message) { m.Voice = &models.Voice{} }), want: otherMediaOn},
+		{name: "/start with PDFs only", ops: pdfsOn(), update: text("/start"), want: greetingOn, with: []string{"Пришли PDF — предложу"}, without: []string{"картинку"}},
+		{name: "/help with PDFs only", ops: pdfsOn(), update: text("/help"), want: helpOn,
+			with: []string{"Пришли PDF, и я предложу", "Повернуть", "нужные страницы", "до 20\u00a0файлов, вместе до 20\u00a0МБ", "Беру PDF,"}, without: []string{pdf, "фото"}},
+		{name: "/help with photos and PDFs", ops: slices.Concat(photosOn(), pdfsOn()), update: text("/help"), want: helpOn,
+			with: []string{"Пришли фото, картинку файлом или PDF, и", "Беру JPG, PNG, WEBP и PDF,"}, without: []string{"метаданные"}},
+		{name: "/help with metadata only", ops: metadataOn(), update: text("/help"), want: helpOn,
+			with: []string{"какие метаданные нашёл", "которые умею проверять", "HEIC, PDF, DOCX, XLSX и PPTX"}, without: []string{"Повернуть", "Склеить"}},
+		{name: "/help with everything", ops: everythingOn(), update: text("/help"), want: helpOn, with: []string{pdf, jpg, "Склеить", "какие метаданные нашёл"}},
+		{name: "plain text with PDFs only", ops: pdfsOn(), update: text("1-3"), want: unknownOn, with: []string{"пришли PDF."}},
+		{name: "a voice message with PDFs only", ops: pdfsOn(), update: message(func(m *models.Message) { m.Voice = &models.Voice{} }), want: otherMediaOn, with: []string{"Пришли PDF."}},
+		{name: "/cancel", ops: photosOn(), update: text("/cancel"), want: cancelled},
+		{name: "/support", ops: photosOn(), update: text("/support"), want: contact},
+		{name: "/privacy", ops: photosOn(), update: text("/privacy"), want: privacy, with: []string{"не дольше 15\u00a0минут"}},
+		{name: "plain text", ops: photosOn(), update: text("привет"), want: unknownOn},
+		{name: "a voice message", ops: photosOn(), update: message(func(m *models.Message) { m.Voice = &models.Voice{} }), want: otherMediaOn},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,7 +266,7 @@ func TestDeadButton(t *testing.T) {
 // What /privacy says about the log: it holds nothing of the user, whether the
 // answer went through or not. Nor does it hold the token.
 func TestLogsNameNobody(t *testing.T) {
-	for name, ops := range map[string][]toolsbot.Operation{"off": nil, "on": allOn()} {
+	for name, ops := range map[string][]toolsbot.Operation{"off": nil, "on": photosOn()} {
 		t.Run(name, func(t *testing.T) { testLogsNameNobody(t, ops) })
 	}
 }

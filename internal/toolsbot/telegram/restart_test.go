@@ -11,7 +11,7 @@ import (
 // A restart forgets the drafts: their buttons say to send the file again, and the
 // file sent again works. The new process does not take an old button for its own.
 func TestRestart_draft(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	old := e.live()
 

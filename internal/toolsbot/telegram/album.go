@@ -32,7 +32,7 @@ type albums struct {
 	parts *tg.Groups[albumKey, received]
 
 	mu       sync.Mutex                 // makes claim one step
-	answered *tg.TTLMap[albumKey, bool] // true: its images went into a draft
+	answered *tg.TTLMap[albumKey, bool] // true: its files went into a draft
 }
 
 // newAlbums waits for the parts as long as the support desk does: it fits any
@@ -57,7 +57,7 @@ func (a *albums) claim(key albumKey) bool {
 	return true
 }
 
-// inDraft reports whether images of the album went into a draft.
+// inDraft reports whether files of the album went into a draft.
 func (a *albums) inDraft(key albumKey) bool {
 	taken, _ := a.answered.Get(key)
 	return taken
@@ -90,7 +90,7 @@ func (h *handlers) onAlbumPart(ctx context.Context, b *bot.Bot, u *models.Update
 	user := m.From.ID
 	work := tg.AlbumContext(ctx) // the answer outlives this update
 	h.albums.parts.Add(key,
-		func(r *received) { r.take(m) },
+		func(r *received) { r.take(m, h.Svc.Operations()) },
 		func(r received) { h.answerAlbum(work, b, key, user, r) },
 	)
 }
@@ -102,11 +102,11 @@ func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, u
 	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
 	defer cancel()
 	late := !h.albums.claim(key)
-	if late && (!r.files || !h.albums.inDraft(key)) {
+	if late && (!r.any || !h.albums.inDraft(key)) {
 		return
 	}
-	if h.on() && r.files {
-		res := h.accept(user, key.chat, r)
+	if h.on() && r.any {
+		res := h.accept(user, key.chat, r, late)
 		if res.taken > 0 {
 			h.albums.answered.Set(key, true)
 		}
@@ -114,7 +114,7 @@ func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, u
 		return
 	}
 	text := h.texts.otherMedia
-	if r.files {
+	if r.any {
 		text = textFile
 	}
 	h.send(ctx, b, key.chat, text)

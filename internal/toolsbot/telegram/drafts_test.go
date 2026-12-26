@@ -20,7 +20,7 @@ const (
 
 // tg handles updates in parallel: one tap of many starts the operation.
 func TestDraft_concurrentTaps(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	tapped := e.press(e.live(), "PDF")
 
@@ -36,7 +36,7 @@ func TestDraft_concurrentTaps(t *testing.T) {
 
 func TestDraft_concurrentPhotos(t *testing.T) {
 	for range 20 {
-		e := newEnv(t, allOn()...)
+		e := newEnv(t, photosOn()...)
 		var updates []*models.Update
 		for i := range 8 {
 			updates = append(updates, e.picture(i+1, 8, 8))
@@ -55,7 +55,7 @@ func TestDraft_concurrentPhotos(t *testing.T) {
 // or nothing.
 func TestDraft_tapAgainstPhoto(t *testing.T) {
 	for range 20 {
-		e := newEnv(t, allOn()...)
+		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
 		tapped, more := e.press(e.live(), "PDF"), e.picture(2, 20, 40)
 
@@ -91,7 +91,7 @@ func TestDraft_replacedWhileRunning(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				e := newEnv(t, allOn()...)
+				e := newEnv(t, photosOn()...)
 				e.send(e.picture(1, 20, 40))
 				e.files.err = tt.broken
 				letGo := blocked(t, e, "PDF")
@@ -129,7 +129,7 @@ func TestDraft_photoWhileFailureShown(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv(t, allOn()...)
+			e := newEnv(t, photosOn()...)
 			e.send(e.picture(1, 20, 40))
 			more := e.picture(2, 20, 40)
 			tt.setup(e)
@@ -151,7 +151,7 @@ func TestDraft_photoWhileFailureShown(t *testing.T) {
 // The file is in the chat, but the bot has no answer from Telegram yet: the button
 // under the file waits for the end of the operation.
 func TestDraft_againWhileSending(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	e.api.on["sendDocument"] = func(r *http.Request) {
 		e.send(e.press(posted{id: 101, buttons: buttonsOf(r)}, "Ещё раз"))
@@ -169,7 +169,7 @@ func TestDraft_againWhileSending(t *testing.T) {
 
 func TestDraft_againAfterExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t, allOn()...)
+		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
 		e.tap("PDF")
 		time.Sleep(15*time.Minute + time.Second)
@@ -181,7 +181,7 @@ func TestDraft_againAfterExpiry(t *testing.T) {
 }
 
 func TestDraft_cancelTappedTwice(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	menu := e.live()
 	e.send(e.press(menu, "Отмена"))
@@ -194,7 +194,7 @@ func TestDraft_cancelTappedTwice(t *testing.T) {
 }
 
 func TestDraft_photoDeliveredTwice(t *testing.T) {
-	e := newEnv(t, allOn()...)
+	e := newEnv(t, photosOn()...)
 	u := e.picture(1, 20, 40)
 	e.send(u)
 	menu := e.live()
@@ -209,7 +209,7 @@ func TestDraft_photoDeliveredTwice(t *testing.T) {
 // A part that comes after the operation has started begins a new draft.
 func TestAlbum_latePartWhileRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t, allOn()...)
+		e := newEnv(t, photosOn()...)
 		e.send(inAlbum(e.picture(1, 20, 40)))
 		e.send(inAlbum(e.picture(2, 20, 40)))
 		wait(longerThanAnAlbum)
@@ -244,10 +244,10 @@ func TestAlbum_latePartOfRefused(t *testing.T) {
 		ops   []toolsbot.Operation
 		parts []func(*env) *models.Update // the last one is late
 	}{
-		{"files", allOn(), []func(*env) *models.Update{pdf(1), pdf(2), pdf(3)}},
-		{"a photo after files", allOn(), []func(*env) *models.Update{pdf(1), pdf(2), picture(3)}},
-		{"a photo after videos", allOn(), []func(*env) *models.Update{film, film, picture(3)}},
-		{"a video of an album in the draft", allOn(), []func(*env) *models.Update{picture(1), picture(2), film}},
+		{"files", photosOn(), []func(*env) *models.Update{pdf(1), pdf(2), pdf(3)}},
+		{"a photo after files", photosOn(), []func(*env) *models.Update{pdf(1), pdf(2), picture(3)}},
+		{"a photo after videos", photosOn(), []func(*env) *models.Update{film, film, picture(3)}},
+		{"a video of an album in the draft", photosOn(), []func(*env) *models.Update{picture(1), picture(2), film}},
 		{"a photo, only one is worked on", compress, []func(*env) *models.Update{picture(1), picture(2), picture(3)}},
 	}
 	for _, tt := range tests {
