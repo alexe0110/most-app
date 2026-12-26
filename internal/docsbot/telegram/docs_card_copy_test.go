@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"bytes"
 	"log/slog"
 	"strings"
 	"testing"
@@ -42,7 +43,8 @@ func TestCopy_press(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cloud := docsbottest.FakeStorage{IsConnected: true, ExistsRes: true}
-			b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud), telegram.WithYandex(yandexAuth{}, "Most Files"))
+			var logs bytes.Buffer
+			b, sent, repo := newBotClouds(t, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), docsbottest.TwoClouds(cloud, cloud), telegram.WithYandex(yandexAuth{}, "Most Files"))
 			repo.Chosen = docsbot.ProviderYandex
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 			id := seedPending(repo, 1)[0]
@@ -54,6 +56,10 @@ func TestCopy_press(t *testing.T) {
 			require.Contains(t, telegram.Glyphs(last(sent.edits)), tt.want)
 			require.Equal(t, tt.buttons, telegram.Labels(t, last(sent.editMarkups)))
 			require.Equal(t, 11, sent.editIDs[len(sent.editIDs)-1], "in the same message")
+			screen := last(sent.edits)
+			b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:cp:"+string(id)+tt.arg))
+			require.Equal(t, screen, last(sent.edits), "a second tap draws the same screen")
+			require.NotContains(t, logs.String(), "Договор")
 
 			b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:cb:"+string(id)))
 			require.Equal(t, tt.reason == docsbot.BackupReasonUnavailable,

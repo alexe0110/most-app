@@ -26,6 +26,14 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	inYandex := func(d *docsbot.Document) {
 		d.BackupStatus, d.BackupProvider, d.RemoteID = docsbot.BackupBackedUp, docsbot.ProviderYandex, "app:/Паспорт и ID/a.pdf"
 	}
+	separate := func(reason docsbot.BackupReason, remoteID string) func(*docsbot.Document) {
+		return func(d *docsbot.Document) {
+			d.BackupStatus, d.BackupReason, d.RemoteID = docsbot.BackupFailed, reason, remoteID
+			d.BackupProvider, d.BackupAccount = docsbot.ProviderYandex, "a"
+		}
+	}
+	const unknown = "⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там."
+	yandexView := docsbot.StatusView{Chosen: docsbot.ProviderYandex, Active: true, Account: "a"}
 	tests := []struct {
 		name         string
 		mod          func(*docsbot.Document) // changes to a queued upload
@@ -54,6 +62,12 @@ func TestRenderStatusMessage_single(t *testing.T) {
 			head + "☁️ Telegram · Яндекс Диск", [][]string{{"📤 Прислать файл"}, {btnCardMore}}},
 		{"in Yandex", inYandex, docsbot.StatusView{Chosen: docsbot.ProviderYandex, Account: "a"}, "Most Files",
 			head + "☁️ Telegram · Яндекс Диск", [][]string{{"📤 Прислать файл"}, {btnCardOpenFolder, btnCardMore}}},
+		{"a separate copy in Yandex: not named", separate(docsbot.BackupReasonIndependent, "app:/Копии Most/secret.pdf"), yandexView, "Most Files",
+			head + "☁️ Telegram · Яндекс Диск", [][]string{{"📤 Прислать файл"}, {btnCardOpenFolder, btnCardMore}}},
+		{"unknown Yandex outcome: the way to the copy, not its name", separate(docsbot.BackupReasonManual, "app:/Копии Most/secret.pdf"), yandexView, "Most Files",
+			head + unknown, [][]string{{"📤 Прислать файл"}, {btnFindCopy}, {btnCardOpenFolder, btnCardMore}}},
+		{"unknown Yandex outcome without a path: nothing to show", separate(docsbot.BackupReasonManual, ""), yandexView, "Most Files",
+			head + unknown, [][]string{{"📤 Прислать файл"}, {btnCardOpenFolder, btnCardMore}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
