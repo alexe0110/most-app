@@ -123,7 +123,7 @@ func cleanScope(t convert.FileType) (checked, remain string) {
 // infoHeader is the title with the name, type and size of the file.
 func infoHeader(title string, info convert.FileInfo) string {
 	return fmt.Sprintf("%s\n<code>%s</code> · %s · %s", boldTitle(textInfoTitle),
-		html.EscapeString(cleanText(title)), typeName(info.Type), humanSize(int64(info.Size)))
+		html.EscapeString(cleanText(title)), typeName(info.Type), HumanSize(int64(info.Size)))
 }
 
 // infoSummary says how many fields were found and which of them are sensitive.

@@ -11,6 +11,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -227,7 +228,7 @@ func (c *Converter) compress(ctx context.Context, b *bot.Bot, chatID, user int64
 
 // compressNothingText tells the user that compressing to limit changes nothing.
 func compressNothingText(limit int) string {
-	return fmt.Sprintf(textCompressNothing, humanSize(int64(limit)))
+	return fmt.Sprintf(textCompressNothing, fileinfo.HumanSize(int64(limit)))
 }
 
 // scanName is the file name of a PDF made from photos: "Скан 10.11.2026.pdf".

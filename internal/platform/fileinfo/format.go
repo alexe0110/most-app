@@ -21,8 +21,8 @@ func plural(n int, one, few, many string) string {
 	}
 }
 
-// humanSize formats a byte count in KB or MB; "" when the size is unknown.
-func humanSize(n int64) string {
+// HumanSize formats a byte count in KB or MB; "" when the size is unknown.
+func HumanSize(n int64) string {
 	if n <= 0 {
 		return ""
 	}

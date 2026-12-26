@@ -12,7 +12,7 @@ import (
 func Plain(title string, info convert.FileInfo) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s\n%s · %s · %s\n", titleText(textInfoTitle),
-		cleanText(title), typeName(info.Type), humanSize(int64(info.Size)))
+		cleanText(title), typeName(info.Type), HumanSize(int64(info.Size)))
 	for _, g := range info.Groups {
 		name, _ := groupMeta(g.Group)
 		fmt.Fprintf(&sb, "\n%s\n", titleText(name))

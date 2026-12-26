@@ -13,12 +13,6 @@ const (
 	textSendFailed = "Не удалось отправить файл. Попробуй ещё раз."
 )
 
-// Size units of the result caption. A copy of the docs adapter's, forced by layering.
-const (
-	textSizeKB       = "%d\u00A0КБ"
-	textSizeMBSuffix = "\u00A0МБ"
-)
-
 // textStale answers a press that no longer applies.
 const textStale = "Эта кнопка уже не работает. Открой документ заново."
 
@@ -90,7 +84,7 @@ const (
 	textResultCompressed = "Готово: %s (было %s)."
 	textResultPages      = "Готово: %d %s."
 
-	// textCompressNothing takes the target size (humanSize).
+	// textCompressNothing takes the target size (fileinfo.HumanSize).
 	textCompressNothing = "Фото уже меньше %s — сжимать нечего."
 
 	// textConvertBestEffort takes the reached size in KB (target was out of reach).

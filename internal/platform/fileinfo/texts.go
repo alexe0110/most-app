@@ -8,7 +8,8 @@ package fileinfo
 const (
 	textInfoTitle = "ℹ️ О файле"
 	// TextClean is the summary of a file without the metadata the inspector knows:
-	// what it knows is the scope line under it. The bots refuse to clean with it.
+	// what it knows is the scope line under it. Most Files also refuses to clean with
+	// it; Most Tools has a refusal of its own.
 	TextClean        = "Не нашёл метаданных, которые умею проверять"
 	textInfoNoValues = "Нашёл метаданные, но ни одного поля из них показать не могу"
 	// TextEncrypted is a PDF behind a user password: nothing could be read.
