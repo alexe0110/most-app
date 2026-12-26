@@ -159,3 +159,44 @@ func TestAlbum_endsWhileArriving(t *testing.T) {
 		require.Len(t, e.api.all(), 1)
 	})
 }
+
+// /cancel takes back an album that is still arriving, with its parts to come.
+func TestAlbum_canceled(t *testing.T) {
+	tests := []struct {
+		name     string
+		ops      []toolsbot.Operation
+		before   func(t *testing.T, e *env)
+		want     string
+		answered bool // the album is answered all the same
+	}{
+		{"an album only", allOn(), func(*testing.T, *env) {}, dropped, false},
+		{"with a draft", allOn(), func(_ *testing.T, e *env) { e.send(e.picture(10, 20, 40)) }, dropped, false},
+		{"with an operation", allOn(), func(t *testing.T, e *env) {
+			e.send(e.picture(10, 20, 40))
+			blocked(t, e, "PDF")
+		}, "Останавливаю обработку.", false},
+		{"nothing is remembered with the operations off", nil, func(*testing.T, *env) {}, "Отменять нечего", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, tt.ops...)
+				tt.before(t, e)
+				e.send(inAlbum(e.picture(1, 20, 40)))
+				e.send(inAlbum(e.picture(2, 20, 40)))
+
+				e.send(text("/cancel"))
+				synctest.Wait()
+
+				require.Contains(t, e.last().text, tt.want)
+				sent := len(e.messages())
+				e.send(inAlbum(e.picture(3, 20, 40)))
+				wait(longerThanAnAlbum)
+				require.Equal(t, tt.answered, len(e.messages()) > sent)
+				for _, m := range e.messages() {
+					require.Empty(t, m.buttons)
+				}
+			})
+		})
+	}
+}

@@ -59,8 +59,10 @@ type Result struct {
 	release func()
 }
 
-// Release frees the media slot. It is safe to repeat and on a failed result.
-func (r Result) Release() {
+// Release drops the bytes and frees the media slot. It is safe to repeat and on a
+// failed result.
+func (r *Result) Release() {
+	r.Data = nil
 	if r.release != nil {
 		r.release()
 	}
@@ -80,15 +82,20 @@ func (s *Service) Run(ctx context.Context, job Job) (Result, error) {
 	if err != nil {
 		return Result{}, stopped(ctx, err)
 	}
+	handedOver := false
+	defer func() { // a panic too: the handler recovers it and the process lives on
+		if !handedOver {
+			release()
+		}
+	}()
 	res, err := s.process(slot, job)
 	if err == nil {
 		err = ctx.Err() // canceled at the last moment: nothing is to be sent
 	}
 	if err != nil {
-		release()
 		return Result{InBytes: res.InBytes}, stopped(ctx, err)
 	}
-	res.release = release
+	res.release, handedOver = release, true
 	return res, nil
 }
 

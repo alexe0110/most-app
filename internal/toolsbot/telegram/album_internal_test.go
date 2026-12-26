@@ -33,3 +33,18 @@ func TestAlbums_claim(t *testing.T) {
 		require.True(t, a.claim(key), "the mark is forgotten")
 	})
 }
+
+func TestAlbums_drop(t *testing.T) {
+	a := newAlbums(func(time.Duration, func()) func() bool { return func() bool { return true } })
+	key, other := albumKey{chat: 1, group: "alb"}, albumKey{chat: 2, group: "alb"}
+	for _, k := range []albumKey{key, other} {
+		a.parts.Add(k, func(*received) {}, func(received) {})
+	}
+
+	require.True(t, a.drop(key.chat))
+
+	require.Equal(t, 1, a.parts.Len(), "another chat keeps its album")
+	require.False(t, a.claim(key), "the parts to come get no answer")
+	require.True(t, a.claim(other))
+	require.False(t, a.drop(key.chat), "nothing is arriving any more")
+}

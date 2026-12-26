@@ -265,6 +265,112 @@ func TestCancel(t *testing.T) {
 	}
 }
 
+// stuck is a converter that works until it is canceled.
+type stuck struct{ toolsbot.Converter }
+
+func (stuck) PhotosToPDF(ctx context.Context, _ [][]byte) (toolsbot.File, error) {
+	<-ctx.Done()
+	return toolsbot.File{}, ctx.Err()
+}
+
+// An operation ends before its handler has to, so the user still gets the outcome.
+func TestOperation_outOfTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, allOn()...)
+		e.conv = stuck{}
+		e.restart()
+		e.send(e.picture(1, 20, 40))
+
+		e.tap("PDF")
+
+		require.Contains(t, e.live().text, "Не успел: обработка заняла слишком много времени")
+		require.Equal(t, []string{"PDF", "Отмена"}, labels(e.live()))
+		require.Equal(t, []string{"timeout"}, e.outcomes())
+	})
+}
+
+func TestCancel_beforeSending(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, e *env) (undo func())
+	}{
+		{"waiting for a slot", func(t *testing.T, e *env) func() {
+			_, release, err := e.media.Acquire(t.Context(), "another", admission.Single)
+			require.NoError(t, err)
+			return release
+		}},
+		{"downloading", func(_ *testing.T, e *env) func() {
+			e.files.block = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+			return func() { e.files.block = nil }
+		}},
+		{"converting", func(_ *testing.T, e *env) func() {
+			e.conv = stuck{}
+			e.restart()
+			return func() { e.conv = nil; e.restart() }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, allOn()...)
+				undo := tt.setup(t, e)
+				e.send(e.picture(1, 20, 40))
+				go e.send(e.press(e.last(), "PDF"))
+				synctest.Wait()
+
+				e.send(text("/cancel"))
+				synctest.Wait()
+
+				require.Equal(t, []string{"canceled"}, e.outcomes())
+				for _, m := range e.messages() {
+					require.Empty(t, m.name, "no result")
+				}
+				undo()
+				e.send(e.picture(2, 20, 40))
+				e.tap("PDF")
+				require.Equal(t, []string{"canceled", "done"}, e.outcomes(), "the slot is free")
+			})
+		})
+	}
+}
+
+// Whatever becomes of the bot's messages, the file is sent once and the slot is
+// freed.
+func TestResult_messagesFail(t *testing.T) {
+	const (
+		notModified = `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`
+		cantEdit    = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be edited"}`
+		blockedBot  = `{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`
+	)
+	tests := []struct {
+		name    string
+		answers map[string]string
+		sent    int // messages of the bot after the menu
+		outcome string
+	}{
+		{"not modified", map[string]string{"editMessageText": notModified}, 1, "done"},
+		{"the menu can't be edited", map[string]string{"editMessageText": cantEdit}, 2, "done"},
+		{"no toast for the tap", map[string]string{"answerCallbackQuery": cantEdit}, 1, "done"},
+		{"blocked", map[string]string{"editMessageText": blockedBot, "sendDocument": blockedBot, "sendMessage": blockedBot}, 0, "not_sent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, allOn()...)
+			e.send(e.picture(1, 20, 40))
+			menu := e.last()
+			e.api.answers = tt.answers
+
+			e.send(e.press(menu, "PDF"))
+
+			require.Equal(t, []string{tt.outcome}, e.outcomes())
+			require.Len(t, e.messages(), 1+tt.sent)
+			_, release, err := e.media.Acquire(t.Context(), strconv.FormatInt(userTg, 10), admission.Single)
+			require.NoError(t, err)
+			release()
+		})
+	}
+}
+
 // A cancel that catches the upload cannot tell whether the file has arrived.
 func TestCancel_whileSending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -358,6 +464,12 @@ func TestLogsNameNobody_operation(t *testing.T) {
 			answer: `{"ok":false,"error_code":400,"description":"Bad Request: wrong file_id"}`},
 		{name: "an upload answer cut short", method: "sendDocument", outcome: "delivery_unknown",
 			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"document":{"file_id":"secret-id"`},
+		{name: "an edit answer cut short", method: "editMessageText", outcome: "done",
+			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
+		{name: "a markup answer cut short", method: "editMessageReplyMarkup", outcome: "done",
+			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
+		{name: "a menu answer cut short", method: "sendMessage", outcome: "",
+			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
 		{name: "blocked", method: "sendDocument", outcome: "not_sent",
 			answer: `{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`},
 	}
@@ -370,14 +482,15 @@ func TestLogsNameNobody_operation(t *testing.T) {
 			}
 			e.api.answers[tt.method] = tt.answer
 			e.send(e.file(1, "secret.jpg", "image/jpeg", testJPEG(t, 20, 40), 0))
-			e.tap("PDF")
-
-			require.Equal(t, []string{tt.outcome}, e.outcomes())
+			if tt.outcome != "" { // otherwise there is no menu to tap
+				e.tap("PDF")
+				require.Equal(t, []string{tt.outcome}, e.outcomes())
+				require.Contains(t, e.logs.String(), `"op":"`+string(toolsbot.OpPhotoPDF)+`"`)
+			}
 			logs := e.logs.String()
 			for _, s := range []string{"secret", "file-id", strconv.FormatInt(userTg, 10), token} {
 				require.NotContains(t, logs, s)
 			}
-			require.Contains(t, logs, `"op":"`+string(toolsbot.OpPhotoPDF)+`"`)
 		})
 	}
 }

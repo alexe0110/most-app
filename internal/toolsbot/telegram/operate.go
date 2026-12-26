@@ -83,13 +83,13 @@ func (h *handlers) onAction(ctx context.Context, b *bot.Bot, cq *models.Callback
 
 	out, err := h.Svc.Run(work, t.job())
 	defer out.Release()
-	sent := 0
+	again := 0
 	if err == nil {
-		sent, err = h.deliver(work, b, t, out)
+		again, err = h.deliver(work, b, t, out)
 	}
-	out.Release() // the rest only talks to the user
 	h.logOutcome(ctx, t, out, err)
-	h.report(ctx, b, t, sent, err)
+	out.Release() // the rest only talks to the user
+	h.report(ctx, b, t, again, err)
 }
 
 func (t task) job() toolsbot.Job {
@@ -101,18 +101,22 @@ func (t task) job() toolsbot.Job {
 }
 
 // deliver sends the result once, with a button for a repeat while its draft
-// lives, and returns the message. A failure is ErrNotSent if Telegram refused the
-// file; after any other it may have arrived, so it is never sent again unasked.
-func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot.Result) (int, error) {
+// lives, and returns the message with that button, 0 if there is none. A failure
+// is ErrNotSent if Telegram refused the file; after any other it may have arrived,
+// so it is never sent again unasked.
+func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot.Result) (again int, err error) {
 	var opts []tg.MsgOpt
-	if h.dialogs.holds(t.user, t.draft.token) {
+	repeatable := h.dialogs.holds(t.user, t.draft.token)
+	if repeatable {
 		opts = append(opts, tg.WithKeyboard(oneButton(btnAgain, codeAgain, t.draft.token)))
 	}
 	doc := tg.Document{Name: resultName(t.draft.images, t.op, time.Now()), Data: res.Data}
 	msg, err := h.out(b).TrySendDocument(ctx, t.draft.chat, doc, caption(t.action, res), opts...)
 	switch {
-	case err == nil:
+	case err == nil && repeatable:
 		return msg, nil
+	case err == nil:
+		return 0, nil
 	case tg.IsRefusal(err):
 		return 0, fmt.Errorf("%w: %w", toolsbot.ErrNotSent, err)
 	}
@@ -120,13 +124,14 @@ func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot
 }
 
 // report turns the progress message into the outcome and moves the draft on: a
-// finished one waits for a repeat, a failed one gets its actions back. sent is the
-// message with the result.
-func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, sent int, err error) {
+// finished one waits for a repeat, a failed one gets its actions back. again is the
+// message with the button for a repeat, 0 if there is none.
+func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, again int, err error) {
 	d := t.draft
 	switch toolsbot.OutcomeOf(err) {
 	case toolsbot.OutcomeDone:
-		h.dialogs.settle(t.user, d.token, phaseDone, sent)
+		h.dialogs.settle(t.user, d.token, phaseDone, again)
+		h.shown(ctx, b, t.user, d, again)
 		if d.msg != 0 { // no new message in its place: it would come below the file
 			h.out(b).Edit(ctx, d.chat, d.msg, textDone, tg.WithKeyboard(nil))
 		}
@@ -135,7 +140,8 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, sent int, err
 		h.show(ctx, b, d, textStopped, nil)
 	case toolsbot.OutcomeDeliveryUnknown:
 		if _, ok := h.dialogs.settle(t.user, d.token, phaseDone, d.msg); ok {
-			h.show(ctx, b, d, textUnsure+" "+fmt.Sprintf(textUnsureAgain, btnAgain), oneButton(btnAgain, codeAgain, d.token))
+			msg := h.show(ctx, b, d, textUnsure+" "+fmt.Sprintf(textUnsureAgain, btnAgain), oneButton(btnAgain, codeAgain, d.token))
+			h.shown(ctx, b, t.user, d, msg)
 			return
 		}
 		h.show(ctx, b, d, textUnsure+" "+textUnsureResend, nil)
@@ -146,9 +152,8 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, sent int, err
 			h.show(ctx, b, d, text+"\n\n"+textSendAgain, nil)
 			return
 		}
-		if msg := h.show(ctx, b, next, text+"\n\n"+textChooseAgain, menuKeyboard(next, h.Svc.Operations())); msg != 0 {
-			h.dialogs.shown(t.user, next.token, msg)
-		}
+		msg := h.show(ctx, b, next, text+"\n\n"+textChooseAgain, menuKeyboard(next, h.Svc.Operations()))
+		h.shown(ctx, b, t.user, next, msg)
 	}
 }
 
@@ -191,10 +196,11 @@ func (h *handlers) onCancelButton(ctx context.Context, b *bot.Bot, cq *models.Ca
 	}
 }
 
-// onCancel handles /cancel: it drops the draft and stops the operation, whatever
-// of them there is.
+// onCancel handles /cancel: it drops the draft with the albums on their way to it
+// and stops the operation, whatever of them there is.
 func (h *handlers) onCancel(ctx context.Context, b *bot.Bot, u *models.Update) {
 	chat := u.Message.Chat.ID
+	arriving := h.on() && h.albums.drop(chat) // before the draft: one that has just ended is in it
 	ended := h.dialogs.cancel(u.Message.From.ID)
 	if ended.msg != 0 {
 		h.out(b).ClearKeyboard(ctx, chat, ended.msg)
@@ -203,7 +209,7 @@ func (h *handlers) onCancel(ctx context.Context, b *bot.Bot, u *models.Update) {
 	switch {
 	case ended.running:
 		text = textStopping
-	case ended.open:
+	case ended.open || arriving:
 		text = textDropped
 	}
 	h.send(ctx, b, chat, text)

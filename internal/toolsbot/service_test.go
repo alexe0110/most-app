@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -60,6 +62,7 @@ func (p *ports) ToJPG(ctx context.Context, image []byte) (toolsbot.File, error) 
 }
 
 func TestService_Run(t *testing.T) {
+	const runTime = time.Minute
 	broken := errors.New("broken")
 	all := toolsbot.Operations{toolsbot.OpPhotoPDF, toolsbot.OpCompress, toolsbot.OpWebPJPG}
 	tests := []struct {
@@ -92,39 +95,64 @@ func TestService_Run(t *testing.T) {
 			setup: func(p *ports, cancel context.CancelFunc) { p.during, p.convertErr = cancel, toolsbot.ErrTimeout }, in: 1, wantErr: toolsbot.ErrCanceled},
 		{name: "canceled when it was ready", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF, Files: []string{"a"}},
 			setup: func(p *ports, cancel context.CancelFunc) { p.during = cancel }, in: 1, wantErr: toolsbot.ErrCanceled},
+		{name: "out of time", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF, Files: []string{"a"}},
+			setup: func(p *ports, _ context.CancelFunc) {
+				p.during, p.convertErr = func() { time.Sleep(2 * runTime) }, broken
+			}, in: 1, wantErr: toolsbot.ErrTimeout},
+		{name: "out of time when it was ready", ops: all, job: toolsbot.Job{Operation: toolsbot.OpPhotoPDF, Files: []string{"a"}},
+			setup: func(p *ports, _ context.CancelFunc) { p.during = func() { time.Sleep(2 * runTime) } }, in: 1, wantErr: toolsbot.ErrTimeout},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			p := &ports{t: t, media: admission.New(1, nil, nil)}
-			if tt.setup != nil {
-				tt.setup(p, cancel)
-			}
-			tt.job.User = "u"
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), runTime)
+				defer cancel()
+				p := &ports{t: t, media: admission.New(1, nil, nil)}
+				if tt.setup != nil {
+					tt.setup(p, cancel)
+				}
+				tt.job.User = "u"
 
-			res, err := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, tt.ops).Run(ctx, tt.job)
+				res, err := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: p.media}, tt.ops).Run(ctx, tt.job)
 
-			require.Equal(t, tt.untapped, p.downloads == 0)
-			require.Equal(t, tt.in, res.InBytes)
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-				require.Empty(t, res.Data)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, tt.want, string(res.Data))
-				require.Equal(t, tt.pages, res.Pages)
-				require.Equal(t, tt.missed, res.Missed)
-				_, _, err = p.media.Acquire(t.Context(), "u", admission.Single)
-				require.ErrorIs(t, err, admission.ErrUserBusy, "the slot is held until the result is sent")
-			}
-			res.Release()
-			res.Release()
-			_, release, err := p.media.Acquire(t.Context(), "u", admission.Single)
-			require.NoError(t, err, "the slot is free")
-			release()
+				require.Equal(t, tt.untapped, p.downloads == 0)
+				require.Equal(t, tt.in, res.InBytes)
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+					require.Empty(t, res.Data)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, tt.want, string(res.Data))
+					require.Equal(t, tt.pages, res.Pages)
+					require.Equal(t, tt.missed, res.Missed)
+					_, _, err = p.media.Acquire(t.Context(), "u", admission.Single)
+					require.ErrorIs(t, err, admission.ErrUserBusy, "the slot is held until the result is sent")
+				}
+				res.Release()
+				res.Release()
+				require.Empty(t, res.Data, "the bytes go with the slot")
+				_, release, err := p.media.Acquire(t.Context(), "u", admission.Single)
+				require.NoError(t, err, "the slot is free")
+				release()
+			})
 		})
 	}
+}
+
+// The handler recovers a panic and the process lives on: the slot must not stay
+// taken.
+func TestService_Run_panicFreesSlot(t *testing.T) {
+	media := admission.New(1, nil, nil)
+	p := &ports{t: t, media: media, during: func() { panic("boom") }}
+	svc := toolsbot.NewService(toolsbot.Ports{Files: p, Converter: p, Media: media}, toolsbot.Operations{toolsbot.OpPhotoPDF})
+
+	require.Panics(t, func() {
+		_, _ = svc.Run(t.Context(), toolsbot.Job{User: "u", Operation: toolsbot.OpPhotoPDF, Files: []string{"a"}})
+	})
+
+	_, release, err := media.Acquire(t.Context(), "u", admission.Single)
+	require.NoError(t, err)
+	release()
 }
 
 // A PDF of several photos costs a batch, everything else a single file.

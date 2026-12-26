@@ -42,6 +42,17 @@ func TestFile_menu(t *testing.T) {
 		{"HEIC", allOn(), doc("a.heic", "image/heic", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
 		{"HEIC without a type", allOn(), doc("a.HEIC", "", 10), "Этот файл не взял: HEIC, HEIF и AVIF", nil},
 		{"a PDF", allOn(), doc("a.pdf", "application/pdf", 10), "Этот файл не взял: обрабатываю только картинки", nil},
+		{"a .jpg under a foreign type", allOn(), doc("a.jpg", "application/octet-stream", 10), "Этот файл не взял: обрабатываю только картинки", nil},
+		{"a GIF file", allOn(), doc("a.gif", "image/gif", 10), "Этот файл не взял: обрабатываю только картинки", nil},
+		{"an animation", allOn(), func(*env) *models.Update {
+			return message(func(m *models.Message) {
+				m.Animation = &models.Animation{FileID: "gif"}
+				m.Document = &models.Document{FileID: "gif", MimeType: "image/png"}
+			})
+		}, "Голосовые, видео, стикеры", nil},
+		{"PDF only, a WebP", []toolsbot.Operation{toolsbot.OpPhotoPDF}, doc("a.webp", "image/webp", 10), "Что сделать", []string{"PDF", "Отмена"}},
+		{"to JPG only, a WebP", []toolsbot.Operation{toolsbot.OpWebPJPG}, doc("a.webp", "image/webp", 10), "Что сделать с картинкой?", []string{"В JPG", "Отмена"}},
+		{"to JPG only, a JPG", []toolsbot.Operation{toolsbot.OpWebPJPG}, doc("a.jpg", "image/jpeg", 10), "С этой картинкой мне сейчас нечего сделать", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

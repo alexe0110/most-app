@@ -66,11 +66,13 @@ func newDialogs() *dialogs {
 
 // put stores the draft and renews its life. TTLMap drops an expired entry only on
 // the next access, so a timer looks it up when it expires: /privacy names the term.
+// The timer starts before the entry is stored, hence the spare second: too early a
+// look would find the entry alive, and there is no other.
 func (s *dialogs) put(user int64, d draft) {
 	if d.stale != nil {
 		d.stale.Stop()
 	}
-	d.stale = time.AfterFunc(draftTTL+time.Millisecond, func() { s.drafts.Get(user) })
+	d.stale = time.AfterFunc(draftTTL+time.Second, func() { s.drafts.Get(user) })
 	s.drafts.Set(user, d)
 }
 
@@ -92,6 +94,9 @@ type added struct {
 	draft          draft
 	taken          int
 	extra, tooMuch int // did not fit by number and by total size
+	// refusal is the answer when the bot does nothing with such images; the draft
+	// is as it was.
+	refusal string
 }
 
 // add puts images into the user's open draft, each once and as many as fit. With
@@ -234,13 +239,18 @@ func (s *dialogs) settle(user int64, token string, to phase, msg int) (d draft, 
 	return d, true
 }
 
-// reopen lets the user choose an action for the same images again.
+// reopen lets the user choose an action for the same images again. The button may
+// be tapped before the bot learns that the file has arrived: the operation has to
+// settle its draft first.
 func (s *dialogs) reopen(user int64, token string) (draft, tap) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, res := s.find(user, token)
 	if res != tapOK {
 		return draft{}, res
+	}
+	if d.phase == phaseRunning {
+		return draft{}, tapBusy
 	}
 	d.phase, d.token = phaseOpen, tg.NewToken()
 	s.put(user, d)

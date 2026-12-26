@@ -79,7 +79,8 @@ type env struct {
 	bot      *tg.Bot
 	media    *admission.Budget
 	ops      toolsbot.Operations
-	download tg.FileDownloader // nil: the bot's own, over the fake API
+	download tg.FileDownloader  // nil: the bot's own, over the fake API
+	conv     toolsbot.Converter // nil: the real engine
 }
 
 // newEnv is the bot with the given operations allowed.
@@ -106,7 +107,11 @@ func (e *env) restart() {
 		download = b
 	}
 	e.media = admission.New(admission.DefaultSlots, log, nil)
-	svc := toolsbot.NewService(toolsbot.Ports{Files: telegram.Files{D: download}, Converter: engine.Converter{}, Media: e.media}, e.ops)
+	var conv toolsbot.Converter = engine.Converter{}
+	if e.conv != nil {
+		conv = e.conv
+	}
+	svc := toolsbot.NewService(toolsbot.Ports{Files: telegram.Files{D: download}, Converter: conv, Media: e.media}, e.ops)
 	telegram.Register(b.Client(), telegram.Deps{Log: log, Svc: svc, Support: support, AlbumTimer: b.AfterFunc})
 	e.bot = b
 }

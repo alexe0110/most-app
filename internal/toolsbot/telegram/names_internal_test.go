@@ -28,6 +28,9 @@ func TestResultName(t *testing.T) {
 		{"an extension only", toolsbot.OpCompress, []string{".jpg"}, "фото-сжатый.jpg"},
 		{"path separators", toolsbot.OpCompress, []string{`../a\b/c.jpg`}, ".._a_b_c-сжатый.jpg"},
 		{"control and bidi characters", toolsbot.OpCompress, []string{"a\u202egpj\x00\nb.jpg"}, "agpj b-сжатый.jpg"},
+		{"HTML is just text", toolsbot.OpCompress, []string{`<b>&"x".jpg`}, `<b>&"x"-сжатый.jpg`},
+		{"control characters only", toolsbot.OpCompress, []string{"\x00\u200b\u202e"}, "фото-сжатый.jpg"},
+		{"an empty name", toolsbot.OpPhotoPDF, []string{""}, "Скан 10.11.2026.pdf"},
 		{"broken UTF-8", toolsbot.OpCompress, []string{"a\xffb.jpg"}, "ab-сжатый.jpg"},
 		{"too long", toolsbot.OpCompress, []string{strings.Repeat("я", 300) + ".jpg"}, strings.Repeat("я", maxNameRunes) + "-сжатый.jpg"},
 	}
