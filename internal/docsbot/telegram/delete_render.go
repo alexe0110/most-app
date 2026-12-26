@@ -43,7 +43,11 @@ func deleteConsequence(card docsbot.Card, state cloudState) string {
 	kept := doc.InDrive() && doc.SyncStatus != docsbot.SyncMissing
 	switch {
 	case outcomeUnknown(doc):
-		return fmt.Sprintf(textDeleteUnknown, cloud.Loc) + yandexFile(doc)
+		text := fmt.Sprintf(textDeleteUnknown, cloud.Loc)
+		if folder, name, ok := copyFile(doc); ok {
+			text += "\n" + fmt.Sprintf(textYandexFile, html.EscapeString(name), html.EscapeString(folder))
+		}
+		return text
 	case doc.BackupReason == docsbot.BackupReasonIndependent, kept && doc.BackupProvider == docsbot.ProviderYandex:
 		return fmt.Sprintf(textDeleteUnchanged, cloud.Loc)
 	case !kept:

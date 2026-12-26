@@ -252,6 +252,10 @@ func TestChangeCategory_staleButtons(t *testing.T) {
 		{"back on a message Telegram no longer gives", "d:cb:missing", inaccessible, ""},
 		{"picker on a message Telegram no longer gives", "d:chc:missing", inaccessible, ""},
 		{"«Ещё» of a deleted document", "d:m:missing", nil, "Этого документа уже нет."},
+		{"the copy of a deleted document", "d:cp:missing", nil, "Этого документа уже нет."},
+		{"the copy of a deleted document, from the card", "d:cp:missing:c", nil, "Этого документа уже нет."},
+		{"copy without a document id", "d:cp", nil, ""},
+		{"copy on a message Telegram no longer gives", "d:cp:missing", inaccessible, ""},
 		{"«Ещё» without a document id", "d:m", nil, ""},
 		{"«Ещё» on a message Telegram no longer gives", "d:m:missing", inaccessible, ""},
 	}
@@ -292,7 +296,7 @@ func TestChangeCategory_backOnLiveStatusMessageKeepsStatus(t *testing.T) {
 // Whatever button carries another user's document id, the message says that there
 // is no such document and nothing of it changes or shows.
 func TestCard_anotherUsersDocumentIsGone(t *testing.T) {
-	for _, data := range []string{"d:oc:%s:s", "d:m:%s", "d:chc:%s", "d:cb:%s", "d:sc:%s:auto", "d:rn:%s", "d:rnc:%s", "d:rm:%s", "d:rmx:%s", "d:del:%s", "d:dn:%s"} {
+	for _, data := range []string{"d:oc:%s:s", "d:m:%s", "d:cp:%s", "d:cp:%s:c", "d:chc:%s", "d:cb:%s", "d:sc:%s:auto", "d:rn:%s", "d:rnc:%s", "d:rm:%s", "d:rmx:%s", "d:del:%s", "d:dn:%s"} {
 		t.Run(data, func(t *testing.T) {
 			b, sent, repo := newBot(t)
 			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)

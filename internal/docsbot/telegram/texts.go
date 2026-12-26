@@ -168,34 +168,46 @@ const (
 	textStorageTelegramOnly = "Telegram"
 	textStorageTooLarge     = "Telegram. Файлы больше %d\u00A0МБ в облако не загружаю." // docsbot.MaxDriveBytes in MB
 	textStorageInDrive      = "Telegram · %s"                                           // Title
-	textStorageIndependent  = "Telegram · %s, отдельная копия"                          // Title
 	textStoragePending      = "Загружаю %s…"                                            // Acc
 	textStorageSyncing      = "Обновляю %s…"                                            // Loc
 	textStorageFailed       = "Не удалось загрузить %s. Документ в Telegram на месте."
 	// textRetryNeedsCloud stands in for a retry button the connection cannot
 	// serve, for the reasons of toastCloudNotReady.
-	textRetryNeedsCloud      = "Чтобы повторить загрузку, проверь облако в /settings."
-	textStorageSyncFailed    = "Не удалось обновить файл %s. Изменения сохранены в Telegram." // Loc
-	textStorageMissing       = "Файла нет %s. Документ остался в Telegram."                   // Loc
-	textStorageInOtherAcc    = "Копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
-	textStorageSeparateOther = "Отдельная копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
-	textStorageUnverified    = "Не удалось подтвердить аккаунт копии %s. Проверь файл вручную. Документ в Telegram на месте."
+	textRetryNeedsCloud   = "Чтобы повторить загрузку, проверь облако в /settings."
+	textStorageSyncFailed = "Не удалось обновить файл %s. Изменения сохранены в Telegram." // Loc
+	textStorageMissing    = "Файла нет %s. Документ остался в Telegram."                   // Loc
+	textStorageInOtherAcc = "Копия %s в другом аккаунте, я её не меняю. Документ в Telegram на месте."
+	textStorageUnverified = "Не удалось подтвердить аккаунт копии %s. Проверь файл вручную. Документ в Telegram на месте."
 	// textStorageSyncRevoked: Dat, then cloudName.Account.
 	textStorageSyncRevoked = "Нет доступа %s. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же %s."
 	// textStorageUploadUnknown: the upload may have landed or not: Loc.
 	textStorageUploadUnknown = "Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку %s. Возможно, копия уже там."
-	// textUploadOtherAccount follows it when that was another account of the cloud.
+	// textUploadOtherAccount goes with it, here and on the copy's screen, when
+	// that was another account of the cloud.
 	textUploadOtherAccount = "Загружал в другой аккаунт, не в подключённый."
 	// textStorageSyncUnknown: the change may have landed or not: Loc.
 	textStorageSyncUnknown = "Не удалось проверить изменение файла %s. В Telegram оно сохранено. Проверь копию вручную."
 	// textStorageSyncManual: the bot does not change this file itself: Loc.
 	textStorageSyncManual = "Файл %s не менял. Проверь копию вручную. Документ в Telegram на месте."
 
-	// textYandexFile tells a person which file to look for: name, folder. The
-	// name is <code> so that a tap copies it.
+	// textYandexFile tells a person which file to look for before a deletion:
+	// name, folder. Here and in textCopyFile the name is <code> so that a tap
+	// copies it.
 	textYandexFile = "Файл <code>%s</code> в папке «%s»."
-	// textYandexFileMaybe is the same for an upload that recorded no path.
-	textYandexFileMaybe = "Копия может называться <code>%s</code> и лежать в папке «%s»."
+
+	// The screen about a copy that the bot does not change, after iconCloud: its
+	// title, what is not certain, the file, what the bot leaves as it is.
+	textCopyTitle        = "<b>Копия %s</b>"            // Loc
+	textCopyTitleUnknown = "<b>Где искать копию %s</b>" // Loc; the upload may have landed or not
+	textCopyMaybe        = "Возможно, копия уже там."
+	// textCopyChangeUnknown: the last change of the file may have landed or not.
+	textCopyChangeUnknown = "Последнее изменение файла не подтверждено. Проверь копию вручную."
+	// textCopyUnverified claims no copy: the upload may be of unknown outcome.
+	textCopyUnverified   = "Не удалось подтвердить аккаунт, в который загружал файл."
+	textCopyOtherAccount = "Копия в другом аккаунте, не в подключённом."
+	textCopyFile         = "Папка «%s»\nИмя файла\n<code>%s</code>"                                      // folder, name
+	textCopyKept         = "Если изменишь или удалишь документ в боте, файл %s останется без изменений." // Loc
+	textCopyKeptMaybe    = "Если копия там есть, изменения и удаление документа в боте её не затронут."
 
 	// Notes under a card after a change that does not reach the cloud file: Loc.
 	textIndependentEdit = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную."
@@ -329,6 +341,9 @@ const (
 	btnCardSend       = "Прислать файл" // under iconSend
 	btnCardOpenFolder = "Открыть папку" // the folder of a document on Yandex Disk
 	btnCardMore       = "Ещё"
+	btnFindCopy       = "Как найти копию"   // on a card that asks to check the copy by hand
+	btnCopy           = "Копия в облаке"    // in «Ещё»
+	btnBack           = "Назад"             // to the screen before
 	btnPickCategory   = "Выбрать категорию" // on the card of a document in «Входящие»
 	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under iconFolder
 	btnToList         = "К списку"
@@ -451,8 +466,6 @@ const (
 	textStatusEmpty    = "Документов из этой загрузки здесь уже нет."
 	textStatusCategory = "%s · %d"  // category label (maybe a link), uploaded documents
 	textStatusMore     = "и ещё %s" // count of the titles left out
-	// textStatusSeparate: the bot does not change a separate copy later: cloudName.Loc.
-	textStatusSeparate = "Копии %s отдельные: если изменишь документ здесь, они не обновятся."
 
 	// What happened to the documents that did not reach the cloud, before the
 	// title of the one or the count of several, and the line below it.

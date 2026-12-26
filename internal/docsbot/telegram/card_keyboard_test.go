@@ -45,7 +45,6 @@ func TestCard_states(t *testing.T) {
 		return doc
 	}
 	const (
-		yandexCopy = "\nФайл <code>a &amp; b.pdf</code> в папке «Авто»."
 		googleLost = "⚠️ Нет доступа к Google Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Google."
 		yandexLost = "⚠️ Нет доступа к Яндекс Диску. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же аккаунт Яндекса."
 	)
@@ -114,36 +113,45 @@ func TestCard_states(t *testing.T) {
 			"⚠️ Не удалось подтвердить аккаунт копии на Google Диске. Проверь файл вручную. Документ в Telegram на месте.",
 			[][]string{{send}, {openGoogle, more}}},
 		{"account not verified, in Yandex", in(yandex, docsbot.SyncOK, ""), yandex, func(v *cardView) { v.card.Unverified = true },
-			"⚠️ Не удалось подтвердить аккаунт копии на Яндекс Диске. Проверь файл вручную. Документ в Telegram на месте." + yandexCopy,
-			[][]string{{send}, {openYandex, more}}},
+			"⚠️ Не удалось подтвердить аккаунт копии на Яндекс Диске. Проверь файл вручную. Документ в Telegram на месте.",
+			[][]string{{send}, {btnFindCopy}, {openYandex, more}}},
 
 		{"separate Yandex copy", failed(docsbot.BackupReasonIndependent, "app:/Авто/a & b.pdf"), yandex, nil,
-			"☁️ Telegram · Яндекс Диск, отдельная копия" + yandexCopy, [][]string{{send}, {openYandex, more}}},
+			"☁️ Telegram · Яндекс Диск", [][]string{{send}, {openYandex, more}}},
 		{"separate Yandex copy without a recorded path", failed(docsbot.BackupReasonIndependent, ""), yandex, nil,
-			"☁️ Telegram · Яндекс Диск, отдельная копия\nФайл <code>d1</code> в папке «Копии Most».", [][]string{{send}, {openYandex, more}}},
+			"☁️ Telegram · Яндекс Диск", [][]string{{send}, {openYandex, more}}},
 		{"separate Yandex copy in another account", failed(docsbot.BackupReasonIndependent, "app:/Авто/a & b.pdf"), yandex, func(v *cardView) { v.card.OtherAccount = true },
-			"⚠️ Отдельная копия на Яндекс Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте." + yandexCopy,
+			"⚠️ Копия на Яндекс Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.",
 			[][]string{{send}, {openYandex, more}}},
+		{"separate Yandex copy, its account not recorded: the card does not ask to check it", failed(docsbot.BackupReasonIndependent, "app:/Авто/a & b.pdf"), yandex, func(v *cardView) { v.card.Unverified = true },
+			"☁️ Telegram · Яндекс Диск", [][]string{{send}, {openYandex, more}}},
+		{"separate Yandex copy under the document's id", failed(docsbot.BackupReasonIndependent, "app:/Копии Most/00000000-0000-4000-8000-000000000001"), yandex, nil,
+			"☁️ Telegram · Яндекс Диск", [][]string{{send}, {openYandex, more}}},
 		{"unknown Yandex upload, on its live status", failed(docsbot.BackupReasonManual, "app:/Авто/a & b.pdf"), yandex, func(v *cardView) { v.status = "sm1" },
-			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там." + yandexCopy,
-			[][]string{{send}, {openYandex, more}}},
+			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там.",
+			[][]string{{send}, {btnFindCopy}, {openYandex, more}}},
 		{"unknown Yandex upload without a recorded path", failed(docsbot.BackupReasonManual, ""), yandex, nil,
-			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там." +
-				"\nКопия может называться <code>d1</code> и лежать в папке «Копии Most».",
+			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там.",
 			[][]string{{send}, {openYandex, more}}},
 		{"unknown Yandex upload to another account", failed(docsbot.BackupReasonManual, "app:/Авто/a & b.pdf"), yandex, func(v *cardView) { v.card.OtherAccount = true },
 			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку на Яндекс Диске. Возможно, копия уже там. " +
-				"Загружал в другой аккаунт, не в подключённый." + yandexCopy,
-			[][]string{{send}, {openYandex, more}}},
+				"Загружал в другой аккаунт, не в подключённый.",
+			[][]string{{send}, {btnFindCopy}, {openYandex, more}}},
 		{"unknown upload, its cloud not recorded: not the one chosen since", failed(docsbot.BackupReasonUncertain, ""), yandex, func(v *cardView) { v.status = "sm1" },
 			"⚠️ Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку в облаке. Возможно, копия уже там.", [][]string{{send}, {more}}},
 		{"unknown Google update", in(google, docsbot.SyncFailed, docsbot.SyncReasonUncertain), google, nil,
 			"⚠️ Не удалось проверить изменение файла на Google Диске. В Telegram оно сохранено. Проверь копию вручную.", [][]string{{send}, {openGoogle, more}}},
 		{"unknown Yandex update", in(yandex, docsbot.SyncFailed, docsbot.SyncReasonUncertain), yandex, nil,
-			"⚠️ Не удалось проверить изменение файла на Яндекс Диске. В Telegram оно сохранено. Проверь копию вручную." + yandexCopy,
-			[][]string{{send}, {openYandex, more}}},
+			"⚠️ Не удалось проверить изменение файла на Яндекс Диске. В Telegram оно сохранено. Проверь копию вручную.",
+			[][]string{{send}, {btnFindCopy}, {openYandex, more}}},
 		{"manual Yandex update", in(yandex, docsbot.SyncFailed, docsbot.SyncReasonManual), yandex, nil,
-			"⚠️ Файл на Яндекс Диске не менял. Проверь копию вручную. Документ в Telegram на месте." + yandexCopy, [][]string{{send}, {openYandex, more}}},
+			"⚠️ Файл на Яндекс Диске не менял. Проверь копию вручную. Документ в Telegram на месте.", [][]string{{send}, {btnFindCopy}, {openYandex, more}}},
+		{"another account, in Yandex", in(yandex, docsbot.SyncOK, ""), yandex, func(v *cardView) { v.card.OtherAccount = true },
+			"⚠️ Копия на Яндекс Диске в другом аккаунте, я её не меняю. Документ в Telegram на месте.", [][]string{{send}, {openYandex, more}}},
+		{"update failed in Yandex: repeated, not checked by hand", in(yandex, docsbot.SyncFailed, ""), yandex, nil,
+			"⚠️ Не удалось обновить файл на Яндекс Диске. Изменения сохранены в Telegram.", [][]string{{send}, {btnRetrySync}, {openYandex, more}}},
+		{"file gone from Yandex", in(yandex, docsbot.SyncMissing, ""), yandex, nil,
+			"⚠️ Файла нет на Яндекс Диске. Документ остался в Telegram.", [][]string{{send}, {btnReupload}, {more}}},
 		{"manual Google update", in(google, docsbot.SyncFailed, docsbot.SyncReasonManual), google, nil,
 			"⚠️ Файл на Google Диске не менял. Проверь копию вручную. Документ в Telegram на месте.", [][]string{{send}, {openGoogle, more}}},
 	}
@@ -178,6 +186,9 @@ func TestCardKeyboard_rowOrder(t *testing.T) {
 			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {"Google Диск", btnCardMore}, {folder}, {btnToList}}},
 		{"sorted out", func(v *cardView) { v.card.Doc.Category = docsbot.CatAuto },
 			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {"Google Диск", btnCardMore}, {folder}, {btnToList}}},
+		{"a copy to check by hand", func(v *cardView) {
+			v.card.Doc.BackupProvider, v.card.Doc.RemoteID, v.card.Doc.SyncReason = docsbot.ProviderYandex, "app:/Авто/a.pdf", docsbot.SyncReasonUncertain
+		}, [][]string{{"📤 Прислать файл"}, {btnFindCopy}, {btnPickCategory}, {btnCardMore}, {folder}, {btnToList}}},
 		{"no copy, no link", func(v *cardView) { v.card.Doc.BackupStatus = docsbot.BackupNone },
 			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {btnCardMore}, {folder}, {btnToList}}},
 		{"no folder yet", func(v *cardView) { v.card.CategoryFolderID = "" },

@@ -42,6 +42,9 @@ func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 	if btn, ok := v.fixButton(); ok {
 		rows = append(rows, []models.InlineKeyboardButton{btn})
 	}
+	if btn, ok := findCopyButton(v.card); ok {
+		rows = append(rows, []models.InlineKeyboardButton{btn})
+	}
 	if doc.Category == docsbot.CatInbox {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnPickCategory, CallbackData: docCB(actChangeCat, doc.ID)}})
 	}

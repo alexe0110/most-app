@@ -164,7 +164,6 @@ func TestRenderStatusMessage_noCloudChosen(t *testing.T) {
 	const (
 		inTelegram = "\nВсе %d документа есть в Telegram.\n\n"
 		noSpace    = "<b>Не загрузил «Скан»</b>\nВ облаке нет места. Освободи место и повтори загрузку.\n\nЧтобы повторить загрузку, проверь облако в /settings."
-		separate   = "\n\nКопии на Яндекс Диске отдельные: если изменишь документ здесь, они не обновятся."
 	)
 	tests := []struct {
 		name  string
@@ -174,11 +173,11 @@ func TestRenderStatusMessage_noCloudChosen(t *testing.T) {
 		{"copies in Google and a failure", append(batchOf(3, copyOf), quota), "☁️ <b>На Google Диске — 3 из 4</b>" + fmt.Sprintf(inTelegram, 4) + noSpace +
 			"\n\n📁 Работа · 3\n<blockquote expandable>• Акт\n• Акт\n• Акт</blockquote>"},
 		{"separate copies in Yandex and a failure", append(batchOf(2, separateCopy("a")), quota), "☁️ <b>На Яндекс Диске — 2 из 3</b>" + fmt.Sprintf(inTelegram, 3) + noSpace +
-			"\n\n📁 Работа · 2\n<blockquote expandable>• Скан\n• Скан</blockquote>" + separate},
+			"\n\n📁 Работа · 2\n<blockquote expandable>• Скан\n• Скан</blockquote>"},
 		{"all in Google", batchOf(3, copyOf), "☁️ <b>Загрузил 3 документа на Google Диск</b>\n\n📁 Работа · 3"},
-		{"in both clouds", []docsbot.Document{copyOf, separateCopy("a")}, "☁️ <b>Загрузил 2 документа в облако</b>\n\n📁 Работа · 2" + separate},
+		{"in both clouds", []docsbot.Document{copyOf, separateCopy("a")}, "☁️ <b>Загрузил 2 документа в облако</b>\n\n📁 Работа · 2"},
 		{"in both clouds and a failure", []docsbot.Document{copyOf, separateCopy("a"), quota}, "☁️ <b>В облаке — 2 из 3</b>" + fmt.Sprintf(inTelegram, 3) + noSpace +
-			"\n\n📁 Работа · 2\n<blockquote expandable>• Акт\n• Скан</blockquote>" + separate},
+			"\n\n📁 Работа · 2\n<blockquote expandable>• Акт\n• Скан</blockquote>"},
 		{"one of the files is gone", []docsbot.Document{copyOf, missing}, "☁️ <b>На Google Диске — 1 из 2</b>" + fmt.Sprintf(inTelegram, 2) +
 			"<b>Файла нет на Google Диске: «Акт»</b>\nОткрой документ, чтобы загрузить его заново.\n\n📁 Работа · 1\n<blockquote expandable>• Акт</blockquote>"},
 	}
@@ -225,10 +224,8 @@ func TestRenderStatusMessage_notEverythingIsSaved(t *testing.T) {
 	require.NotContains(t, text, "есть в Telegram")
 }
 
-// Separate copies on Yandex Disk are uploaded files; that the bot will not
-// change them later is said once for the batch.
+// Separate copies on Yandex Disk are uploaded files like any other.
 func TestRenderStatusMessage_separateCopies(t *testing.T) {
-	const note = "\n\nКопии на Яндекс Диске отдельные: если изменишь документ здесь, они не обновятся."
 	quota := batchDoc("Акт", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota)
 	pending := batchDoc("Акт", docsbot.CatWork, docsbot.BackupPending, "")
 	tests := []struct {
@@ -237,12 +234,12 @@ func TestRenderStatusMessage_separateCopies(t *testing.T) {
 		want  string
 		rows  [][]string
 	}{
-		{"all of them", batchOf(4, separateCopy("a")), "☁️ <b>Загрузил 4 документа на Яндекс Диск</b>\n\n📁 Работа · 4" + note, [][]string{{btnMyDocs}}},
-		{"the account is not recorded", batchOf(2, separateCopy("")), "☁️ <b>Загрузил 2 документа на Яндекс Диск</b>\n\n📁 Работа · 2" + note, [][]string{{btnMyDocs}}},
+		{"all of them", batchOf(4, separateCopy("a")), "☁️ <b>Загрузил 4 документа на Яндекс Диск</b>\n\n📁 Работа · 4", [][]string{{btnMyDocs}}},
+		{"the account is not recorded", batchOf(2, separateCopy("")), "☁️ <b>Загрузил 2 документа на Яндекс Диск</b>\n\n📁 Работа · 2", [][]string{{btnMyDocs}}},
 		{"with a failure", append(batchOf(3, separateCopy("a")), quota),
 			"☁️ <b>На Яндекс Диске — 3 из 4</b>\nВсе 4 документа есть в Telegram.\n\n" +
 				"<b>Не загрузил «Акт»</b>\nНа Яндекс Диске нет места. Освободи место и повтори загрузку.\n\n" +
-				"📁 Работа · 3\n<blockquote expandable>• Скан\n• Скан\n• Скан</blockquote>" + note,
+				"📁 Работа · 3\n<blockquote expandable>• Скан\n• Скан\n• Скан</blockquote>",
 			[][]string{{"Повторить загрузку (1)"}, {btnMyDocs}}},
 		{"still running", []docsbot.Document{separateCopy("a"), pending},
 			"☁️ <b>Загружаю на Яндекс Диск</b>\n\n<b>Сохранил 2 документа в категории «Работа».</b>\nЗагрузил 1 из 2\n▰▰▰▱▱▱▱\n\n" +

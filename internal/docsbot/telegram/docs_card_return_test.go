@@ -28,8 +28,12 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 		"second page of a search":   "d:sb:2",
 		"deadlines":                 "d:rmu",
 	}
-	detours := map[string][]string{ // presses on the card; a text without "d:" is typed
+	// Presses on the card, with the document's id at the end or in place of "*"; a
+	// text without "d:" is typed.
+	detours := map[string][]string{
 		"more":                      {"d:m:", "d:cb:"},
+		"copy":                      {"d:m:", "d:cp:", "d:m:", "d:cp:", "d:cb:"},
+		"copy from the card":        {"d:cp:*:c", "d:cb:"},
 		"rename":                    {"d:m:", "d:rn:", "Паспорт новый"},
 		"rename after a bad title":  {"d:m:", "d:rn:", " ", "Паспорт новый"},
 		"rename, changed my mind":   {"d:m:", "d:rn:", "d:rnc:"},
@@ -46,6 +50,7 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 				expires := serviceToday().AddDate(1, 0, 0).Format("20060102")
 				for i := range 12 {
 					doc := seedPassport(repo, fmt.Sprintf("Паспорт %02d", i), fmt.Sprintf("u%d", i))
+					yandexCopy(repo, doc.ID, docsbot.BackupReasonManual, "app:/Паспорт и ID/a.pdf")
 					b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires+":0"))
 				}
 				b.ProcessUpdate(ctx, textUpdate("паспорт")) // the search its pages belong to
@@ -58,7 +63,10 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 				card := last(sent.editMarkups)
 				for i, step := range detour {
 					if strings.HasPrefix(step, "d:") {
-						b.ProcessUpdate(ctx, dataCallback(step+id))
+						if !strings.Contains(step, "*") {
+							step += "*"
+						}
+						b.ProcessUpdate(ctx, dataCallback(strings.Replace(step, "*", id, 1)))
 						continue
 					}
 					b.ProcessUpdate(ctx, textUpdateID(50+i, step))

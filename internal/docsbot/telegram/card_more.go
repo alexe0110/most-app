@@ -28,6 +28,9 @@ func renderMore(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
+	if _, _, ok := copyFile(doc); ok {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnCopy, CallbackData: docCB(actCopy, doc.ID)}})
+	}
 	rows = append(rows,
 		[]models.InlineKeyboardButton{{Text: btnDelete, CallbackData: docCB(actDeleteAsk, doc.ID)}},
 		[]models.InlineKeyboardButton{{Text: btnToCard, CallbackData: docCB(actCardBack, doc.ID)}})

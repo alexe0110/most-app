@@ -65,6 +65,7 @@ func fileFacts(doc docsbot.Document) []string {
 // storageLine (HTML) says where the document lives right now, naming the
 // document's cloud (docCloud), and what is known when something is wrong with
 // its copy. The chosen cloud is the one a document not uploaded yet is about.
+// The name and the folder of the copy are on a screen of their own (renderCopy).
 func storageLine(card docsbot.Card) string {
 	doc, cloud := card.Doc, cloudOf(docCloud(card.Doc, card.Chosen))
 	switch {
@@ -77,15 +78,15 @@ func storageLine(card docsbot.Card) string {
 	case doc.BackupStatus != docsbot.BackupFailed:
 		return placeLine(textStorageTelegramOnly)
 	case doc.BackupReason == docsbot.BackupReasonIndependent && card.OtherAccount:
-		return troubleLine(fmt.Sprintf(textStorageSeparateOther, cloud.Loc) + yandexFile(doc))
+		return troubleLine(fmt.Sprintf(textStorageInOtherAcc, cloud.Loc))
 	case doc.BackupReason == docsbot.BackupReasonIndependent:
-		return placeLine(fmt.Sprintf(textStorageIndependent, cloud.Title) + yandexFile(doc))
+		return placeLine(fmt.Sprintf(textStorageInDrive, cloud.Title))
 	case doc.BackupReason.Manual():
 		text := fmt.Sprintf(textStorageUploadUnknown, cloud.Loc)
 		if card.OtherAccount {
 			text += " " + textUploadOtherAccount
 		}
-		return troubleLine(text + yandexFile(doc))
+		return troubleLine(text)
 	}
 	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc) + retryNote(card))
 }
@@ -118,7 +119,7 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 	doc := card.Doc
 	switch {
 	case card.Unverified:
-		return troubleLine(fmt.Sprintf(textStorageUnverified, cloud.Loc) + yandexFile(doc))
+		return troubleLine(fmt.Sprintf(textStorageUnverified, cloud.Loc))
 	case doc.SyncStatus == docsbot.SyncMissing:
 		return troubleLine(fmt.Sprintf(textStorageMissing, cloud.Loc) + retryNote(card))
 	case card.OtherAccount:
@@ -132,9 +133,9 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 	case docsbot.SyncReasonRevoked:
 		return troubleLine(fmt.Sprintf(textStorageSyncRevoked, cloud.Dat, cloud.Account))
 	case docsbot.SyncReasonUncertain:
-		return troubleLine(fmt.Sprintf(textStorageSyncUnknown, cloud.Loc) + yandexFile(doc))
+		return troubleLine(fmt.Sprintf(textStorageSyncUnknown, cloud.Loc))
 	case docsbot.SyncReasonManual:
-		return troubleLine(fmt.Sprintf(textStorageSyncManual, cloud.Loc) + yandexFile(doc))
+		return troubleLine(fmt.Sprintf(textStorageSyncManual, cloud.Loc))
 	}
 	return troubleLine(fmt.Sprintf(textStorageSyncFailed, cloud.Loc))
 }
