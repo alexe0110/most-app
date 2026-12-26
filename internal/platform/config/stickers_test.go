@@ -76,7 +76,61 @@ func TestLoadStickers(t *testing.T) {
 		{name: "bad sales flag", extra: map[string]string{"STICKER_MOSAIC_SALES": "on sale"}, wantErr: "STICKER_MOSAIC_SALES"},
 		{name: "bad support chat", extra: map[string]string{"FEEDBACK_CHAT_ID": "me"}, wantErr: "FEEDBACK_CHAT_ID"},
 		{name: "webhook needs secret", extra: map[string]string{"TELEGRAM_MODE": "webhook"}, wantErr: "TELEGRAM_WEBHOOK_SECRET"},
-		{name: "prod needs public url", extra: map[string]string{"APP_ENV": "prod"}, wantErr: "PUBLIC_URL"},
+		{
+			name:  "prod with default polling needs no public url",
+			extra: map[string]string{"APP_ENV": "prod"},
+			want: Stickers{
+				MigrateOnStart: true,
+				Env:            "prod", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				Support: "support@example.com", MosaicMessage: true,
+			},
+		},
+		{
+			name:  "prod with explicit polling needs no public url",
+			extra: map[string]string{"APP_ENV": "prod", "TELEGRAM_MODE": "polling"},
+			want: Stickers{
+				MigrateOnStart: true,
+				Env:            "prod", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_stickers_bot",
+				Support: "support@example.com", MosaicMessage: true,
+			},
+		},
+		{
+			name:    "prod webhook needs public url",
+			extra:   map[string]string{"APP_ENV": "prod", "TELEGRAM_MODE": "webhook", "TELEGRAM_WEBHOOK_SECRET": "sec"},
+			wantErr: "PUBLIC_URL: required when TELEGRAM_MODE=webhook",
+		},
+		{
+			name:  "prod webhook with public url",
+			extra: map[string]string{"APP_ENV": "prod", "TELEGRAM_MODE": "webhook", "TELEGRAM_WEBHOOK_SECRET": "sec", "PUBLIC_URL": "https://stickers.example"},
+			want: Stickers{
+				MigrateOnStart: true,
+				Env:            "prod", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "webhook", TelegramBotUsername: "most_stickers_bot",
+				TelegramWebhookSecret: "sec",
+				PublicURL:             "https://stickers.example", Support: "support@example.com", MosaicMessage: true,
+			},
+		},
+		{
+			name:  "dev webhook keeps the default public url",
+			extra: map[string]string{"TELEGRAM_MODE": "webhook", "TELEGRAM_WEBHOOK_SECRET": "sec"},
+			want: Stickers{
+				MigrateOnStart: true,
+				Env:            "dev", LogLevel: "info", HTTPAddr: ":8080",
+				MediaSlots:    1,
+				DatabaseURL:   "postgres://most:most@localhost:5432/most?sslmode=disable",
+				TelegramToken: "t", TelegramMode: "webhook", TelegramBotUsername: "most_stickers_bot",
+				TelegramWebhookSecret: "sec",
+				PublicURL:             "http://localhost:8080", Support: "support@example.com", MosaicMessage: true,
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

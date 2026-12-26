@@ -137,11 +137,15 @@ func Load() (Config, error) {
 func (c Config) validate() error {
 	if err := (common{
 		env: c.Env, logLevel: c.LogLevel, databaseURL: c.DatabaseURL, token: c.TelegramToken,
-		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret, publicURL: c.PublicURL,
+		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret,
 	}).validate(); err != nil {
 		return err
 	}
 
+	// PublicURL has a dev default; in prod it must be set explicitly.
+	if c.Env == "prod" && c.PublicURL == "" {
+		return fmt.Errorf("PUBLIC_URL: required in prod")
+	}
 	if c.GoogleClientID == "" {
 		return fmt.Errorf("GOOGLE_CLIENT_ID: must not be empty")
 	}
@@ -179,22 +183,14 @@ func (c Config) validateRole() error {
 
 // common are the settings of every bot that keeps its data in a database.
 type common struct {
-	env, logLevel, databaseURL, token, mode, webhookSecret, publicURL string
+	env, logLevel, databaseURL, token, mode, webhookSecret string
 }
 
 func (c common) validate() error {
 	if err := (Migration{DatabaseURL: c.databaseURL, LogLevel: c.logLevel}).validate(c.env); err != nil {
 		return err
 	}
-	if err := (telegram{token: c.token, mode: c.mode, webhookSecret: c.webhookSecret}).validate(); err != nil {
-		return err
-	}
-
-	// PublicURL has a dev default; in prod it must be set explicitly.
-	if c.env == "prod" && c.publicURL == "" {
-		return fmt.Errorf("PUBLIC_URL: required in prod")
-	}
-	return nil
+	return telegram{token: c.token, mode: c.mode, webhookSecret: c.webhookSecret}.validate()
 }
 
 // telegram are the Telegram settings every bot of the series has.

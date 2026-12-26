@@ -112,9 +112,12 @@ func LoadStickers() (Stickers, error) {
 func (c Stickers) validate() error {
 	if err := (common{
 		env: c.Env, logLevel: c.LogLevel, databaseURL: c.DatabaseURL, token: c.TelegramToken,
-		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret, publicURL: c.PublicURL,
+		mode: c.TelegramMode, webhookSecret: c.TelegramWebhookSecret,
 	}).validate(); err != nil {
 		return err
+	}
+	if c.TelegramMode == "webhook" && c.PublicURL == "" {
+		return fmt.Errorf("PUBLIC_URL: required when TELEGRAM_MODE=webhook")
 	}
 	if c.Support == "" {
 		return fmt.Errorf("STICKER_SUPPORT: must not be empty")

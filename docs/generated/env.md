@@ -48,7 +48,7 @@
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |
 | `MIGRATE_ON_START` | нет | есть | apply schema migrations at runtime startup |
 | `PORT` | нет | есть | listen address, ":" + PORT |
-| `PUBLIC_URL` | в prod | — | PublicURL is the base for the webhook. |
+| `PUBLIC_URL` | при TELEGRAM_MODE=webhook | — | PublicURL is the base for the webhook. |
 | `STICKER_ADMIN_TG_ID` | нет | — | AdminTgID is the Telegram user who may refund payments; zero: nobody. |
 | `STICKER_MOSAIC_MESSAGE` | нет | есть | MosaicMessage also sends a finished mosaic as a message of custom emoji, unless false. Telegram takes them only while the bot's owner has Telegram Premium; otherwise the user gets the pack and is told how to use it. |
 | `STICKER_MOSAIC_SALES` | нет | — | MosaicSales sells mosaics by the piece, only if true. |
