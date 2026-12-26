@@ -60,7 +60,7 @@ flowchart LR
 | Стоимость | 1 — один файл, в Most Tools и PDF из одного фото; 3 — PDF из фото или альбома, склейка PDF, очистка метаданных, создание мозаики |
 | Память о пользователях | 4096 записей без медиа, неактивные удаляются через 10 мин при следующем запросе |
 
-- **Кто берёт слот.** Most Files: загрузка и замена содержимого в облаке, конвертер, экран «О файле», проверка PDF. Most Stickers: чтение размера, превью, стикер, мозаика, обложка. Most Tools: каждая операция, ключ пользователя — Telegram id.
+- **Кто берёт слот.** Most Files: загрузка и замена содержимого в облаке, конвертер, экран «О файле», проверка PDF. Most Stickers: чтение размера, превью, стикер, мозаика, обложка. Most Tools: каждая операция и подсчёт страниц перед вопросом о них (пока пользователь думает, слот свободен); ключ пользователя — Telegram id.
 - **Новый вход обработки** получает тот же экземпляр бюджета на весь путь от скачивания до отправки результата. Собственный ограничитель `platform/convert` (2 операции) — только для вызовов вне этих путей.
 - **Порядок**, если нужна блокировка диалога или пака: резерв пользователя, блокировка, слот. Ожидание блокировки слот не занимает. Превью стикера и мозаики блокировку пака не берёт и освобождает слот до отправки фото.
 - **Отказ.** Исчерпанный запас — `admission.RateError` с временем ожидания. River откладывает задачу на 5 с, не тратя попытку. Конвертер сохраняет шаг, на котором был пользователь.
@@ -79,11 +79,11 @@ flowchart LR
 | Альбом в PDF | только у нового альбома | да | да | `PhotosToPDF` |
 | Сжать картинку | да | да | да | `Compress` |
 | WEBP в JPG | да | нет | да | `ToJPG` |
-| Повернуть PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Rotate` |
-| Оставить или убрать страницы | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `SelectPages` |
-| Склеить PDF | да | да | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `PageCount`, `Merge` |
-| Показать метаданные | только в выборе категории | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `Inspect` |
-| Очистить метаданные | только в выборе категории | нет | план, [#215](https://github.com/alexe0110/most-app/issues/215) | `CleanRefusal`, `Clean` |
+| Повернуть PDF | да | да | да | `Rotate` |
+| Оставить или убрать страницы | да | да | да | `PageCount`, `SelectPages` |
+| Склеить PDF | да | да | да | `PageCount`, `Merge` |
+| Показать метаданные | только в выборе категории | нет | да | `Inspect` |
+| Очистить метаданные | только в выборе категории | нет | да | `CleanRefusal`, `Clean` |
 
 У Most Tools доступны только [включённые операции](products/most-tools.md#операции-включены). Кнопки, готовые лимиты и форматы Most Files — в [converter.md](products/most-files/converter.md) и [saving.md](products/most-files/saving.md#альбом); лимиты размеров, измерения и откат — в [operations.md](operations.md#ресурсы-обработки-файлов).
 
@@ -119,7 +119,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 |---|---|---|---|
 | `internal/docsbot` | stdlib и пакеты без I/O (`platform/admission`) | адаптеры бота, `platform/tg`, `db`, `gdrive`, `yadisk`, `oauth`, `convert`, `fileop`, внешние SDK (`pgx`, River, `go-telegram/bot`) | `domain` |
 | `internal/stickerbot` | stdlib, `platform/admission`, `platform/stars` | адаптеры бота, остальные `platform/*`, те же SDK | `stickerdomain` |
-| `internal/toolsbot` | stdlib, `platform/admission` | адаптеры бота, остальные `platform/*`, SDK Telegram | `toolsdomain` |
+| `internal/toolsbot` | stdlib, `platform/admission`, `platform/convert` — ради типа `FileInfo` (что нашли в файле): копия этого типа в домене только расходилась бы с ним; сама обработка — за портом `Converter` | адаптеры бота, остальные `platform/*`, SDK Telegram | `toolsdomain` |
 | входящие адаптеры | домен, `platform/*`, SDK | адаптер `postgres`: нужен порт у потребителя | `inbound`, `stickerinbound` |
 | `<бот>/postgres` | домен, `platform/*`, SDK | входящие адаптеры; у Most Files задачи ставит через свой `JobInserter` | `postgres`, `stickerpostgres` |
 | входящие адаптеры между собой | — | друг друга: связь через порты домена | не проверяется |
@@ -133,7 +133,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 **Most Stickers** (`internal/stickerbot`): адаптеры `telegram`, `postgres`, `imaging`, фейки `stickerbottest`, проводка `cmd/stickerbot`. Данные, включая своих пользователей, — в своей схеме Postgres со своими миграциями ([model.md](model.md#таблицы)). Продукт — [products/most-stickers.md](products/most-stickers.md).
 
-**Most Tools** (`internal/toolsbot`): домен с `Service.Run`, адаптеры `telegram` и `engine` (порт `Converter` поверх `platform/fileop`), проводка `cmd/toolsbot`. Продукт — [products/most-tools.md](products/most-tools.md).
+**Most Tools** (`internal/toolsbot`): домен с `Service.Run` и `Service.PageCount`, адаптеры `telegram` и `engine` (порт `Converter` поверх `platform/fileop`), проводка `cmd/toolsbot`. Продукт — [products/most-tools.md](products/most-tools.md).
 
 **Платежи Stars:** домен бота проверяет заказ и читает факты платежа через `platform/stars`, транспорт — `tg.Stars` и `tg.PaymentCharge`. Протокол — [flows/stars.md](flows/stars.md#платежи-stars-общий-протокол).
 
@@ -158,11 +158,11 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 2. **Маршрутизация** (`telegram.Register`, выигрывает первый подходящий):
    - **Most Files:** команды ([меню](generated/commands.md) и `/export`) → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит из режима обратной связи (`leavingFeedback`).
    - **Most Stickers:** команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды → кнопки `st:` → стикеры → альбомы → прочие медиа → картинки → текст.
-   - **Most Tools:** команды → кнопки (`t:`, остальные не работают) → альбомы → прочие медиа → фото и файлы → текст.
+   - **Most Tools:** команды → кнопки (`t:`, остальные не работают) → альбомы → прочие медиа → фото и файлы → текст: ответ на вопрос о страницах, если он задан, иначе подсказка.
 3. **Сценарий:** хендлер вызывает метод `docsbot.Service`, сервис ходит только в порты.
 4. **Ответ:** сервис возвращает смысл (`NeedCategory`, `Saved`, `Card`, …), адаптер выбирает текст (`texts.go`) и клавиатуру и отправляет через [`tg.Sender`](#отправка-сообщений).
 
-У Most Tools `toolsbot.Service.Run` возвращает готовый файл вместе со слотом: хендлер отправляет файл и освобождает слот. Операция идёт в обработчике нажатия, остальные апдейты берут другие обработчики. Операции выключены — хендлер сразу отвечает текстом.
+У Most Tools `toolsbot.Service.Run` возвращает готовый файл или найденные метаданные вместе со слотом: хендлер отправляет результат и освобождает слот. Операция идёт в обработчике нажатия или текста с номерами страниц, остальные апдейты берут другие обработчики. Операции выключены — хендлер сразу отвечает текстом.
 
 Фоновые воркеры (`docsbot/jobs`) зовут те же методы сервиса и сообщают итог пользователю через `telegram.Notifier`.
 
@@ -218,7 +218,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Most Stickers: альбом после сборки и номера учтённых сообщений | `albums`, `albumToks`, `asked`, `wiped` | 30 мин | кнопки ответят, что альбом устарел; [добавление остановится](flows/stickers-packs.md#альбом) |
 | Most Stickers: платежи, предложенные в `/paysupport` | `receipts` | 10 мин | кнопка ответит, что список устарел |
 | Most Stickers: оплаты, которые бот не смог записать | `missedCharges` | 24 ч | ничего: бот не стартует, пока [сверка](flows/stars.md#если-процесс-упал) не запишет их. До записи плательщику [ничего не продаётся](flows/stars.md#платёж-не-записался) |
-| Most Tools: черновик, один на пользователя: `file_id`, размеры и имена файлов, id сообщений | `toolsbot/telegram` `dialogs.drafts` | 15 мин без действий | кнопки ответят, что файл нужно прислать ещё раз |
+| Most Tools: черновик, один на пользователя: `file_id`, размеры, типы и имена файлов, число страниц PDF, id сообщений, какой вопрос задан | `toolsbot/telegram` `dialogs.drafts` | 15 мин без действий | кнопки ответят, что файл нужно прислать ещё раз, а номера страниц станут обычным текстом |
 | Most Tools: идущая операция | `dialogs.runs` | до конца операции | операция умерла с процессом: файл не придёт, сообщение «Обрабатываю» останется |
 | Most Tools: сборка альбома | `toolsbot/telegram` `albums.parts` | 1,5 с после последней части, не дольше 10 с | процесс упал — альбом останется без ответа |
 | Most Tools: альбомы, на которые бот ответил или которые отменили, и попал ли альбом в черновик | `albums.answered` | 10 мин | опоздавшая часть получит ещё один ответ |
@@ -284,4 +284,4 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.
 - Очередь: `internal/platform/jobs/jobs.go`, `internal/docsbot/jobs/queue.go`.
-- Most Tools: `internal/toolsbot/service.go`, `internal/toolsbot/telegram/telegram.go`, `drafts.go`, `operate.go`.
+- Most Tools: `internal/toolsbot/service.go`, `internal/toolsbot/telegram/telegram.go`, `drafts.go`, `runs.go`, `steps.go`, `operate.go`.
