@@ -252,6 +252,16 @@ func TestLoad(t *testing.T) {
 			wantErr: "PUBLIC_URL",
 		},
 		{
+			name:    "prod webhook without public url",
+			env:     map[string]string{"APP_ENV": "prod", "TELEGRAM_TOKEN": "t", "TELEGRAM_MODE": "webhook", "TELEGRAM_WEBHOOK_SECRET": "sec"},
+			wantErr: "PUBLIC_URL: required in prod",
+		},
+		{
+			name:    "webhook secret is checked before public url",
+			env:     map[string]string{"APP_ENV": "prod", "TELEGRAM_TOKEN": "t", "TELEGRAM_MODE": "webhook"},
+			wantErr: "TELEGRAM_WEBHOOK_SECRET",
+		},
+		{
 			name:    "missing google client id",
 			env:     map[string]string{"TELEGRAM_TOKEN": "t"},
 			wantErr: "GOOGLE_CLIENT_ID",
