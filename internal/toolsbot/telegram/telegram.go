@@ -10,11 +10,15 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
 // Deps are the collaborators of the adapter.
 type Deps struct {
 	Log *slog.Logger
+	// Svc runs the file operations; with none of them allowed the bot never
+	// downloads a file.
+	Svc *toolsbot.Service
 	// Support is the non-personal support contact that /support shows.
 	Support string
 	// AlbumTimer times the end of an album: tg.Bot.AfterFunc, which shutdown
@@ -24,25 +28,35 @@ type Deps struct {
 
 type handlers struct {
 	Deps
-	albums *albums
+	texts   answers
+	albums  *albums
+	dialogs *dialogs
 }
+
+// on reports whether any file operation is allowed.
+func (h *handlers) on() bool { return len(h.Svc.Operations()) > 0 }
 
 // Register wires the handlers onto b. Order matters, the first match wins:
 // commands, buttons, then messages by what they carry, and plain text last. What
 // matches nothing, like an edited or a service message, stays unanswered.
 func Register(b *bot.Bot, deps Deps) {
-	h := &handlers{Deps: deps, albums: newAlbums(deps.AlbumTimer)}
+	h := &handlers{Deps: deps, texts: answersFor(deps.Svc.Operations()), albums: newAlbums(deps.AlbumTimer), dialogs: newDialogs()}
 	for cmd, text := range map[string]string{
-		"start": textStart, "help": textHelp, "cancel": textCancel, "privacy": textPrivacy,
+		"start": h.texts.start, "help": h.texts.help, "privacy": fmt.Sprintf(textPrivacy, minutes(draftTTL)),
 		"support": fmt.Sprintf(textSupport, deps.Support),
 	} {
 		b.RegisterHandlerMatchFunc(owns(isCommand(cmd)), h.reply(text))
 	}
-	b.RegisterHandlerMatchFunc(ownsCallback, h.onCallback)
+	b.RegisterHandlerMatchFunc(owns(isCommand("cancel")), h.onCancel)
+	onButton, onFile := h.onDeadButton, h.reply(textFile)
+	if h.on() {
+		onButton, onFile = h.onButton, h.onFile
+	}
+	b.RegisterHandlerMatchFunc(ownsCallback, onButton)
 	b.RegisterHandlerMatchFunc(owns(isAlbumPart), h.onAlbumPart) // before other media: an album gets one answer
-	b.RegisterHandlerMatchFunc(owns(isOther), h.reply(textOtherMedia))
-	b.RegisterHandlerMatchFunc(owns(isFile), h.reply(textFile))
-	b.RegisterHandlerMatchFunc(owns(isText), h.reply(textUnknown))
+	b.RegisterHandlerMatchFunc(owns(isOther), h.reply(h.texts.otherMedia))
+	b.RegisterHandlerMatchFunc(owns(isFile), onFile)
+	b.RegisterHandlerMatchFunc(owns(isText), h.reply(h.texts.unknown))
 }
 
 // GroupNotice is the text sent to a group before the bot leaves it.
@@ -69,8 +83,8 @@ func owns(kind func(*models.Message) bool) bot.MatchFunc {
 	}
 }
 
-// ownsCallback matches any button: the bot has none of its own, so it is a button
-// of an older version or of a forwarded message.
+// ownsCallback matches any button: whether it is one of the bot's live ones is for
+// the handler to tell.
 func ownsCallback(u *models.Update) bool { return u.CallbackQuery != nil }
 
 // isCommand matches a message that begins with /cmd or /cmd@bot. In a private
@@ -111,20 +125,21 @@ func (h *handlers) reply(text string) bot.HandlerFunc {
 	}
 }
 
-// send posts text and logs a failure without the user in it, as /privacy says:
+// send posts text, returns the id of the message (0 if it failed) and logs a failure without the user in it, as /privacy says:
 // the SDK quotes an answer it cannot decode, and Telegram answers with the message
 // and its chat. A refusal has only Telegram's description of what is wrong.
-func (h *handlers) send(ctx context.Context, b *bot.Bot, chat int64, text string) {
+func (h *handlers) send(ctx context.Context, b *bot.Bot, chat int64, text string, opts ...tg.MsgOpt) int {
 	out := h.out(b)
-	_, err := out.TrySend(ctx, chat, text)
+	id, err := out.TrySend(ctx, chat, text, opts...)
 	if err != nil && !tg.IsRefusal(err) {
 		err = tg.PrivateAPIError("sendMessage", err)
 	}
 	out.LogFailure(ctx, slog.LevelError, "send telegram message", err)
+	return id
 }
 
-// onCallback stops the spinner of the button and says that it is dead.
-func (h *handlers) onCallback(ctx context.Context, b *bot.Bot, u *models.Update) {
+// onDeadButton stops the spinner of the button and says that it is dead.
+func (h *handlers) onDeadButton(ctx context.Context, b *bot.Bot, u *models.Update) {
 	h.out(b).Answer(ctx, u.CallbackQuery.ID, tg.WithToast(toastDeadButton))
 }
 

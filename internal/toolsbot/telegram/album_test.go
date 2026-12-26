@@ -10,6 +10,9 @@ import (
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/toolsbot"
 )
 
 // wait lets the timers of the next d run to the end.
@@ -75,6 +78,72 @@ func TestAlbum_eachIsAnswered(t *testing.T) {
 		wait(longerThanAnAlbum)
 
 		require.Len(t, e.api.all(), 4)
+	})
+}
+
+func TestAlbum_pages(t *testing.T) {
+	tests := []struct {
+		name  string
+		ops   []toolsbot.Operation
+		parts func(e *env) []*models.Update // in the order of arrival
+		want  string                        // what the only answer says
+		live  bool                          // the answer has buttons
+	}{
+		{"photos out of order", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.picture(3, 40, 40), e.picture(1, 20, 40), e.picture(2, 40, 20)}
+		}, "В PDF будет 3\u00a0страницы", true},
+		{"a single part", allOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "Что сделать с картинкой?", true},
+		{"the same part twice", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.picture(1, 20, 40), e.picture(1, 20, 40), e.picture(2, 20, 40)}
+		}, "В PDF будет 2\u00a0страницы", true},
+		{"some parts are not taken", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{
+				e.picture(1, 20, 40), message(video), message(video), e.file(4, "a.heic", "image/heic", nil, 1),
+				e.file(5, "big.jpg", "image/jpeg", nil, tg.MaxFileBytes+1),
+			}
+		}, "Не взял 1\u00a0файл: больше 20\u00a0МБ, такие Telegram мне не отдаёт.\n\n" +
+			"Не взял 1\u00a0файл: HEIC, HEIF и AVIF я не читаю. Пришли в JPG, PNG или WEBP.\n\n" +
+			"Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто сделать с картинкой?", true},
+		{"nothing is taken", allOn(), func(e *env) []*models.Update {
+			return []*models.Update{e.file(1, "a.pdf", "application/pdf", nil, 1), e.file(2, "b.pdf", "application/pdf", nil, 1)}
+		}, "Не взял 2\u00a0файла: обрабатываю только картинки JPG, PNG и WEBP.\n\nЧто я умею", false},
+		{"videos only", allOn(), func(*env) []*models.Update { return []*models.Update{message(video), message(video)} }, otherMediaOn, false},
+		{"several photos without PDF", []toolsbot.Operation{toolsbot.OpCompress}, func(e *env) []*models.Update {
+			return []*models.Update{e.picture(1, 20, 40), e.picture(2, 20, 40)}
+		}, "Несколько картинок сразу", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, tt.ops...)
+				for _, u := range tt.parts(e) {
+					e.send(inAlbum(u))
+				}
+				wait(longerThanAnAlbum)
+
+				require.Len(t, e.api.all(), 1, "one answer and no download")
+				require.Empty(t, e.files.all())
+				require.True(t, strings.HasPrefix(e.last().text, tt.want), e.last().text)
+				require.Equal(t, tt.live, len(e.last().buttons) > 0)
+			})
+		})
+	}
+}
+
+// A part that comes after the answer is one more page.
+func TestAlbum_latePart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, allOn()...)
+		e.send(inAlbum(e.picture(3, 60, 20)))
+		e.send(inAlbum(e.picture(1, 20, 60)))
+		wait(longerThanAnAlbum)
+
+		e.send(inAlbum(e.picture(2, 40, 40)))
+		wait(longerThanAnAlbum)
+
+		require.True(t, strings.HasPrefix(e.live().text, "В PDF будет 3\u00a0страницы"), e.live().text)
+		e.tap("Собрать PDF")
+		require.Equal(t, []string{"file-id-1", "file-id-2", "file-id-3"}, e.files.all())
 	})
 }
 

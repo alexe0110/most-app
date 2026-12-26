@@ -14,7 +14,7 @@ import (
 func TestAlbums_bounded(t *testing.T) {
 	a := newAlbums(func(time.Duration, func()) func() bool { return func() bool { return true } })
 	for i := range tg.MaxStoreEntries + 5 {
-		a.parts.Add(albumKey{group: strconv.Itoa(i)}, func(*bool) {}, func(bool) {})
+		a.parts.Add(albumKey{group: strconv.Itoa(i)}, func(*received) {}, func(received) {})
 	}
 	require.Equal(t, tg.MaxStoreEntries, a.parts.Len())
 	require.Equal(t, tg.MaxStoreEntries, a.answered.Limit())

@@ -14,7 +14,7 @@ import (
 
 const (
 	albumLifetime = 10 * time.Second // from the first part to the answer
-	// answeredTTL is how long a late part of an answered album stays unanswered:
+	// answeredTTL is how long a late part of a refused album stays unanswered:
 	// Telegram redelivers an update that the bot could not take at once.
 	answeredTTL = 10 * time.Minute
 )
@@ -26,11 +26,10 @@ type albumKey struct {
 	group string
 }
 
-// albums gives each album one answer. Memory only, no file ids: a restart costs
-// at most a second answer to an album that was arriving.
+// albums gives each album one answer. Memory only: a restart costs at most the
+// answer to an album that was arriving, or a second one.
 type albums struct {
-	// parts collects whether the album has a photo or a file.
-	parts *tg.Groups[albumKey, bool]
+	parts *tg.Groups[albumKey, received]
 
 	mu       sync.Mutex // makes claim one step
 	answered *tg.TTLMap[albumKey, struct{}]
@@ -40,7 +39,7 @@ type albums struct {
 // Telegram album.
 func newAlbums(after tg.AfterFunc) *albums {
 	return &albums{
-		parts: tg.NewGroups[albumKey, bool](tg.GroupLimits{
+		parts: tg.NewGroups[albumKey, received](tg.GroupLimits{
 			Quiet: feedback.DefaultAlbumDebounce, Lifetime: albumLifetime, Open: tg.MaxStoreEntries,
 		}, after),
 		answered: tg.NewTTLMap[albumKey, struct{}](answeredTTL, tg.MaxStoreEntries, time.Now),
@@ -65,22 +64,29 @@ func isAlbumPart(m *models.Message) bool { return m.MediaGroupID != "" }
 func (h *handlers) onAlbumPart(ctx context.Context, b *bot.Bot, u *models.Update) {
 	m := u.Message
 	key := albumKey{chat: m.Chat.ID, group: m.MediaGroupID}
+	user := m.From.ID
 	work := tg.AlbumContext(ctx) // the answer outlives this update
 	h.albums.parts.Add(key,
-		func(files *bool) { *files = *files || isFile(m) },
-		func(files bool) { h.answerAlbum(work, b, key, files) },
+		func(r *received) { r.take(m) },
+		func(r received) { h.answerAlbum(work, b, key, user, r) },
 	)
 }
 
-// answerAlbum runs on the timer's goroutine, outside the handlers' deadline.
-func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, files bool) {
+// answerAlbum runs on the timer's goroutine, outside the handlers' deadline. A
+// late part of an album the bot works with is taken like any other image; of an
+// album that got a refusal, it is not worth another one.
+func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, user int64, r received) {
+	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
+	defer cancel()
+	if h.on() && r.files {
+		h.onReceived(ctx, b, user, key.chat, r)
+		return
+	}
 	if !h.albums.claim(key) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
-	defer cancel()
-	text := textOtherMedia
-	if files {
+	text := h.texts.otherMedia
+	if r.files {
 		text = textFile
 	}
 	h.send(ctx, b, key.chat, text)

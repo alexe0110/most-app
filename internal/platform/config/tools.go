@@ -24,6 +24,11 @@ type Tools struct {
 	// PublicURL is the base for the webhook.
 	PublicURL string
 
+	// Operations is the comma-separated allowlist of file operations; empty turns
+	// all of them off. The bot itself knows their names and checks them at startup.
+	Operations string
+	MediaSlots int // heavy media operations per process
+
 	// Support is the non-personal support contact, an email or a support channel,
 	// never a staff member's account: /support shows it. The code cannot check it.
 	Support string
@@ -31,6 +36,10 @@ type Tools struct {
 
 // LoadTools reads the Most Tools settings from env and validates them.
 func LoadTools() (Tools, error) {
+	slots, err := mediaSlots(getenv("MEDIA_SLOTS", "1"))
+	if err != nil {
+		return Tools{}, err
+	}
 	cfg := Tools{
 		Env:      os.Getenv("APP_ENV"),
 		LogLevel: getenv("LOG_LEVEL", defaultLogLevel),
@@ -42,6 +51,9 @@ func LoadTools() (Tools, error) {
 		TelegramBotUsername:   os.Getenv("TELEGRAM_BOT_USERNAME"),
 
 		PublicURL: os.Getenv("PUBLIC_URL"),
+
+		Operations: os.Getenv("TOOLS_OPERATIONS"),
+		MediaSlots: slots,
 
 		Support: os.Getenv("TOOLS_SUPPORT"),
 	}

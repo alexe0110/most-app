@@ -13,7 +13,7 @@ func TestLoadTools(t *testing.T) {
 	}
 	defaults := Tools{
 		Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
-		TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com",
+		TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com", MediaSlots: 1,
 	}
 	tests := []struct {
 		name    string
@@ -31,12 +31,22 @@ func TestLoadTools(t *testing.T) {
 			want: Tools{
 				Env: "prod", LogLevel: "debug", HTTPAddr: ":3000",
 				TelegramToken: "t", TelegramMode: "webhook", TelegramWebhookSecret: "sec", TelegramBotUsername: "@most_tools_bot",
-				PublicURL: "https://tools.example", Support: "support@example.com",
+				PublicURL: "https://tools.example", Support: "support@example.com", MediaSlots: 1,
 			},
 		},
 		{
+			name:  "operations on",
+			extra: map[string]string{"TOOLS_OPERATIONS": "photo_pdf, compress", "MEDIA_SLOTS": "2"},
+			want: Tools{
+				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
+				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com",
+				Operations: "photo_pdf, compress", MediaSlots: 2,
+			},
+		},
+		{name: "too many slots", extra: map[string]string{"MEDIA_SLOTS": "99"}, wantErr: "MEDIA_SLOTS"},
+		{
 			name:  "settings of the other bots change nothing, not even bad ones",
-			extra: map[string]string{"DATABASE_URL": "not a url", "MIGRATE_ON_START": "maybe", "INTAKE_GUARD": "on", "MEDIA_SLOTS": "99", "FEEDBACK_CHAT_ID": "me", "PROCESS_ROLE": "nobody"},
+			extra: map[string]string{"DATABASE_URL": "not a url", "MIGRATE_ON_START": "maybe", "INTAKE_GUARD": "on", "FEEDBACK_CHAT_ID": "me", "PROCESS_ROLE": "nobody"},
 			want:  defaults,
 		},
 		{name: "no environment", extra: map[string]string{"APP_ENV": ""}, wantErr: "APP_ENV: must not be empty"},
@@ -64,6 +74,7 @@ func TestLoadTools(t *testing.T) {
 			env := map[string]string{
 				"LOG_LEVEL": "", "PORT": "", "TELEGRAM_MODE": "", "TELEGRAM_WEBHOOK_SECRET": "", "PUBLIC_URL": "",
 				"DATABASE_URL": "", "MIGRATE_ON_START": "", "INTAKE_GUARD": "", "MEDIA_SLOTS": "", "FEEDBACK_CHAT_ID": "", "PROCESS_ROLE": "",
+				"TOOLS_OPERATIONS": "",
 			}
 			maps.Copy(env, valid)
 			maps.Copy(env, tt.extra)
