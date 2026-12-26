@@ -195,6 +195,7 @@ linters:
             - "**/internal/toolsbot/*.go"
           allow:
             - github.com/alexe0110/most-app/internal/platform/admission$ # pure in-memory concurrency primitive
+            - github.com/alexe0110/most-app/internal/platform/convert$ # for FileInfo, what a file carries; the work is behind the Converter port
           deny:
             - pkg: github.com/alexe0110/most-app/internal/toolsbot/
               desc: "domain must not import its adapters"
