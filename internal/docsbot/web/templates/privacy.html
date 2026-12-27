@@ -14,12 +14,14 @@
 <li>идентификатор пользователя Telegram и язык интерфейса;</li>
 <li>идентификатор чата и идентификаторы сообщений бота со статусами;</li>
 <li>для каждого документа: Telegram <code>file_id</code> и <code>file_unique_id</code>, идентификатор альбома Telegram (если файл пришёл в составе альбома), название (имя файла или подпись, которую вы отправили), категория, тип (фото или документ), MIME-тип, размер, число страниц или размеры изображения, даты, статус резервного копирования и синхронизации с причиной сбоя, идентификатор файла в облаке и то, в каком облаке он хранится (идентификатор файла на Google Диске или, для Яндекс Диска, путь в папке приложения: категория и имя файла), кешированные идентификаторы папок на Google Диске;</li>
+<li>срок документа и напоминание о нём, если вы их указали: дата срока, за сколько дней напомнить, когда напоминание отправить и отправлено ли оно;</li>
 <li>настройки (включён ли inline-режим, выбранное облако);</li>
 <li>события использования: что произошло (например, «сохранён документ», «выполнен поиск», «конвертация») и когда, с категорией, облаком, типом файла или видом операции, без содержимого документов, названий, подписей и текста поисковых запросов; а также метка источника, если вы пришли по ссылке с такой меткой;</li>
 <li>обращения к разработчикам (<code>/feedback</code>): только связь между сообщением в чате обратной связи и вашим аккаунтом, чтобы ответ дошёл до вас; текст, фото и файлы обращения мы не храним, они остаются в Telegram;</li>
 <li>токен обновления (refresh token) Google или Яндекса в зашифрованном виде (AES-GCM); ключ шифрования хранится вне базы данных;</li>
+<li>обезличенный ключ аккаунта облака (HMAC): по нему бот понимает, в каком аккаунте лежит копия и тот ли аккаунт подключён; сам идентификатор аккаунта, имя и почту мы не храним;</li>
 <li>одноразовое состояние OAuth: действует 10 минут, просроченные записи удаляются раз в сутки;</li>
-<li>очередь фоновых заданий (копирование, синхронизация, удаление в облаке): внутренние идентификаторы пользователя и документа, идентификатор файла в облаке;</li>
+<li>очередь фоновых заданий (копирование, синхронизация, удаление в облаке, напоминания): внутренние идентификаторы пользователя и документа, идентификатор файла в облаке;</li>
 <li>технические логи без содержимого документов, токенов и подписей (в логах могут встречаться внутренние идентификаторы пользователей).</li>
 </ul>
 
@@ -31,15 +33,15 @@
 </ul>
 
 <h3>3. Зачем нужны данные</h3>
-<p>Для работы сервиса: каталог документов, поиск (в том числе inline-поиск), сборка альбома фото в PDF и копирование на ваш Google Диск или Яндекс Диск по вашему запросу.</p>
+<p>Для работы сервиса: каталог документов, напоминания о сроках, поиск (в том числе inline-поиск), сборка альбома фото в PDF и копирование на ваш Google Диск или Яндекс Диск по вашему запросу.</p>
 
 <h3>4. Доступ к Google</h3>
 <p>Подключение Google Диска необязательно. Мы запрашиваем только одно разрешение: <code>https://www.googleapis.com/auth/drive.file</code>. Оно даёт доступ только к файлам и папкам, созданным самим приложением; другие файлы на вашем Диске мы видеть не можем. Разрешения на профиль и адрес электронной почты не запрашиваются.</p>
-<p>Отключить доступ можно в боте (<code>/settings</code>, отключение Google Диска) или в аккаунте Google: <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>. Уже скопированные файлы остаются на вашем Диске.</p>
+<p>Отключить доступ можно в боте (<code>/settings</code> &rarr; «Облако» &rarr; «Отключить Google Диск») или в аккаунте Google: <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>. Уже скопированные файлы остаются на вашем Диске.</p>
 
 <h3>5. Доступ к Яндексу</h3>
 <p>Подключение Яндекс Диска необязательно. Мы запрашиваем только одно разрешение: <code>cloud_api:disk.app_folder</code>. Оно даёт доступ только к папке приложения «Приложения/Most Files»; другие файлы на вашем Диске мы видеть не можем. Публичные ссылки на файлы мы не создаём.</p>
-<p>Отключить доступ можно в боте (<code>/settings</code>, «🔌 Отключить Яндекс Диск») или в Яндекс ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Уже скопированные файлы остаются на вашем Диске.</p>
+<p>Отключить доступ можно в боте (<code>/settings</code> &rarr; «Облако» &rarr; «Отключить Яндекс Диск») или в Яндекс ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Уже скопированные файлы остаются на вашем Диске.</p>
 <p>Одновременно можно подключить только одно облако — Google Диск или Яндекс Диск. Документы в отключённом облаке остаются там.</p>
 
 <h3>6. Ограниченное использование данных Google (Limited Use)</h3>
@@ -50,8 +52,8 @@
 </div>
 
 <h3>7. Удаление данных</h3>
-<p>В боте: <code>/settings</code> &rarr; «🗑 Удалить мои данные» &rarr; подтвердите, отправив слово «УДАЛИТЬ». Метаданные всех документов, подключение к облаку, настройки, события использования и связи обращений удаляются сразу, доступ к Google и Яндексу отзывается (если сервис в этот момент недоступен, отзовите доступ вручную на <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> или <a href="https://id.yandex.ru/personal/data-access">id.yandex.ru/personal/data-access</a>), а запись об аккаунте окончательно удаляется ежедневной задачей очистки, обычно в течение суток.</p>
-<p>Отдельные документы можно удалять в боте (копия на Google Диске или Яндекс Диске перемещается в корзину этого Диска). Файлы на вашем Google Диске или Яндекс Диске и сообщения в чате Telegram остаются у вас. Удаление данных также можно запросить по электронной почте.</p>
+<p>В боте: <code>/settings</code> &rarr; «Мои данные» &rarr; «Удалить мои данные» &rarr; подтвердите, отправив слово «УДАЛИТЬ». Метаданные всех документов, сроки и напоминания, подключение к облаку, настройки, события использования и связи обращений удаляются сразу, доступ к Google и Яндексу отзывается (если сервис в этот момент недоступен, отзовите доступ вручную на <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> или <a href="https://id.yandex.ru/personal/data-access">id.yandex.ru/personal/data-access</a>), а запись об аккаунте окончательно удаляется ежедневной задачей очистки, обычно в течение суток.</p>
+<p>Отдельные документы можно удалять в боте: копию на Google Диске бот по возможности перемещает в корзину этого Диска, а файл на Яндекс Диске бот не удаляет — удалите его сами. После удаления всех данных файлы на вашем Google Диске или Яндекс Диске и сообщения в чате Telegram остаются у вас. Удаление данных также можно запросить по электронной почте.</p>
 
 <h3>8. Сроки хранения</h3>
 <ul>
@@ -61,6 +63,7 @@
 <li>Связь обращения с аккаунтом — 180 дней, затем удаляется ежедневной задачей очистки; при удалении данных пользователя удаляется сразу.</li>
 <li>Копия вашего сообщения и шапка к ней (Telegram id, @username, язык) остаются в Telegram-чате команды и не удаляются кнопкой «Удалить мои данные»; если этот чат — группа, их видят её участники.</li>
 <li>Состояние OAuth — действует до 10 минут, просроченные записи удаляются раз в сутки.</li>
+<li>Записи о завершённых фоновых заданиях — сутки, о неудавшихся — 7 дней, в том числе после удаления данных; задания, которые ещё ждут, удаляются сразу.</li>
 <li>После запроса на удаление — см. раздел 7.</li>
 <li>Технические логи хранятся хостинг-провайдером ограниченное время в соответствии с его политикой; мы не используем их для иных целей.</li>
 </ul>
@@ -100,12 +103,14 @@
 <li>your Telegram user ID and interface language;</li>
 <li>chat ID and message IDs of the bot's status messages;</li>
 <li>for each document: Telegram <code>file_id</code> and <code>file_unique_id</code>, Telegram album ID (if the file arrived in an album), title (the file name or the caption you sent), category, type (photo or document), MIME type, size, page count or image dimensions, dates, backup and sync status with the failure reason, the file ID in the cloud and which cloud holds it (the Google Drive file ID or, for Yandex Disk, the path in the app folder: category and file name), cached Google Drive folder IDs;</li>
+<li>the document's expiry date and the reminder about it, if you set them: the date, how many days before it to remind you, when to send the reminder and whether it was sent;</li>
 <li>settings (inline mode on or off, the chosen cloud);</li>
 <li>usage events: what happened (for example "document saved", "search made", "conversion done") and when, with a category, cloud, file type or operation kind, but without document contents, titles, captions or search text; and the source tag, if you arrived through a link carrying one;</li>
 <li>messages to the developers (<code>/feedback</code>): only the link between a message in the feedback chat and your account, so that the reply reaches you; we do not store the text, photos or files of the message, they stay in Telegram;</li>
 <li>your Google or Yandex refresh token, encrypted with AES-GCM; the encryption key is kept outside the database;</li>
+<li>an opaque key of the cloud account (HMAC): it tells the bot which account holds a copy and whether the same account is connected; we do not store the account ID itself, the name or the email;</li>
 <li>one-time OAuth state: valid for 10 minutes, expired records are removed once a day;</li>
-<li>the background job queue (copying, sync, deletion in the cloud): internal user and document IDs and the file ID in the cloud;</li>
+<li>the background job queue (copying, sync, deletion in the cloud, reminders): internal user and document IDs and the file ID in the cloud;</li>
 <li>technical logs without document contents, tokens or captions (logs may contain internal user IDs).</li>
 </ul>
 
@@ -117,15 +122,15 @@
 </ul>
 
 <h3>3. Why we process data</h3>
-<p>To operate the service (document catalog, search including inline search, combining photo albums into PDF) and to copy documents to your Google Drive or Yandex Disk at your request.</p>
+<p>To operate the service (document catalog, expiry reminders, search including inline search, combining photo albums into PDF) and to copy documents to your Google Drive or Yandex Disk at your request.</p>
 
 <h3>4. Google access</h3>
 <p>Connecting Google Drive is optional. We request a single scope: <code>https://www.googleapis.com/auth/drive.file</code>. It gives access only to files and folders created by the app; we cannot see any other files in your Drive. No profile or email scopes are requested.</p>
-<p>You can disconnect in the bot (<code>/settings</code>, disconnect Google Drive) or in your Google account: <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>. Files already copied remain in your Drive.</p>
+<p>You can disconnect in the bot (<code>/settings</code> &rarr; «Облако» (Cloud) &rarr; «Отключить Google Диск» (Disconnect Google Drive)) or in your Google account: <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>. Files already copied remain in your Drive.</p>
 
 <h3>5. Yandex access</h3>
 <p>Connecting Yandex Disk is optional. We request a single scope: <code>cloud_api:disk.app_folder</code>. It gives access only to the app folder «Приложения/Most Files»; we cannot see any other files on your Disk. We do not create public links to files.</p>
-<p>You can disconnect in the bot (<code>/settings</code>, «🔌 Отключить Яндекс Диск» (Disconnect Yandex Disk)) or in Yandex ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Files already copied remain on your Disk.</p>
+<p>You can disconnect in the bot (<code>/settings</code> &rarr; «Облако» (Cloud) &rarr; «Отключить Яндекс Диск» (Disconnect Yandex Disk)) or in Yandex ID: <a href="https://id.yandex.ru/personal/data-access">https://id.yandex.ru/personal/data-access</a>. Files already copied remain on your Disk.</p>
 <p>Only one cloud can be connected at a time: Google Drive or Yandex Disk. Documents in a disconnected cloud stay there.</p>
 
 <h3>6. Google API Services User Data Policy and Limited Use</h3>
@@ -135,8 +140,8 @@
 </div>
 
 <h3>7. Deleting your data</h3>
-<p>In the bot: <code>/settings</code> &rarr; "🗑 Удалить мои данные" (Delete my data) &rarr; confirm by typing the word "УДАЛИТЬ" (the bot's interface is in Russian). Metadata of all your documents, your cloud connection, your settings, your usage events and your message links are deleted immediately, Google and Yandex access is revoked (if a service is unreachable at that moment, revoke it manually at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> or <a href="https://id.yandex.ru/personal/data-access">id.yandex.ru/personal/data-access</a>), and your account record is permanently removed by a daily cleanup job, usually within a day.</p>
-<p>You can also delete individual documents in the bot (the copy on Google Drive or Yandex Disk is moved to the trash there). Files in your Google Drive or Yandex Disk and messages in your Telegram chat stay with you. You can also request deletion by email.</p>
+<p>In the bot: <code>/settings</code> &rarr; «Мои данные» (My data) &rarr; «Удалить мои данные» (Delete my data) &rarr; confirm by typing the word "УДАЛИТЬ" (the bot's interface is in Russian). Metadata of all your documents, their expiry dates and reminders, your cloud connection, your settings, your usage events and your message links are deleted immediately, Google and Yandex access is revoked (if a service is unreachable at that moment, revoke it manually at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> or <a href="https://id.yandex.ru/personal/data-access">id.yandex.ru/personal/data-access</a>), and your account record is permanently removed by a daily cleanup job, usually within a day.</p>
+<p>You can also delete individual documents in the bot: a copy on Google Drive is moved to the trash there when possible, but the bot does not delete a file on Yandex Disk, you need to delete it yourself. After all your data is deleted, files in your Google Drive or Yandex Disk and messages in your Telegram chat stay with you. You can also request deletion by email.</p>
 
 <h3>8. Retention</h3>
 <ul>
@@ -146,6 +151,7 @@
 <li>The link between a message to the developers and your account is kept for 180 days and then removed by the daily cleanup job; it is deleted immediately when you delete your data.</li>
 <li>The copy of your message and its header (Telegram ID, @username, language) stay in the team's Telegram chat and are not removed by "Delete my data"; if that chat is a group, its members can see them.</li>
 <li>OAuth state is valid for up to 10 minutes; expired records are removed once a day.</li>
+<li>Records of finished background jobs are kept for a day, of failed ones for 7 days, also after you delete your data; jobs still waiting are deleted immediately.</li>
 <li>After a deletion request, see section 7.</li>
 <li>Technical logs are retained by the hosting provider for a limited time under its own policy; we do not use them for any other purpose.</li>
 </ul>

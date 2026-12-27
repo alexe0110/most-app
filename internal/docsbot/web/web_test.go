@@ -59,9 +59,12 @@ func TestPages_get(t *testing.T) {
 		excludes []string
 	}{
 		{
-			name:     "home",
-			path:     "/",
-			contains: []string{"Most Files", `href="/privacy"`, `href="/terms"`, `href="https://t.me/most_files_bot"`},
+			name: "home",
+			path: "/",
+			contains: []string{
+				"Most Files", `href="/privacy"`, `href="/terms"`, `href="https://t.me/most_files_bot"`,
+				"подключите Google Диск или Яндекс Диск", "connect Google Drive or Yandex Disk",
+			},
 		},
 		{
 			name:     "privacy",
@@ -71,9 +74,12 @@ func TestPages_get(t *testing.T) {
 			excludes: []string{"УТОЧН", "TODO"},
 		},
 		{
-			name:     "terms",
-			path:     "/terms",
-			contains: []string{"Most Files", `href="/privacy"`, "Republic of Kazakhstan"},
+			name: "terms",
+			path: "/terms",
+			contains: []string{
+				"Most Files", `href="/privacy"`, "Republic of Kazakhstan",
+				"на ваш Google Диск или Яндекс Диск", "to your Google Drive or Yandex Disk",
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -85,7 +91,7 @@ func TestPages_get(t *testing.T) {
 			require.NotEmpty(t, rec.Header().Get("Cache-Control"))
 			require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 			require.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
-			require.Equal(t, "26.12.2026", revisionIn(t, rec.Body.String()))
+			require.Equal(t, "28.12.2026", revisionIn(t, rec.Body.String()))
 
 			body := rec.Body.String()
 			for _, s := range tt.contains {
@@ -158,12 +164,16 @@ func TestPrivacy_yandexInBothLanguages(t *testing.T) {
 			"Публичные ссылки на файлы мы не создаём",
 			"Одновременно можно подключить только одно облако",
 			"Документы в отключённом облаке остаются там",
+			"файл на Яндекс Диске бот не удаляет — удалите его сами",
+			"&rarr; «Облако» &rarr; «Отключить Яндекс Диск»",
 		}},
 		{"en", []string{
 			"on Yandex servers",
 			"We do not create public links",
 			"Only one cloud can be connected at a time",
 			"Documents in a disconnected cloud stay there",
+			"the bot does not delete a file on Yandex Disk",
+			"&rarr; «Облако» (Cloud) &rarr; «Отключить Яндекс Диск» (Disconnect Yandex Disk)",
 		}},
 	}
 	for _, tt := range tests {
@@ -190,6 +200,44 @@ func TestPrivacy_yandexInBothLanguages(t *testing.T) {
 	}
 }
 
+// What is stored, what deleting does and where the buttons are is the same in
+// both languages.
+func TestPrivacy_dataInBothLanguages(t *testing.T) {
+	body := do(t, newMux(t), http.MethodGet, "/privacy").Body.String()
+
+	tests := []struct {
+		lang    string
+		phrases []string
+	}{
+		{"ru", []string{
+			"срок документа и напоминание о нём",
+			"обезличенный ключ аккаунта облака",
+			"напоминания о сроках",
+			"копию на Google Диске бот по возможности перемещает в корзину",
+			"&rarr; «Облако» &rarr; «Отключить Google Диск»",
+			"&rarr; «Мои данные» &rarr; «Удалить мои данные»",
+			"о завершённых фоновых заданиях — сутки, о неудавшихся — 7 дней",
+		}},
+		{"en", []string{
+			"the document's expiry date and the reminder about it",
+			"an opaque key of the cloud account",
+			"expiry reminders",
+			"a copy on Google Drive is moved to the trash there when possible",
+			"&rarr; «Облако» (Cloud) &rarr; «Отключить Google Диск» (Disconnect Google Drive)",
+			"&rarr; «Мои данные» (My data) &rarr; «Удалить мои данные» (Delete my data)",
+			"finished background jobs are kept for a day, of failed ones for 7 days",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.lang, func(t *testing.T) {
+			section := sectionByID(t, body, tt.lang)
+			for _, s := range tt.phrases {
+				require.Contains(t, section, s)
+			}
+		})
+	}
+}
+
 // sectionByID returns the <section> of one language from the page body.
 func sectionByID(t *testing.T, body, id string) string {
 	t.Helper()
@@ -212,7 +260,7 @@ func TestTemplates_revisionDefinedOnce(t *testing.T) {
 		found = append(found, dateRe.FindAllString(string(src), -1)...)
 	}
 
-	require.Equal(t, []string{"26.12.2026"}, found)
+	require.Equal(t, []string{"28.12.2026"}, found)
 }
 
 func revisionIn(t *testing.T, body string) string {
