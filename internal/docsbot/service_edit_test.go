@@ -319,20 +319,16 @@ func TestService_Rename_keepsTheExtensionOfAnUnknownType(t *testing.T) {
 
 func TestService_Recategorize_driveFileStays(t *testing.T) {
 	tests := []struct {
-		name       string
-		doc        docsbot.Document
-		wantNote   bool
-		wantFolder string
+		name     string
+		doc      docsbot.Document
+		wantNote bool
 	}{
-		{"backed up: file stays, no new folder link",
-			docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}, true, ""},
-		{"telegram only: plain move, folder link as usual",
-			docsbot.Document{BackupStatus: docsbot.BackupNone}, false, "folder-new"},
+		{"backed up: file stays", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}, true},
+		{"telegram only: plain move", docsbot.Document{BackupStatus: docsbot.BackupNone}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			repo.Folders = map[docsbot.Category]string{docsbot.CatAuto: "folder-new"}
 			tt.doc.UserID, tt.doc.Status, tt.doc.Category = user, docsbot.StatusSaved, docsbot.CatOther
 			doc := repo.Seed(tt.doc)
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
@@ -341,7 +337,6 @@ func TestService_Recategorize_driveFileStays(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, docsbot.CatAuto, card.Doc.Category)
 			require.Equal(t, tt.wantNote, card.FileInOldFolder)
-			require.Equal(t, tt.wantFolder, card.CategoryFolderID)
 			require.Equal(t, tt.doc.RemoteID, card.Doc.RemoteID, "the Drive file id is untouched")
 		})
 	}

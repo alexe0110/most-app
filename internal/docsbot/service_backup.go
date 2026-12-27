@@ -338,7 +338,7 @@ func (s *Service) claimAndRequeue(ctx context.Context, user UserID, b Binding, i
 	if err != nil {
 		return false, err
 	}
-	lost := doc.InDrive() && doc.SyncStatus == SyncMissing
+	lost := doc.Lost()
 	switch {
 	case !lost && !doc.UploadRetryable():
 		return false, nil

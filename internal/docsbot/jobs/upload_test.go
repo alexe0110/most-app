@@ -50,9 +50,9 @@ func (b *revokedBackuper) MarkBackupFailed(_ context.Context, _ docsbot.UserID, 
 // spyReconnect records which notices a worker sent. It implements the notifier
 // ports of all workers; outcomeIDs keeps the documents of UploadOutcome in order.
 type spyReconnect struct {
-	outcome, reconnect, syncOutcome, kept int
-	outcomeIDs                            []docsbot.DocumentID
-	keptIn                                docsbot.Provider // the cloud of the last kept-file notice
+	outcome, reconnect, syncOutcome, syncDone, kept int
+	outcomeIDs                                      []docsbot.DocumentID
+	keptIn                                          docsbot.Provider // the cloud of the last kept-file notice
 }
 
 func (s *spyReconnect) UploadOutcome(_ context.Context, _ docsbot.UserID, id docsbot.DocumentID) error {
@@ -68,6 +68,11 @@ func (s *spyReconnect) Reconnect(context.Context, docsbot.UserID) error {
 
 func (s *spyReconnect) SyncOutcome(context.Context, docsbot.UserID, docsbot.DocumentID) error {
 	s.syncOutcome++
+	return nil
+}
+
+func (s *spyReconnect) SyncDone(context.Context, docsbot.UserID, docsbot.DocumentID) error {
+	s.syncDone++
 	return nil
 }
 
@@ -149,6 +154,10 @@ func (failingNotifier) Reconnect(context.Context, docsbot.UserID) error {
 }
 
 func (failingNotifier) SyncOutcome(context.Context, docsbot.UserID, docsbot.DocumentID) error {
+	return errors.New("telegram is down")
+}
+
+func (failingNotifier) SyncDone(context.Context, docsbot.UserID, docsbot.DocumentID) error {
 	return errors.New("telegram is down")
 }
 

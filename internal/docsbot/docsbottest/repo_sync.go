@@ -68,19 +68,17 @@ func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []do
 func (r *FakeRepo) BackupStatusCounts(_ context.Context, user docsbot.UserID) ([]docsbot.BackupStatusCount, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	type group struct {
-		status   docsbot.BackupStatus
-		reason   docsbot.BackupReason
-		provider docsbot.Provider
-		account  docsbot.AccountKey
-	}
-	groups := map[group]int{}
+	groups := map[docsbot.BackupStatusCount]int{}
 	for _, d := range r.SavedFor(user) {
-		groups[group{d.BackupStatus, d.BackupReason, d.BackupProvider, d.BackupAccount}]++
+		groups[docsbot.BackupStatusCount{
+			Status: d.BackupStatus, Reason: d.BackupReason, Provider: d.BackupProvider, Account: d.BackupAccount,
+			Sync: d.SyncStatus, SyncReason: d.SyncReason,
+		}]++
 	}
 	out := make([]docsbot.BackupStatusCount, 0, len(groups))
 	for g, n := range groups {
-		out = append(out, docsbot.BackupStatusCount{Status: g.status, Reason: g.reason, Provider: g.provider, Account: g.account, Count: n})
+		g.Count = n
+		out = append(out, g)
 	}
 	return out, nil
 }
@@ -123,10 +121,8 @@ func (r *FakeRepo) CountCopiesToCheck(_ context.Context, user docsbot.UserID, q 
 func (r *FakeRepo) copiesAfter(user docsbot.UserID, q docsbot.CopyQuery, after docsbot.ExportCursor) []docsbot.Document {
 	var out []docsbot.Document
 	for _, d := range r.savedAfter(user, after) {
-		otherAccount := d.RemoteID != "" && d.BackupAccount != "" && q.Account != "" && d.BackupAccount != q.Account
-		backedUp := d.InDrive() && d.RemoteID != "" && d.BackupProvider == q.Provider
-		independent := d.BackupReason == docsbot.BackupReasonIndependent && q.Provider == docsbot.ProviderYandex
-		if (backedUp || independent) && !otherAccount {
+		otherAccount := d.BackupAccount != "" && q.Account != "" && d.BackupAccount != q.Account
+		if d.InDrive() && d.RemoteID != "" && d.BackupProvider == q.Provider && !otherAccount {
 			out = append(out, d)
 		}
 	}

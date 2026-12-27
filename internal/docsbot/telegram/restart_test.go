@@ -106,6 +106,23 @@ func TestRestart_callbacksWithoutStoreEntries(t *testing.T) {
 	require.Contains(t, sent.edits[len(sent.edits)-1], telegram.TextCheckNotConnected)
 }
 
+// The bot no longer knows which card waits for the end of an update, as when the
+// worker is another process: nothing is redrawn or sent, and the card tells how
+// it went when it is opened again.
+func TestRestart_updatingCardIsForgotten(t *testing.T) {
+	e := newSyncEnv(t, true)
+	e.press("d:sc:", ":auto")
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Len(t, e.api.callsOf("editMessageText"), 1)
+	require.Contains(t, e.lastEdit().text, updatingLine)
+	require.Empty(t, e.api.callsOf("sendMessage"))
+	e.press("d:m:", "")
+	e.press("d:cb:", "")
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+}
+
 // The bot no longer knows which message shows the settings: its buttons work as
 // before, and the first press makes the message known to the OAuth return again.
 func TestRestart_settingsMessageIsForgotten(t *testing.T) {

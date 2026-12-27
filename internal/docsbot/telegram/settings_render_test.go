@@ -48,12 +48,13 @@ func TestRenderSettings_mainScreen(t *testing.T) {
 		},
 		{
 			"every kind of place", docsbot.SettingsView{
-				Storage: google, Chosen: google, Total: 4999, InDrive: 4000, OtherAccount: 500, Unknown: 9, OnlyTelegram: 390,
+				Storage: google, Chosen: google, Total: 5004, InDrive: 4000, OtherAccount: 500, Missing: 5, Restorable: 4, Unknown: 9, OnlyTelegram: 390,
 				Pending: 20, Failed: 300, Retryable: 300, Uploadable: 370, OtherClouds: []docsbot.CloudCount{copies(yandex, 100)},
 			},
 			"☁️ <b>Google Диск подключён</b>\nОтправка в другие чаты выключена\n\n" +
-				"<b>4999 документов</b>\n• На Google Диске — 4000\n• На Google Диске, в другом аккаунте — 500\n• На Яндекс Диске — 100\n" +
-				"• Результат загрузки неизвестен — 9\n• Только в Telegram — 390\n\n" +
+				"<b>5004 документа</b>\n• На Google Диске — 4000\n• На Google Диске, в другом аккаунте — 500\n• На Яндекс Диске — 100\n" +
+				"• Файла больше нет в облаке — 5\n• Результат загрузки неизвестен — 9\n• Только в Telegram — 390\n\n" +
+				textSettingsRestore + "\n\n" +
 				"В очереди на загрузку — 20\n⚠️ Не загрузились — 300\nПовторить загрузку можно в разделе «Облако».",
 		},
 		{
@@ -64,6 +65,10 @@ func TestRenderSettings_mainScreen(t *testing.T) {
 		{
 			"account unknown", docsbot.SettingsView{Storage: google, Chosen: google, AccountUnknown: true, Total: 2, InDrive: 2},
 			"⚠️ <b>Не удалось проверить аккаунт Google Диска</b>\nОтправка в другие чаты выключена\n\n<b>2 документа</b>\n• На Google Диске — 2",
+		},
+		{
+			"gone files of a cloud that cannot take them back: no advice", docsbot.SettingsView{Total: 3, Missing: 1, OnlyTelegram: 2},
+			"☁️ <b>Облако не подключено</b>\nОтправка в другие чаты выключена\n\n<b>3 документа</b>\n• Файла больше нет в облаке — 1\n• Только в Telegram — 2",
 		},
 		{
 			"only unknown outcomes: nothing is said to be in Telegram alone", docsbot.SettingsView{Storage: yandex, Chosen: yandex, Total: 2, Unknown: 2},
@@ -113,13 +118,13 @@ func TestRenderSettings_cloudSection(t *testing.T) {
 			[][]string{{btnReconnect}, {"Отключить Google Диск"}, {btnToSettings}}, [][]string{{consentURL}, {"d:dca"}, {back}},
 		},
 		{
-			"the only cloud there is: nothing to change it for", docsbot.SettingsView{Storage: google, Chosen: google, Total: 1, InDrive: 1}, googleOnly, consentURL,
+			"the only cloud there is: nothing to change it for", docsbot.SettingsView{Storage: google, Chosen: google, Total: 1, InDrive: 1, Checkable: 1}, googleOnly, consentURL,
 			"☁️ <b>Google Диск подключён</b>",
 			[][]string{{btnCheckCopies}, {btnReconnect}, {"Отключить Google Диск"}, {btnToSettings}}, [][]string{{"d:ck"}, {consentURL}, {"d:dca"}, {back}},
 		},
 		{
 			"everything to do", docsbot.SettingsView{
-				Storage: yandex, Chosen: yandex, Total: 5000, InDrive: 1, OnlyTelegram: 4998, Pending: 3, Failed: 1000, Retryable: 1000, Uploadable: 4995, Unknown: 1,
+				Storage: yandex, Chosen: yandex, Total: 5000, InDrive: 1, Checkable: 1, OnlyTelegram: 4998, Pending: 3, Failed: 1000, Retryable: 1000, Uploadable: 4995, Unknown: 1,
 			}, bothClouds(), consentURL,
 			"☁️ <b>Яндекс Диск подключён</b>\n\nЧтобы сменить облако, отключи текущее. Файлы на Яндекс Диске останутся.\n\n" +
 				"В очереди на загрузку — 3\n⚠️ Не загрузились — 1000\n\n" +
@@ -136,6 +141,16 @@ func TestRenderSettings_cloudSection(t *testing.T) {
 			"uploads on their way are not offered again", docsbot.SettingsView{Storage: google, Chosen: google, Total: 2, OnlyTelegram: 2, Pending: 2}, googleOnly, "",
 			"☁️ <b>Google Диск подключён</b>\n\nВ очереди на загрузку — 2",
 			[][]string{{"Отключить Google Диск"}, {btnToSettings}}, [][]string{{"d:dca"}, {back}},
+		},
+		{
+			"copies the check cannot verify are not offered to it", docsbot.SettingsView{Storage: yandex, Chosen: yandex, Total: 4, InDrive: 4}, bothClouds(), "",
+			"☁️ <b>Яндекс Диск подключён</b>\n\nЧтобы сменить облако, отключи текущее. Файлы на Яндекс Диске останутся.",
+			[][]string{{"Отключить Яндекс Диск"}, {btnToSettings}}, [][]string{{"d:dca"}, {back}},
+		},
+		{
+			"every file is gone: one may be back from the trash", docsbot.SettingsView{Storage: google, Chosen: google, Total: 1, Missing: 1, Restorable: 1, Checkable: 1}, googleOnly, "",
+			"☁️ <b>Google Диск подключён</b>",
+			[][]string{{btnCheckCopies}, {"Отключить Google Диск"}, {btnToSettings}}, [][]string{{"d:ck"}, {"d:dca"}, {back}},
 		},
 		{
 			"copies elsewhere are not checked", docsbot.SettingsView{Storage: google, Chosen: google, Total: 3, OtherAccount: 1, OtherClouds: []docsbot.CloudCount{{Provider: yandex, Count: 2}}}, googleOnly, "",
@@ -155,7 +170,7 @@ func TestRenderSettings_cloudSection(t *testing.T) {
 			[][]string{{"Отключить Яндекс Диск"}, {btnToSettings}}, [][]string{{"d:dca"}, {back}},
 		},
 		{
-			"account unknown: a new consent would be refused", docsbot.SettingsView{Storage: google, Chosen: google, AccountUnknown: true, Total: 3, InDrive: 2, OnlyTelegram: 1, Failed: 1}, bothClouds(), consentURL,
+			"account unknown: a new consent would be refused", docsbot.SettingsView{Storage: google, Chosen: google, AccountUnknown: true, Total: 3, InDrive: 2, Checkable: 2, OnlyTelegram: 1, Failed: 1}, bothClouds(), consentURL,
 			"⚠️ <b>Не удалось проверить аккаунт Google Диска</b>\n" + textCloudRenew + "\n\n⚠️ Не загрузились — 1",
 			[][]string{{btnCheckCopies}, {"Отключить Google Диск"}, {btnToSettings}}, [][]string{{"d:ck"}, {"d:dca"}, {back}},
 		},

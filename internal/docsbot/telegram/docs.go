@@ -44,6 +44,8 @@ type docs struct {
 	searches *tg.TTLMap[originKey, string]
 	// origins: where each card message was opened from, see originKey.
 	origins *tg.TTLMap[originKey, string]
+	// updating: the cards that wait for a sync, see UpdatingCards.
+	updating *tg.TTLMap[docsbot.DocumentID, originKey]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
 	settingsMsgs *tg.TTLMap[int64, settingsMsg]
 	// albums collects the parts of an album; albumTimer times its end, nil: time.AfterFunc.
@@ -88,6 +90,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		confirms:     tg.NewTTLMap[int64, struct{}](confirmTTL, tg.MaxStoreEntries, time.Now),
 		searches:     tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
+		updating:     NewUpdatingCards().m,
 		settingsMsgs: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now),
 
 		driveFolder: gdrive.DefaultRootFolder,
@@ -190,6 +193,9 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 			d.out(b).Answer(ctx, p.queryID) // never leave the button spinning
 		}
 		return
+	}
+	if p.hasMsg && p.data.action != actSend && p.data.action != actNoop { // these leave the card as it is
+		forgetCard(d.updating, p.at()) // the handler draws what comes next
 	}
 	d.endInputOnPress(ctx, b, p)
 	switch p.data.action {

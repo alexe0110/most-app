@@ -1,7 +1,6 @@
 package telegram
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -12,8 +11,8 @@ import (
 )
 
 // googleCard is the card of doc for a user whose chosen cloud is Google Drive.
-func googleCard(doc docsbot.Document, folderID string) docsbot.Card {
-	return docsbot.Card{Doc: doc, CategoryFolderID: folderID, Chosen: docsbot.ProviderGoogle}
+func googleCard(doc docsbot.Document) docsbot.Card {
+	return docsbot.Card{Doc: doc, Chosen: docsbot.ProviderGoogle}
 }
 
 // labels are the button texts per row, as buttonTexts, of a keyboard drawn with
@@ -179,30 +178,25 @@ func TestCard_states(t *testing.T) {
 func TestCardKeyboard_rowOrder(t *testing.T) {
 	inbox := docsbot.Document{ID: "d1", Category: docsbot.CatInbox, BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1",
 		BackupProvider: docsbot.ProviderGoogle, SyncStatus: docsbot.SyncFailed}
-	full := cardView{card: googleCard(inbox, "fld"), orig: "s:2"}
-	const folder = "📁 Папка на Google Диске"
+	full := cardView{card: googleCard(inbox), orig: "s:2"}
 	tests := []struct {
 		name string
 		mod  func(*cardView)
 		want [][]string
 	}{
 		{"everything", func(*cardView) {},
-			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}, {folder}, {btnToList}}},
+			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}, {btnToList}}},
 		{"nothing to mend", func(v *cardView) { v.card.Doc.SyncStatus = docsbot.SyncOK },
-			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {"Google Диск", btnCardMore}, {folder}, {btnToList}}},
+			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {"Google Диск", btnCardMore}, {btnToList}}},
 		{"sorted out", func(v *cardView) { v.card.Doc.Category = docsbot.CatAuto },
-			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {"Google Диск", btnCardMore}, {folder}, {btnToList}}},
+			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {"Google Диск", btnCardMore}, {btnToList}}},
 		{"a copy to check by hand", func(v *cardView) {
 			v.card.Doc.BackupProvider, v.card.Doc.RemoteID, v.card.Doc.SyncReason = docsbot.ProviderYandex, "app:/Авто/a.pdf", docsbot.SyncReasonUncertain
-		}, [][]string{{"📤 Прислать файл"}, {btnFindCopy}, {btnPickCategory}, {btnCardMore}, {folder}, {btnToList}}},
+		}, [][]string{{"📤 Прислать файл"}, {btnFindCopy}, {btnPickCategory}, {btnCardMore}, {btnToList}}},
 		{"no copy, no link", func(v *cardView) { v.card.Doc.BackupStatus = docsbot.BackupNone },
-			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {btnCardMore}, {folder}, {btnToList}}},
-		{"no folder yet", func(v *cardView) { v.card.CategoryFolderID = "" },
-			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}, {btnToList}}},
-		{"no folder links in Yandex", func(v *cardView) { v.card.Chosen = docsbot.ProviderYandex },
-			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}, {btnToList}}},
+			[][]string{{"📤 Прислать файл"}, {btnPickCategory}, {btnCardMore}, {btnToList}}},
 		{"opened from nowhere", func(v *cardView) { v.orig = "" },
-			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}, {folder}}},
+			[][]string{{"📤 Прислать файл"}, {btnRetrySync}, {btnPickCategory}, {"Google Диск", btnCardMore}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,9 +208,8 @@ func TestCardKeyboard_rowOrder(t *testing.T) {
 
 	rows := full.keyboard().InlineKeyboard
 	require.Equal(t, stylePrimary, rows[0][0].Style)
-	require.Equal(t, []string{"d:snd:d1", "d:rs:d1", "d:chc:d1", "", "d:m:d1", "", "d:sb:2"}, callbackDatas(rows))
+	require.Equal(t, []string{"d:snd:d1", "d:rs:d1", "d:chc:d1", "", "d:m:d1", "d:sb:2"}, callbackDatas(rows))
 	require.Equal(t, "https://drive.google.com/file/d/f1/view", rows[3][0].URL, "the file itself")
-	require.Equal(t, "https://drive.google.com/drive/folders/fld", rows[4][0].URL)
 }
 
 // callbackDatas is the data of every button, row by row; "" for a link.
@@ -237,7 +230,7 @@ func TestCardKeyboard_backToTheList(t *testing.T) {
 		"": "", "s": "d:sb", "s:3": "d:sb:3", "l:auto:2": "d:lc:auto:2", "l:inbox:1": "d:lc:inbox:1", "u": "d:rmu",
 	} {
 		t.Run(orig, func(t *testing.T) {
-			rows := cardView{card: googleCard(docsbot.Document{ID: "1"}, ""), orig: orig}.keyboard().InlineKeyboard
+			rows := cardView{card: googleCard(docsbot.Document{ID: "1"}), orig: orig}.keyboard().InlineKeyboard
 
 			last := rows[len(rows)-1][0]
 			if want == "" {
@@ -253,9 +246,6 @@ func TestCardKeyboard_backToTheList(t *testing.T) {
 func TestFolderURL(t *testing.T) {
 	require.Equal(t, "https://drive.google.com/drive/folders/abc_-1", folderURL(docsbot.ProviderGoogle, "abc_-1"))
 }
-
-// googleFolderBtn is the folder button of a card in Google Drive.
-func googleFolderBtn() string { return fmt.Sprintf(btnOpenFolder, cloudGoogleLoc) }
 
 func TestCardKeyboard_yandexOpenFolder(t *testing.T) {
 	tests := []struct {

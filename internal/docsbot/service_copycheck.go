@@ -168,24 +168,14 @@ func stopFor(cause error) CopyCheckStop {
 // as unknown, while a repository failure is returned to the caller.
 func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (copyCheck, error) {
 	doc := card.Doc
-	skipped := copyCheck{card: card, outcome: checkSkipped}
-	if doc.SyncReason == SyncReasonUncertain || doc.SyncReason == SyncReasonInFlight {
-		return skipped, nil
-	}
-	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
-		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
-	if !doc.InDrive() || doc.RemoteID == "" || (doc.SyncStatus != SyncOK && doc.SyncStatus != SyncMissing && !recoverable) {
-		return skipped, nil
-	}
-	if !b.Acts(doc) {
-		// A file outside the active cloud or its account is not ours to check.
-		if card.OtherAccount {
-			return copyCheck{card: card, outcome: checkOtherAccount}, nil
-		}
-		return skipped, nil
-	}
-	if b.Provider == ProviderYandex && b.Copy(doc) != CopyOwn {
-		return skipped, nil
+	switch {
+	case doc.RemoteID == "" || !settledCopy(b, doc):
+		return copyCheck{card: card, outcome: checkSkipped}, nil
+	case !b.Acts(doc) && card.OtherAccount:
+		// A file outside the active account is not ours to check.
+		return copyCheck{card: card, outcome: checkOtherAccount}, nil
+	case !checkable(b, doc):
+		return copyCheck{card: card, outcome: checkSkipped}, nil
 	}
 	// Only a real lookup takes a throttle slot; every exit above is no lookup.
 	key := remoteCheckKey{id: doc.ID, remoteID: doc.RemoteID, binding: b}
@@ -197,13 +187,32 @@ func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Bindi
 		checked copyCheck
 		err     error
 	)
-	if needsProof(b, doc) || recoverable {
+	if needsProof(b, doc) || doc.SyncStatus == SyncFailed {
 		checked, err = s.checkOwner(ctx, user, card, b, storage)
 	} else {
 		checked, err = s.checkExists(ctx, user, card, b, storage)
 	}
 	s.finishRemoteCheck(key, checked, err == nil && ctx.Err() == nil)
 	return checked, err
+}
+
+// settledCopy reports a backed-up document whose copy a lookup can say something
+// about: its last write has a known outcome and nothing is on its way there. A
+// failed update of a Google copy counts when knowing the owner may mend it.
+func settledCopy(b Binding, doc Document) bool {
+	if !doc.InDrive() || doc.SyncReason == SyncReasonUncertain || doc.SyncReason == SyncReasonInFlight {
+		return false
+	}
+	recoverable := doc.BackupProvider == ProviderGoogle && doc.SyncStatus == SyncFailed &&
+		(needsProof(b, doc) || doc.SyncReason == SyncReasonManual)
+	return doc.SyncStatus == SyncOK || doc.SyncStatus == SyncMissing || recoverable
+}
+
+// checkable reports that the copy check asks the cloud about doc's copy, and does
+// not just count it as skipped: the copy is the connection's own or, on Google
+// Drive, may prove to be.
+func checkable(b Binding, doc Document) bool {
+	return settledCopy(b, doc) && b.Acts(doc) && (b.Provider != ProviderYandex || b.Copy(doc) == CopyOwn)
 }
 
 // checkExists is checkCopy's lookup of a copy of the connection's own: an

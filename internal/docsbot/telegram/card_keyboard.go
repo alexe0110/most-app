@@ -55,9 +55,6 @@ func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 	} else {
 		rows = append(rows, []models.InlineKeyboardButton{more})
 	}
-	if folder, ok := folderButton(v.card.Chosen, v.card.CategoryFolderID); ok {
-		rows = append(rows, []models.InlineKeyboardButton{folder})
-	}
 	if back := backFromOrig(v.orig); back != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnToList, CallbackData: back}})
 	}

@@ -80,17 +80,17 @@ type Repo interface {
 	// or the connection the check ran under got a new consent, so a stale check
 	// never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, change SyncTransition) (bool, error)
-	// BackupStatusCounts returns the user's saved-document counts grouped by
-	// backup_status, backup_provider and the account of the copy.
+	// BackupStatusCounts returns the user's saved-document counts grouped by the
+	// state of the upload and of the copy (BackupStatusCount).
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
 	// SavedForExport lists up to limit of the user's saved documents after the
 	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
 	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
 	// CountSavedAfter counts the user's saved documents after the cursor.
 	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
-	// CopiesToCheck lists up to q.Limit of the user's saved documents with a
-	// recorded copy in q.Provider (including independent copies) not known to be in
-	// another account than q.Account, after q.After, ordered by (CreatedAt, ID).
+	// CopiesToCheck lists up to q.Limit of the user's saved documents backed up to
+	// q.Provider, not known to be in another account than q.Account, after q.After,
+	// ordered by (CreatedAt, ID). Separate copies on Yandex Disk are not among them.
 	CopiesToCheck(ctx context.Context, user UserID, q CopyQuery) ([]Document, error)
 	// CountCopiesToCheck counts the documents CopiesToCheck goes through: all
 	// of them, and those after q.After.
@@ -139,15 +139,25 @@ type AlbumPart struct {
 	Ext string // ends the title; "" for none
 }
 
-// BackupStatusCount is the number of saved documents in one backup_status,
-// backup_provider and copy account; Provider is "" for documents never placed
-// in a cloud, Account "" for copies not verified.
+// BackupStatusCount is the number of saved documents that share the state of
+// the upload and of the copy; Provider is "" for documents never placed in a
+// cloud, Account "" for copies not verified.
 type BackupStatusCount struct {
-	Status   BackupStatus
-	Reason   BackupReason
-	Provider Provider
-	Account  AccountKey
-	Count    int
+	Status     BackupStatus
+	Reason     BackupReason
+	Provider   Provider
+	Account    AccountKey
+	Sync       SyncStatus
+	SyncReason string
+	Count      int
+}
+
+// document is any of the counted documents, as far as its copy goes.
+func (c BackupStatusCount) document() Document {
+	return Document{
+		BackupStatus: c.Status, BackupReason: c.Reason, BackupProvider: c.Provider, BackupAccount: c.Account,
+		SyncStatus: c.Sync, SyncReason: c.SyncReason,
+	}
 }
 
 // Storage stores files in one cloud. Whether the user's connection to it works

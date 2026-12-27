@@ -201,6 +201,9 @@ func (d Document) PlaceRepeatable() bool {
 	return d.BackupProvider == ProviderGoogle && !d.ContentDirty
 }
 
+// Syncing reports a backed-up document whose copy is being brought up to date.
+func (d Document) Syncing() bool { return d.InDrive() && d.SyncStatus == SyncPending }
+
 // SyncRetryable reports that the update of the document's copy failed and may be
 // repeated by the user. ClaimSyncFailed decides at the moment of the retry.
 func (d Document) SyncRetryable() bool {
@@ -240,6 +243,9 @@ const (
 
 // InDrive reports whether the document has been backed up to the user's cloud storage.
 func (d Document) InDrive() bool { return d.BackupStatus == BackupBackedUp }
+
+// Lost reports a backed-up document whose file is known to be gone from the cloud.
+func (d Document) Lost() bool { return d.InDrive() && d.SyncStatus == SyncMissing }
 
 // IncomingFile is a file just received from Telegram, before it is stored.
 type IncomingFile struct {

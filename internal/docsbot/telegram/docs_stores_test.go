@@ -242,6 +242,7 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 		{"confirms", d.confirms.TTL(), d.confirms.Limit(), confirmTTL},
 		{"searches", d.searches.TTL(), d.searches.Limit(), originTTL},
 		{"origins", d.origins.TTL(), d.origins.Limit(), originTTL},
+		{"updating cards", d.updating.TTL(), d.updating.Limit(), originTTL},
 		{"settings messages", d.settingsMsgs.TTL(), d.settingsMsgs.Limit(), settingsTTL},
 		{"shared renames", NewRenames().m.TTL(), NewRenames().m.Limit(), renameTTL},
 		{"shared origins", NewOrigins().m.TTL(), NewOrigins().m.Limit(), originTTL},

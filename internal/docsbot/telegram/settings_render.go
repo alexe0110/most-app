@@ -66,6 +66,9 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	paragraph(b, emoji.Sliders.Tag()+" "+textSettings)
 	paragraph(b, cloudHead(v)+"\n"+inlineState(v))
 	paragraph(b, documentCounts(v))
+	if v.Restorable > 0 {
+		paragraph(b, textSettingsRestore)
+	}
 	uploads := uploadLines(v)
 	if v.Retryable > 0 {
 		uploads += "\n" + textSettingsRetry
@@ -120,6 +123,9 @@ func documentCounts(v docsbot.SettingsView) string {
 	}
 	for _, c := range v.OtherClouds {
 		lines = append(lines, fmt.Sprintf(textSettingsCopies, cloudOf(c.Provider).LocTitle, c.Count))
+	}
+	if v.Missing > 0 {
+		lines = append(lines, fmt.Sprintf(textSettingsMissing, v.Missing))
 	}
 	if v.Unknown > 0 {
 		lines = append(lines, fmt.Sprintf(textSettingsUnknown, v.Unknown))
@@ -182,7 +188,7 @@ func cloudSectionRows(v docsbot.SettingsView, connectURL string, info screenInfo
 	}
 	var rows [][]models.InlineKeyboardButton
 	add := func(btn models.InlineKeyboardButton) { rows = append(rows, []models.InlineKeyboardButton{btn}) }
-	if v.InDrive > 0 {
+	if v.Checkable > 0 {
 		add(models.InlineKeyboardButton{Text: btnCheckCopies, CallbackData: docCB(actCheckCopies, "")})
 	}
 	if v.Uploadable > v.Retryable { // else it is the same as the retry
@@ -214,9 +220,7 @@ func dataSection(v docsbot.SettingsView, info screenInfo) (string, [][]models.In
 			emoji.Send.On(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "", exportFromSettings)}),
 		})
 	}
-	return b.String(), append(rows, []models.InlineKeyboardButton{
-		emoji.Trash.On(models.InlineKeyboardButton{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")}),
-	})
+	return b.String(), append(rows, []models.InlineKeyboardButton{deleteDataButton()})
 }
 
 // inlineSection says who sees what before the user turns the mode on. The

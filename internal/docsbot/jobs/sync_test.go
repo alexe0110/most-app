@@ -62,6 +62,7 @@ func TestSyncWorker_work(t *testing.T) {
 		wantMarked    bool
 		wantReason    string
 		wantOutcome   int
+		wantDone      int
 		wantReconnect int
 		wantLog       string
 	}{
@@ -99,9 +100,9 @@ func TestSyncWorker_work(t *testing.T) {
 			wantLog: "sync noop",
 		},
 		{
-			name:   "synced stays silent",
+			name:   "synced redraws the card that waits for it",
 			syncer: fakeSyncer{}, attempt: 1,
-			wantLog: "sync finished",
+			wantDone: 1, wantLog: "sync finished",
 		},
 	}
 	for _, tt := range tests {
@@ -121,6 +122,7 @@ func TestSyncWorker_work(t *testing.T) {
 			require.Equal(t, tt.wantMarked, tt.syncer.marked)
 			require.Equal(t, tt.wantReason, tt.syncer.reason)
 			require.Equal(t, tt.wantOutcome, notify.syncOutcome)
+			require.Equal(t, tt.wantDone, notify.syncDone)
 			require.Equal(t, tt.wantReconnect, notify.reconnect)
 			require.Zero(t, notify.outcome+notify.kept, "only sync notices")
 			out := buf.String()
@@ -143,6 +145,7 @@ func TestSyncWorker_notifyErrorIsLoggedNotReturned(t *testing.T) {
 	}{
 		{"revoked", fakeSyncer{err: docsbot.ErrStorageRevoked}, 1, []string{"SyncOutcome", "Reconnect"}},
 		{"missing", fakeSyncer{res: docsbot.SyncResult{Missing: true}}, 1, []string{"SyncOutcome"}},
+		{"synced", fakeSyncer{}, 1, []string{"SyncDone"}},
 		{"permanent failure", fakeSyncer{err: errors.New("boom"), res: docsbot.SyncResult{Binding: &docsbot.Binding{}}}, 3, []string{"SyncOutcome"}},
 	}
 	for _, tt := range tests {

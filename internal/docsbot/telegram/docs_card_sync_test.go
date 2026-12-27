@@ -1,0 +1,269 @@
+package telegram_test
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+
+	"github.com/go-telegram/bot"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
+	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/platform/tg"
+)
+
+const (
+	updatingLine = "☁️ Обновляю на Google Диске…"
+	inCloudLine  = "☁️ Telegram · Google Диск"
+)
+
+// syncEnv is the bot and the worker's Notifier over one repository, one Bot API
+// and, unless the process restarted, one memory.
+type syncEnv struct {
+	b    *bot.Bot
+	n    *telegram.Notifier
+	api  *fakeBotAPI
+	repo *docsbottest.FakeRepo
+	ctx  context.Context
+	id   docsbot.DocumentID
+}
+
+// newSyncEnv has one document with a copy on Google Drive. restarted gives the
+// Notifier a memory of its own.
+func newSyncEnv(t *testing.T, restarted bool) *syncEnv {
+	t.Helper()
+	log, cloud := slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true, ExistsRes: true}
+	origins, renames, cards := telegram.NewOrigins(), telegram.NewRenames(), telegram.NewUpdatingCards()
+	b, _, repo := newBotOpts(t, log, cloud, telegram.WithOrigins(origins), telegram.WithRenames(renames), telegram.WithUpdatingCards(cards))
+	if restarted {
+		cards = telegram.NewUpdatingCards()
+	}
+	e := newNotifierEnv(t) // its API gets the calls of the handlers too
+	svc := docsbottest.NewCloudsService(repo, docsbottest.Google(cloud), docsbottest.Ports{Folders: repo, Status: repo.Status, Reminders: repo.Reminders})
+	n := telegram.NewNotifier(e.bot, telegram.NotifierDeps{
+		Users: chatLookup{}, Auth: docsbottest.FakeAuth{}, Service: svc, History: repo.Status, Log: log,
+	}, telegram.WithNotifierOrigins(origins), telegram.WithNotifierRenames(renames), telegram.WithNotifierUpdatingCards(cards))
+	doc := repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Полис",
+		BackupStatus: docsbot.BackupBackedUp, RemoteID: "f1", SyncStatus: docsbot.SyncOK,
+	})
+	return &syncEnv{b: b, n: n, api: e.api, repo: repo, ctx: tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), id: doc.ID}
+}
+
+// press taps a button on message 7: data followed by the document's id and rest.
+func (e *syncEnv) press(data, rest string) {
+	e.b.ProcessUpdate(e.ctx, dataCallback(data+string(e.id)+rest))
+}
+
+// synced is the end of a sync: the worker stores the outcome, then tells it.
+func (e *syncEnv) synced(t *testing.T, outcome docsbot.SyncStatus) {
+	t.Helper()
+	doc := e.repo.Docs[e.id]
+	doc.SyncStatus = outcome
+	e.repo.Docs[e.id] = doc
+	require.NoError(t, e.n.SyncDone(e.ctx, docsbottest.TestUserID, e.id))
+}
+
+func (e *syncEnv) lastEdit() botCall {
+	edits := e.api.callsOf("editMessageText")
+	call := edits[len(edits)-1]
+	call.text = telegram.Glyphs(call.text)
+	return call
+}
+
+// After a change the card says that the copy is being updated, and the same
+// message says where the document is once it is, however fast the worker is.
+func TestCard_showsTheEndOfTheUpdate(t *testing.T) {
+	actions := []struct {
+		name    string
+		prepare func(e *syncEnv)
+		act     func(e *syncEnv)
+		card    string // title and category after it
+	}{
+		{"category", func(*syncEnv) {}, func(e *syncEnv) { e.press("d:sc:", ":auto") }, "🚗 <b>Полис</b>\nАвто"},
+		{"title", func(e *syncEnv) { e.press("d:rn:", "") }, func(e *syncEnv) {
+			e.b.ProcessUpdate(e.ctx, textUpdateID(9, "Страховка"))
+		}, "📁 <b>Страховка</b>\nДругое"},
+		{"repeated update", func(e *syncEnv) {
+			doc := e.repo.Docs[e.id]
+			doc.SyncStatus = docsbot.SyncFailed
+			e.repo.Docs[e.id] = doc
+		}, func(e *syncEnv) { e.press("d:rs:", "") }, "📁 <b>Полис</b>\nДругое"},
+	}
+	for _, tt := range actions {
+		for name, fast := range map[string]bool{"slow worker": false, "fast worker": true} {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				e := newSyncEnv(t, false)
+				e.press("d:oc:", ":l:other:1")
+				tt.prepare(e)
+				if fast {
+					e.api.beforeEdit = func() { e.synced(t, docsbot.SyncOK) }
+				}
+
+				tt.act(e)
+				if !fast {
+					require.Equal(t, tt.card+"\n\n"+updatingLine, e.lastEdit().text)
+					e.synced(t, docsbot.SyncOK)
+				}
+
+				card := e.lastEdit()
+				require.Equal(t, "7", card.messageID)
+				require.Equal(t, tt.card+"\n\n"+inCloudLine, card.text)
+				require.Contains(t, card.markup, telegram.BtnToList, "the way back stays")
+				require.Empty(t, e.api.callsOf("sendMessage"), "nothing new is sent")
+			})
+		}
+	}
+}
+
+// The end of an update redraws only a card that still says it is being made.
+func TestCard_updateEndsElsewhere(t *testing.T) {
+	const more = "Сохранён"
+	tests := []struct {
+		name    string
+		mod     func(t *testing.T, e *syncEnv) // after the category change, before the sync ends
+		outcome docsbot.SyncStatus
+		want    string // in the message, which the end of the sync leaves alone
+	}{
+		{"the user opened «Ещё»", func(_ *testing.T, e *syncEnv) { e.press("d:m:", "") }, docsbot.SyncOK, more},
+		{"the user went to the list", func(_ *testing.T, e *syncEnv) {
+			e.b.ProcessUpdate(e.ctx, dataCallback("d:lc:auto:1"))
+		}, docsbot.SyncOK, "<b>Авто · 1</b>"},
+		{"the user is typing a title", func(_ *testing.T, e *syncEnv) { e.press("d:rn:", "") }, docsbot.SyncOK, "Пришли новое название"},
+		{"the document is gone", func(_ *testing.T, e *syncEnv) { e.press("d:dy:", "") }, docsbot.SyncOK, "Документ удалён"},
+		{"changed again: the next sync tells", func(*testing.T, *syncEnv) {}, docsbot.SyncPending, updatingLine},
+		{"failed: a notice tells", func(*testing.T, *syncEnv) {}, docsbot.SyncFailed, updatingLine},
+		{"a batch status took the message", func(t *testing.T, e *syncEnv) {
+			sm, err := e.repo.Status.Create(e.ctx, docsbottest.TestUserID, 100, 7, docsbot.StatusBatch)
+			require.NoError(t, err)
+			var last docsbot.Document
+			for range 2 {
+				last = e.repo.Seed(docsbot.Document{
+					UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Скан",
+					BackupStatus: docsbot.BackupBackedUp, RemoteID: "f2", SyncStatus: docsbot.SyncOK, StatusMessageID: sm.ID,
+				})
+			}
+			require.NoError(t, e.n.UploadOutcome(e.ctx, docsbottest.TestUserID, last.ID))
+		}, docsbot.SyncOK, "Загрузил 2 документа"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			e.press("d:sc:", ":auto")
+			tt.mod(t, e)
+			edits := len(e.api.callsOf("editMessageText"))
+			if _, exists := e.repo.Docs[e.id]; exists {
+				e.synced(t, tt.outcome)
+			} else {
+				require.NoError(t, e.n.SyncDone(e.ctx, docsbottest.TestUserID, e.id))
+			}
+
+			require.Len(t, e.api.callsOf("editMessageText"), edits)
+			require.Contains(t, e.lastEdit().text, tt.want)
+			require.Empty(t, e.api.callsOf("sendMessage"))
+		})
+	}
+}
+
+// Sending the file leaves the card in place, so its end is still shown.
+func TestCard_updateEndsAfterSendingTheFile(t *testing.T) {
+	e := newSyncEnv(t, false)
+	e.press("d:sc:", ":auto")
+	e.press("d:snd:", "")
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+}
+
+// A press during the redraw may come to Telegram first: the redraw then covers
+// the prompt, and a text typed after it is a search, not the new title.
+func TestCard_redrawOverAPromptEndsIt(t *testing.T) {
+	e := newSyncEnv(t, false)
+	e.press("d:sc:", ":auto")
+	e.api.beforeEdit = func() { e.press("d:rn:", "") }
+
+	e.synced(t, docsbot.SyncOK)
+	e.b.ProcessUpdate(e.ctx, textUpdateID(9, "полис"))
+
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+	require.Equal(t, "Полис", e.repo.Docs[e.id].Title)
+}
+
+// A document renamed while it was being uploaded is uploaded under the old name
+// and updated after that: its status message shows the end of both.
+func TestUploadOutcome_statusShowsTheEndOfTheUpdate(t *testing.T) {
+	for name, fast := range map[string]bool{"slow worker": false, "fast worker": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			sm, err := e.repo.Status.Create(e.ctx, docsbottest.TestUserID, 100, 70, docsbot.StatusSingle)
+			require.NoError(t, err)
+			doc := e.repo.Docs[e.id]
+			doc.SyncStatus, doc.StatusMessageID = docsbot.SyncPending, sm.ID
+			e.repo.Docs[e.id] = doc
+			if fast {
+				e.api.beforeEdit = func() { e.synced(t, docsbot.SyncOK) }
+			}
+
+			require.NoError(t, e.n.UploadOutcome(e.ctx, docsbottest.TestUserID, e.id))
+			if !fast {
+				require.Contains(t, e.lastEdit().text, updatingLine)
+				e.synced(t, docsbot.SyncOK)
+			}
+
+			require.Equal(t, "70", e.lastEdit().messageID)
+			require.Contains(t, e.lastEdit().text, inCloudLine)
+		})
+	}
+}
+
+// The status message was deleted and sent again: the new one shows the end.
+func TestUploadOutcome_resentStatusShowsTheEndOfTheUpdate(t *testing.T) {
+	e := newSyncEnv(t, false)
+	sm, err := e.repo.Status.Create(e.ctx, docsbottest.TestUserID, 100, 70, docsbot.StatusSingle)
+	require.NoError(t, err)
+	doc := e.repo.Docs[e.id]
+	doc.SyncStatus, doc.StatusMessageID = docsbot.SyncPending, sm.ID
+	e.repo.Docs[e.id] = doc
+	e.api.editErr = "Bad Request: message to edit not found"
+	require.NoError(t, e.n.UploadOutcome(e.ctx, docsbottest.TestUserID, e.id))
+	e.api.editErr = ""
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Equal(t, "500", e.lastEdit().messageID)
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+	require.Len(t, e.api.callsOf("sendMessage"), 1, "only the status itself")
+}
+
+// A failed edit is an error to log, except for a message or a chat that is gone.
+func TestNotifier_SyncDone_editFails(t *testing.T) {
+	tests := []struct {
+		name    string
+		desc    string
+		code    int
+		wantErr bool
+	}{
+		{"message deleted", "Bad Request: message to edit not found", 400, false},
+		{"bot blocked", "Forbidden: bot was blocked by the user", 403, false},
+		{"already drawn", "Bad Request: message is not modified", 400, false},
+		{"Telegram is down", "Internal Server Error", 500, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			e.press("d:sc:", ":auto")
+			doc := e.repo.Docs[e.id]
+			doc.SyncStatus = docsbot.SyncOK
+			e.repo.Docs[e.id] = doc
+			e.api.editErr, e.api.editCode = tt.desc, tt.code
+
+			err := e.n.SyncDone(e.ctx, docsbottest.TestUserID, e.id)
+
+			require.Equal(t, tt.wantErr, err != nil, "%v", err)
+			require.Empty(t, e.api.callsOf("sendMessage"))
+		})
+	}
+}

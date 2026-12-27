@@ -69,6 +69,7 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 		d.confirms.Clear()
 		d.searches.Clear()
 		d.origins.Clear()
+		d.updating.Clear()
 		d.settingsMsgs.Clear()
 		d.exportProgress.Clear()
 		d.exportStarts.Clear()

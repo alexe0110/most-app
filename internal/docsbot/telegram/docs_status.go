@@ -112,8 +112,12 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
+	id, syncing := noteStatusCard(d.updating, view)
 	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
 	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
+	if syncing {
+		d.settleCard(ctx, b, user, id, originKey{view.Message.ChatID, view.Message.MessageID})
+	}
 	if view.AllTerminal {
 		if err := d.svc.CloseStatus(ctx, user, view.Message.ID); err != nil {
 			d.log.ErrorContext(ctx, "close status message", "err", err, "user_id", user)

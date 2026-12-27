@@ -184,6 +184,16 @@ func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 	}}
 }
 
+// deleteDataButton asks to confirm the deletion of all the user's data.
+func deleteDataButton() models.InlineKeyboardButton {
+	return emoji.Trash.On(models.InlineKeyboardButton{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")})
+}
+
+// deleteDataAgainKeyboard asks again for the deletion an export put off.
+func deleteDataAgainKeyboard() *models.InlineKeyboardMarkup {
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{deleteDataButton()}}}
+}
+
 // exportMoreKeyboard continues the export from where this page ended.
 func exportMoreKeyboard(exp docsbot.Export) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{

@@ -172,9 +172,9 @@ func TestService_CheckCopies(t *testing.T) {
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, false},
 		{"a second press on a Yandex copy of an unknown account is still skipped, never a past result", yandex, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, true},
-		{"independent Yandex copies count without a lookup", yandex, 1, func(_ int, d *docsbot.Document) {
+		{"separate Yandex copies are never checked, so there is nothing to check", yandex, 2, func(_ int, d *docsbot.Document) {
 			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonIndependent
-		}, &copyCloud{}, docsbot.CopyCheck{Skipped: 1, Total: 1}, nil, nil, false},
+		}, &copyCloud{}, docsbot.CopyCheck{}, nil, nil, false},
 		{"a Yandex copy of the account is checked", yandex, 1, nil, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Missing: 1, Total: 1}, []string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncMissing}, false},
 		{"a Google copy of an unknown account is proven by its owner, as on the card", google, 1, unverified, &copyCloud{},

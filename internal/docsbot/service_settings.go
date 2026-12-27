@@ -45,7 +45,15 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 	others := map[Provider]int{}
 	for _, c := range counts {
 		view.Total += c.Count
+		if checkable(b, c.document()) {
+			view.Checkable += c.Count
+		}
 		switch {
+		case c.document().Lost():
+			view.Missing += c.Count
+			if b.CanUpload() && b.Copy(c.document()) == CopyOwn { // as claimAndRequeue decides
+				view.Restorable += c.Count
+			}
 		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
 			view.addCopies(b, c, others)
 		case c.Reason == BackupReasonManual || c.Status == BackupUploading && b.Cloud() == ProviderYandex:

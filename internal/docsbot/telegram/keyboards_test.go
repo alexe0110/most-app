@@ -78,13 +78,13 @@ func cardKeyboards() keyboardList {
 		{ID: uuidDoc, Kind: docsbot.KindDocument, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderGoogle, RemoteID: "f1"},
 	} {
 		for _, orig := range []string{"", "s", "l:" + string(slug) + ":999", "l:" + string(docsbot.CatInbox) + ":999"} {
-			kbs.add(cardView{card: googleCard(doc, "folder"), orig: orig}.keyboard())
-			kbs.add(cardView{card: googleCard(doc, "folder"), orig: orig, reconnectURL: "https://example.com/connect"}.keyboard())
+			kbs.add(cardView{card: googleCard(doc), orig: orig}.keyboard())
+			kbs.add(cardView{card: googleCard(doc), orig: orig, reconnectURL: "https://example.com/connect"}.keyboard())
 		}
-		kbs.addRender(renderMore(googleCard(doc, "")))
-		kbs.addRender(renderDeleteConfirm(googleCard(doc, ""), cloudState{}, ""))
+		kbs.addRender(renderMore(googleCard(doc)))
+		kbs.addRender(renderDeleteConfirm(googleCard(doc), cloudState{}, ""))
 	}
-	failed := googleCard(docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupFailed}, "")
+	failed := googleCard(docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupFailed})
 	kbs.add(cardView{card: failed, status: docsbot.StatusMessageID(uuidDoc)}.keyboard())
 	yandexCopy := docsbot.Card{Doc: docsbot.Document{ID: uuidDoc, BackupStatus: docsbot.BackupBackedUp, BackupProvider: docsbot.ProviderYandex, RemoteID: "app:/Авто/a.pdf"}}
 	kbs.add(cardView{card: yandexCopy, yandexFolder: "Most Files"}.keyboard())
@@ -103,7 +103,7 @@ func cardKeyboards() keyboardList {
 	kbs.add(openFileKeyboard(yandexCopy.Doc))
 	kbs.add(myDocsKeyboard())
 
-	reminded := googleCard(docsbot.Document{ID: uuidDoc}, "")
+	reminded := googleCard(docsbot.Document{ID: uuidDoc})
 	reminded.Reminder = &docsbot.Reminder{DocID: uuidDoc, ExpiresOn: docsbot.Date{Year: 2027, Month: 12, Day: 31}, LeadDays: 30}
 	kbs.add(cardView{card: reminded, orig: "u"}.keyboard())
 	kbs.addRender(renderMore(reminded))
@@ -147,7 +147,7 @@ func settingsKeyboards() keyboardList {
 	for _, p := range info.clouds {
 		for _, v := range []docsbot.SettingsView{
 			{},
-			{Storage: p, Chosen: p, Total: 5000, InDrive: 5000, Failed: 5000, Retryable: 4999, Uploadable: 5000, InlineEnabled: true},
+			{Storage: p, Chosen: p, Total: 5000, InDrive: 5000, Checkable: 5000, Failed: 5000, Retryable: 4999, Uploadable: 5000, InlineEnabled: true},
 			{Storage: p, Chosen: p, AccountUnknown: true},
 			{Chosen: p},
 		} {

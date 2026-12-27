@@ -45,9 +45,9 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	}{
 		{"queued", func(*docsbot.Document) {}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle}, "",
 			head + "☁️ Загружаю на Google Диск…", [][]string{{"📤 Прислать файл"}, {btnCardMore}}},
-		{"uploaded, the folder is known", func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupBackedUp },
+		{"uploaded: the link to the file is enough", func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupBackedUp },
 			docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Account: "a", FolderByCat: folders}, "",
-			head + "☁️ Telegram · Google Диск", [][]string{{"📤 Прислать файл"}, {"Google Диск", btnCardMore}, {"📁 " + googleFolderBtn()}}},
+			head + "☁️ Telegram · Google Диск", [][]string{{"📤 Прислать файл"}, {"Google Диск", btnCardMore}}},
 		{"failed", func(d *docsbot.Document) {
 			d.BackupStatus, d.BackupReason, d.BackupProvider, d.RemoteID = docsbot.BackupFailed, docsbot.BackupReasonQuota, "", ""
 		}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Active: true, Account: "a"}, "",

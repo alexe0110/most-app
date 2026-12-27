@@ -401,11 +401,13 @@ select backup_status,
        coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       sync_status,
+       coalesce(sync_reason, '')::text                                              as sync_reason,
        count(*)                                                                     as n
 from documents
 where user_id = @user_id
   and status = 'saved'
-group by 1, 2, 3, 4;
+group by 1, 2, 3, 4, 5, 6;
 
 -- name: ClaimFailedDocuments :many
 -- Atomically takes every failed upload of the user for retry.
@@ -442,17 +444,18 @@ where user_id = @user_id
 
 -- name: ListCopiesToCheck :many
 -- One page of the explicit copy check: the user's saved documents with a copy
--- recorded in the provider, including independent Yandex acknowledgements
--- without a locator, not known to be in another account than @account
+-- recorded in the provider, not known to be in another account than @account
 -- ('' unknown matches every copy), after the keyset cursor (created_at, id),
--- oldest first; a null cursor starts from the beginning.
+-- oldest first; a null cursor starts from the beginning. A separate copy on
+-- Yandex Disk (backup_reason independent) is never checked, so it is not listed.
 select *
 from documents
 where user_id = @user_id
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = @provider)
-    or (backup_reason = 'independent' and @provider = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
   and (sqlc.narg(after_id)::uuid is null
     or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
 order by created_at, id
@@ -467,9 +470,10 @@ select count(*) as total,
 from documents
 where user_id = @user_id
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = @provider)
-    or (backup_reason = 'independent' and @provider = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
 
 -- name: DeleteUserDocuments :exec
 delete

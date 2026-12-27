@@ -321,9 +321,10 @@ select count(*) as total,
 from documents
 where user_id = $3
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $4)
-    or (backup_reason = 'independent' and $4 = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $4
+  and (coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
 `
 
 type CountCopiesToCheckParams struct {
@@ -488,11 +489,13 @@ select backup_status,
        coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       sync_status,
+       coalesce(sync_reason, '')::text                                              as sync_reason,
        count(*)                                                                     as n
 from documents
 where user_id = $1
   and status = 'saved'
-group by 1, 2, 3, 4
+group by 1, 2, 3, 4, 5, 6
 `
 
 type DocumentBackupStatusCountsRow struct {
@@ -500,6 +503,8 @@ type DocumentBackupStatusCountsRow struct {
 	BackupReason   string
 	BackupProvider pgtype.Text
 	BackupAccount  string
+	SyncStatus     string
+	SyncReason     string
 	N              int64
 }
 
@@ -519,6 +524,8 @@ func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.
 			&i.BackupReason,
 			&i.BackupProvider,
 			&i.BackupAccount,
+			&i.SyncStatus,
+			&i.SyncReason,
 			&i.N,
 		); err != nil {
 			return nil, err
@@ -801,9 +808,10 @@ select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remo
 from documents
 where user_id = $1
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $2)
-    or (backup_reason = 'independent' and $2 = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $2
+  and (coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
   and ($4::uuid is null
     or (created_at, id) > ($5::timestamptz, $4::uuid))
 order by created_at, id
@@ -820,10 +828,10 @@ type ListCopiesToCheckParams struct {
 }
 
 // One page of the explicit copy check: the user's saved documents with a copy
-// recorded in the provider, including independent Yandex acknowledgements
-// without a locator, not known to be in another account than @account
+// recorded in the provider, not known to be in another account than @account
 // (” unknown matches every copy), after the keyset cursor (created_at, id),
-// oldest first; a null cursor starts from the beginning.
+// oldest first; a null cursor starts from the beginning. A separate copy on
+// Yandex Disk (backup_reason independent) is never checked, so it is not listed.
 func (q *Queries) ListCopiesToCheck(ctx context.Context, arg ListCopiesToCheckParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, listCopiesToCheck,
 		arg.UserID,

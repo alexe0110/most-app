@@ -104,6 +104,45 @@ func NewOrigins() *Origins {
 	return &Origins{m: tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now)}
 }
 
+// UpdatingCards is, per document, the last message that shows its card saying the
+// cloud copy is being updated («Обновляю…»). The docs handlers note it and the
+// Notifier redraws it once the copy is up to date. Losing an entry is harmless:
+// the card keeps saying so until it is opened again.
+type UpdatingCards struct {
+	m *tg.TTLMap[docsbot.DocumentID, originKey]
+}
+
+// NewUpdatingCards makes the shared memory; pass it to Register
+// (WithUpdatingCards) and to NewNotifier (WithNotifierUpdatingCards). It lives as
+// long as origins: a card redrawn later would lose its «К списку».
+func NewUpdatingCards() *UpdatingCards {
+	return &UpdatingCards{m: tg.NewTTLMap[docsbot.DocumentID, originKey](originTTL, tg.MaxStoreEntries, time.Now)}
+}
+
+// WithUpdatingCards makes the docs handlers note in c the cards that wait for a
+// sync.
+func WithUpdatingCards(c *UpdatingCards) Option {
+	return func(d *docs) { d.updating = c.m }
+}
+
+// forgetCard drops what is noted of the message at: it shows something else now.
+func forgetCard(m *tg.TTLMap[docsbot.DocumentID, originKey], at originKey) {
+	m.DeleteFunc(func(_ docsbot.DocumentID, card originKey) bool { return card == at })
+}
+
+// noteStatusCard is for a status message about to be redrawn: it notes the card
+// of its only document while the copy is being updated, and otherwise forgets the
+// card opened on that message before.
+func noteStatusCard(m *tg.TTLMap[docsbot.DocumentID, originKey], v docsbot.StatusView) (docsbot.DocumentID, bool) {
+	at := originKey{v.Message.ChatID, v.Message.MessageID}
+	if v.Message.Kind != docsbot.StatusSingle || len(v.Lines) != 1 || !v.Lines[0].Syncing() {
+		forgetCard(m, at)
+		return "", false
+	}
+	m.Set(v.Lines[0].ID, at)
+	return v.Lines[0].ID, true
+}
+
 // SettingsMessages is the settings-message memory shared by the docs handlers
 // (which record the message) and NotifyConnected (which edits it).
 type SettingsMessages struct {

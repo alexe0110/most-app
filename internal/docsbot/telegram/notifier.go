@@ -57,6 +57,8 @@ type Notifier struct {
 
 	renames *tg.TTLMap[int64, renameEntry] // shared with the docs handlers; nil when not wired
 	origins *tg.TTLMap[originKey, string]  // shared with the docs handlers; nil when not wired
+	// updating: the cards that wait for a sync, shared with the docs handlers.
+	updating *tg.TTLMap[docsbot.DocumentID, originKey]
 
 	yandexFolder string // the app folder on Yandex Disk; "" when Yandex is off
 }
@@ -76,7 +78,7 @@ type NotifierDeps struct {
 
 // NewNotifier builds the Telegram Notifier that the upload worker reports to.
 func NewNotifier(b *tg.Bot, d NotifierDeps, opts ...NotifierOption) *Notifier {
-	n := &Notifier{out: emoji.NewScreens(tg.NewSender(b.Client(), d.Log), true), users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History}
+	n := &Notifier{out: emoji.NewScreens(tg.NewSender(b.Client(), d.Log), true), users: d.Users, auth: d.Auth, svc: d.Service, log: d.Log, history: d.History, updating: NewUpdatingCards().m}
 	for _, opt := range opts {
 		opt(n)
 	}
@@ -94,6 +96,12 @@ func WithNotifierRenames(r *Renames) NotifierOption {
 // WithNotifierOrigins shares where cards were opened from (see Origins).
 func WithNotifierOrigins(o *Origins) NotifierOption {
 	return func(n *Notifier) { n.origins = o.m }
+}
+
+// WithNotifierUpdatingCards shares the cards that wait for a sync (see
+// UpdatingCards).
+func WithNotifierUpdatingCards(c *UpdatingCards) NotifierOption {
+	return func(n *Notifier) { n.updating = c.m }
 }
 
 // WithNotifierYandexFolder sets the app folder on Yandex Disk, so cards of
@@ -141,11 +149,11 @@ func (n *Notifier) dropRename(chat int64, msg int) {
 }
 
 // origin is where the card on the message was opened from; "" when unknown.
-func (n *Notifier) origin(m docsbot.StatusMessage) string {
+func (n *Notifier) origin(at originKey) string {
 	if n.origins == nil {
 		return ""
 	}
-	orig, _ := n.origins.Get(originKey{m.ChatID, m.MessageID})
+	orig, _ := n.origins.Get(at)
 	return orig
 }
 
@@ -169,7 +177,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 	if !view.Grouped {
 		return n.singleOutcome(ctx, user, view)
 	}
-	text, kb := renderStatusMessage(view, n.yandexFolder, n.origin(view.Message))
+	text, kb := renderStatusMessage(view, n.yandexFolder, n.origin(originKey{view.Message.ChatID, view.Message.MessageID}))
 	if err := n.throttle(ctx, view.Message); err != nil {
 		return err
 	}
@@ -177,6 +185,7 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		return err
 	}
 	n.dropRename(view.Message.ChatID, view.Message.MessageID) // the redraw overwrites a prompt shown here
+	id, syncing := noteStatusCard(n.updating, view)
 	err = n.out.TryEdit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
 	n.dropRename(view.Message.ChatID, view.Message.MessageID)
 	var errs []error
@@ -190,6 +199,9 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 			if uerr := n.svc.SetStatusMessageID(ctx, user, view.Message.ID, mid); uerr != nil {
 				errs = append(errs, fmt.Errorf("save status message id: %w", uerr))
 			}
+			if syncing {
+				n.updating.Set(id, originKey{view.Message.ChatID, mid})
+			}
 		}
 	default:
 		errs = append(errs, fmt.Errorf("edit status message: %w", err))
@@ -198,6 +210,9 @@ func (n *Notifier) UploadOutcome(ctx context.Context, user docsbot.UserID, doc d
 		if cerr := n.svc.CloseStatus(ctx, user, view.Message.ID); cerr != nil {
 			errs = append(errs, fmt.Errorf("close status message: %w", cerr))
 		}
+	}
+	if syncing { // the sync may have ended before the card above was noted
+		errs = append(errs, n.SyncDone(ctx, user, id))
 	}
 	return errors.Join(errs...)
 }
@@ -256,8 +271,6 @@ func (n *Notifier) SyncOutcome(ctx context.Context, user docsbot.UserID, doc doc
 	if err != nil {
 		return fmt.Errorf("resolve tg user: %w", err)
 	}
-	// The card goes out as a new message: no folder row, it would push the actions down.
-	card.CategoryFolderID = ""
 	v := cardView{card: card, yandexFolder: n.yandexFolder}
 	if v.canReconnect() {
 		url, uErr := n.auth.AuthURL(ctx, string(user), docsbot.BotName)

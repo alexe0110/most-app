@@ -89,23 +89,6 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 	}
 }
 
-func TestService_Card_backedUpHasNoFolderLink(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	repo.Folders = map[docsbot.Category]string{docsbot.CatAuto: "folder-1"}
-	backed := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto,
-		BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"})
-	tgOnly := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatAuto})
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-
-	card, err := svc.Card(t.Context(), user, backed.ID)
-	require.NoError(t, err)
-	require.Empty(t, card.CategoryFolderID)
-
-	card, err = svc.Card(t.Context(), user, tgOnly.ID)
-	require.NoError(t, err)
-	require.Equal(t, "folder-1", card.CategoryFolderID)
-}
-
 func TestService_CategoryPage_paginates(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	for i := 0; i < 25; i++ {
@@ -213,7 +196,6 @@ func TestService_folderLinks(t *testing.T) {
 				repo.Chosen, repo.YandexFolders = tt.chosen, tt.folders
 				repo.Folders = map[docsbot.Category]string{docsbot.CatReceipts: "google-folder"}
 			}
-			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
 			svc := docsbottest.NewCloudsService(repo, docsbottest.TwoClouds(docsbottest.FakeStorage{}, docsbottest.FakeStorage{}), docsbottest.Ports{
 				Files: docsbottest.FakeFiles{}, Uploads: &docsbottest.FakeUploads{Repo: repo}, Folders: repo, Status: docsbottest.NewFakeStatus(repo), Syncs: &docsbottest.FakeSyncs{Repo: repo},
 			})
@@ -223,15 +205,10 @@ func TestService_folderLinks(t *testing.T) {
 				wantChosen = tt.chosen
 			}
 
-			card, err := svc.Card(t.Context(), user, doc.ID)
-			require.NoError(t, err)
-			require.Equal(t, tt.want, card.CategoryFolderID)
-			require.Equal(t, wantChosen, card.Chosen, "the folder's cloud, connected or not")
-
 			page, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, page.FolderID)
-			require.Equal(t, wantChosen, page.Chosen)
+			require.Equal(t, wantChosen, page.Chosen, "the folder's cloud, connected or not")
 		})
 	}
 }
@@ -248,25 +225,10 @@ func (f failingFolders) CategoryFolderID(context.Context, docsbot.UserID, docsbo
 func TestService_folderLinks_error(t *testing.T) {
 	boom := errors.New("boom")
 	repo := docsbottest.NewFakeRepo()
-	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatReceipts})
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, failingFolders{Folders: repo, err: boom}, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
-	_, err := svc.Card(t.Context(), user, doc.ID)
+	_, err := svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
 	require.ErrorIs(t, err, boom)
-
-	_, err = svc.CategoryPage(t.Context(), user, docsbot.CatReceipts, 1)
-	require.ErrorIs(t, err, boom)
-}
-
-func TestService_Card_pendingNoFolder(t *testing.T) {
-	repo := docsbottest.NewFakeRepo()
-	repo.Folders = map[docsbot.Category]string{docsbot.CatReceipts: "folder-1"}
-	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, Title: "x", TgFileUniqueID: "u"})
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
-
-	card, err := svc.Card(t.Context(), user, doc.ID)
-	require.NoError(t, err)
-	require.Empty(t, card.CategoryFolderID)
 }
 
 func TestService_Search_keepsQueryForTheNothingFoundText(t *testing.T) {

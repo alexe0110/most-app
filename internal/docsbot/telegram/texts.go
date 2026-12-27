@@ -227,8 +227,9 @@ const (
 	textCopyKeptMaybe    = "Если копия там есть, изменения и удаление документа в боте её не затронут."
 
 	// Notes under a card after a change that does not reach the cloud file: Loc.
-	textIndependentEdit = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную."
-	textDriveFileStayed = "Файл остался %s в прежней папке — перенеси его вручную, если нужно."
+	textSeparateCopyKept = "Изменение сохранено в Telegram. Копия %s осталась с прежним именем и в прежней папке."
+	textManualCopyEdit   = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную." // the upload's outcome is unknown
+	textDriveFileStayed  = "Файл остался %s в прежней папке — перенеси его вручную, если нужно."
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: документы не должны попадать в общий чат. Напиши мне в личку."
@@ -335,6 +336,8 @@ const (
 	textExportUncertain    = "\nTelegram не подтвердил отправку. При повторе некоторые документы могут прийти ещё раз."
 	textExportLimited      = "\nTelegram ограничил частоту отправки. Попробуй чуть позже."
 	textExportExpired      = "Место остановки больше недоступно — возможно, бот перезапустился. Начни заново командой /export."
+	textExportRefused      = "\nTelegram не принял документ «%s»." // title
+	textExportSkipped      = "\n\nНе прислал:"                     // a line per title follows
 	textExportNoMore       = "Больше присылать нечего — остальные документы уже удалены."
 
 	// textDeleteDataPrompt comes after emoji.Trash: %s = confirmWord.
@@ -350,6 +353,9 @@ const (
 		"Напиши /start, чтобы начать заново."
 	textDeleteWrongWord = "Удаление отменено, твои данные на месте."
 	textDeleteExpired   = "Время на подтверждение вышло — открой /settings ещё раз."
+	// textDeleteWaitsForExport: the word came while the documents were being sent.
+	textDeleteWaitsForExport = "Сейчас присылаю документы, поэтому ничего не удалил. Когда закончу, нажми кнопку ниже."
+	textDeleteRunning        = "Удаляю твои данные — подожди немного."
 	// textDisconnectConfirm: cloudName.Nom.
 	textDisconnectConfirm = "Отключить %s? Файлы, которые уже там, останутся. " +
 		"Новые документы будут храниться в Telegram."
@@ -590,6 +596,7 @@ const (
 	textSettingsTotal        = "<b>%d %s</b>"                         // count, plural("документ")
 	textSettingsCopies       = "• %s — %d"                            // cloudName.LocTitle, copies recorded there
 	textSettingsOtherAccount = "• %s, в другом аккаунте — %d"         // cloudName.LocTitle, count
+	textSettingsMissing      = "• Файла больше нет в облаке — %d"     // count
 	textSettingsUnknown      = "• Результат загрузки неизвестен — %d" // count
 	textSettingsTelegram     = "• Только в Telegram — %d"             // count
 
@@ -598,6 +605,8 @@ const (
 	textSettingsFailed  = "Не загрузились — %d"
 	// textSettingsRetry follows textSettingsFailed where the retry button is not.
 	textSettingsRetry = "Повторить загрузку можно в разделе «Облако»."
+	// textSettingsRestore: some of textSettingsMissing can be uploaded again.
+	textSettingsRestore = "Каких файлов нет, покажет «Проверить копии» в разделе «Облако». Загрузить заново можно из карточки."
 	// textCloudUnknown: the uploads may have landed or not.
 	textCloudUnknown = "Результат загрузки неизвестен — %d. Проверь папку в облаке: копии могут быть уже там."
 

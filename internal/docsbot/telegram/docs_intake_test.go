@@ -174,7 +174,9 @@ func TestChooseCategory_leftPicker(t *testing.T) {
 	}
 }
 
-func TestReceive_duplicateShowsFolderButton(t *testing.T) {
+// A document that is only in Telegram has no link to the cloud, even to its
+// category's folder: the file is not there.
+func TestReceive_duplicateNotInTheCloudHasNoLink(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
@@ -192,7 +194,7 @@ func TestReceive_duplicateShowsFolderButton(t *testing.T) {
 	require.Len(t, sent.texts, 1)
 	require.Equal(t, "Уже есть в твоих документах.\n\n📁 <b>Паспорт</b>\nДругое\n\n☁️ Telegram", telegram.Glyphs(sent.texts[0]))
 	require.Len(t, repo.Docs, 1, "no second document")
-	require.True(t, has(sent.markups, "https://drive.google.com/drive/folders/fld-1"), "markups %q", sent.markups)
+	require.False(t, has(sent.markups, "https://"), "markups %q", sent.markups)
 }
 
 func TestReceive_duplicateBackedUpLinksFileOnly(t *testing.T) {
