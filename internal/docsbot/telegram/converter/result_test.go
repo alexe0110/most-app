@@ -153,6 +153,21 @@ func TestPDF_photosGoWithItsCategory(t *testing.T) {
 	}
 }
 
+// A PDF that is gone before it got a category, by the purge for one, is not saved:
+// its photos stay.
+func TestPDF_goneBeforeItsCategory(t *testing.T) {
+	t.Parallel()
+	h, press := offeredAlbum(t, "")
+	press()
+	pdf := storedPDF(t, h).ID
+	delete(h.repo.Docs, pdf)
+
+	h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), callbackOn("d:cat:"+string(pdf)+":work", 101))
+
+	require.Equal(t, map[docsbot.Status]int{docsbot.StatusPending: 2}, photosLeft(h))
+	require.NotContains(t, lastChoice(t, h), converter.TextPhotosGone)
+}
+
 // A PDF that could not be stored leaves everything as it was and says why. The next
 // press stores it without a second file.
 func TestPDF_notStored(t *testing.T) {

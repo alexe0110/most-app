@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -140,6 +141,65 @@ func TestInput_keptByItsOwnButtons(t *testing.T) {
 				e.send(textUpdateID(56, step.reply))
 
 				require.True(t, step.taken(e, doc), "texts %q, edits %q", e.texts(), e.sent.edits)
+			})
+		}
+	}
+}
+
+// Starting another step leaves only that one waiting: its reply is taken by it, and
+// a reply to the step before is never taken for that step. Feedback takes any text.
+func TestInput_replacedByTheNextStep(t *testing.T) {
+	for _, before := range inputSteps() {
+		for _, after := range inputSteps() {
+			if before.name == after.name {
+				continue
+			}
+			for _, reply := range []string{before.reply, after.reply} {
+				t.Run(before.name+" then "+after.name+", "+reply, func(t *testing.T) {
+					e, doc := newInputEnv(t)
+					before.arm(e, doc)
+					after.arm(e, doc)
+					e.sent.edits = nil
+
+					e.send(textUpdateID(56, reply))
+
+					require.False(t, before.taken(e, doc))
+					require.Equal(t, reply == after.reply || after.name == "feedback", after.taken(e, doc), "texts %q, edits %q", e.texts(), e.sent.edits)
+				})
+			}
+		}
+	}
+}
+
+// «Отмена» left under an earlier prompt never hands the text to another step. A title
+// or a date asked for since goes on waiting only past the cancel of another title.
+func TestInput_cancelOfAnEarlierPrompt(t *testing.T) {
+	cancels := []struct {
+		name, data string
+		keeps      []string // the steps that go on waiting
+	}{
+		{"rename", "d:rnc:", []string{"rename", "expiry date"}},
+		{"delete data", "d:ddn", nil},
+		{"feedback", "d:fbx", nil},
+	}
+	for _, step := range inputSteps() {
+		for _, cancel := range cancels {
+			t.Run(step.name+", "+cancel.name, func(t *testing.T) {
+				e, doc := newInputEnv(t)
+				step.arm(e, doc)
+				data := cancel.data
+				if cancel.name == "rename" {
+					data += string(doc)
+				}
+
+				for range 2 { // a double tap
+					e.send(dataCallbackMsg(8, data))
+				}
+				e.sent.edits = nil
+				e.send(textUpdateID(56, step.reply))
+
+				require.Equal(t, slices.Contains(cancel.keeps, step.name), step.taken(e, doc),
+					"texts %q, edits %q", e.texts(), e.sent.edits)
 			})
 		}
 	}
