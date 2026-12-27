@@ -48,7 +48,7 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 		switch {
 		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
 			view.addCopies(b, c, others)
-		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && b.Cloud() == ProviderYandex:
+		case c.Reason == BackupReasonManual || c.Status == BackupUploading && b.Cloud() == ProviderYandex:
 			view.Unknown += c.Count
 		default:
 			view.addTelegramOnly(b, c)

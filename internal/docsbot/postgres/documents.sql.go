@@ -61,7 +61,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at
 `
 
@@ -105,7 +105,7 @@ set backup_status   = 'pending',
 where id = $1
   and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 `
 
 type ClaimFailedForRetryParams struct {
@@ -140,7 +140,8 @@ where id = $1 and user_id = $2
   and sync_status = $7
   and sync_status = 'pending'
   and sync_reason is not distinct from $8::text
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+  and (coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+    or (sync_reason = 'in_flight' and backup_provider = 'google' and not content_dirty))
 `
 
 type ClaimRemoteSyncParams struct {
@@ -154,6 +155,9 @@ type ClaimRemoteSyncParams struct {
 	FromReason  pgtype.Text
 }
 
+// A change already in flight belongs to a worker that is gone, since the caller
+// holds the document's lock. It is taken over only where repeating it is safe
+// (Document.PlaceRepeatable).
 func (q *Queries) ClaimRemoteSync(ctx context.Context, arg ClaimRemoteSyncParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimRemoteSync,
 		arg.ID,
@@ -180,7 +184,8 @@ where id = $1
   and user_id = $2
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+  and (coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+    or (sync_reason = 'uncertain' and backup_provider = 'google' and not content_dirty))
 `
 
 type ClaimSyncFailedParams struct {
@@ -188,7 +193,8 @@ type ClaimSyncFailedParams struct {
 	UserID pgtype.UUID
 }
 
-// Atomically takes a failed sync for retry; 0 rows means it is not failed.
+// Atomically takes a failed sync for retry; 0 rows means it is not failed or
+// must not be repeated. Document.SyncRetryable is the same rule.
 func (q *Queries) ClaimSyncFailed(ctx context.Context, arg ClaimSyncFailedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimSyncFailed, arg.ID, arg.UserID)
 	if err != nil {
@@ -205,7 +211,7 @@ set backup_status = 'pending',
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at
 `
 
@@ -1296,6 +1302,37 @@ func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocum
 	return items, nil
 }
 
+const releaseIndependentUpload = `-- name: ReleaseIndependentUpload :execrows
+update documents
+set backup_status = 'pending',
+    backup_reason = null,
+    remote_id = null,
+    backup_provider = null,
+    backup_account = null
+where id = $1
+  and user_id = $2
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = $3::text
+`
+
+type ReleaseIndependentUploadParams struct {
+	ID      pgtype.UUID
+	UserID  pgtype.UUID
+	Locator string
+}
+
+// Nothing was stored at the reserved path: the upload is queued as before the
+// reservation. Only this attempt's reservation is dropped, as above.
+func (q *Queries) ReleaseIndependentUpload(ctx context.Context, arg ReleaseIndependentUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseIndependentUpload, arg.ID, arg.UserID, arg.Locator)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewPending = `-- name: RenewPending :one
 update documents
 set media_group_id = coalesce($1, media_group_id),
@@ -1840,9 +1877,9 @@ const updateDocumentCategory = `-- name: UpdateDocumentCategory :one
 update documents
 set category     = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
@@ -1877,9 +1914,9 @@ const updateDocumentTitle = `-- name: UpdateDocumentTitle :one
 update documents
 set title        = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
@@ -1900,7 +1937,9 @@ type UpdateDocumentTitleParams struct {
 // follow: a document backed up to @cloud (the user's active cloud, ” for none),
 // held by @account or an unknown one (” unknown), with a live file goes to
 // sync_status pending; queued reports that. A file in another cloud or account
-// stays as it is. The caller enqueues the sync job in the same transaction.
+// stays as it is, and so does one whose last change is unconfirmed, unless the
+// change may be repeated (Document.PlaceRepeatable). The caller enqueues the
+// sync job in the same transaction.
 func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTitleParams) (bool, error) {
 	row := q.db.QueryRow(ctx, updateDocumentTitle,
 		arg.Title,

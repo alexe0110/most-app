@@ -92,6 +92,18 @@ func (r *Documents) FinishIndependent(ctx context.Context, user docsbot.UserID, 
 	})
 }
 
+// ReleaseIndependent drops only the reserved attempt, still under its fence.
+func (r *Documents) ReleaseIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, locator string) error {
+	docID, uid, err := ids(id, user)
+	if err != nil {
+		return err
+	}
+	return r.cloudWrite(ctx, uid, false, func(q *Queries) error {
+		_, err := q.ReleaseIndependentUpload(ctx, ReleaseIndependentUploadParams{ID: docID, UserID: uid, Locator: locator})
+		return err
+	})
+}
+
 // StuckUploads lists pending/uploading saved documents last touched before
 // olderThan, for users with an active storage integration.
 func (r *Documents) StuckUploads(ctx context.Context, olderThan time.Time, limit int) ([]docsbot.StuckUpload, error) {

@@ -55,10 +55,15 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	}()
 	ctx = WithBinding(ctx, b)
 	provider := b.Provider
+	if resumable(doc, b) {
+		if independent, ok := storage.(IndependentStorage); ok {
+			return s.resumeIndependent(ctx, independent, doc)
+		}
+	}
 	if doc.BackupReason.Manual() {
 		// Repeat delivery after a lost result/notice must refresh the status
 		// message but cannot issue another write.
-		matches := (doc.BackupReason == BackupReasonUncertain || provider == ProviderYandex) && (doc.BackupAccount == "" || doc.BackupAccount == b.Account)
+		matches := provider == ProviderYandex && (doc.BackupAccount == "" || doc.BackupAccount == b.Account)
 		return BackupResult{Doc: doc, Noop: !matches}, nil
 	}
 	if _, queued := ctx.Value(queuedCloudKey{}).(*CloudTarget); queued && doc.BackupStatus != BackupPending && doc.BackupStatus != BackupUploading {
@@ -81,13 +86,11 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	}
 	defer release()
 	startVersion := doc.MetaVersion
-	reconcile := doc.BackupStatus == BackupUploading
+	// An attempt before this one may have sent the file and lost the answer.
+	repeated := doc.BackupStatus == BackupUploading
 
 	data, mime, err := s.files.Download(ctx, doc.TgFileID)
 	if errors.Is(err, ErrFileTooLarge) {
-		if reconcile {
-			return BackupResult{}, ErrStorageManual
-		}
 		if err := s.repo.SetBackupStatus(ctx, user, id, BackupTooLarge); err != nil {
 			return BackupResult{}, fmt.Errorf("mark too large: %w", err)
 		}
@@ -109,7 +112,7 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 
 	pages := s.countPages(ctx, doc, mime, data)
 	name := RemoteName(doc.Title, doc.MIME, doc.Kind)
-	upload := StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account, Reconcile: reconcile}
+	upload := StorageUpload{Category: doc.Category, Name: name, MIME: mime, Data: data, DocID: string(id), Account: b.Account}
 	var file RemoteFile
 	if independent, ok := storage.(IndependentStorage); ok {
 		prepared, prepareErr := independent.PrepareUpload(ctx, user, upload)
@@ -124,8 +127,8 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 		file, err = storage.Upload(ctx, user, upload)
 	}
 	if errors.Is(err, ErrCloudBusy) {
-		// No provider write was made while the folder/grant lock was busy.
-		if !upload.Reconcile {
+		// This attempt wrote nothing while the folder/grant lock was busy.
+		if !repeated {
 			if resetErr := s.repo.SetBackupStatus(ctx, user, id, BackupPending); resetErr != nil {
 				return BackupResult{}, resetErr
 			}
@@ -133,19 +136,9 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 		return BackupResult{}, err
 	}
 	if errors.Is(err, ErrStorageDisconnected) {
-		// A concurrent disconnect already invalidates this operation's binding.
-		// Preserve an ambiguous upload if the remote call started.
-		if reconcile {
-			return BackupResult{}, ErrStorageManual
-		}
 		return s.backupDropped(ctx, user, id)
 	}
 	if errors.Is(err, ErrStorageRevoked) || errors.Is(err, ErrStorageFull) {
-		// A read-only reconciliation failure says nothing about the original
-		// write. Do not turn it into a retryable upload.
-		if reconcile {
-			return BackupResult{}, ErrStorageManual
-		}
 		return BackupResult{}, err
 	}
 	if err != nil {
@@ -182,48 +175,6 @@ func (s *Service) Backup(ctx context.Context, user UserID, id DocumentID) (resul
 	return BackupResult{Doc: doc}, nil
 }
 
-// backupIndependent records a conservative result before handing bytes to Disk.
-func (s *Service) backupIndependent(ctx context.Context, storage IndependentStorage, doc Document, upload StorageUpload, prepared PreparedUpload) (BackupResult, error) {
-	id, user := doc.ID, doc.UserID
-	reserved, err := s.repo.ReserveIndependent(ctx, user, id, IndependentReservation{Locator: prepared.File.ID, Version: doc.MetaVersion})
-	if err != nil {
-		return BackupResult{}, fmt.Errorf("reserve independent upload: %w", err)
-	}
-	if !reserved {
-		current, err := s.repo.DocumentByID(ctx, user, id)
-		switch {
-		case errors.Is(err, ErrNotFound):
-			return BackupResult{Noop: true}, nil
-		case err != nil:
-			return BackupResult{}, fmt.Errorf("reload independent upload: %w", err)
-		case current.BackupReason.Manual():
-			return BackupResult{Doc: current}, nil
-		case current.InDrive() || current.MetaVersion == doc.MetaVersion:
-			return BackupResult{Noop: true}, nil
-		default:
-			return BackupResult{}, ErrUploadChanged
-		}
-	}
-	err = storage.PutIndependent(ctx, prepared, upload)
-	reason := BackupReasonManual
-	switch {
-	case errors.Is(err, ErrIndependentCopy):
-		reason = BackupReasonIndependent
-	case errors.Is(err, ErrStorageFull):
-		reason = BackupReasonQuota
-	}
-	resultCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := s.repo.FinishIndependent(resultCtx, user, id, IndependentResult{Locator: prepared.File.ID, Reason: reason, Pages: doc.PageCount, Version: doc.MetaVersion}); err != nil {
-		return BackupResult{}, fmt.Errorf("record independent upload: %w", err)
-	}
-	doc.BackupStatus, doc.BackupReason = BackupFailed, reason
-	if reason.Manual() {
-		doc.RemoteID, doc.BackupProvider, doc.BackupAccount = prepared.File.ID, ProviderYandex, upload.Account
-	}
-	return BackupResult{Doc: doc}, nil
-}
-
 // backupDropped leaves the document in Telegram only, for an upload with no
 // cloud to go to; the worker finishes silently.
 func (s *Service) backupDropped(ctx context.Context, user UserID, id DocumentID) (BackupResult, error) {
@@ -254,6 +205,20 @@ func (s *Service) MarkBackupFailed(ctx context.Context, user UserID, id Document
 		return fmt.Errorf("mark backup failed: %w", err)
 	}
 	return nil
+}
+
+// GiveUpReason is the reason of an upload to provider that is given up without a result,
+// doc as its last attempt saw it. Once the document was uploading, a file may have
+// reached the cloud: that has to be remembered, or deleting the document would leave
+// the file there without a word.
+func GiveUpReason(doc Document, provider Provider) BackupReason {
+	switch {
+	case doc.BackupStatus != BackupUploading:
+		return BackupReasonUnavailable
+	case provider == ProviderYandex:
+		return BackupReasonManual
+	}
+	return BackupReasonUncertain
 }
 
 // SweepResult summarizes one sweeper run.
@@ -310,14 +275,11 @@ func (s *Service) sweepUpload(ctx context.Context, now time.Time, r StuckUpload,
 		return nil
 	}
 	if now.Sub(r.UpdatedAt) >= sweepFailAfter {
-		reason := BackupReasonUnavailable
-		if doc.BackupStatus == BackupUploading {
-			reason = BackupReasonUncertain
-			if r.Binding != nil && r.Binding.Provider == ProviderYandex {
-				reason = BackupReasonManual
-			}
+		var provider Provider
+		if r.Binding != nil {
+			provider = r.Binding.Provider
 		}
-		if err := s.repo.FailBackup(ctx, r.User, r.ID, reason); err != nil {
+		if err := s.repo.FailBackup(ctx, r.User, r.ID, GiveUpReason(doc, provider)); err != nil {
 			if errors.Is(err, ErrBindingChanged) || errors.Is(err, ErrNotFound) {
 				return nil
 			}

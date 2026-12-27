@@ -97,15 +97,15 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.NoError(t, err)
 		ids := map[string]docsbot.DocumentID{}
 		for name, st := range map[string]docsbot.BackupStatus{
-			"failed1": docsbot.BackupFailed, "failed2": docsbot.BackupFailed,
-			"ok": docsbot.BackupBackedUp, "big": docsbot.BackupTooLarge, "busy": docsbot.BackupUploading,
+			"failed1": docsbot.BackupFailed,
+			"ok":      docsbot.BackupBackedUp, "big": docsbot.BackupTooLarge, "busy": docsbot.BackupUploading,
 		} {
 			ids[name] = repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, StatusMessageID: sm.ID}).ID
 		}
-		// Failed as well, but not to be repeated from here: an outcome nobody
-		// knows, a separate copy, another message's upload.
+		// Failed as well. All but the first are not to be repeated from here: a
+		// possible or a made separate copy, another message's upload.
 		for name, doc := range map[string]docsbot.Document{
-			"unknown":   {BackupReason: docsbot.BackupReasonUncertain, StatusMessageID: sm.ID},
+			"failed2":   {BackupReason: docsbot.BackupReasonUncertain, StatusMessageID: sm.ID},
 			"manual":    {BackupReason: docsbot.BackupReasonManual, StatusMessageID: sm.ID},
 			"separate":  {BackupReason: docsbot.BackupReasonIndependent, StatusMessageID: sm.ID},
 			"elsewhere": {BackupReason: docsbot.BackupReasonQuota},
@@ -127,7 +127,7 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.Equal(t, docsbot.BackupPending, repo.Docs[ids["failed1"]].BackupStatus)
 		require.Equal(t, docsbot.BackupBackedUp, repo.Docs[ids["ok"]].BackupStatus)
 		require.Equal(t, docsbot.BackupTooLarge, repo.Docs[ids["big"]].BackupStatus)
-		for _, name := range []string{"unknown", "manual", "separate", "elsewhere"} {
+		for _, name := range []string{"manual", "separate", "elsewhere"} {
 			require.Equal(t, docsbot.BackupFailed, repo.Docs[ids[name]].BackupStatus, name)
 		}
 
@@ -172,6 +172,7 @@ func TestDocument_UploadRetryable(t *testing.T) {
 	}
 	retryable := map[docsbot.BackupReason]bool{
 		"": true, "weird": true, docsbot.BackupReasonQuota: true, docsbot.BackupReasonRevoked: true, docsbot.BackupReasonUnavailable: true,
+		docsbot.BackupReasonUncertain: true,
 	}
 	for _, st := range []docsbot.BackupStatus{
 		docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupBackedUp, docsbot.BackupFailed, docsbot.BackupTooLarge,

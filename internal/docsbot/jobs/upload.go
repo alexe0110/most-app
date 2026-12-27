@@ -136,8 +136,8 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 			"user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 		return nil
 	case err != nil:
-		if job.Attempt >= job.MaxAttempts && res.Binding != nil && res.Doc.BackupStatus != docsbot.BackupUploading {
-			if markErr := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonUnavailable); markErr != nil {
+		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
+			if markErr := w.svc.MarkBackupFailed(ctx, user, id, docsbot.GiveUpReason(res.Doc, res.Binding.Provider)); markErr != nil {
 				w.log.ErrorContext(ctx, "mark backup failed", "err", markErr, "user_id", user, "doc_id", id)
 				if errors.Is(markErr, docsbot.ErrBindingChanged) {
 					return nil

@@ -58,7 +58,7 @@ func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []do
 	sort.Slice(docs, func(i, j int) bool { return docs[i].CreatedAt.Before(docs[j].CreatedAt) })
 	out := make([]docsbot.DocumentID, 0, len(docs))
 	for _, d := range docs {
-		d.BackupStatus = docsbot.BackupPending
+		d.BackupStatus, d.BackupReason = docsbot.BackupPending, ""
 		r.Docs[d.ID] = d
 		out = append(out, d.ID)
 	}

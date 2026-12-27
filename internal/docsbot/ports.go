@@ -47,6 +47,9 @@ type Repo interface {
 	ReserveIndependent(ctx context.Context, user UserID, id DocumentID, attempt IndependentReservation) (bool, error)
 	// FinishIndependent records the definitive result only for that reservation.
 	FinishIndependent(ctx context.Context, user UserID, id DocumentID, result IndependentResult) error
+	// ReleaseIndependent queues the upload again and forgets that reservation:
+	// nothing was stored at its locator.
+	ReleaseIndependent(ctx context.Context, user UserID, id DocumentID, locator string) error
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
@@ -151,7 +154,8 @@ type BackupStatusCount struct {
 // is part of Repo.CloudBinding.
 type Storage interface {
 	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
-	// returns ErrStorageRevoked.
+	// returns ErrStorageRevoked. A repeat after a lost result finds the file by
+	// DocID and makes no second one.
 	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
 	// Revoke best-effort revokes the user's storage access at the provider and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
@@ -172,8 +176,8 @@ type Storage interface {
 	// placement in the same operation returns the verified locator.
 	Replace(ctx context.Context, user UserID, r Replacement) (ReplacementResult, error)
 	// Owner returns the account key of the remote file's owner, as the current
-	// connection sees it. A missing or trashed file is ErrRemoteMissing; a cloud
-	// that cannot tell returns ErrStorageManual.
+	// connection sees it. A missing file is ErrRemoteMissing, one in the trash
+	// ErrRemoteTrashed; a cloud that cannot tell returns ErrStorageManual.
 	Owner(ctx context.Context, user UserID, file RemoteRef) (AccountKey, error)
 }
 
@@ -228,13 +232,11 @@ type ReplacementResult struct {
 
 // StorageUpload is a file to copy to the user's cloud storage.
 type StorageUpload struct {
-	// Reconcile permits only lookup of an already-created copy after a lost outcome.
-	Reconcile bool
-	Category  Category
-	Name      string
-	MIME      string
-	Data      []byte
-	DocID     string // stable document id the adapter stores with the remote file for idempotent re-upload
+	Category Category
+	Name     string
+	MIME     string
+	Data     []byte
+	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
 	// Account is the connection's account, which scopes the folder cache ("" skips it).
 	Account AccountKey
 }
@@ -251,10 +253,20 @@ type PreparedUpload struct {
 	Href string
 }
 
-// IndependentStorage prepares a non-overwriting copy for a durable reservation.
+// IndependentStorage makes a copy that never overwrites a file, at a path that
+// is durably reserved before the file is sent.
 type IndependentStorage interface {
+	// PrepareUpload sends no file. ErrStorageManual means a previous copy may exist.
 	PrepareUpload(context.Context, UserID, StorageUpload) (PreparedUpload, error)
-	PutIndependent(context.Context, PreparedUpload, StorageUpload) error
+	// PutIndependent sends the file. ErrIndependentCopy means it is stored,
+	// ErrUploadRefused and ErrStorageFull that it is not; after any other error
+	// that is not known.
+	PutIndependent(context.Context, UserID, PreparedUpload, StorageUpload) error
+	// ResumeIndependent looks for the file at the reserved locator after an
+	// unknown result and sends it there again if there is none.
+	// ErrIndependentCopy means it is stored, ErrStorageManual that another file is
+	// in its place; after any other error the result is still not known.
+	ResumeIndependent(ctx context.Context, user UserID, locator string, in StorageUpload) error
 }
 
 // IndependentReservation identifies the document snapshot used for preparation.

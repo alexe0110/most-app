@@ -31,6 +31,9 @@ const (
 	maxNameTries      = 50
 	docIDProperty     = "most_doc_id" // appProperties key marking the source document
 	maxErrBody        = 2 << 10
+	// requestTimeout bounds one request; the largest is a 20 MB upload. Without
+	// it a hung connection would hold the worker until the job's own deadline.
+	requestTimeout = 60 * time.Second
 )
 
 // Clients hands out an authenticated *http.Client for a user. Token refresh and
@@ -55,11 +58,34 @@ var ErrStorageFull = errors.New("gdrive: storage full")
 // it to its own "remote missing" meaning.
 var ErrFileNotFound = errors.New("gdrive: file not found")
 
+// ErrFileTrashed means the file is in the Drive trash, whoever put it there.
+var ErrFileTrashed = fmt.Errorf("%w: in the trash", ErrFileNotFound)
+
 // ErrNotOwner means Drive cannot confirm the current account owns the file.
 var ErrNotOwner = errors.New("gdrive: file owner differs")
 
 // errNotFound is an internal signal for a 404 response.
 var errNotFound = errors.New("gdrive: not found")
+
+// errPartialList means Drive did not look through everything: what it left out
+// must not be taken for missing. Asking again may give the whole answer.
+var errPartialList = errors.New("gdrive: partial file list")
+
+// statusError is a non-2xx answer with no meaning of its own.
+type statusError int
+
+func (e statusError) Error() string { return "status " + strconv.Itoa(int(e)) }
+
+// refused reports that Drive answered the call with a 4xx, or there was no grant
+// to send it with: it did not carry it out. Any other failure leaves the outcome of a write unknown.
+func refused(err error) bool {
+	var status statusError
+	if errors.As(err, &status) {
+		return status >= 400 && status < 500
+	}
+	return errors.Is(err, errNotFound) || errors.Is(err, ErrAccessRevoked) || errors.Is(err, ErrAccessDisconnected) ||
+		errors.Is(err, ErrStorageFull)
+}
 
 // Service uploads files to the user's Drive. Construct it with New.
 type Service struct {
@@ -115,7 +141,6 @@ func New(clients Clients, cache FolderCache, opts ...Option) *Service {
 
 // Upload is a file to put into "<root>/<FolderName>".
 type Upload struct {
-	Reconcile  bool
 	Account    string // opaque key of the connection's account for FolderCache ("" skips it)
 	CacheKey   string // stable key for FolderCache (the category slug)
 	FolderName string // human folder name under the root folder (e.g. "Паспорт и ID")
@@ -130,23 +155,14 @@ type File struct {
 	ID string
 }
 
-// Upload stores the file in the user's category folder and returns its id.
+// Upload stores the file in the user's category folder and returns its id. With
+// a DocID it is safe to repeat after a lost answer: the file is looked up first.
 func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, error) {
 	httpc, err := s.client(ctx, userID)
 	if err != nil {
 		return File{}, err
 	}
 
-	if up.Reconcile {
-		f, found, err := s.findFileByDocID(ctx, httpc, up.DocID)
-		if err != nil {
-			return File{}, err
-		}
-		if !found || !f.OwnedByMe {
-			return File{}, ErrNotOwner
-		}
-		return File{ID: f.ID}, nil
-	}
 	f, err := s.resolveAndUpload(ctx, httpc, userID, up)
 	if errors.Is(err, errNotFound) {
 		// A cached folder passed the alive-check but vanished before use (race):
@@ -167,19 +183,30 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 	return f, nil
 }
 
-// client returns an authenticated HTTP client, translating oauth errors.
+// client returns an authenticated HTTP client whose requests end, translating
+// oauth errors.
 func (s *Service) client(ctx context.Context, userID string) (*http.Client, error) {
 	httpc, err := s.clients.Client(ctx, userID)
 	if err != nil {
-		if errors.Is(err, oauth.ErrAccessRevoked) {
-			return nil, ErrAccessRevoked
-		}
-		if errors.Is(err, oauth.ErrAccessDisconnected) {
-			return nil, ErrAccessDisconnected
+		if lost := accessErr(err); lost != nil {
+			return nil, lost
 		}
 		return nil, fmt.Errorf("drive client: %w", err)
 	}
-	return httpc, nil
+	bounded := *httpc
+	bounded.Timeout = requestTimeout
+	return &bounded, nil
+}
+
+// accessErr is the package's error for a grant that is gone, nil for any other err.
+func accessErr(err error) error {
+	switch {
+	case errors.Is(err, oauth.ErrAccessRevoked):
+		return ErrAccessRevoked
+	case errors.Is(err, oauth.ErrAccessDisconnected):
+		return ErrAccessDisconnected
+	}
+	return nil
 }
 
 // resolveAndUpload resolves the root and category folders, then uploads the
@@ -269,7 +296,7 @@ func (s *Service) list(ctx context.Context, httpc *http.Client, q, orderBy strin
 		return nil, err
 	}
 	if out.NextPageToken != "" || out.IncompleteSearch {
-		return nil, ErrNotOwner
+		return nil, errPartialList
 	}
 	ids := make([]string, 0, len(out.Files))
 	for _, f := range out.Files {
@@ -306,7 +333,7 @@ func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, docID
 		return listedFile{}, false, fmt.Errorf("drive find by doc id: %w", err)
 	}
 	if out.NextPageToken != "" || out.IncompleteSearch {
-		return listedFile{}, false, ErrNotOwner
+		return listedFile{}, false, errPartialList
 	}
 	if len(out.Files) == 0 {
 		return listedFile{}, false, nil
@@ -335,7 +362,9 @@ func (s *Service) upload(ctx context.Context, httpc *http.Client, folderID, name
 	if err := s.do(ctx, "files.upload", httpc, http.MethodPost, u, ct, body, &out); err != nil {
 		return File{}, fmt.Errorf("drive upload: %w", err)
 	}
-
+	if out.ID == "" {
+		return File{}, errors.New("drive upload: no id in the answer")
+	}
 	return File{ID: out.ID}, nil
 }
 
@@ -399,6 +428,9 @@ func (s *Service) roundTrip(ctx context.Context, httpc *http.Client, method, u, 
 		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := httpc.Do(req)
+	if lost := accessErr(err); lost != nil {
+		return 0, lost // no token to send it with, so it was not carried out
+	}
 	if err != nil {
 		// The request URL carries folder ids and the file name (q=...); redact it
 		// before the error travels up to a logger.
@@ -422,7 +454,7 @@ func (s *Service) roundTrip(ctx context.Context, httpc *http.Client, method, u, 
 		if resp.StatusCode == http.StatusForbidden && isStorageQuota(body) {
 			return resp.StatusCode, ErrStorageFull
 		}
-		return resp.StatusCode, fmt.Errorf("status %d", resp.StatusCode)
+		return resp.StatusCode, statusError(resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return resp.StatusCode, fmt.Errorf("decode response: %w", err)

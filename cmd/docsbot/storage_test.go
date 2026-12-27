@@ -26,6 +26,10 @@ type staticTokens struct{}
 
 func (staticTokens) AccessToken(context.Context, string) (string, error) { return "tok", nil }
 
+func (staticTokens) RenewAccessToken(context.Context, string, string) (string, error) {
+	return "tok", nil
+}
+
 func TestYadiskStorage_carriesDocID(t *testing.T) {
 	data := []byte("known content")
 	sum := md5.Sum(data) //nolint:gosec // see import

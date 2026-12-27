@@ -147,8 +147,8 @@ func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
 		label, data string
 		want        int
 	}{
-		{telegram.BtnRetryUpload, "d:rta", 4},
-		{telegram.BtnUploadAll, "d:tr", 6},
+		{telegram.BtnRetryUpload, "d:rta", 5},
+		{telegram.BtnUploadAll, "d:tr", 7},
 	}
 	for _, chosen := range []docsbot.Provider{google, yandex} {
 		for _, button := range buttons {

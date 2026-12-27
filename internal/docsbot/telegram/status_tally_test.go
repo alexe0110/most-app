@@ -37,8 +37,8 @@ func troubleCases() []troubleCase {
 		doc.BackupProvider, doc.BackupAccount = p, account
 		return doc
 	}
-	uncertain, missing := failed(docsbot.BackupReasonUncertain), copyIn(google, "a")
-	uncertain.BackupProvider, missing.SyncStatus = google, docsbot.SyncMissing
+	missing := copyIn(google, "a")
+	missing.SyncStatus = docsbot.SyncMissing
 	const unknown = "<b>Не удалось проверить загрузку: «Скан»</b>\nПроверь папку %s. Возможно, копия уже там. Подробнее — в карточке документа."
 	return []troubleCase{
 		{"no space", "", failed(docsbot.BackupReasonQuota),
@@ -53,8 +53,8 @@ func troubleCases() []troubleCase {
 			"<b>Не загрузил «Скан»</b>\nЗагрузка не завершилась. Попробуй повторить её.", true},
 		{"a reason the bot does not know", "", failed("weird"),
 			"<b>Не загрузил «Скан»</b>\nЗагрузка не завершилась. Попробуй повторить её.", true},
-		{"outcome unknown", "", uncertain, fmt.Sprintf(unknown, "на Google Диске"), false},
-		{"outcome unknown, the cloud not recorded", "", failed(docsbot.BackupReasonUncertain), fmt.Sprintf(unknown, "в облаке"), false},
+		{"outcome unknown on Google Drive", "", failed(docsbot.BackupReasonUncertain),
+			"<b>Не загрузил «Скан»</b>\nЗагрузка не завершилась. Попробуй повторить её.", true},
 		{"outcome unknown on Yandex Disk", yandex, failed(docsbot.BackupReasonManual), fmt.Sprintf(unknown, "на Яндекс Диске"), false},
 		{"too large", "", batchDoc("Скан", docsbot.CatWork, docsbot.BackupTooLarge, ""),
 			"<b>Только в Telegram: «Скан»</b>\nФайлы больше 20\u00a0МБ в облако не загружаю.", false},
@@ -133,7 +133,7 @@ func TestRenderStatusMessage_noCloudToRepeatTo(t *testing.T) {
 		{"no space", batchOf(2, quota), "Освободи место и повтори загрузку." + note, [][]string{{btnMyDocs}}},
 		{"access was lost", batchOf(2, revoked), "Подключи его заново в /settings и повтори загрузку.", [][]string{{btnMyDocs}}},
 		{"several reasons", []docsbot.Document{quota, revoked}, "повтори загрузку." + note, [][]string{{btnMyDocs}}},
-		{"nothing to repeat", batchOf(2, failed(docsbot.BackupReasonUncertain)), "Подробнее — в карточке документа.", [][]string{{btnMyDocs}}},
+		{"nothing to repeat", batchOf(2, failed(docsbot.BackupReasonManual)), "Подробнее — в карточке документа.", [][]string{{btnMyDocs}}},
 		{"still running", []docsbot.Document{quota, pending}, "Освободи место и повтори загрузку." + note, nil},
 	}
 	for _, tt := range tests {
@@ -198,6 +198,7 @@ func TestRenderStatusMessage_mixedTroubles(t *testing.T) {
 	}
 	text, kb := renderGoogleStatus(batchMsg, []docsbot.Document{
 		named("Видео", docsbot.BackupTooLarge, ""),
+		named("Счёт", docsbot.BackupFailed, docsbot.BackupReasonManual),
 		named("Чек", docsbot.BackupFailed, docsbot.BackupReasonUncertain),
 		named("Акт (1)", docsbot.BackupFailed, docsbot.BackupReasonUnavailable),
 		named("Акт (2)", docsbot.BackupBackedUp, ""),
@@ -205,13 +206,13 @@ func TestRenderStatusMessage_mixedTroubles(t *testing.T) {
 		named("Акт (4)", docsbot.BackupFailed, docsbot.BackupReasonQuota),
 	}, nil)
 
-	require.Equal(t, "☁️ <b>На Google Диске — 1 из 6</b>\nВсе 6 документов есть в Telegram.\n\n"+
+	require.Equal(t, "☁️ <b>На Google Диске — 1 из 7</b>\nВсе 7 документов есть в Telegram.\n\n"+
 		"<b>Не загрузил 2 документа</b>\n• Акт (3)\n• Акт (4)\nНа Google Диске нет места. Освободи место и повтори загрузку.\n\n"+
-		"<b>Не загрузил «Акт (1)»</b>\nЗагрузка не завершилась. Попробуй повторить её.\n\n"+
-		"<b>Не удалось проверить загрузку: «Чек»</b>\nПроверь папку в облаке. Возможно, копия уже там. Подробнее — в карточке документа.\n\n"+
+		"<b>Не загрузил 2 документа</b>\n• Чек\n• Акт (1)\nЗагрузка не завершилась. Попробуй повторить её.\n\n"+
+		"<b>Не удалось проверить загрузку: «Счёт»</b>\nПроверь папку на Яндекс Диске. Возможно, копия уже там. Подробнее — в карточке документа.\n\n"+
 		"<b>Только в Telegram: «Видео»</b>\nФайлы больше 20\u00a0МБ в облако не загружаю.\n\n"+
 		"📁 Работа · 1\n<blockquote expandable>• Акт (2)</blockquote>", glyphs(text))
-	require.Equal(t, [][]string{{"Повторить загрузку (3)"}, {btnMyDocs}}, labels(kb))
+	require.Equal(t, [][]string{{"Повторить загрузку (4)"}, {btnMyDocs}}, labels(kb))
 }
 
 // «Все документы есть в Telegram» is said only when the bot knows it.

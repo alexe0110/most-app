@@ -79,16 +79,70 @@ func TestService_SyncRemote_dirtyContentErrors(t *testing.T) {
 	}
 }
 
-func TestService_SyncRemote_cancelledRemoteOutcomeIsUncertain(t *testing.T) {
+// A move without a confirmed result is repeated on Google Drive, where the file
+// keeps its id, and left to the user on Yandex Disk, where it is its path.
+func TestService_SyncRemote_unknownOutcome(t *testing.T) {
+	boom := errors.New("503")
+	outcomes := []struct {
+		name    string
+		storage docsbottest.FakeStorage
+		wantErr error
+	}{
+		{"answer 503", docsbottest.FakeStorage{PlaceErr: boom}, boom},
+		{"cancelled", docsbottest.FakeStorage{PlaceErr: context.Canceled}, context.Canceled},
+		{"no id in the answer", docsbottest.FakeStorage{PlaceNoID: true}, nil},
+	}
+	for _, tt := range outcomes {
+		for _, cloud := range []docsbot.Provider{docsbot.ProviderGoogle, docsbot.ProviderYandex} {
+			t.Run(string(cloud)+"/"+tt.name, func(t *testing.T) {
+				repo := docsbottest.NewFakeRepo()
+				repo.Chosen = cloud
+				doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus, d.BackupProvider = docsbot.SyncPending, cloud })
+				svc := docsbottest.NewCloudsService(repo, docsbot.Storages{cloud: tt.storage}, docsbottest.Ports{Syncs: &docsbottest.FakeSyncs{Repo: repo}})
+
+				res, err := svc.SyncRemote(t.Context(), user, doc.ID)
+
+				got := repo.Docs[doc.ID]
+				require.Equal(t, "remote-1", got.RemoteID)
+				if cloud == docsbot.ProviderYandex {
+					require.NoError(t, err)
+					require.True(t, res.Manual)
+					require.Equal(t, docsbot.SyncFailed, got.SyncStatus)
+					require.Equal(t, docsbot.SyncReasonUncertain, got.SyncReason)
+					require.False(t, got.SyncRetryable())
+					return
+				}
+				require.Error(t, err)
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+				}
+				require.Equal(t, docsbot.SyncPending, got.SyncStatus)
+				require.Empty(t, got.SyncReason)
+
+				// The last attempt gives up: an ordinary failure the user may repeat.
+				ctx := docsbot.WithSyncSnapshot(docsbot.WithBinding(t.Context(), *res.Binding), res.Doc)
+				require.NoError(t, svc.MarkSyncFailed(ctx, user, doc.ID, ""))
+				require.True(t, repo.Docs[doc.ID].SyncRetryable())
+			})
+		}
+	}
+}
+
+// Giving up on a change says nothing about an edit made during the last attempt:
+// that one is still to come and has its own job.
+func TestService_SyncRemote_lastFailureKeepsNewerEditPending(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
-	svc, _ := syncService(repo, docsbottest.FakeStorage{PlaceErr: context.Canceled}, docsbottest.FakeFiles{})
+	storage := movedDuringSync{FakeStorage: docsbottest.FakeStorage{PlaceErr: errors.New("503")}, repo: repo, id: doc.ID}
+	svc := docsbottest.NewCloudsService(repo, docsbot.Storages{docsbot.ProviderGoogle: storage}, docsbottest.Ports{Syncs: &docsbottest.FakeSyncs{Repo: repo}})
 
-	_, err := svc.SyncRemote(t.Context(), user, doc.ID)
+	res, err := svc.SyncRemote(t.Context(), user, doc.ID)
+	require.Error(t, err)
 
-	require.NoError(t, err)
-	require.Equal(t, docsbot.SyncFailed, repo.Docs[doc.ID].SyncStatus)
-	require.Equal(t, docsbot.SyncReasonUncertain, repo.Docs[doc.ID].SyncReason)
+	ctx := docsbot.WithSyncSnapshot(docsbot.WithBinding(t.Context(), *res.Binding), res.Doc)
+	require.ErrorIs(t, svc.MarkSyncFailed(ctx, user, doc.ID, ""), docsbot.ErrBindingChanged)
+	require.Equal(t, "changed meanwhile", repo.Docs[doc.ID].Title)
+	require.Equal(t, docsbot.SyncPending, repo.Docs[doc.ID].SyncStatus)
 }
 
 func TestService_RetrySync_notFailedStates(t *testing.T) {

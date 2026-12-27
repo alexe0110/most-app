@@ -201,7 +201,7 @@ func TestRetryBatch_countIsWhatItRepeats(t *testing.T) {
 	elsewhere = repo.Seed(elsewhere)
 	pick(ctx, b, seedPending(repo, 1)[0], 11) // joins the open batch, which draws it
 
-	require.Equal(t, []string{"Повторить загрузку (4)"}, telegram.Labels(t, last(sent.editMarkups)))
+	require.Equal(t, []string{"Повторить загрузку (5)"}, telegram.Labels(t, last(sent.editMarkups)))
 	before := map[docsbot.DocumentID]docsbot.Document{}
 	for id, doc := range repo.Docs {
 		before[id] = doc
@@ -219,7 +219,7 @@ func TestRetryBatch_countIsWhatItRepeats(t *testing.T) {
 		require.True(t, before[id].UploadRetryable(), "%+v", before[id])
 		repeated++
 	}
-	require.Equal(t, 4, repeated)
+	require.Equal(t, 5, repeated)
 	require.Equal(t, docsbot.BackupFailed, repo.Docs[elsewhere.ID].BackupStatus, "another message's upload")
 	require.NotContains(t, last(sent.editMarkups), "d:rsm:", "nothing is left to repeat")
 }
@@ -234,7 +234,7 @@ func TestRetryBatch_nothingLeft(t *testing.T) {
 	}{
 		{"uploaded meanwhile", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "F1"}, "<b>Загрузил 1 документ на Google Диск</b>"},
 		{"already repeated", docsbot.Document{BackupStatus: docsbot.BackupPending}, batchRunning},
-		{"the outcome is unknown", docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain}, "Не удалось проверить загрузку: «Акт»"},
+		{"the outcome is unknown", docsbot.Document{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonManual}, "Не удалось проверить загрузку: «Акт»"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -33,14 +34,21 @@ const testAccount = "account-a"
 // account finds nothing, stores nothing and is recorded in foreign.
 type fakeCache struct {
 	ids     map[string]string
-	pending map[string]bool
+	pending map[string]time.Duration // folder reservations and their age
 	saved   []string
 	deleted []string
 	foreign []string
 }
 
 func newFakeCache() *fakeCache {
-	return &fakeCache{ids: map[string]string{}, pending: map[string]bool{}}
+	return &fakeCache{ids: map[string]string{}, pending: map[string]time.Duration{}}
+}
+
+// age makes every reservation d older.
+func (c *fakeCache) age(d time.Duration) {
+	for key := range c.pending {
+		c.pending[key] += d
+	}
 }
 
 func (c *fakeCache) mine(op, account, key string) bool {
@@ -98,12 +106,13 @@ type fakeDrive struct {
 	lastFileQ      string       // last appProperties query
 	patches        []patchCall  // files.update calls
 	patch404       int          // the next n files.update calls answer 404 (a folder vanished)
+	partial        string       // the field that marks the document lookup as partial, "" for a whole answer
 }
 
 type storedFile struct {
 	id, docID, parent, name string
 	extraParents            []string // further parents of a multi-parent file
-	trashed                 bool
+	trashed, foreign        bool
 }
 
 func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,17 +153,23 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.Contains(q, "appProperties has") {
 			d.lastFileQ = q
+			found := []map[string]any{}
 			for _, f := range d.stored {
 				if f.trashed && strings.Contains(q, "trashed=false") {
 					continue // the query excludes trashed files
 				}
 				if strings.Contains(q, "value='"+f.docID+"'") && strings.Contains(q, "trashed=false") {
-					found := map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...), "ownedByMe": true}
-					writeJSON(w, map[string]any{"files": []map[string]any{found}})
-					return
+					found = append(found, map[string]any{"id": f.id, "name": f.name, "parents": append([]string{f.parent}, f.extraParents...), "ownedByMe": !f.foreign})
 				}
 			}
-			writeJSON(w, map[string]any{"files": files})
+			out := map[string]any{"files": found}
+			switch d.partial {
+			case "incompleteSearch":
+				out[d.partial] = true
+			case "nextPageToken":
+				out[d.partial] = "next"
+			}
+			writeJSON(w, out)
 			return
 		}
 		if d.existingName != "" && strings.Contains(q, "name='"+d.existingName+"'") &&
@@ -168,6 +183,7 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		require.NoError(d.t, json.NewDecoder(r.Body).Decode(&in))
 		d.created = append(d.created, in.Name)
+		d.folders = append(d.folders, map[string]string{"id": "folder-" + in.Name, "name": in.Name})
 		writeJSON(w, map[string]string{"id": "folder-" + in.Name})
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
 		if d.patch404 > 0 {
@@ -517,14 +533,33 @@ func TestUpload_disconnectedByUser(t *testing.T) {
 	require.NotErrorIs(t, err, ErrAccessRevoked)
 }
 
-func (c *fakeCache) FolderPending(_ context.Context, account, key string) (bool, error) {
-	return c.pending[account+key], nil
+func (c *fakeCache) FolderPending(_ context.Context, account, key string) (time.Duration, bool, error) {
+	age, ok := c.pending[account+key]
+	return age, ok, nil
 }
+
+// ReserveFolder keeps the age of a reservation that is already there, as the
+// table does on a conflict.
 func (c *fakeCache) ReserveFolder(_ context.Context, _, account, key string) error {
-	c.pending[account+key] = true
+	if _, ok := c.pending[account+key]; !ok {
+		c.pending[account+key] = 0
+	}
 	return nil
 }
+
 func (c *fakeCache) ClearFolderPending(_ context.Context, _, account, key string) error {
 	delete(c.pending, account+key)
 	return nil
+}
+
+// A hung connection ends by itself, and the caller's client stays as it was.
+func TestClient_requestsAreBounded(t *testing.T) {
+	given := &http.Client{}
+	svc := New(clientFunc(func() *http.Client { return given }), newFakeCache())
+
+	got, err := svc.client(t.Context(), "user-1")
+
+	require.NoError(t, err)
+	require.Equal(t, requestTimeout, got.Timeout)
+	require.Zero(t, given.Timeout)
 }

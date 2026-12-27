@@ -79,7 +79,7 @@ func failedState(d docsbot.Document, b docsbot.Binding) uploadState {
 			return uploadOtherAccount
 		}
 		return uploadDone
-	case docsbot.BackupReasonManual, docsbot.BackupReasonUncertain:
+	case docsbot.BackupReasonManual:
 		return uploadUnknown
 	case docsbot.BackupReasonQuota:
 		return uploadQuota

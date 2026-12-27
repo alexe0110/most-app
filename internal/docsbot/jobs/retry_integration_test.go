@@ -3,6 +3,8 @@
 package jobs_test
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -118,4 +120,90 @@ func TestYandexTerminalCopyOutcomesAreExcludedFromRetries(t *testing.T) {
 			})
 		}
 	}
+}
+
+// lostAnswerCloud loses the answer to the first file it is sent and knows it
+// when asked again.
+type lostAnswerCloud struct {
+	fakeDrive
+	mu    sync.Mutex
+	sent  int
+	asked []string // locators of continued uploads
+}
+
+func (c *lostAnswerCloud) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent++
+	if c.sent == 1 {
+		return docsbot.RemoteFile{}, errors.New("connection reset")
+	}
+	return c.fakeDrive.Upload(ctx, user, in)
+}
+
+// independentCloud is lostAnswerCloud as Yandex Disk.
+type independentCloud struct{ lostAnswerCloud }
+
+const reservedPath = "app:/Другое/file.pdf"
+
+func (*independentCloud) PrepareUpload(context.Context, docsbot.UserID, docsbot.StorageUpload) (docsbot.PreparedUpload, error) {
+	return docsbot.PreparedUpload{File: docsbot.RemoteFile{ID: reservedPath}, Href: "link"}, nil
+}
+
+func (c *independentCloud) PutIndependent(context.Context, docsbot.UserID, docsbot.PreparedUpload, docsbot.StorageUpload) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent++
+	return errors.New("connection reset")
+}
+
+func (c *independentCloud) ResumeIndependent(_ context.Context, _ docsbot.UserID, locator string, _ docsbot.StorageUpload) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.asked = append(c.asked, locator)
+	return docsbot.ErrIndependentCopy
+}
+
+// A lost answer is settled by the next attempt of the same job, and the user
+// hears only about the outcome.
+func TestUploadDocument_lostAnswerIsSettledByNextAttempt(t *testing.T) {
+	google, yandex := &lostAnswerCloud{}, &independentCloud{}
+	tests := []struct {
+		provider   docsbot.Provider
+		storage    docsbot.Storage
+		wantStatus string
+		wantReason string
+		wantRemote string
+	}{
+		{docsbot.ProviderGoogle, google, "backed_up", "", "drive-1"},
+		{docsbot.ProviderYandex, yandex, "failed", "independent", reservedPath},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.provider), func(t *testing.T) {
+			ctx := t.Context()
+			pool, user, id, spy, enq, queue := setupUpload(t, tt.storage, slog.New(slog.DiscardHandler))
+			_, err := pool.Exec(ctx, `update docs_settings set storage_provider = $1`, string(tt.provider))
+			require.NoError(t, err)
+			_, err = pool.Exec(ctx, `update integrations set provider = $1`, string(tt.provider))
+			require.NoError(t, err)
+			startQueue(t, queue)
+			require.NoError(t, enqueueUpload(ctx, pool, enq, user, id))
+
+			require.Eventually(t, func() bool { return len(spy.seen()) > 0 }, 20*time.Second, 50*time.Millisecond)
+			awaitQueueDrained(t, pool)
+
+			var status, reason, remote string
+			require.NoError(t, pool.QueryRow(ctx, `select backup_status, coalesce(backup_reason, ''), remote_id from documents where id = $1::uuid`, string(id)).
+				Scan(&status, &reason, &remote))
+			require.Equal(t, []string{tt.wantStatus, tt.wantReason, tt.wantRemote}, []string{status, reason, remote})
+			require.Equal(t, []docsbot.DocumentID{id}, spy.seen(), "one notice, for the outcome")
+			var attempts, jobsRun int
+			require.NoError(t, pool.QueryRow(ctx, `select max(attempt), count(*) from river_job where kind = 'upload_document'`).Scan(&attempts, &jobsRun))
+			require.Equal(t, 2, attempts)
+			require.Equal(t, 1, jobsRun)
+		})
+	}
+	require.Equal(t, 2, google.sent)
+	require.Equal(t, 1, yandex.sent, "the reserved path is asked about, not sent to blindly")
+	require.Equal(t, []string{reservedPath}, yandex.asked)
 }

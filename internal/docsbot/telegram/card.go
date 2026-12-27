@@ -130,12 +130,12 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 	case doc.SyncStatus != docsbot.SyncFailed:
 		return placeLine(fmt.Sprintf(textStorageInDrive, cloud.Title))
 	}
-	switch doc.SyncReason {
-	case docsbot.SyncReasonRevoked:
+	switch {
+	case doc.SyncReason == docsbot.SyncReasonRevoked:
 		return troubleLine(fmt.Sprintf(textStorageSyncRevoked, cloud.Dat, cloud.Account))
-	case docsbot.SyncReasonUncertain:
+	case doc.SyncReason == docsbot.SyncReasonUncertain && !doc.SyncRetryable():
 		return troubleLine(fmt.Sprintf(textStorageSyncUnknown, cloud.Loc))
-	case docsbot.SyncReasonManual:
+	case doc.SyncReason == docsbot.SyncReasonManual:
 		return troubleLine(fmt.Sprintf(textStorageSyncManual, cloud.Loc))
 	}
 	return troubleLine(fmt.Sprintf(textStorageSyncFailed, cloud.Loc))

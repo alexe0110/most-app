@@ -129,7 +129,8 @@ func newService(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, st
 
 func newServiceWithMedia(pool *pgxpool.Pool, docs *postgres.Documents, jq *jobs.Queue, storage docsbot.Storage, media *admission.Budget) *docsbot.Service {
 	return docsbot.NewService(docsbot.Ports{
-		Media: media, Repo: docs, Storages: docsbot.Storages{docsbot.ProviderGoogle: storage}, Files: fakeFiles{}, Uploads: docs,
+		Media: media, Repo: docs, Files: fakeFiles{},
+		Storages: docsbot.Storages{docsbot.ProviderGoogle: storage, docsbot.ProviderYandex: storage}, Uploads: docs,
 		Folders: postgres.NewFolderCache(pool), Status: postgres.NewStatusMessages(pool), Syncs: docs, Events: postgres.NewEvents(pool),
 		Reminders: postgres.NewReminders(pool, jq),
 	})

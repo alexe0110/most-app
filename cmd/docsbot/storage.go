@@ -35,10 +35,16 @@ func (c oauthConn) Disconnect(ctx context.Context, user docsbot.UserID) error {
 type gdriveClients struct{ oauth *oauth.Service }
 
 func (c gdriveClients) Client(ctx context.Context, userID string) (*http.Client, error) {
+	return c.oauth.Client(grantCtx(ctx), userID, docsbot.BotName)
+}
+
+// grantCtx limits the tokens taken under ctx to the connection its operation
+// started with.
+func grantCtx(ctx context.Context) context.Context {
 	if b, ok := docsbot.ExpectedBinding(ctx); ok {
-		ctx = oauth.WithGeneration(ctx, b.Generation)
+		return oauth.WithGeneration(ctx, b.Generation)
 	}
-	return c.oauth.Client(ctx, userID, docsbot.BotName)
+	return ctx
 }
 
 // gdriveStorage implements docsbot.Storage over oauth (connection) and gdrive (files).
@@ -49,7 +55,6 @@ type gdriveStorage struct {
 
 func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsbot.StorageUpload) (docsbot.RemoteFile, error) {
 	f, err := d.gd.Upload(ctx, string(user), gdrive.Upload{
-		Reconcile:  in.Reconcile,
 		Account:    string(in.Account),
 		CacheKey:   string(in.Category),
 		FolderName: in.Category.FolderName(),
@@ -61,7 +66,7 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 	if err != nil {
 		return docsbot.RemoteFile{}, storageErr(err)
 	}
-	return docsbot.RemoteFile{ID: f.ID, NeedsPlacement: in.Reconcile}, nil
+	return docsbot.RemoteFile{ID: f.ID}, nil
 }
 
 func (d gdriveStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
@@ -100,10 +105,11 @@ func (d gdriveStorage) Owner(ctx context.Context, user docsbot.UserID, file docs
 type yadiskTokens struct{ oauth *oauth.Service }
 
 func (t yadiskTokens) AccessToken(ctx context.Context, userID string) (string, error) {
-	if b, ok := docsbot.ExpectedBinding(ctx); ok {
-		ctx = oauth.WithGeneration(ctx, b.Generation)
-	}
-	return t.oauth.AccessToken(ctx, userID, docsbot.BotName)
+	return t.oauth.AccessToken(grantCtx(ctx), userID, docsbot.BotName)
+}
+
+func (t yadiskTokens) RenewAccessToken(ctx context.Context, userID, rejected string) (string, error) {
+	return t.oauth.RenewAccessToken(grantCtx(ctx), userID, docsbot.BotName, rejected)
 }
 
 // yadiskStorage implements docsbot.Storage over oauth (connection) and yadisk
@@ -133,8 +139,13 @@ func (d yadiskStorage) PrepareUpload(ctx context.Context, user docsbot.UserID, i
 	}, nil
 }
 
-func (d yadiskStorage) PutIndependent(ctx context.Context, prepared docsbot.PreparedUpload, in docsbot.StorageUpload) error {
-	return storageErr(d.yd.PutIndependent(ctx, yadisk.PreparedUpload{Href: prepared.Href}, yandexUpload(in)))
+func (d yadiskStorage) PutIndependent(ctx context.Context, user docsbot.UserID, prepared docsbot.PreparedUpload, in docsbot.StorageUpload) error {
+	to := yadisk.PreparedUpload{File: yadisk.File{ID: prepared.File.ID}, Href: prepared.Href}
+	return storageErr(d.yd.PutIndependent(ctx, string(user), to, yandexUpload(in)))
+}
+
+func (d yadiskStorage) ResumeIndependent(ctx context.Context, user docsbot.UserID, locator string, in docsbot.StorageUpload) error {
+	return storageErr(d.yd.ResumeIndependent(ctx, string(user), locator, yandexUpload(in)))
 }
 
 func (d yadiskStorage) Place(ctx context.Context, user docsbot.UserID, p docsbot.Placement) (string, error) {
@@ -188,10 +199,14 @@ func storageErr(err error) error {
 		return docsbot.ErrStorageDisconnected
 	case errors.Is(err, gdrive.ErrStorageFull), errors.Is(err, yadisk.ErrStorageFull):
 		return docsbot.ErrStorageFull
+	case errors.Is(err, gdrive.ErrFileTrashed):
+		return docsbot.ErrRemoteTrashed
 	case errors.Is(err, gdrive.ErrFileNotFound), errors.Is(err, yadisk.ErrFileNotFound):
 		return docsbot.ErrRemoteMissing
 	case errors.Is(err, yadisk.ErrIndependentCopy):
 		return docsbot.ErrIndependentCopy
+	case errors.Is(err, yadisk.ErrUploadRefused):
+		return docsbot.ErrUploadRefused
 	case errors.Is(err, yadisk.ErrManual), errors.Is(err, gdrive.ErrNotOwner):
 		return docsbot.ErrStorageManual
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -105,9 +106,16 @@ func (r *FolderCache) CategoryFolderID(ctx context.Context, user docsbot.UserID,
 }
 
 // FolderPending checks reservations by verified account, including ones made
-// by another user connected to the same account.
-func (r *FolderCache) FolderPending(ctx context.Context, account, key string) (bool, error) {
-	return r.q.HasDriveFolderReservation(ctx, HasDriveFolderReservationParams{AccountKey: account, Category: key})
+// by another user connected to the same account; the latest one counts.
+func (r *FolderCache) FolderPending(ctx context.Context, account, key string) (time.Duration, bool, error) {
+	seconds, err := r.q.DriveFolderReservationAge(ctx, DriveFolderReservationAgeParams{AccountKey: account, Category: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("get folder reservation: %w", err)
+	}
+	return time.Duration(seconds * float64(time.Second)), true, nil
 }
 
 // ReserveFolder marks a folder as being created, so a lost reply is not retried blindly.
@@ -115,7 +123,8 @@ func (r *FolderCache) ReserveFolder(ctx context.Context, user, account, key stri
 	return r.SaveFolderID(ctx, user, account, key, "pending")
 }
 
-// ClearFolderPending drops the reservation once the folder is known not to exist.
+// ClearFolderPending drops the reservation once the folder exists, its creation
+// was refused, or nothing came of it in time.
 func (r *FolderCache) ClearFolderPending(ctx context.Context, user, account, key string) error {
 	uid, err := parseUUID(user)
 	if err != nil {

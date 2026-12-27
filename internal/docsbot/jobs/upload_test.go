@@ -107,16 +107,18 @@ func TestUploadWorker_failureReasons(t *testing.T) {
 		attempt    int
 		wantReason docsbot.BackupReason
 		wantRetry  bool
+		status     docsbot.BackupStatus // the row after the attempt
 	}{
-		{"drive full is terminal", docsbot.ErrStorageFull, 1, docsbot.BackupReasonQuota, false},
-		{"unconfirmed Yandex copy needs manual inspection", docsbot.ErrStorageManual, 1, docsbot.BackupReasonManual, false},
-		{"acknowledged Yandex creation is independent", docsbot.ErrIndependentCopy, 1, docsbot.BackupReasonIndependent, false},
-		{"last attempt is unavailable", errors.New("boom"), 3, docsbot.BackupReasonUnavailable, true},
-		{"early attempt is retried unmarked", errors.New("boom"), 1, "", true},
+		{"drive full is terminal", docsbot.ErrStorageFull, 1, docsbot.BackupReasonQuota, false, ""},
+		{"unconfirmed Yandex copy needs manual inspection", docsbot.ErrStorageManual, 1, docsbot.BackupReasonManual, false, ""},
+		{"acknowledged Yandex creation is independent", docsbot.ErrIndependentCopy, 1, docsbot.BackupReasonIndependent, false, ""},
+		{"last attempt is unavailable", errors.New("boom"), 3, docsbot.BackupReasonUnavailable, true, docsbot.BackupPending},
+		{"last attempt that may have sent the bytes is uncertain", errors.New("boom"), 3, docsbot.BackupReasonUncertain, true, docsbot.BackupUploading},
+		{"early attempt is retried unmarked", errors.New("boom"), 1, "", true, docsbot.BackupUploading},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := &revokedBackuper{err: tt.err, res: docsbot.BackupResult{Binding: &docsbot.Binding{}}}
+			svc := &revokedBackuper{err: tt.err, res: docsbot.BackupResult{Binding: &docsbot.Binding{}, Doc: docsbot.Document{BackupStatus: tt.status}}}
 			notify := &spyReconnect{}
 			w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			job := &river.Job[UploadDocumentArgs]{

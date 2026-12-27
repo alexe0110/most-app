@@ -65,7 +65,7 @@ where closed_at < @older_than
                   from documents d
                   where d.status_message_id = status_messages.id
                     and d.backup_status = 'failed'
-                    and coalesce(d.backup_reason, '') not in ('manual', 'independent', 'uncertain'));
+                    and coalesce(d.backup_reason, '') not in ('manual', 'independent'));
 
 -- name: DeleteUserStatusMessages :exec
 delete

@@ -32,6 +32,8 @@ const (
 // detection live in platform/oauth; declared here, implemented in wiring.
 type Tokens interface {
 	AccessToken(ctx context.Context, userID string) (string, error)
+	// RenewAccessToken returns another token than rejected, which Disk refused.
+	RenewAccessToken(ctx context.Context, userID, rejected string) (string, error)
 }
 
 // ErrAccessRevoked means Yandex rejected the grant (revoked / 401). The caller
@@ -63,6 +65,8 @@ type Service struct {
 	httpc   *http.Client
 	baseURL string
 	log     *slog.Logger
+
+	confirmDelay time.Duration // tests shorten it
 }
 
 // Option overrides a Service default.
@@ -79,7 +83,7 @@ func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.httpc =
 
 // New builds the Service.
 func New(tokens Tokens, opts ...Option) *Service {
-	s := &Service{tokens: tokens, baseURL: defaultBaseURL}
+	s := &Service{tokens: tokens, baseURL: defaultBaseURL, confirmDelay: confirmDelay}
 	for _, o := range opts {
 		o(s)
 	}
@@ -107,19 +111,26 @@ func (r resource) docID() string {
 	return id
 }
 
-// token returns the user's access token, translating oauth errors.
-func (s *Service) token(ctx context.Context, userID string) (string, error) {
+// session is the access of one operation to the user's Disk.
+type session struct{ userID, token string }
+
+// session opens an operation, translating oauth errors.
+func (s *Service) session(ctx context.Context, userID string) (*session, error) {
 	tok, err := s.tokens.AccessToken(ctx, userID)
 	if err != nil {
-		if errors.Is(err, oauth.ErrAccessRevoked) {
-			return "", ErrAccessRevoked
-		}
-		if errors.Is(err, oauth.ErrAccessDisconnected) {
-			return "", ErrAccessDisconnected
-		}
-		return "", fmt.Errorf("yadisk token: %w", err)
+		return nil, tokenErr(err)
 	}
-	return tok, nil
+	return &session{userID: userID, token: tok}, nil
+}
+
+func tokenErr(err error) error {
+	switch {
+	case errors.Is(err, oauth.ErrAccessRevoked):
+		return ErrAccessRevoked
+	case errors.Is(err, oauth.ErrAccessDisconnected):
+		return ErrAccessDisconnected
+	}
+	return fmt.Errorf("yadisk token: %w", err)
 }
 
 // folderPath and filePath build remote ids from what we asked for, never from
@@ -170,9 +181,9 @@ func (s *Service) resourceURL(endpoint string, v url.Values) string {
 
 // ensureFolder creates the category folder. 409 (already there) is success too:
 // the API docs do not say which of 201/409 an existing folder gets.
-func (s *Service) ensureFolder(ctx context.Context, token, folder string) error {
+func (s *Service) ensureFolder(ctx context.Context, sess *session, folder string) error {
 	_, err := s.do(ctx, request{
-		op: "folder.create", method: http.MethodPut, token: token,
+		op: "folder.create", method: http.MethodPut, sess: sess,
 		url: s.resourceURL("", url.Values{"path": {folderPath(folder)}}),
 	})
 	switch {
@@ -184,10 +195,10 @@ func (s *Service) ensureFolder(ctx context.Context, token, folder string) error 
 }
 
 // meta reads a resource; a 404 stays errNotFound for the caller to interpret.
-func (s *Service) meta(ctx context.Context, token, p, fields string) (resource, error) {
+func (s *Service) meta(ctx context.Context, sess *session, p, fields string) (resource, error) {
 	var out resource
 	_, err := s.do(ctx, request{
-		op: "resource.get", method: http.MethodGet, token: token, out: &out,
+		op: "resource.get", method: http.MethodGet, sess: sess, out: &out,
 		url: s.resourceURL("", url.Values{"path": {p}, "fields": {fields}}),
 	})
 	return out, err
@@ -216,13 +227,13 @@ func fileErr(msg string, err error) error {
 	return fmt.Errorf("%s: %w", msg, err)
 }
 
-// request is one API call. An empty token sends no Authorization header (the
-// upload href is pre-signed); a nil out discards the response body.
+// request is one API call. Without a session it carries no Authorization header
+// (the upload href is pre-signed); a nil out discards the response body.
 type request struct {
 	op          string
 	method      string
 	url         string
-	token       string
+	sess        *session
 	contentType string
 	body        io.Reader
 	out         any
@@ -230,10 +241,28 @@ type request struct {
 
 // do performs one request and returns the HTTP status. 401 maps to
 // ErrAccessRevoked (a plain error if no token was sent), 507 to ErrStorageFull,
-// 403/404/409 to internal signals; other non-2xx carry only the status. Each
-// call is traced at Debug with op, status and duration (never URL or body:
-// paths are file names).
+// 403/404/409 to internal signals; other non-2xx carry only the status.
+//
+// Disk may withdraw a token before its expiry, and that alone does not mean the
+// grant is gone: after a 401 the request is sent once more with a new token, and
+// that answer is final. A body can be read only once, but no request has both a
+// body and a token.
 func (s *Service) do(ctx context.Context, r request) (int, error) {
+	status, err := s.trace(ctx, r)
+	if status != http.StatusUnauthorized || r.sess == nil || r.body != nil {
+		return status, err
+	}
+	tok, err := s.tokens.RenewAccessToken(ctx, r.sess.userID, r.sess.token)
+	if err != nil {
+		return status, tokenErr(err)
+	}
+	r.sess.token = tok
+	return s.trace(ctx, r)
+}
+
+// trace logs the request at Debug with op, status and duration (never URL or
+// body: paths are file names).
+func (s *Service) trace(ctx context.Context, r request) (int, error) {
 	start := time.Now()
 	status, err := s.roundTrip(ctx, r)
 	attrs := []any{"op", r.op, "http_status", status, "duration_ms", time.Since(start).Milliseconds()}
@@ -250,8 +279,8 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("build request: %w", redactURL(err))
 	}
-	if r.token != "" {
-		req.Header.Set("Authorization", "OAuth "+r.token)
+	if r.sess != nil {
+		req.Header.Set("Authorization", "OAuth "+r.sess.token)
 	}
 	if r.contentType != "" {
 		req.Header.Set("Content-Type", r.contentType)
@@ -268,13 +297,10 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 	}()
 
 	// The body is never put into an error: it may name the file.
-	if resp.StatusCode == http.StatusUnauthorized && r.token == "" {
+	if resp.StatusCode == http.StatusUnauthorized && r.sess == nil {
 		// Sent without a token (the signed upload link): a 401 says nothing
 		// about the user's grant, so it stays a plain error.
 		return resp.StatusCode, fmt.Errorf("status %d", resp.StatusCode)
-	}
-	if resp.StatusCode == http.StatusLocked && r.op == "upload.link" && uploadTrafficLimit(resp.Body) {
-		return resp.StatusCode, fmt.Errorf("yadisk upload traffic limit: %w", ErrManual)
 	}
 	if err := statusErr(resp.StatusCode); err != nil {
 		return resp.StatusCode, err
@@ -292,15 +318,6 @@ func (s *Service) roundTrip(ctx context.Context, r request) (int, error) {
 		return resp.StatusCode, fmt.Errorf("invalid response metadata: %w", ErrManual)
 	}
 	return resp.StatusCode, nil
-}
-
-// Disk uses 423 for both maintenance and the monthly upload traffic limit.
-func uploadTrafficLimit(body io.Reader) bool {
-	var out struct {
-		Code string `json:"error"`
-	}
-	err := json.NewDecoder(io.LimitReader(body, maxDrain)).Decode(&out)
-	return err == nil && out.Code == "UPLOAD_TRAFFIC_LIMIT_EXCEEDED"
 }
 
 // redactURL hides the URL inside a *url.Error: it carries the file path (or a

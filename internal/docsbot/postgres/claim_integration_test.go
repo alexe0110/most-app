@@ -174,25 +174,45 @@ func TestRetryUpload_claimsOnlyFailed(t *testing.T) {
 	}
 }
 
-// The retry button counts documents by Document.UploadRetryable, the query
-// decides: whatever the reason of the failure, they agree.
+// The upload buttons count documents by Document.UploadRetryable, the queries
+// decide: whatever the reason of the failure, they agree.
 func TestRetryUpload_claimsWhatTheDomainOffers(t *testing.T) {
 	repo, a, _ := claimUsers(t)
+	grouped := func(claim docsbot.GroupedClaim) func(docsbot.DocumentID) (bool, error) {
+		return func(docsbot.DocumentID) (bool, error) {
+			_, ok, err := repo.StartGroupedUpload(t.Context(), docsbot.GroupedUpload{User: a, ChatID: 1, MessageID: 1, Claim: claim})
+			return ok, err
+		}
+	}
+	claims := map[string]func(docsbot.DocumentID) (bool, error){
+		"one": func(id docsbot.DocumentID) (bool, error) {
+			return repo.RetryUpload(t.Context(), a, id, docsbot.CardMessage{})
+		},
+		"every failed":  grouped(docsbot.ClaimFailedUploads),
+		"not backed up": grouped(docsbot.ClaimNotBackedUp),
+	}
 	for _, reason := range []docsbot.BackupReason{
 		"", "weird", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
 		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent,
 	} {
-		t.Run("reason "+string(reason), func(t *testing.T) {
-			id := titled(t, repo, a, "r-"+string(reason), "d").ID
-			require.NoError(t, repo.FailBackup(t.Context(), a, id, reason))
-			failed := backupOf(t, repo, a, id)
-			require.Equal(t, reason, failed.BackupReason)
+		for name, claim := range claims {
+			t.Run("reason "+string(reason)+", "+name, func(t *testing.T) {
+				id := titled(t, repo, a, name+string(reason), "d").ID
+				require.NoError(t, repo.FailBackup(t.Context(), a, id, reason))
+				failed := backupOf(t, repo, a, id)
+				require.Equal(t, reason, failed.BackupReason)
 
-			claimed, err := repo.RetryUpload(t.Context(), a, id, docsbot.CardMessage{})
+				claimed, err := claim(id)
 
-			require.NoError(t, err)
-			require.Equal(t, failed.UploadRetryable(), claimed)
-		})
+				require.NoError(t, err)
+				require.Equal(t, failed.UploadRetryable(), claimed)
+				if claimed {
+					got := backupOf(t, repo, a, id)
+					require.Equal(t, docsbot.BackupPending, got.BackupStatus)
+					require.Empty(t, got.BackupReason)
+				}
+			})
+		}
 	}
 }
 

@@ -86,8 +86,7 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 		return models.InlineKeyboardButton{Text: btnReconnect, URL: v.reconnectURL}, v.reconnectURL != "" && v.canReconnect()
 	}
 	btn := models.InlineKeyboardButton{Text: btnRetrySync, CallbackData: docCB(actRetrySync, doc.ID)}
-	return btn, doc.SyncStatus == docsbot.SyncFailed &&
-		doc.SyncReason != docsbot.SyncReasonManual && doc.SyncReason != docsbot.SyncReasonUncertain
+	return btn, doc.SyncRetryable()
 }
 
 // copyElsewhere reports a copy in another cloud than the chosen one.

@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,12 +21,15 @@ type apiCall struct{ auth, body string }
 type tokenAPI struct {
 	refuse map[string]bool // Authorization values answered with 401
 	calls  []apiCall
+	mu     sync.Mutex // guards calls
 }
 
 func (a *tokenAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	auth := r.Header.Get("Authorization")
+	a.mu.Lock()
 	a.calls = append(a.calls, apiCall{auth, string(body)})
+	a.mu.Unlock()
 	if a.refuse[auth] {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -145,4 +151,70 @@ func TestClient_refusedTokenWithRefreshDown(t *testing.T) {
 	require.NotErrorIs(t, err, ErrAccessRevoked)
 	require.Equal(t, StatusActive, store.integrations[igKey("user-1", "docs", "google")].Status)
 	require.Len(t, api.calls, 1)
+}
+
+// Requests in flight together whose token is refused share one new one.
+func TestClient_refusedTokenConcurrently(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{numbered: true}
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+	api := &tokenAPI{refuse: map[string]bool{"Bearer access-1": true}}
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	client, err := svc.Client(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader("file"))
+			if !assert.NoError(t, err) {
+				return
+			}
+			resp, err := client.Do(req)
+			if assert.NoError(t, err) {
+				assert.NoError(t, resp.Body.Close())
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+			}
+		})
+	}
+	wg.Wait()
+
+	require.Equal(t, int32(2), g.refreshes.Load())
+	for _, c := range api.calls {
+		require.Equal(t, "file", c.body)
+	}
+}
+
+// A request canceled while it is being refused is not sent again.
+func TestClient_refusedTokenOfCanceledRequest(t *testing.T) {
+	store := newFakeStore()
+	g := &fakeGoogle{numbered: true}
+	svc := newTestService(t, store, nil, g)
+	seedIntegration(t, svc, store, StatusActive)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		cancel()
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	client, err := svc.Client(t.Context(), "user-1", "docs")
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	if err != nil {
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotContains(t, err.Error(), "access-")
+	}
+	require.Equal(t, int32(1), calls.Load())
 }

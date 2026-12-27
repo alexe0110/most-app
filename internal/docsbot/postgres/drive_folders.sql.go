@@ -63,6 +63,28 @@ func (q *Queries) DeleteUserDriveFolders(ctx context.Context, userID pgtype.UUID
 	return err
 }
 
+const driveFolderReservationAge = `-- name: DriveFolderReservationAge :one
+select extract(epoch from now() - created_at)::double precision as seconds
+from drive_folders
+where provider = 'google' and account_key = $1::text and category = $2
+order by created_at desc
+limit 1
+`
+
+type DriveFolderReservationAgeParams struct {
+	AccountKey string
+	Category   string
+}
+
+// Seconds since a folder creation was last reserved in the account, by any of
+// its users. The database clock on both sides: it also wrote created_at.
+func (q *Queries) DriveFolderReservationAge(ctx context.Context, arg DriveFolderReservationAgeParams) (float64, error) {
+	row := q.db.QueryRow(ctx, driveFolderReservationAge, arg.AccountKey, arg.Category)
+	var seconds float64
+	err := row.Scan(&seconds)
+	return seconds, err
+}
+
 const getDriveFolder = `-- name: GetDriveFolder :one
 select user_id, category, drive_folder_id, created_at, provider, account_key
 from drive_folders
@@ -98,23 +120,6 @@ func (q *Queries) GetDriveFolder(ctx context.Context, arg GetDriveFolderParams) 
 		&i.AccountKey,
 	)
 	return i, err
-}
-
-const hasDriveFolderReservation = `-- name: HasDriveFolderReservation :one
-select exists(select 1 from drive_folders
-    where provider = 'google' and account_key = $1::text and category = $2)::boolean
-`
-
-type HasDriveFolderReservationParams struct {
-	AccountKey string
-	Category   string
-}
-
-func (q *Queries) HasDriveFolderReservation(ctx context.Context, arg HasDriveFolderReservationParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasDriveFolderReservation, arg.AccountKey, arg.Category)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const upsertDriveFolder = `-- name: UpsertDriveFolder :one

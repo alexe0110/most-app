@@ -112,6 +112,22 @@ where id = @id
   and backup_provider = 'yandex'
   and remote_id = @locator::text;
 
+-- name: ReleaseIndependentUpload :execrows
+-- Nothing was stored at the reserved path: the upload is queued as before the
+-- reservation. Only this attempt's reservation is dropped, as above.
+update documents
+set backup_status = 'pending',
+    backup_reason = null,
+    remote_id = null,
+    backup_provider = null,
+    backup_account = null
+where id = @id
+  and user_id = @user_id
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = @locator::text;
+
 -- name: ClaimFailedForRetry :execrows
 -- Atomically takes a failed upload for retry; 0 rows means it is not failed
 -- (already retried, in flight, done) or not the user's.
@@ -133,20 +149,22 @@ set backup_status   = 'pending',
 where id = @id
   and documents.user_id = @user_id::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain');
+  and coalesce(backup_reason, '') not in ('manual', 'independent');
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
 -- follow: a document backed up to @cloud (the user's active cloud, '' for none),
 -- held by @account or an unknown one ('' unknown), with a live file goes to
 -- sync_status pending; queued reports that. A file in another cloud or account
--- stays as it is. The caller enqueues the sync job in the same transaction.
+-- stays as it is, and so does one whose last change is unconfirmed, unless the
+-- change may be repeated (Document.PlaceRepeatable). The caller enqueues the
+-- sync job in the same transaction.
 update documents
 set title        = @title,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
@@ -159,9 +177,9 @@ returning coalesce(backup_provider = @cloud::text and backup_status = 'backed_up
 update documents
 set category     = @category,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
@@ -303,7 +321,8 @@ where id = @id
 returning content_dirty as queued;
 
 -- name: ClaimSyncFailed :execrows
--- Atomically takes a failed sync for retry; 0 rows means it is not failed.
+-- Atomically takes a failed sync for retry; 0 rows means it is not failed or
+-- must not be repeated. Document.SyncRetryable is the same rule.
 update documents
 set sync_status = 'pending',
     sync_reason = null,
@@ -312,7 +331,8 @@ where id = @id
   and user_id = @user_id
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight');
+  and (coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+    or (sync_reason = 'uncertain' and backup_provider = 'google' and not content_dirty));
 
 -- name: TransitionSyncStatus :execrows
 -- Conditional: a concurrent edit that queued a sync (pending), a re-upload that
@@ -364,7 +384,7 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
@@ -389,7 +409,7 @@ set backup_status = 'pending',
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many
@@ -573,6 +593,9 @@ where status = 'pending'
   and created_at < @older_than;
 
 -- name: ClaimRemoteSync :execrows
+-- A change already in flight belongs to a worker that is gone, since the caller
+-- holds the document's lock. It is taken over only where repeating it is safe
+-- (Document.PlaceRepeatable).
 update documents
 set sync_status = 'pending', sync_reason = 'in_flight'
 where id = @id and user_id = @user_id
@@ -584,7 +607,8 @@ where id = @id and user_id = @user_id
   and sync_status = @from_status
   and sync_status = 'pending'
   and sync_reason is not distinct from sqlc.narg(from_reason)::text
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain');
+  and (coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+    or (sync_reason = 'in_flight' and backup_provider = 'google' and not content_dirty));
 
 -- name: CompleteRemoteSync :one
 -- The owning session is also the session of this transaction. New metadata

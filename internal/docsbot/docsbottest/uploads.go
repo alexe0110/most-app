@@ -211,7 +211,8 @@ func (s *FakeSyncs) change(user docsbot.UserID, id docsbot.DocumentID, cloud doc
 	}
 	fn(&d)
 	d.MetaVersion++
-	queued := inCloud(d, cloud) && d.SyncStatus != docsbot.SyncMissing && d.SyncReason != docsbot.SyncReasonUncertain
+	queued := inCloud(d, cloud) && d.SyncStatus != docsbot.SyncMissing &&
+		(d.SyncReason != docsbot.SyncReasonUncertain || d.PlaceRepeatable())
 	if queued {
 		d.SyncStatus = docsbot.SyncPending
 		if d.SyncReason != docsbot.SyncReasonInFlight {
@@ -309,8 +310,7 @@ func (s *FakeSyncs) RetrySync(_ context.Context, user docsbot.UserID, id docsbot
 	s.Repo.mu.Lock()
 	defer s.Repo.mu.Unlock()
 	d, ok := s.Repo.Docs[id]
-	if !ok || d.UserID != user || d.BackupStatus != docsbot.BackupBackedUp || d.SyncStatus != docsbot.SyncFailed ||
-		(d.SyncReason == docsbot.SyncReasonManual || d.SyncReason == docsbot.SyncReasonUncertain) {
+	if !ok || d.UserID != user || !d.SyncRetryable() {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = docsbot.SyncPending, ""
@@ -367,7 +367,8 @@ func (s *FakeSyncs) ClaimRemoteSync(_ context.Context, user docsbot.UserID, doc 
 	d, ok := s.Repo.Docs[doc.ID]
 	if !ok || d.UserID != user || d.MetaVersion != doc.MetaVersion || d.RemoteID != doc.RemoteID ||
 		d.SyncStatus != doc.SyncStatus || d.SyncStatus != docsbot.SyncPending || d.SyncReason != doc.SyncReason || d.BackupAccount != doc.BackupAccount ||
-		d.BackupProvider != doc.BackupProvider || d.BackupStatus != docsbot.BackupBackedUp {
+		d.BackupProvider != doc.BackupProvider || d.BackupStatus != docsbot.BackupBackedUp ||
+		d.SyncReason == docsbot.SyncReasonUncertain || d.SyncReason == docsbot.SyncReasonInFlight && !d.PlaceRepeatable() {
 		return false, nil
 	}
 	d.SyncStatus, d.SyncReason = docsbot.SyncPending, docsbot.SyncReasonInFlight

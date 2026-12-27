@@ -48,7 +48,8 @@ type trashWorker struct {
 }
 
 // Work trashes one remote file. A revoked or disconnected grant, or running out
-// of attempts, leaves the file in the cloud and tells the user to remove it.
+// of attempts, leaves the file in the cloud and tells the user to remove it. Only
+// Google Drive gets more than one attempt.
 func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]) error {
 	user, provider := docsbot.UserID(job.Args.UserID), docsbot.Provider(job.Args.Provider)
 
@@ -74,9 +75,10 @@ func (w *trashWorker) Work(ctx context.Context, job *river.Job[StorageTrashArgs]
 	}
 	defer release()
 	logStarted(ctx, w.log, "trash started", job.JobRow, "user_id", user, "doc_id", id, "provider", job.Args.Provider)
-	if job.Attempt > 1 {
+	if job.Attempt > 1 && provider == docsbot.ProviderYandex {
 		// River may have rescued a worker that dispatched trash before dying.
-		// The deleted document has no durable row to fence a second mutation.
+		// The deleted document has no durable row to fence a second mutation, and
+		// a path, unlike a Google Drive id, may be another file by now.
 		notifyWarn(ctx, w.log, "RemoteKept", w.notify.RemoteKept(ctx, user, provider), user)
 		w.log.InfoContext(ctx, "remote trash requires manual recovery", "job_id", job.ID, "user_id", user, "provider", job.Args.Provider)
 		return nil

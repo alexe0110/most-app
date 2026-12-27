@@ -24,9 +24,11 @@ type SyncResult struct {
 }
 
 // SyncRemote makes the cloud file match the document row: content (when dirty),
-// category folder and name. The worker can retry before a write starts. A lost
-// remote result requires manual recovery before another cloud mutation. A document outside the user's chosen cloud, or in another
-// account of it, is never touched: its sync fails as with a disconnected cloud.
+// category folder and name. The worker can retry before a write starts, and after
+// a lost result where the write may be repeated (Document.PlaceRepeatable);
+// elsewhere a lost result requires manual recovery before another cloud mutation.
+// A document outside the user's chosen cloud, or in another account of it, is
+// never touched: its sync fails as with a disconnected cloud.
 // An unverified Google copy is changed only once its owner proved to be the
 // connection's account.
 func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (result SyncResult, resultErr error) {
@@ -52,7 +54,7 @@ func (s *Service) SyncRemote(ctx context.Context, user UserID, id DocumentID) (r
 		}
 	}()
 	ctx = WithBinding(ctx, b)
-	if doc.SyncReason == SyncReasonInFlight {
+	if doc.SyncReason == SyncReasonInFlight && !doc.PlaceRepeatable() {
 		// The previous worker lost its session before recording the outcome.
 		return s.finishRemoteSync(ctx, user, doc, RemoteSyncOutcome{RemoteID: doc.RemoteID, Status: SyncFailed, Reason: SyncReasonUncertain})
 	}
@@ -145,8 +147,9 @@ func (s *Service) transitionSync(ctx context.Context, user UserID, b Binding, do
 	return won, nil
 }
 
-// claimAndPushSync persists a marker before performing any remote mutation.
-// A remote error with an uncertain outcome must not lead to another mutation.
+// claimAndPushSync persists a marker before performing any remote mutation. A
+// remote error with an unknown outcome leads to another attempt only where the
+// mutation may be repeated.
 func (s *Service) claimAndPushSync(ctx context.Context, user UserID, storage Storage, b Binding, doc Document) (SyncResult, error) {
 	var data []byte
 	var mime string
@@ -169,31 +172,42 @@ func (s *Service) claimAndPushSync(ctx context.Context, user UserID, storage Sto
 	remoteID, err := s.pushToRemote(ctx, storage, doc, Replacement{MIME: mime, Data: data}, b.Account)
 	outcome := RemoteSyncOutcome{RemoteID: remoteID, Status: SyncOK}
 	if err != nil {
-		outcome = RemoteSyncOutcome{RemoteID: doc.RemoteID, Status: SyncFailed, Reason: SyncReasonUncertain}
-		switch {
-		case errors.Is(err, ErrRemoteMissing):
-			outcome.Status, outcome.Reason = SyncMissing, ""
-		case errors.Is(err, ErrStorageManual), errors.Is(err, ErrAccountUnknown):
-			outcome.Reason = SyncReasonManual
-		case errors.Is(err, ErrStorageRevoked):
-			outcome.Reason = SyncReasonRevoked
-		case errors.Is(err, ErrStorageDisconnected):
-			outcome.Reason = ""
-		case errors.Is(err, ErrCloudBusy):
-			outcome.Status, outcome.Reason = SyncPending, ""
-		}
+		outcome = failedSyncOutcome(doc, err)
 	}
 	result, finishErr := s.finishRemoteSync(ctx, user, doc, outcome)
-	if finishErr != nil {
+	if finishErr != nil || result.Noop {
 		return result, finishErr
 	}
-	if errors.Is(err, ErrCloudBusy) {
-		return result, err
+	if outcome.Status == SyncPending {
+		// The document as this attempt saw it: giving up on it must not fail an
+		// edit made meanwhile.
+		doc.SyncReason = ""
+		return SyncResult{Doc: doc}, err
 	}
 	if errors.Is(err, ErrStorageDisconnected) {
 		result.Noop = true
 	}
 	return result, nil
+}
+
+// failedSyncOutcome is what err leaves of the document's sync. Pending means
+// another attempt follows.
+func failedSyncOutcome(doc Document, err error) RemoteSyncOutcome {
+	outcome := RemoteSyncOutcome{RemoteID: doc.RemoteID, Status: SyncFailed}
+	switch {
+	case errors.Is(err, ErrRemoteMissing):
+		outcome.Status = SyncMissing
+	case errors.Is(err, ErrStorageManual), errors.Is(err, ErrAccountUnknown):
+		outcome.Reason = SyncReasonManual
+	case errors.Is(err, ErrStorageRevoked):
+		outcome.Reason = SyncReasonRevoked
+	case errors.Is(err, ErrStorageDisconnected):
+	case errors.Is(err, ErrCloudBusy), doc.PlaceRepeatable():
+		outcome.Status = SyncPending
+	default:
+		outcome.Reason = SyncReasonUncertain
+	}
+	return outcome
 }
 
 func (s *Service) finishRemoteSync(ctx context.Context, user UserID, doc Document, outcome RemoteSyncOutcome) (SyncResult, error) {
@@ -281,74 +295,6 @@ func (s *Service) RetrySync(ctx context.Context, user UserID, id DocumentID) err
 	return nil
 }
 
-// TrashRemote moves a deleted document's file in provider to the trash. It is
-// the storage_trash worker's use case; a file that is already gone counts as
-// done. A file in a cloud the user no longer chose, or in another account of
-// it, is left there, as with no cloud at all: ErrStorageDisconnected, so the
-// user is told the file stays. The user has moved on from that cloud or
-// account, and its grant is not ours to use. An unverified Google file is
-// trashed only once its owner proved to be the connection's account. An empty
-// provider (a job queued before documents had one) is Google Drive.
-func (s *Service) TrashRemote(ctx context.Context, user UserID, provider Provider, file RemoteRef) error {
-	if provider == "" {
-		provider = ProviderGoogle
-	}
-	if provider == ProviderYandex && file.DocID == "" {
-		return ErrStorageManual
-	}
-	b, storage, err := s.binding(ctx, user)
-	if err != nil {
-		return err
-	}
-	if expected, ok := ExpectedBinding(ctx); ok && (expected.Provider != b.Provider || expected.Generation != b.Generation) {
-		return ErrBindingChanged
-	}
-	if !matchesQueuedCloud(ctx, b) {
-		return ErrStorageDisconnected
-	}
-	if _, queued := ctx.Value(queuedCloudKey{}).(*CloudTarget); queued {
-		if file.DocID == "" {
-			return ErrStorageManual
-		}
-		if _, err := s.repo.DocumentByID(ctx, user, file.DocID); err == nil {
-			// This cleanup is authorized only by deletion of that document.
-			return ErrStorageManual
-		} else if !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("verify deleted document: %w", err)
-		}
-		if provider == ProviderYandex {
-			file.Account = b.Account
-		}
-	}
-	if storage == nil || provider != b.Provider || b.Classify(provider, file.Account) == CopyOtherAccount {
-		return ErrStorageDisconnected
-	}
-	ctx = WithBinding(ctx, b)
-	if provider == ProviderYandex && b.Classify(provider, file.Account) != CopyOwn {
-		return ErrStorageManual
-	}
-	if provider == ProviderGoogle && b.Classify(provider, file.Account) == CopyUnverified {
-		_, own, err := s.ownerProof(ctx, user, b, storage, file)
-		if errors.Is(err, ErrRemoteMissing) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !own {
-			return ErrStorageDisconnected
-		}
-	}
-	err = storage.Trash(ctx, user, file)
-	if err != nil && !errors.Is(err, ErrRemoteMissing) {
-		if errors.Is(err, ErrStorageRevoked) || errors.Is(err, ErrStorageDisconnected) {
-			return err
-		}
-		return fmt.Errorf("%w: %w", ErrStorageManual, err)
-	}
-	return nil
-}
-
 // sweepStuckSyncs recovers syncs left pending (a worker died, or failing the
 // sync failed on the last attempt): requeue them, and fail the ones stuck for too
 // long. Requeueing leaves updated_at alone, so the clock keeps running.
@@ -388,9 +334,11 @@ func (s *Service) sweepSync(ctx context.Context, now time.Time, r StuckUpload, r
 	if doc.SyncStatus != SyncPending || doc.BackupStatus != BackupBackedUp || doc.UpdatedAt.After(r.UpdatedAt) {
 		return nil
 	}
-	if doc.SyncReason == SyncReasonInFlight || now.Sub(r.UpdatedAt) >= sweepFailAfter {
+	// A change its worker never finished is queued again where that is safe.
+	unknown := doc.SyncReason == SyncReasonInFlight && !doc.PlaceRepeatable()
+	if unknown || now.Sub(r.UpdatedAt) >= sweepFailAfter {
 		reason := ""
-		if doc.SyncReason == SyncReasonInFlight {
+		if unknown {
 			reason = SyncReasonUncertain
 		}
 		b := Binding{}

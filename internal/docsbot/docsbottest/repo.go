@@ -212,11 +212,26 @@ func (r *FakeRepo) MarkUploading(_ context.Context, user docsbot.UserID, id docs
 }
 
 func (r *FakeRepo) SetBackupStatus(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, s docsbot.BackupStatus) error {
-	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus, d.BackupReason = s, "" })
+	return r.update(user, id, func(d *docsbot.Document) {
+		if !uploadSettled(*d) {
+			d.BackupStatus, d.BackupReason = s, ""
+		}
+	})
 }
 
 func (r *FakeRepo) FailBackup(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, reason docsbot.BackupReason) error {
-	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason })
+	return r.update(user, id, func(d *docsbot.Document) {
+		if !uploadSettled(*d) {
+			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason
+		}
+	})
+}
+
+// uploadSettled mirrors the guard of the real updates: a late job leaves a
+// recorded outcome alone.
+func uploadSettled(d docsbot.Document) bool {
+	return d.InDrive() || d.BackupStatus == docsbot.BackupTooLarge ||
+		d.BackupReason.Manual() || d.BackupReason == docsbot.BackupReasonUncertain
 }
 
 func (r *FakeRepo) ReserveIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, attempt docsbot.IndependentReservation) (bool, error) {
@@ -247,6 +262,15 @@ func (r *FakeRepo) FinishIndependent(_ context.Context, user docsbot.UserID, id 
 	})
 }
 
+func (r *FakeRepo) ReleaseIndependent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, locator string) error {
+	return r.update(user, id, func(d *docsbot.Document) {
+		if d.RemoteID == locator && d.BackupReason == docsbot.BackupReasonManual {
+			d.BackupStatus, d.BackupReason = docsbot.BackupPending, ""
+			d.RemoteID, d.BackupProvider, d.BackupAccount = "", "", ""
+		}
+	})
+}
+
 // update applies fn to the user's document under the lock. Like the real
 // user-scoped UPDATE, a missing or foreign document is a silent no-op.
 func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*docsbot.Document)) error {
@@ -272,6 +296,7 @@ func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool 
 	if missing {
 		d.RemoteID, d.BackupProvider = "", ""
 	}
+	d.BackupReason = ""
 	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
 	r.Docs[id] = d
 	return true

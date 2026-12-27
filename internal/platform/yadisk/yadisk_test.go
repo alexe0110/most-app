@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,12 +26,13 @@ func TestEnsureFolder(t *testing.T) {
 		fail    int
 		wantErr error
 		plain   bool
+		calls   int // 0: one
 	}{
 		{name: "created 201", exists: false},
 		{name: "exists 409", exists: true},
 		{name: "403 on create is storage full", fail: http.StatusForbidden, wantErr: ErrStorageFull},
 		{name: "507 is storage full", fail: http.StatusInsufficientStorage, wantErr: ErrStorageFull},
-		{name: "401 is revoked", fail: http.StatusUnauthorized, wantErr: ErrAccessRevoked},
+		{name: "401 is revoked", fail: http.StatusUnauthorized, wantErr: ErrAccessRevoked, calls: 2},
 		{name: "423 is plain", fail: http.StatusLocked, plain: true},
 		{name: "429 is plain", fail: http.StatusTooManyRequests, plain: true},
 		{name: "503 is plain", fail: http.StatusServiceUnavailable, plain: true},
@@ -46,7 +48,7 @@ func TestEnsureFolder(t *testing.T) {
 				d.fail["PUT /v1/disk/resources"] = tt.fail
 			}
 
-			err := d.svc().ensureFolder(context.Background(), testToken, "Паспорт")
+			err := d.svc().ensureFolder(context.Background(), &session{token: testToken}, "Паспорт")
 
 			switch {
 			case tt.wantErr != nil:
@@ -61,7 +63,7 @@ func TestEnsureFolder(t *testing.T) {
 				require.True(t, d.folders["app:/Паспорт/"])
 			}
 			calls := d.callsTo("PUT /v1/disk/resources")
-			require.Len(t, calls, 1)
+			require.Len(t, calls, max(tt.calls, 1))
 			require.Equal(t, "app:/Паспорт", calls[0].diskPath)
 			require.Equal(t, "OAuth "+testToken, calls[0].auth)
 		})
@@ -98,7 +100,7 @@ func TestStatusErr(t *testing.T) {
 	}
 }
 
-func TestToken_translatesOAuthErrors(t *testing.T) {
+func TestSession_translatesOAuthErrors(t *testing.T) {
 	t.Parallel()
 	other := errors.New("db down")
 	tests := []struct {
@@ -115,9 +117,61 @@ func TestToken_translatesOAuthErrors(t *testing.T) {
 			t.Parallel()
 			s := New(fakeTokens{err: tt.in}, WithBaseURL("http://127.0.0.1:1"))
 
-			_, err := s.token(context.Background(), "u1")
+			_, err := s.session(context.Background(), "u1")
 
 			require.ErrorIs(t, err, tt.want)
+		})
+	}
+}
+
+// A token refused before its expiry is replaced once and serves the rest of the
+// operation; what Disk says to the new one is final.
+func TestDo_refusedToken(t *testing.T) {
+	const renewed = "tok-NEW"
+	tests := []struct {
+		name         string
+		tokens       fakeTokens
+		fail         int // Disk's answer to the new token
+		wantErr      error
+		wantAuth     []string
+		wantRejected []string
+	}{
+		{name: "new token works", tokens: fakeTokens{renewed: renewed},
+			wantAuth: []string{testToken, renewed}, wantRejected: []string{testToken}},
+		{name: "new token is refused too", tokens: fakeTokens{renewed: renewed}, fail: http.StatusUnauthorized, wantErr: ErrAccessRevoked,
+			wantAuth: []string{testToken, renewed}, wantRejected: []string{testToken}},
+		{name: "grant is gone", tokens: fakeTokens{renewErr: oauth.ErrAccessRevoked}, wantErr: ErrAccessRevoked,
+			wantAuth: []string{testToken}, wantRejected: []string{testToken}},
+		{name: "new consent meanwhile", tokens: fakeTokens{renewErr: oauth.ErrBindingChanged}, wantErr: oauth.ErrBindingChanged,
+			wantAuth: []string{testToken}, wantRejected: []string{testToken}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newFakeDisk(t)
+			d.refuse = testToken
+			var rejected []string
+			tt.tokens.rejected = &rejected
+			const create = "PUT /v1/disk/resources"
+			if tt.fail != 0 {
+				d.fail[create] = tt.fail
+			}
+			s := New(tt.tokens, WithBaseURL(d.url))
+			sess, err := s.session(t.Context(), "u")
+			require.NoError(t, err)
+
+			err = s.ensureFolder(t.Context(), sess, "Паспорт")
+
+			require.ErrorIs(t, err, tt.wantErr)
+			var auth []string
+			for _, c := range d.callsTo(create) {
+				auth = append(auth, strings.TrimPrefix(c.auth, "OAuth "))
+			}
+			require.Equal(t, tt.wantAuth, auth)
+			require.Equal(t, tt.wantRejected, rejected)
+			if tt.wantErr == nil {
+				require.NoError(t, s.ensureFolder(t.Context(), sess, "Работа"))
+				require.Len(t, d.callsTo(create), 3, "the new token is used from now on")
+			}
 		})
 	}
 }
@@ -152,7 +206,7 @@ func TestDo_noLeaks(t *testing.T) {
 			var buf bytes.Buffer
 			s := New(fakeTokens{}, WithBaseURL(base), WithLogger(debugLog(&buf)))
 
-			err := s.ensureFolder(context.Background(), testToken, "Паспорт/scan.pdf")
+			err := s.ensureFolder(context.Background(), &session{token: testToken}, "Паспорт/scan.pdf")
 
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), base)
@@ -280,7 +334,7 @@ func TestDo_drainsAndClosesBody(t *testing.T) {
 			probe := &probeTransport{}
 			s := New(fakeTokens{}, WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: probe, Timeout: time.Second}))
 
-			_, _ = s.do(context.Background(), request{op: "t", method: http.MethodPut, url: srv.URL, token: testToken})
+			_, _ = s.do(context.Background(), request{op: "t", method: http.MethodPut, url: srv.URL, sess: &session{token: testToken}})
 
 			require.True(t, probe.last.closed)
 			require.True(t, probe.last.eof)
