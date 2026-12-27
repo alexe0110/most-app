@@ -55,9 +55,6 @@ const (
 		"Сам я его не вижу: файлы между ботами не переходят.\n\n" +
 		"Перешли готовый файл из чата с Most Tools сюда или пришли его заново. " +
 		"Потом выбери категорию — и он сохранится в твоих документах."
-	// textStartLeftConvert follows it when a converter dialogue was open, from
-	// /convert or from a document.
-	textStartLeftConvert = "Из конвертера вышел, чтобы этот файл сохранился, а не попал в преобразование."
 	// textPrivacy closes /help and /settings: %s = URL of the privacy page.
 	textPrivacy = `<a href="%s">Как я храню данные</a>`
 
@@ -101,7 +98,6 @@ const (
 	textAlbumChoice     = "Собрать фото в один PDF или сохранить каждое как отдельный документ?"
 	textGroupTooLarge   = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
 	textAlreadySaved    = "Уже есть в твоих документах."                      // heads the card of a file sent again
-	textReplacedDone    = "Заменил оригинал."                                 // heads the card after the converter replaced the file
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
 	// textChangeCategory follows the title while the category picker replaces the card.
@@ -234,7 +230,7 @@ const (
 	textTooManyPending = "Этот файл я не сохранил: сначала выбери категорию для файлов выше. Потом пришли его ещё раз."
 	textRateLimited    = "Часть файлов я не сохранил — слишком много сразу. Подожди минуту и пришли их ещё раз."
 	textQuotaExceeded  = "У тебя уже %d документов — это максимум. Удали ненужные в /list, и можно будет добавить новые." // %d = docsbot.MaxDocumentsPerUser
-	textUnknown        = "Такой команды нет. Вот что есть: /list, /convert, /settings, /help."
+	textUnknown        = "Такой команды нет. Вот что есть: /list, /settings, /help."
 	textError          = "Что-то пошло не так. Попробуй ещё раз через минуту — твои документы на месте."
 	textSendFailed     = "Не удалось отправить файл. Попробуй ещё раз."
 )
@@ -303,7 +299,6 @@ const (
 const (
 	cmdDescStart    = "Как начать"
 	cmdDescList     = "Мои документы по категориям"
-	cmdDescConvert  = "Фото в PDF, сжатие, работа с PDF"
 	cmdDescSettings = "Облако и мои данные"
 	cmdDescHelp     = "Что умеет бот"
 	cmdDescFeedback = "Написать разработчикам"
@@ -444,16 +439,8 @@ const (
 	btnInlineDisabled = "Включить в настройках"
 )
 
-// Inline button labels that open the converter from the docs flow.
+// Inline button labels for an album of images; the other one is converter.BtnAlbumPDF.
 const (
-	btnConvertCard      = "Преобразовать"
-	btnConvertPicker    = "Сжать или в PDF"
-	btnConvertPickerPDF = "Действия с PDF"
-)
-
-// Inline button labels for an album of images.
-const (
-	btnAlbumPDF  = "Собрать в один PDF"
 	btnAlbumEach = "Сохранить по отдельности"
 )
 
@@ -528,30 +515,46 @@ const (
 		"Документы хранятся в Telegram. Если нужны ещё и копии, подключи %s: новые документы буду загружать туда сам.\n\n" +
 		"Одновременно работает одно облако. Если его отключить, загруженные файлы останутся на месте.\n\n" +
 		"Файлы больше %d\u00A0МБ в облако не загружаю."
-	// textHelpPDF: emoji.File.
+	// textHelpPDF: emoji.File, fileop.MaxPhotos, fileop.MaxPhotosBytes in MB. One of
+	// the lines below follows, by whether Most Tools is configured.
 	textHelpPDF = "%s <b>Работа с PDF</b>\n\n" +
-		"Соберу PDF из фото, склею несколько PDF, поверну страницы, оставлю или уберу лишние. Ещё могу сжать фото.\n\n" +
-		"Открой /convert и выбери, что сделать. Результат пришлю новым файлом."
+		"Пришли несколько новых фото альбомом — предложу собрать их в один PDF. " +
+		"Страницы пойдут в том же порядке. В один PDF помещается до %d страниц и до %d\u00A0МБ фото.\n\n" +
+		"Готовый PDF пришлю в чат, его можно сохранить в документы."
+	textHelpPDFTools = "Для остальной работы с PDF и фото есть отдельный бот — Most Tools."
+	textHelpPDFOnly  = "Других действий с PDF здесь нет."
 	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
 	textHelpChats = "%s <b>Отправка в другие чаты</b>"
 )
 
-// The offer of Most Tools, from /convert and from the help on PDFs (HTML).
+// The offer of Most Tools in the help on PDFs, and the answer to /convert and to the
+// buttons of the converter that was here (HTML).
 const (
 	btnTools      = "Обработать в Most Tools"
 	btnToolsPhoto = "Фото"
 	btnToolsPDF   = "PDF"
 	btnToolsMeta  = "Метаданные"
 
-	// textTools: emoji.File, btnCardSend. The links below it only open the other bot.
-	textTools = "%s <b>Most Tools</b>\n\n" +
-		"Это отдельный бот для разовой работы с файлами: сохранять их в документы не нужно.\n\n" +
-		"Файлы между ботами сами не переходят. Открой Most Tools кнопкой ниже и пришли файл туда. " +
+	// textToolsAbout opens the offer in the help: emoji.File. textToolsHow follows.
+	textToolsAbout = "%s <b>Most Tools</b>\n\n" +
+		"Это отдельный бот для разовой работы с файлами: сохранять их в документы не нужно."
+	// textConvertMoved opens the answer to /convert while Most Tools is configured:
+	// emoji.File. textToolsHow follows. Which operations that bot has switched on, this
+	// one does not know.
+	textConvertMoved = "%s <b>Обработка файлов теперь в Most Tools</b>\n\n" +
+		"Сжатие фото, действия с PDF и просмотр метаданных отсюда убрал. Для этого есть отдельный бот Most Tools: " +
+		"что он сейчас умеет, он покажет сам. Собрать альбом фото в один PDF по-прежнему можно здесь."
+	// textToolsHow: btnCardSend. The links below it only open the other bot.
+	textToolsHow = "Файлы между ботами сами не переходят. Открой Most Tools кнопкой ниже и пришли файл туда. " +
 		"Если он уже сохранён здесь, открой документ, нажми «%s» и перешли файл. " +
-		"Не получается переслать — скачай его и пришли туда.\n\n" +
-		"Команда /convert здесь тоже работает."
-	// toastToolsGone answers an offer whose button has outlived it.
-	toastToolsGone = "Эта кнопка больше не работает. Преобразовать файл можно здесь — /convert"
+		"Не получается переслать — скачай его и пришли туда."
+	// textConvertGone is the whole answer without Most Tools: emoji.File.
+	textConvertGone = "%s <b>Файлы больше не преобразую</b>\n\n" +
+		"Сжатие фото, действия с PDF и просмотр метаданных отсюда убрал. " +
+		"Сохранять и искать документы можно по-прежнему, собрать альбом фото в один PDF — тоже."
+	// toastButtonGone answers a button that has outlived what it did, where there is
+	// no message to answer with.
+	toastButtonGone = "Эта кнопка больше не работает. Подробнее — /convert"
 )
 
 // /settings and its sections (HTML).

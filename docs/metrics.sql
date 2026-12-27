@@ -240,9 +240,10 @@ order by week desc;
 
 -- name: feature_usage
 -- Что показывает: по неделям — сколько пользователей активны (любое событие) и
--- сколько из них пользовались отправкой из любого чата (inline_sent), конвертером
--- (convert_done), поиском (search) и экспортом (export), плюс сколько раз в
--- среднем на активного пользователя.
+-- сколько из них пользовались отправкой из любого чата (inline_sent), PDF из
+-- альбома (convert_done; у старых событий там и другие операции с файлами),
+-- поиском (search) и экспортом (export), плюс сколько раз в среднем на
+-- активного пользователя.
 with weekly as (
     select date_trunc('week', created_at at time zone 'UTC')::date as week, user_id, name
     from events
@@ -287,10 +288,10 @@ group by 1
 order by 1 desc;
 
 -- name: conversions
--- Что показывает: по неделям — сколько результатов конвертера дошло до
--- пользователей и у скольких, по точке входа: document — из документа в боте
--- (карточка, выбор категории, альбом), standalone — из /convert. (unrecorded) —
--- более старые события без props.entry.
+-- Что показывает: по неделям — сколько результатов обработки дошло до
+-- пользователей и у скольких, по точке входа: document — PDF из альбома, а у
+-- старых событий и другие действия с документом, standalone — диалог /convert,
+-- которого больше нет. (unrecorded) — ещё более старые события без props.entry.
 select date_trunc('week', created_at at time zone 'UTC')::date as week,
        coalesce(props->>'entry', '(unrecorded)')               as entry,
        count(*)                                                as conversions,
@@ -304,9 +305,9 @@ group by 1, 2
 order by 1 desc, 2;
 
 -- name: tools_offers
--- Что показывает: по неделям — сколько раз и сколько пользователей открыли
--- предложение Most Tools, по экрану: convert — /convert, help — справка о PDF. Это
--- намерение: открыл ли человек другой бот и отправил ли туда файл, отсюда не видно.
+-- Что показывает: по неделям — сколько раз и скольким пользователям показали
+-- ссылки на Most Tools: convert — в ответ на /convert и старые кнопки конвертера,
+-- help — в справке о PDF. Это намерение: открыл ли человек другой бот и отправил ли туда файл, отсюда не видно.
 select date_trunc('week', created_at at time zone 'UTC')::date as week,
        props->>'entry'                                         as entry,
        count(*)                                                as opened,

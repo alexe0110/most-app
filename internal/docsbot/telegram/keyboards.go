@@ -81,40 +81,12 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 	return &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, pairRows(categories)...)}
 }
 
-// pickerKeyboard is the category picker of a single new file. A file the
-// converter can handle gets an extra last row opening the convert menu, and one
-// whose metadata can be shown gets «О файле» in that row (alone, if it can't be
-// converted).
-func pickerKeyboard(doc docsbot.Document) *models.InlineKeyboardMarkup {
-	kb := categoryKeyboard(actCategory, doc.ID)
-	var row []models.InlineKeyboardButton
-	if converter.Convertible(doc) {
-		label := btnConvertPicker
-		if converter.IsPDF(doc) {
-			label = btnConvertPickerPDF
-		}
-		row = convertRow(doc.ID, label)
-	}
-	if converter.Inspectable(doc) {
-		row = append(row, converter.InfoButton(doc.ID))
-	}
-	if len(row) > 0 {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, row)
-	}
-	return kb
-}
-
 // albumChoiceKeyboard offers an album as one PDF or saved file by file.
 func albumChoiceKeyboard(token string, pickDoc docsbot.DocumentID) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: btnAlbumPDF, CallbackData: converter.AlbumCB(token)}},
+		{{Text: converter.BtnAlbumPDF, CallbackData: converter.AlbumCB(token)}},
 		{{Text: btnAlbumEach, CallbackData: docCB(actGroupPick, pickDoc)}},
 	}}
-}
-
-// convertRow is a one-button row opening the convert menu of a document.
-func convertRow(id docsbot.DocumentID, label string) []models.InlineKeyboardButton {
-	return []models.InlineKeyboardButton{{Text: label, CallbackData: converter.MenuCB(id)}}
 }
 
 // renameCancelKeyboard is the single "Отмена" button under the rename prompt.

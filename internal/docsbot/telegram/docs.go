@@ -64,8 +64,7 @@ type docs struct {
 	privacyURL string
 	// plainEmoji: custom emoji are off, see WithCustomEmoji.
 	plainEmoji bool
-	// albumPDFs makes the "one PDF" offer of an album, and its /convert dialogue
-	// takes the user's files until it is left; set by Register (the
+	// albumPDFs makes the "one PDF" offer of an album; set by Register (the
 	// converter owns the PDF work). Nil: albums are always saved one by one.
 	albumPDFs *converter.Converter
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
@@ -151,7 +150,7 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	chatID := u.Message.Chat.ID
 	if strings.HasPrefix(u.Message.Text, "/") {
-		d.DropFeedback(u.Message.From.ID) // any command leaves the feedback mode, an unknown one too
+		d.dropFeedback(u.Message.From.ID) // any command leaves the feedback mode, an unknown one too
 		d.out(b).Send(ctx, chatID, textUnknown)
 		return
 	}
@@ -193,7 +192,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if p.data.action != actFeedback && p.data.action != actFeedbackCancel {
-		d.DropFeedback(p.tgUser) // any other button abandons the feedback prompt
+		d.dropFeedback(p.tgUser) // any other button abandons the feedback prompt
 	}
 	if p.data.action != actRenameCancel {
 		// Any other button abandons a rename prompt that sits on another message.

@@ -158,7 +158,7 @@ func TestHelp_root(t *testing.T) {
 
 // A topic takes the place of the help, says only what the bot does, and leads back.
 func TestHelp_topics(t *testing.T) {
-	const pdf = `^📄 <b>Работа с PDF</b>\n\n.*\n\nОткрой /convert и выбери, что сделать\. Результат пришлю новым файлом\.$`
+	const pdf = `^📄 <b>Работа с PDF</b>\n\nПришли несколько новых фото альбомом.* до 20 страниц и до 20\x{a0}МБ фото\.\n\nГотовый PDF пришлю в чат.*\n\n`
 	const root = `^❓ <b>Помощь</b>`
 	all := []telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithYandex(yandexAuth{}, "Most Files")}
 	tests := []struct {
@@ -174,7 +174,9 @@ func TestHelp_topics(t *testing.T) {
 			[]string{"d:lb", "d:h"}},
 		{"cloud", "d:h:cloud", nil, `подключи Google Диск: новые документы.*\n\n.*\n\nФайлы больше 20\x{a0}МБ в облако не загружаю\.$`, []string{"d:st:c", "d:h"}},
 		{"cloud, a choice of two", "d:h:cloud", all, `^☁️ <b>Копии в облаке</b>\n\n.*подключи Google Диск или Яндекс Диск: `, []string{"d:st:c", "d:h"}},
-		{"pdf", "d:h:pdf", nil, pdf, []string{"d:h"}},
+		{"pdf", "d:h:pdf", nil, pdf + `Других действий с PDF здесь нет\.$`, []string{"d:h"}},
+		{"pdf, with Most Tools", "d:h:pdf", []telegram.Option{telegram.WithToolsBot("most_tools_bot")},
+			pdf + `Для остальной работы с PDF и фото есть отдельный бот — Most Tools\.$`, []string{"d:tl:help", "d:h"}},
 		{"other chats", "d:h:chats", all, `^📤 <b>Отправка в другие чаты</b>\n\n.*<code>@most_files_bot полис</code>.*\n\nСписок документов видишь только ты\.`, []string{"d:st:i", "d:h"}},
 		{"other chats without the bot's name", "d:h:chats", nil, root, []string{"d:h:exp", "d:h:cloud", "d:h:pdf", "d:fb:h"}},
 		{"a topic there is not", "d:h:zzz", nil, root, []string{"d:h:exp", "d:h:cloud", "d:h:pdf", "d:fb:h"}},

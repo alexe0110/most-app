@@ -234,7 +234,7 @@ func (s *Service) autoTitleBase(cat Category) string {
 // Replaced unchanged. A backed-up document is queued for a cloud sync; one that
 // is not in the cloud changes in the database only, and its upload takes the new file.
 // A document that is uploading or syncing is ReplaceBusy, one whose remote file is
-// gone ReplaceMissing, an unknown one ErrNotFound.
+// gone ReplaceMissing, an unknown one ErrNotFound. No screen calls it now.
 func (s *Service) ReplaceContent(ctx context.Context, user UserID, id DocumentID, in IncomingFile) (Reply, error) {
 	in.UserID = user
 	cur, err := s.repo.DocumentByID(ctx, user, id)

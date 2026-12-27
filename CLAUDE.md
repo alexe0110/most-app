@@ -10,13 +10,12 @@ Open the file for the task, not the whole of `docs/`. Before writing code skim t
 
 | Task | What the user sees (`docs/products/`) | How it works (`docs/flows/`) |
 |---|---|---|
-| Files: receive a file, album, limits | `most-files/saving.md` | `files-saving.md` |
+| Files: receive a file, album and its PDF, limits | `most-files/saving.md` | `files-saving.md` |
 | Files: card, rename, category, expiry, delete | `most-files/card.md` | `files-sync.md`, `files-reminders.md` |
 | Files: list, search, inline | `most-files/search.md` | — |
-| Files: converter, metadata | `most-files/converter.md` | `files-saving.md` (PDF from an album, PDF draft) |
 | Files: connect a cloud, accounts, old copies, backup status | `most-files/cloud.md` | `files-cloud.md`, `files-sync.md` |
 | Files: export, delete my data | `most-files/data.md` | `files-deletion.md` |
-| Files: start, categories, common rules | `most-files.md` | — |
+| Files: start, categories, common rules, `/convert` and the way to Most Tools | `most-files.md` | `handoff.md` |
 | Stickers: stickers, packs, album | `most-stickers.md`, by section | `stickers-packs.md` |
 | Stickers: mosaic | `most-stickers.md#мозаика` | `stickers-mosaic.md` |
 | Stars: Pro, payments, refunds | `most-stickers.md#pro-и-оплата` | `stars.md` |

@@ -85,7 +85,7 @@ func TestPages_get(t *testing.T) {
 			require.NotEmpty(t, rec.Header().Get("Cache-Control"))
 			require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 			require.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
-			require.Equal(t, "05.12.2026", revisionIn(t, rec.Body.String()))
+			require.Equal(t, "26.12.2026", revisionIn(t, rec.Body.String()))
 
 			body := rec.Body.String()
 			for _, s := range tt.contains {
@@ -118,6 +118,32 @@ func TestPrivacy_limitedUseInBothLanguages(t *testing.T) {
 
 	require.Equal(t, 2, strings.Count(plain, limitedUse))
 	require.Equal(t, 2, strings.Count(body, policyURL))
+}
+
+// The pages name the one thing the bot still makes of files, in both languages.
+func TestPages_albumPDFInBothLanguages(t *testing.T) {
+	tests := []struct {
+		path    string
+		phrases []string
+	}{
+		{"/", []string{"Альбом фото бот может собрать в один PDF.", "combine an album of photos into one PDF."}},
+		{"/privacy", []string{
+			"при сборке альбома фото в один PDF файлы скачиваются и обрабатываются только в памяти",
+			"combining an album of photos into one PDF, files are downloaded and processed in memory only",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			body := do(t, newMux(t), http.MethodGet, tt.path).Body.String()
+
+			for _, s := range tt.phrases {
+				require.Contains(t, body, s)
+			}
+			for _, s := range []string{"/convert", "сжатие", "compression"} {
+				require.NotContains(t, body, s)
+			}
+		})
+	}
 }
 
 func TestPrivacy_yandexInBothLanguages(t *testing.T) {
@@ -186,7 +212,7 @@ func TestTemplates_revisionDefinedOnce(t *testing.T) {
 		found = append(found, dateRe.FindAllString(string(src), -1)...)
 	}
 
-	require.Equal(t, []string{"05.12.2026"}, found)
+	require.Equal(t, []string{"26.12.2026"}, found)
 }
 
 func revisionIn(t *testing.T, body string) string {

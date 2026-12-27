@@ -199,16 +199,7 @@ func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
 		{"a docs button", func(e *feedbackEnv) { e.send(dataCallback("d:lb")) }},
 		{"an unknown command", func(e *feedbackEnv) { e.send(commandUpdate("nonsense")) }},
 		{"an unknown command addressed to the bot", func(e *feedbackEnv) { e.send(commandUpdate("nonsense@most_bot")) }},
-		{"an unknown command in a live /convert session", func(e *feedbackEnv) {
-			e.send(commandUpdate("convert")) // ends the mode: enter it again with the session live
-			e.send(commandUpdate("feedback"))
-			e.send(commandUpdate("nonsense"))
-		}},
-		{"an unknown command addressed to the bot in a live /convert session", func(e *feedbackEnv) {
-			e.send(commandUpdate("convert"))
-			e.send(commandUpdate("feedback"))
-			e.send(commandUpdate("nonsense@most_bot"))
-		}},
+		{"a button of the old converter", func(e *feedbackEnv) { e.send(dataCallback("conv:compress")) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,17 +215,6 @@ func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
 }
 
 func TestFeedback_winsOverOtherPendingDialogues(t *testing.T) {
-	t.Run("a live /convert session", func(t *testing.T) {
-		e := newFeedbackEnv(t, feedbackChat)
-
-		e.send(commandUpdate("convert"))
-		e.send(commandUpdate("feedback"))
-		e.send(userPhoto(60, "", "скрин"))
-
-		require.Equal(t, []string{"-1001<-100:60"}, e.sent.copies, "the photo is feedback, not a conversion input")
-		require.Empty(t, e.sent.files)
-		require.Empty(t, e.repo.Docs)
-	})
 	t.Run("an armed rename, by the command", func(t *testing.T) {
 		e := newFeedbackEnv(t, feedbackChat)
 		doc := seedPassport(e.repo, "Старое", "u1")

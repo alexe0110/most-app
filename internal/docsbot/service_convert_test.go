@@ -2,40 +2,13 @@ package docsbot_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 )
-
-func TestDerivedTitle(t *testing.T) {
-	long := strings.Repeat("я", 150)
-	tests := []struct {
-		name, src, suffix, want string
-	}{
-		{"plain", "Паспорт", " (сжатый)", "Паспорт (сжатый)"},
-		{"extension dropped", "scan.jpg", " (PDF)", "scan (PDF)"},
-		{"year-like tail kept", "Договор 2026", " (PDF)", "Договор 2026 (PDF)"},
-		{"dotted number kept", "Чек 12.05", " (PDF)", "Чек 12.05 (PDF)"},
-		{"empty source", "", " (сжатый)", "(сжатый)"},
-		{"extension only", ".jpg", " (PDF)", "(PDF)"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, docsbot.DerivedTitle(tt.src, tt.suffix))
-		})
-	}
-
-	t.Run("long base is trimmed, suffix kept", func(t *testing.T) {
-		got := docsbot.DerivedTitle(long, " (сжатый)")
-		require.True(t, strings.HasSuffix(got, " (сжатый)"))
-		require.Equal(t, docsbot.MaxTitleRunes, utf8.RuneCountInString(got))
-	})
-}
 
 func TestService_DiscardAlbum(t *testing.T) {
 	dbErr := errors.New("database unavailable")

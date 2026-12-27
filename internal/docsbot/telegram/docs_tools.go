@@ -15,43 +15,45 @@ import (
 )
 
 // The offer of Most Tools, the bot for one-off work with files. It is made in two
-// places only, the start screen of /convert and the help on PDFs, and only while
-// the username of that bot is configured.
+// places only, the answer to /convert with the buttons of the old converter and the
+// help on PDFs, and only while the username of that bot is configured.
 
-// toolsButton is the button of the offer at entry, none when there is nothing to
-// offer. It is not a link: Telegram does not tell the bot about a tap on one.
-func (d *docs) toolsButton(entry docsbot.EventEntry) []models.InlineKeyboardButton {
-	if d.toolsBot == "" {
-		return nil
-	}
-	return []models.InlineKeyboardButton{{Text: btnTools, CallbackData: docCB(actTools, "", string(entry))}}
+// toolsButton is the button of the offer in the help. It is not a link: Telegram
+// does not tell the bot about a tap on one.
+func toolsButton() models.InlineKeyboardButton {
+	return models.InlineKeyboardButton{Text: btnTools, CallbackData: docCB(actTools, "", string(docsbot.ToolsFromHelp))}
 }
 
-// onTools shows the offer. In the help it takes the place of the topic; under
-// /convert it is a message of its own, so that the dialogue and its buttons go on.
+// trackOffer records that the links to Most Tools were shown.
+func (d *docs) trackOffer(ctx context.Context, entry docsbot.EventEntry) {
+	if user, ok := userID(ctx); ok {
+		d.svc.Track(ctx, user, docsbot.EventToolsOffer, docsbot.EventProps{Entry: entry})
+	}
+}
+
+// onTools shows the offer in place of the topic of the help. A button under an old
+// /convert dialogue leads to the answer that /convert gives now.
 func (d *docs) onTools(ctx context.Context, b *bot.Bot, p press) {
 	out := d.out(b)
 	entry, known := toolsEntry(p.data)
 	if d.toolsBot == "" || !known || !p.hasMsg {
-		out.Answer(ctx, p.queryID, tg.WithToast(toastToolsGone))
+		out.Answer(ctx, p.queryID, tg.WithToast(toastButtonGone))
 		return
 	}
 	out.Answer(ctx, p.queryID)
-	text, kb := renderTools(d.toolsBot, entry)
-	var err error
-	if entry == docsbot.ToolsFromHelp {
-		err = out.TryEdit(ctx, p.chatID, p.msgID, text, kb)
-	} else {
-		_, err = out.TrySend(ctx, p.chatID, text, kb)
+	if entry == docsbot.ToolsFromConvert {
+		d.sendConvertMoved(ctx, b, p.chatID)
+		return
 	}
-	if err != nil {
+	text, kb := renderTools(d.toolsBot, entry)
+	if err := out.TryEdit(ctx, p.chatID, p.msgID, text, kb); err != nil {
 		out.LogFailure(ctx, slog.LevelError, "show the offer of the other bot", err)
 		return
 	}
-	d.svc.Track(ctx, p.user, docsbot.EventToolsOffer, docsbot.EventProps{Entry: entry})
+	d.trackOffer(ctx, entry)
 }
 
-// onToolsClose removes the offer: the message of /convert is right above it.
+// onToolsClose removes an offer that was opened from the old /convert dialogue.
 func (d *docs) onToolsClose(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
@@ -72,19 +74,19 @@ func toolsEntry(c callbackData) (docsbot.EventEntry, bool) {
 	return entry, entry == docsbot.ToolsFromConvert || entry == docsbot.ToolsFromHelp
 }
 
-// renderTools explains Most Tools (HTML), with a link per task and the way back to
-// where the offer was opened.
+// renderTools explains Most Tools (HTML), with a link per task. In the help there is
+// also the way back; the answer to /convert has nothing to go back to.
 func renderTools(username string, entry docsbot.EventEntry) (string, *models.InlineKeyboardMarkup) {
-	back := docCB(actToolsClose, "")
-	if entry == docsbot.ToolsFromHelp {
-		back = docCB(actHelp, "", helpPDF)
-	}
-	return fmt.Sprintf(textTools, emoji.File.Tag(), btnCardSend), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{
-			{Text: btnToolsPhoto, URL: handoff.Link(username, handoff.FilesPhoto)},
-			{Text: btnToolsPDF, URL: handoff.Link(username, handoff.FilesPDF)},
-			{Text: btnToolsMeta, URL: handoff.Link(username, handoff.FilesMeta)},
-		},
-		{{Text: btnBack, CallbackData: back}},
+	about := textToolsAbout
+	rows := [][]models.InlineKeyboardButton{{
+		{Text: btnToolsPhoto, URL: handoff.Link(username, handoff.FilesPhoto)},
+		{Text: btnToolsPDF, URL: handoff.Link(username, handoff.FilesPDF)},
+		{Text: btnToolsMeta, URL: handoff.Link(username, handoff.FilesMeta)},
 	}}
+	if entry == docsbot.ToolsFromHelp {
+		rows = append(rows, []models.InlineKeyboardButton{{Text: btnBack, CallbackData: docCB(actHelp, "", helpPDF)}})
+	} else {
+		about = textConvertMoved
+	}
+	return fmt.Sprintf(about, emoji.File.Tag()) + "\n\n" + fmt.Sprintf(textToolsHow, btnCardSend), &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }

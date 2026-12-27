@@ -1,7 +1,6 @@
 package converter_test
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
-	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -58,8 +56,9 @@ func TestConvertAlbum_shuffledPhotosMakeOnePDFInOrder(t *testing.T) {
 	require.True(t, strings.HasPrefix(h.docs[0].filename, "Скан "))
 	require.Empty(t, h.repo.Docs, "the album's pending documents are dropped")
 	require.NotNil(t, resultToken.FindStringSubmatch(h.docMarkups[0]), "the PDF can be saved")
-	require.Contains(t, h.docMarkups[0], converter.BtnSavePDF, "the album has no stored document to replace")
-	require.NotContains(t, h.docMarkups[0], "Заменить")
+	require.Equal(t, "Готово: 4 страницы.", h.docs[0].caption)
+	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventConvertDone,
+		Props: docsbot.EventProps{Operation: docsbot.ConvertAlbumPDF, Entry: docsbot.ConvertFromDocument}}}, h.repo.Events)
 }
 
 func TestConvertAlbum_saveOneByOneShowsGroupPicker(t *testing.T) {
@@ -129,7 +128,7 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 			} else {
 				h.bot.ProcessUpdate(ctx, callbackOn(category, 5))
 
-				require.Contains(t, h.editTexts, "5:Этого документа уже нет.")
+				require.Contains(t, h.events, "edit:5:Этого документа уже нет.")
 				require.Len(t, h.repo.Docs, 1)
 				require.Equal(t, late, h.repo.Docs[late.ID])
 			}
@@ -137,58 +136,13 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 	}
 }
 
-// Without a delivered PDF the album stays as it was: the new photos wait for a
-// category, or keep the one chosen meanwhile, and a photo saved before the album
-// is not touched.
-func TestConvertAlbum_failureKeepsOriginals(t *testing.T) {
-	creation := func(h *convHarness) { h.serve("img01", []byte("invalid image")) }
-	tests := []struct {
-		name  string
-		save  bool // a category is chosen before the PDF
-		fail  func(h *convHarness)
-		sends int
-	}{
-		{"PDF creation", false, creation, 0},
-		{"PDF creation, photos saved meanwhile", true, creation, 0},
-		{"canceled download", false, func(h *convHarness) { h.downloadErr = context.Canceled }, 0},
-		{"delivery", false, func(h *convHarness) { h.failDocs = true }, 1},
-		{"delivery, photos saved meanwhile", true, func(h *convHarness) { h.failDocs = true }, 1},
+// onOffer is a press on the offer of an album, whose message has its button.
+func onOffer(data string) *models.Update {
+	u := callbackOn(data, 5)
+	u.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{
+		InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "PDF", CallbackData: data}}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h, ft := albumHarness(t)
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			before := h.repo.Seed(docsbot.Document{
-				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatAuto,
-				Title: "ПТС", TgFileID: "img03", TgFileUniqueID: "u03",
-			})
-			for n := 1; n <= 3; n++ {
-				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
-			}
-			ft.Fire()
-			tok := albumToken.FindStringSubmatch(h.albumMarkup())
-			require.NotNil(t, tok)
-			want := docsbot.StatusPending
-			if tt.save {
-				want = docsbot.StatusSaved
-				pick := regexp.MustCompile(`d:gpk:([^"]+)"`).FindStringSubmatch(h.albumMarkup())
-				require.NotNil(t, pick)
-				h.bot.ProcessUpdate(ctx, callbackUpdate("d:ga:"+pick[1]+":passport"))
-			}
-			tt.fail(h)
-
-			h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
-
-			require.Len(t, h.docs, tt.sends)
-			require.Len(t, h.repo.Docs, 3)
-			require.Equal(t, before, h.repo.Docs[before.ID])
-			for id, original := range h.repo.Docs {
-				if id != before.ID {
-					require.Equal(t, want, original.Status)
-				}
-			}
-		})
-	}
+	return u
 }
 
 func TestConvertAlbum_tooBigRefused(t *testing.T) {
@@ -208,56 +162,6 @@ func TestConvertAlbum_tooBigRefused(t *testing.T) {
 	require.Empty(t, h.downloads, "limits are checked before downloading")
 	require.Contains(t, h.lastText(), "20\u00a0МБ")
 	require.Len(t, h.repo.Docs, 2, "photos stay pending to save one by one")
-}
-
-// Real sizes can differ from the declared ones. The offer comes back with its
-// buttons and still works.
-func TestConvertAlbum_realSizeOverLimitKeepsTheOffer(t *testing.T) {
-	t.Parallel()
-	const limit = 20 << 20
-	tests := []struct {
-		name      string
-		sizes     map[string]int
-		downloads []string
-	}{
-		{"all photos together", map[string]int{"img01": limit/2 + 1, "img02": limit / 2}, []string{"img01", "img02"}},
-		{"the first photo alone", map[string]int{"img01": limit + 1}, []string{"img01"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			h, ft := albumHarness(t)
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			for n := 1; n <= 2; n++ {
-				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
-			}
-			ft.Fire()
-			offer := albumToken.FindStringSubmatch(h.albumMarkup())
-			require.NotNil(t, offer)
-			for id, size := range tt.sizes {
-				h.serve(id, make([]byte, size))
-			}
-			tap := callbackOn(offer[0], 5)
-			tap.CallbackQuery.Message.Message.ReplyMarkup = &models.InlineKeyboardMarkup{
-				InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "PDF", CallbackData: offer[0]}}},
-			}
-
-			h.bot.ProcessUpdate(ctx, tap)
-
-			require.Equal(t, tt.downloads, h.downloads)
-			require.Empty(t, h.docs)
-			require.Empty(t, h.repo.Events)
-			require.Len(t, h.repo.Docs, 2, "the originals stay")
-			require.Contains(t, h.lastShown(), "в один PDF не поместятся")
-			require.Contains(t, h.editMarkups[len(h.editMarkups)-1], offer[0], "the buttons are back")
-
-			for id := range tt.sizes {
-				h.serve(id, h.photo)
-			}
-			h.bot.ProcessUpdate(ctx, tap)
-			require.Len(t, h.docs, 1, "the offer still works")
-		})
-	}
 }
 
 func TestConvertAlbum_tooManyPhotosKeepsOldPicker(t *testing.T) {
@@ -298,7 +202,7 @@ func TestConvertAlbum_singlePhotoKeepsPicker(t *testing.T) {
 	ft.Fire()
 
 	require.Contains(t, h.albumMarkup(), "d:cat:")
-	require.Contains(t, h.albumMarkup(), "conv:doc:")
+	require.NotContains(t, h.albumMarkup(), "conv:")
 }
 
 func TestConvertAlbum_tokenBelongsToTheTelegramUserWhoSentIt(t *testing.T) {

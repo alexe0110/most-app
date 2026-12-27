@@ -118,22 +118,6 @@ func stripExt(name string) string {
 	return strings.TrimSpace(strings.TrimSuffix(name, ext))
 }
 
-// DerivedTitle names a document made from src (a compressed copy, a PDF): the
-// file extension is dropped and suffix appended. The result fits MaxTitleRunes
-// by trimming the base, never the suffix.
-func DerivedTitle(src, suffix string) string {
-	base := stripExt(NormalizeTitle(src))
-	suffix = strings.TrimSpace(suffix)
-	if base == "" {
-		return suffix
-	}
-	room := MaxTitleRunes - len([]rune(suffix)) - 1
-	if r := []rune(base); len(r) > room {
-		base = strings.TrimSpace(string(r[:max(room, 0)]))
-	}
-	return NormalizeTitle(base + " " + suffix)
-}
-
 // looksLikeExt reports whether s is plausibly a file extension: 1-5 ASCII
 // letters or digits with at least one letter (so a year like "2026" is not one).
 func looksLikeExt(s string) bool {

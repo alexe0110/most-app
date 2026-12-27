@@ -31,7 +31,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 		}
 	}
 	if payload == handoff.ToolsSave {
-		d.startToolsSave(ctx, b, u.Message)
+		d.startToolsSave(ctx, b, chatID)
 		return
 	}
 	text, kb := renderStart()
@@ -39,14 +39,9 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 }
 
 // startToolsSave answers ?start=tools_save: how to save here a file made by Most
-// Tools. A /convert dialogue left open, often the one that led there, would take that
-// file for itself, so it ends.
-func (d *docs) startToolsSave(ctx context.Context, b *bot.Bot, m *models.Message) {
-	text := fmt.Sprintf(textStartToolsSave, emoji.Inbox.Tag())
-	if d.albumPDFs.Leave(ctx, b, m.Chat.ID, m.From.ID) {
-		text += "\n\n" + textStartLeftConvert
-	}
-	d.out(b).Send(ctx, m.Chat.ID, text)
+// Tools.
+func (d *docs) startToolsSave(ctx context.Context, b *bot.Bot, chatID int64) {
+	d.out(b).Send(ctx, chatID, fmt.Sprintf(textStartToolsSave, emoji.Inbox.Tag()))
 }
 
 // startInline answers ?start=inline: with inline mode off, the user lands on
@@ -111,7 +106,7 @@ func (d *docs) onHelp(ctx context.Context, b *bot.Bot, p press) {
 	case topic == helpCloud:
 		text, kb = renderHelpCloud(d.screenInfo())
 	case topic == helpPDF:
-		text, kb = renderHelpPDF(d.toolsButton(docsbot.ToolsFromHelp)...)
+		text, kb = renderHelpPDF(d.toolsBot != "")
 	case topic == helpChats && d.botUsername != "":
 		text, kb = renderHelpChats(d.screenInfo())
 	}

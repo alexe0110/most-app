@@ -15,7 +15,6 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
-	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
@@ -178,29 +177,26 @@ func helpKeyboards() keyboardList {
 	kbs.addRender(renderHelp(screenInfo{}))
 	kbs.addRender(renderHelpExpiry(docsbot.Date{}, []docsbot.ReminderOption{{LeadDays: 0}}))
 	kbs.addRender(renderHelpCloud(info))
-	kbs.addRender(renderHelpPDF())
-	offers := &docs{toolsBot: "most_tools_bot"}
-	for _, entry := range []docsbot.EventEntry{docsbot.ToolsFromConvert, docsbot.ToolsFromHelp} {
-		kbs.addRender(renderHelpPDF(offers.toolsButton(entry)...))
-		kbs.addRender(renderTools(offers.toolsBot, entry))
-	}
+	kbs.addRender(renderHelpPDF(false))
+	kbs.addRender(renderHelpPDF(true))
+	kbs.addRender(renderTools("most_tools_bot", docsbot.ToolsFromConvert))
+	kbs.addRender(renderTools("most_tools_bot", docsbot.ToolsFromHelp))
 	kbs.addRender(renderHelpChats(info))
 	return kbs
 }
 
+// albumToken is the token of the album PDF in builtKeyboards.
+const albumToken = "0123456789abcdef"
+
 // builtKeyboards is every inline keyboard the bot renders, with the worst-case
 // values the limits care about.
 func builtKeyboards() keyboardList {
-	token := tg.NewToken()
 	kbs := slices.Concat(cardKeyboards(), listKeyboards(), settingsKeyboards(), helpKeyboards())
 
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
 		kbs.add(categoryKeyboard(action, uuidDoc))
 	}
-	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindPhoto}))
-	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/heic"}))
-	kbs.add(pickerKeyboard(docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "application/pdf"}))
-	kbs.add(albumChoiceKeyboard(token, uuidDoc))
+	kbs.add(albumChoiceKeyboard(albumToken, uuidDoc))
 	kbs.add(transferOfferKeyboard())
 	kbs.add(exportMoreKeyboard(docsbot.Export{Next: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1)}, Remaining: 5000}))
 	// The feedback desk draws the prompt's cancel button from this data.
@@ -235,8 +231,8 @@ func TestBuiltButtons_everyOneParsesFitsAndIsKnown(t *testing.T) {
 	require.NotEmpty(t, data)
 	for _, d := range data {
 		require.LessOrEqual(t, len(d), 64, d)
-		if strings.HasPrefix(d, "conv:") {
-			continue // the converter package pins its own data
+		if d == converter.AlbumCB(albumToken) {
+			continue // the only button of the converter on a screen of this package
 		}
 		cd, ok := parseCallback(d)
 		require.True(t, ok, d)
@@ -324,32 +320,5 @@ func TestReportButton_dataFitsWhateverTheScenario(t *testing.T) {
 		cd, ok := parseCallback(btn.CallbackData)
 		require.True(t, ok)
 		require.Equal(t, actFeedback, cd.action)
-	}
-}
-
-func TestPickerKeyboard_infoButtonJoinsTheLastRow(t *testing.T) {
-	base := len(categoryKeyboard(actCategory, uuidDoc).InlineKeyboard)
-	tests := []struct {
-		name string
-		doc  docsbot.Document
-		want int // buttons in the last row, 0 when there is no extra row
-	}{
-		{"jpeg: convert and info", docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/jpeg"}, 2},
-		{"heic: info alone", docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "image/heic"}, 1},
-		{"video: neither", docsbot.Document{ID: uuidDoc, Kind: docsbot.KindDocument, MIME: "video/mp4"}, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rows := pickerKeyboard(tt.doc).InlineKeyboard
-
-			if tt.want == 0 {
-				require.Len(t, rows, base)
-				return
-			}
-			require.Len(t, rows, base+1)
-			last := rows[len(rows)-1]
-			require.Len(t, last, tt.want)
-			require.Equal(t, converter.InfoButton(uuidDoc).CallbackData, last[len(last)-1].CallbackData)
-		})
 	}
 }
