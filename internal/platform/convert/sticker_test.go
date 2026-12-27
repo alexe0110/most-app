@@ -278,7 +278,7 @@ func TestThumbnailPNG(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidTarget)
 }
 
-func TestStickerScaler(t *testing.T) {
+func TestBoundedScaler(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		sw, sh, dw, dh int
@@ -291,7 +291,7 @@ func TestStickerScaler(t *testing.T) {
 		{"large intermediate", 5, MaxPixels / 5, 1000, 500, xdraw.ApproxBiLinear},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.True(t, stickerScaler(tt.sw, tt.sh, tt.dw, tt.dh) == tt.want)
+			require.True(t, boundedScaler(tt.sw, tt.sh, tt.dw, tt.dh) == tt.want)
 		})
 	}
 }
