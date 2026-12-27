@@ -9,7 +9,8 @@ import (
 
 // Receive stores a freshly sent file as pending and asks for a category. A file
 // already saved returns AlreadySaved; a still-pending one re-asks the category,
-// whatever the limits. The duplicate check, the limits and the insert are one
+// whatever the limits, and waits for it anew with the album it came with now
+// (Repo.Admit). The duplicate check, the limits and the insert are one
 // Repo.Admit under the owner's lock: parallel sends cannot overshoot a limit,
 // and a separate lookup first would only add a round trip for every new file.
 func (s *Service) Receive(ctx context.Context, in IncomingFile) (Reply, error) {
@@ -59,18 +60,31 @@ func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string, o
 // albums hold up to ten files.
 const albumNumberRunes = len(" (10)")
 
-// TitleAlbum names the still-pending documents of an album after its caption:
-// "caption (1)", "caption (2)", ... in arrival order. A blank caption changes
-// nothing. The base is cut so the numbered title still fits MaxTitleRunes.
-func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string) error {
+// PendingAlbum lists the documents of an album that still wait for a category:
+// what ChooseCategoryGroup saves. Without an album there are none.
+func (s *Service) PendingAlbum(ctx context.Context, user UserID, group string) ([]Document, error) {
+	if group == "" {
+		return nil, nil
+	}
+	docs, err := s.repo.PendingByMediaGroup(ctx, user, group)
+	if err != nil {
+		return nil, fmt.Errorf("list album: %w", err)
+	}
+	return docs, nil
+}
+
+// TitleAlbum names the given documents of an album, those still pending, after its
+// caption: "caption (1)", "caption (2)", ... in the given order. A blank caption
+// changes nothing. The base is cut so the numbered title still fits MaxTitleRunes.
+func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string, ordered []DocumentID) error {
 	base := NormalizeTitle(caption)
-	if group == "" || base == "" {
+	if group == "" || base == "" || len(ordered) == 0 {
 		return nil
 	}
 	if r := []rune(base); len(r) > MaxTitleRunes-albumNumberRunes {
 		base = strings.TrimSpace(string(r[:MaxTitleRunes-albumNumberRunes]))
 	}
-	if err := s.repo.NumberPendingAlbum(ctx, user, group, base); err != nil {
+	if err := s.repo.NumberPendingAlbum(ctx, user, group, base, ordered); err != nil {
 		return fmt.Errorf("number album: %w", err)
 	}
 	return nil
@@ -114,16 +128,14 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 		return SavedGroup{}, fmt.Errorf("load document: %w", err)
 	}
 	ids := []DocumentID{anchor.ID}
-	if anchor.MediaGroupID != "" {
-		pending, err := s.repo.PendingByMediaGroup(ctx, user, anchor.MediaGroupID)
-		if err != nil {
-			return SavedGroup{}, fmt.Errorf("list album: %w", err)
-		}
-		if len(pending) > 0 {
-			ids = ids[:0]
-			for _, d := range pending {
-				ids = append(ids, d.ID)
-			}
+	pending, err := s.PendingAlbum(ctx, user, anchor.MediaGroupID)
+	if err != nil {
+		return SavedGroup{}, err
+	}
+	if len(pending) > 0 {
+		ids = ids[:0]
+		for _, d := range pending {
+			ids = append(ids, d.ID)
 		}
 	}
 	var out SavedGroup

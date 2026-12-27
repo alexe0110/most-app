@@ -93,12 +93,9 @@ func (r *Documents) DeletePendingAlbumDocuments(ctx context.Context, user docsbo
 	if err != nil {
 		return 0, err
 	}
-	docIDs := make([]pgtype.UUID, len(offered))
-	for i, id := range offered {
-		docIDs[i], err = parseUUID(string(id))
-		if err != nil {
-			return 0, err
-		}
+	docIDs, err := documentUUIDs(offered)
+	if err != nil {
+		return 0, err
 	}
 	n, err := r.q.DeletePendingAlbumDocuments(ctx, DeletePendingAlbumDocumentsParams{
 		UserID:       uid,
@@ -111,21 +108,33 @@ func (r *Documents) DeletePendingAlbumDocuments(ctx context.Context, user docsbo
 	return int(n), nil
 }
 
-// NumberPendingAlbum retitles the user's pending documents of one album "base (n)" in arrival order.
-func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID, group, base string) error {
+// NumberPendingAlbum retitles the listed documents of one album of the user, those
+// still pending, "base (n)" in the order of the list. It takes the owner lock, as Admit
+// does, which may be moving the same documents to another album.
+func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID, group, base string, ordered []docsbot.DocumentID) error {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return err
 	}
-	err = r.q.NumberPendingAlbum(ctx, NumberPendingAlbumParams{
-		UserID:       uid,
-		MediaGroupID: pgtype.Text{String: group, Valid: true},
-		Base:         base,
-	})
+	docIDs, err := documentUUIDs(ordered)
 	if err != nil {
-		return fmt.Errorf("number pending album: %w", err)
+		return err
 	}
-	return nil
+	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
+		if err := lockOwner(ctx, q, uid); err != nil {
+			return err
+		}
+		err := q.NumberPendingAlbum(ctx, NumberPendingAlbumParams{
+			UserID:       uid,
+			MediaGroupID: pgtype.Text{String: group, Valid: true},
+			Base:         base,
+			DocumentIds:  docIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("number pending album: %w", err)
+		}
+		return nil
+	})
 }
 
 // PurgeStalePending deletes pending documents created before olderThan, for all
@@ -136,6 +145,18 @@ func (r *Documents) PurgeStalePending(ctx context.Context, olderThan time.Time) 
 		return 0, fmt.Errorf("delete stale pending: %w", err)
 	}
 	return int(n), nil
+}
+
+// documentUUIDs parses a list of document ids, keeping their order.
+func documentUUIDs(list []docsbot.DocumentID) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, len(list))
+	for i, id := range list {
+		var err error
+		if out[i], err = parseUUID(string(id)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ids parses a (document, user) id pair in one step.

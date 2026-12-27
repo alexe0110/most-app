@@ -323,12 +323,17 @@ func (d *docs) out(b *bot.Bot) emoji.Screens {
 
 // fail logs the real error once and shows the user a generic message.
 func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, err error) {
+	d.logError(ctx, what, err)
+	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
+}
+
+// logError logs an error of a handler with the user it happened to.
+func (d *docs) logError(ctx context.Context, what string, err error) {
 	if user, ok := userID(ctx); ok {
 		d.log.ErrorContext(ctx, what, "err", err, "user_id", user)
-	} else {
-		d.log.ErrorContext(ctx, what, "err", err)
+		return
 	}
-	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
+	d.log.ErrorContext(ctx, what, "err", err)
 }
 
 // userID reads the internal user id the ensureUser middleware put in ctx.

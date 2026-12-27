@@ -1171,9 +1171,11 @@ func (q *Queries) MarkDocumentUploading(ctx context.Context, arg MarkDocumentUpl
 	return result.RowsAffected(), nil
 }
 
-const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
+const movePendingAlbum = `-- name: MovePendingAlbum :exec
 update documents d
-set title = $1::text || ' (' || n.num || ')'
+set media_group_id = $1,
+    created_at     = now() + n.num * interval '1 microsecond',
+    updated_at     = now()
 from (select a.id, row_number() over (order by a.created_at, a.id) as num
       from documents a
       where a.user_id = $2
@@ -1184,16 +1186,50 @@ where d.id = n.id
   and d.status = 'pending'
 `
 
+type MovePendingAlbumParams struct {
+	ToGroup   pgtype.Text
+	UserID    pgtype.UUID
+	FromGroup pgtype.Text
+}
+
+// The still-pending documents of one album join another, and their wait for a
+// category starts over. created_at is their order, and now() is one value for the
+// whole transaction: the microseconds keep them apart.
+func (q *Queries) MovePendingAlbum(ctx context.Context, arg MovePendingAlbumParams) error {
+	_, err := q.db.Exec(ctx, movePendingAlbum, arg.ToGroup, arg.UserID, arg.FromGroup)
+	return err
+}
+
+const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
+update documents d
+set title = $1::text || ' (' || n.num || ')'
+from (select a.id, row_number() over (order by o.ord) as num
+      from unnest($3::uuid[]) with ordinality as o (id, ord)
+               join documents a on a.id = o.id
+      where a.user_id = $2
+        and a.media_group_id = $4
+        and a.status = 'pending') n
+where d.id = n.id
+  and d.user_id = $2
+  and d.status = 'pending'
+`
+
 type NumberPendingAlbumParams struct {
 	Base         string
 	UserID       pgtype.UUID
+	DocumentIds  []pgtype.UUID
 	MediaGroupID pgtype.Text
 }
 
-// Titles the still-pending documents of one album "base (1)", "base (2)", ... in
-// arrival order (the order of ListPendingByMediaGroup).
+// Titles the listed documents of one album that are still pending "base (1)",
+// "base (2)", ... in the order of the list.
 func (q *Queries) NumberPendingAlbum(ctx context.Context, arg NumberPendingAlbumParams) error {
-	_, err := q.db.Exec(ctx, numberPendingAlbum, arg.Base, arg.UserID, arg.MediaGroupID)
+	_, err := q.db.Exec(ctx, numberPendingAlbum,
+		arg.Base,
+		arg.UserID,
+		arg.DocumentIds,
+		arg.MediaGroupID,
+	)
 	return err
 }
 
@@ -1256,6 +1292,59 @@ func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocum
 		return nil, err
 	}
 	return items, nil
+}
+
+const renewPending = `-- name: RenewPending :one
+update documents
+set media_group_id = coalesce($1, media_group_id),
+    created_at     = greatest(created_at, now()),
+    updated_at     = now()
+where id = $2
+  and user_id = $3
+  and status = 'pending'
+returning id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
+`
+
+type RenewPendingParams struct {
+	MediaGroupID pgtype.Text
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+}
+
+// Restarts the wait of a pending document that was sent again; without a new album
+// it stays in its own. MovePendingAlbum may have given it a later place already.
+func (q *Queries) RenewPending(ctx context.Context, arg RenewPendingParams) (Document, error) {
+	row := q.db.QueryRow(ctx, renewPending, arg.MediaGroupID, arg.ID, arg.UserID)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Status,
+		&i.Category,
+		&i.Title,
+		&i.TgFileID,
+		&i.TgFileUniqueID,
+		&i.RemoteID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.BackupStatus,
+		&i.StatusMessageID,
+		&i.FileSize,
+		&i.MimeType,
+		&i.MediaGroupID,
+		&i.SyncStatus,
+		&i.SyncReason,
+		&i.MetaVersion,
+		&i.ContentDirty,
+		&i.PageCount,
+		&i.ImageWidth,
+		&i.ImageHeight,
+		&i.BackupReason,
+		&i.BackupProvider,
+		&i.BackupAccount,
+	)
+	return i, err
 }
 
 const replaceDocumentContent = `-- name: ReplaceDocumentContent :one

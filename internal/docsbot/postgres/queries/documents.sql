@@ -513,18 +513,48 @@ where user_id = @user_id
   and id = any(@document_ids::uuid[]);
 
 -- name: NumberPendingAlbum :exec
--- Titles the still-pending documents of one album "base (1)", "base (2)", ... in
--- arrival order (the order of ListPendingByMediaGroup).
+-- Titles the listed documents of one album that are still pending "base (1)",
+-- "base (2)", ... in the order of the list.
 update documents d
 set title = @base::text || ' (' || n.num || ')'
-from (select a.id, row_number() over (order by a.created_at, a.id) as num
-      from documents a
+from (select a.id, row_number() over (order by o.ord) as num
+      from unnest(@document_ids::uuid[]) with ordinality as o (id, ord)
+               join documents a on a.id = o.id
       where a.user_id = @user_id
         and a.media_group_id = @media_group_id
         and a.status = 'pending') n
 where d.id = n.id
   and d.user_id = @user_id
   and d.status = 'pending';
+
+-- name: MovePendingAlbum :exec
+-- The still-pending documents of one album join another, and their wait for a
+-- category starts over. created_at is their order, and now() is one value for the
+-- whole transaction: the microseconds keep them apart.
+update documents d
+set media_group_id = @to_group,
+    created_at     = now() + n.num * interval '1 microsecond',
+    updated_at     = now()
+from (select a.id, row_number() over (order by a.created_at, a.id) as num
+      from documents a
+      where a.user_id = @user_id
+        and a.media_group_id = @from_group
+        and a.status = 'pending') n
+where d.id = n.id
+  and d.user_id = @user_id
+  and d.status = 'pending';
+
+-- name: RenewPending :one
+-- Restarts the wait of a pending document that was sent again; without a new album
+-- it stays in its own. MovePendingAlbum may have given it a later place already.
+update documents
+set media_group_id = coalesce(sqlc.narg(media_group_id), media_group_id),
+    created_at     = greatest(created_at, now()),
+    updated_at     = now()
+where id = @id
+  and user_id = @user_id
+  and status = 'pending'
+returning *;
 
 -- name: UserIntakeStats :one
 -- One round trip for the intake limits, run by Admit under the owner lock:

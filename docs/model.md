@@ -66,7 +66,7 @@
 | `pending` → удалён | Не сохранён за 24 ч; оригинал вошёл в доставленный [PDF из альбома](flows/files-saving.md#pdf-из-альбома); удаление данных | `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` → `DeletePendingAlbumDocuments`; `DeleteUserData` |
 | `saved` → удалён | Удаление документа; удаление данных | `Service.Delete` → `DeleteDocument`; `DeleteUserData` |
 
-- Повторный файл с тем же `tg_file_unique_id` строку не создаёт (`on conflict do nothing`).
+- Повторный файл с тем же `tg_file_unique_id` строку не создаёт (`on conflict do nothing`). У `pending` он обновляет `created_at` и может сменить `media_group_id` ([зачем](flows/files-saving.md#сохранение-и-выгрузка)); `saved` не меняет.
 - Сохранение и обе очистки перепроверяют `pending` под блокировкой строки. Из двух нажатий категории сработает одно; сохранённый документ очистка не тронет, а для удалённого не появится задача загрузки.
 
 ### `documents.backup_status`
@@ -174,7 +174,7 @@ stateDiagram-v2
 
 | Что | Срок | Кто удаляет |
 |---|---|---|
-| Документы без категории | 24 ч с создания | `purge_pending` |
+| Документы без категории | 24 ч с последней отправки файла (`created_at`) | `purge_pending` |
 | Статус-сообщения | 24 ч после закрытия; дольше, пока в них есть `failed`, доступный для повтора: «Повторить загрузку» ищет строку. Незакрытые по сроку не удаляются | `purge_pending` |
 | Мягко удалённые пользователи | сутки: так обещает политика конфиденциальности (`internal/docsbot/web/templates/privacy.html`) | `purge_users`, остатки данных — каскадом |
 | `events`, `feedback_messages` | 180 дней | `purge_users` |

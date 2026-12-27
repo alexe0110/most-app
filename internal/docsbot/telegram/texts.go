@@ -95,9 +95,13 @@ const (
 	textAlbumHead       = "<b>%d %s</b>"
 	textAlbumDuplicates = "Уже есть в твоих документах: %d"
 	textAlbumRefused    = "Не принял: %d" // the reason is a message of its own
+	textAlbumFailed     = "Не сохранил из-за сбоя: %d. Пришли альбом ещё раз."
 	textAlbumChoice     = "Собрать фото в один PDF или сохранить каждое как отдельный документ?"
-	textGroupTooLarge   = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
-	textAlreadySaved    = "Уже есть в твоих документах."                      // heads the card of a file sent again
+	// textAlbumChoiceNew: some photos of the album were saved before; they are in
+	// textAlbumDuplicates above.
+	textAlbumChoiceNew = "Собрать новые фото в один PDF или сохранить каждое как отдельный документ? Уже сохранённые в PDF не войдут."
+	textGroupTooLarge  = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
+	textAlreadySaved   = "Уже есть в твоих документах."                      // heads the card of a file sent again
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
 	// textChangeCategory follows the title while the category picker replaces the card.

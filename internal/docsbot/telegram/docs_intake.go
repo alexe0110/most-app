@@ -80,13 +80,16 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	chatID := u.Message.Chat.ID
 	rep, err := d.svc.Receive(ctx, in)
-	if err != nil {
-		d.fail(ctx, b, chatID, "receive document", err)
+	if in.MediaGroupID != "" {
+		if err != nil {
+			d.logError(ctx, "receive document", err) // the album's one message tells the user
+		}
+		d.logReceived(ctx, user, rep)
+		d.collectAlbum(ctx, b, u.Message, in, rep)
 		return
 	}
-	if in.MediaGroupID != "" {
-		d.logReceived(ctx, user, rep)
-		d.collectAlbum(ctx, b, u.Message, rep, in)
+	if err != nil {
+		d.fail(ctx, b, chatID, "receive document", err)
 		return
 	}
 	switch r := rep.(type) {

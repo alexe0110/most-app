@@ -38,6 +38,8 @@ type FakeRepo struct {
 	EventsErr         error                            // returned by Record and RecordStart when set
 	CountSavedErr     error                            // returned by CountSaved when set
 	NumberErr         error                            // returned by NumberPendingAlbum when set
+	PendingAlbumErr   error                            // returned by PendingByMediaGroup when set
+	AdmitErrs         map[string]error                 // returned by Admit for a file, by its unique id
 	DiscardAlbumErr   error                            // returned by DeletePendingAlbumDocuments when set
 	Started           map[docsbot.UserID]bool          // users with a recorded start event
 	Feedbacks         []FeedbackEntry                  // recorded feedback requests, in order
@@ -74,14 +76,7 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 		d.ID = docsbot.DocumentID(fmt.Sprintf("doc-%d", r.seq))
 	}
 	if d.CreatedAt.IsZero() {
-		// Like the column default now(), but strictly increasing so that sorting
-		// by creation time is deterministic on a coarse clock.
-		now := time.Now()
-		if !now.After(r.lastCreated) {
-			now = r.lastCreated.Add(time.Nanosecond)
-		}
-		r.lastCreated = now
-		d.CreatedAt = now
+		d.CreatedAt = r.nowLocked()
 	}
 	if d.BackupStatus == "" {
 		d.BackupStatus = docsbot.BackupNone
@@ -95,6 +90,17 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 	}
 	r.Docs[d.ID] = d
 	return d
+}
+
+// nowLocked is like the database's now(), but strictly increasing so that sorting
+// by creation time is deterministic on a coarse clock. The caller holds mu.
+func (r *FakeRepo) nowLocked() time.Time {
+	now := time.Now()
+	if !now.After(r.lastCreated) {
+		now = r.lastCreated.Add(time.Nanosecond)
+	}
+	r.lastCreated = now
+	return now
 }
 
 func (r *FakeRepo) DocumentByFileUniqueID(_ context.Context, user docsbot.UserID, uid string) (docsbot.Document, error) {
@@ -121,6 +127,14 @@ func (r *FakeRepo) DocumentByID(_ context.Context, user docsbot.UserID, id docsb
 func (r *FakeRepo) PendingByMediaGroup(_ context.Context, user docsbot.UserID, group string) ([]docsbot.Document, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.PendingAlbumErr != nil {
+		return nil, r.PendingAlbumErr
+	}
+	return r.pendingAlbumLocked(user, group), nil
+}
+
+// pendingAlbumLocked is PendingByMediaGroup for callers already holding r.mu.
+func (r *FakeRepo) pendingAlbumLocked(user docsbot.UserID, group string) []docsbot.Document {
 	var out []docsbot.Document
 	for _, d := range r.Docs {
 		if d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
@@ -128,7 +142,7 @@ func (r *FakeRepo) PendingByMediaGroup(_ context.Context, user docsbot.UserID, g
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out, nil
+	return out
 }
 
 func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot.UserID, group string, offered []docsbot.DocumentID) (int, error) {
@@ -154,29 +168,20 @@ func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot
 	return n, nil
 }
 
-func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string) error {
+func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string, ordered []docsbot.DocumentID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.NumberErr != nil {
 		return r.NumberErr
 	}
-	var ids []docsbot.DocumentID
-	for id, d := range r.Docs {
-		if d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
-			ids = append(ids, id)
+	n := 0
+	for _, id := range ordered {
+		d, ok := r.Docs[id]
+		if ok && d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
+			n++
+			d.Title = fmt.Sprintf("%s (%d)", base, n)
+			r.Docs[id] = d
 		}
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		a, b := r.Docs[ids[i]], r.Docs[ids[j]]
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	})
-	for n, id := range ids {
-		d := r.Docs[id]
-		d.Title = fmt.Sprintf("%s (%d)", base, n+1)
-		r.Docs[id] = d
 	}
 	return nil
 }

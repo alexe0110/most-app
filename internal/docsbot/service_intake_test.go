@@ -47,19 +47,19 @@ func TestService_TitleAlbum(t *testing.T) {
 	tests := []struct {
 		name    string
 		caption string
-		want    []string // titles in arrival order
+		want    []string // titles in arrival order; the numbers follow the given one: c, a, b
 		other   string   // title of the document of another album
 	}{
-		{"numbered in arrival order", "Отпуск", []string{"Отпуск (1)", "Отпуск (2)", "Отпуск (3)"}, "keep"},
-		{"caption is normalized", "  Отпуск\n2026 ", []string{"Отпуск 2026 (1)", "Отпуск 2026 (2)", "Отпуск 2026 (3)"}, "keep"},
+		{"numbered in the given order", "Отпуск", []string{"Отпуск (2)", "Отпуск (3)", "Отпуск (1)"}, "keep"},
+		{"caption is normalized", "  Отпуск\n2026 ", []string{"Отпуск 2026 (2)", "Отпуск 2026 (3)", "Отпуск 2026 (1)"}, "keep"},
 		{"blank caption changes nothing", " \n ", []string{"a", "b", "c"}, "keep"},
 		{
 			"long caption leaves room for the number",
 			strings.Repeat("я", docsbot.MaxTitleRunes+10),
 			[]string{
-				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (1)",
 				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (2)",
 				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (3)",
+				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (1)",
 			},
 			"keep",
 		},
@@ -76,7 +76,7 @@ func TestService_TitleAlbum(t *testing.T) {
 			saved := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, MediaGroupID: "alb", Title: "saved"})
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption))
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption, []docsbot.DocumentID{other.ID, ids[2], saved.ID, ids[0], ids[1]}))
 
 			var got []string
 			for _, id := range ids {
@@ -94,7 +94,7 @@ func TestService_TitleAlbum_failureIsReturned(t *testing.T) {
 	repo.NumberErr = errors.New("db down")
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск"), repo.NumberErr)
+	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск", []docsbot.DocumentID{"a"}), repo.NumberErr)
 }
 
 func TestService_ChooseCategoryGroup_parallelTapsSaveOnce(t *testing.T) {
@@ -254,17 +254,16 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
-			var first docsbot.DocumentID
+			var ids []docsbot.DocumentID
 			for _, uid := range []string{"p1", "p2", "p3"} {
 				in := intakeFile(uid)
 				in.MediaGroupID = "album-1"
 				rep, err := svc.Receive(t.Context(), in)
 				require.NoError(t, err)
-				if first == "" {
-					first = rep.(docsbot.NeedCategory).Doc.ID
-				}
+				ids = append(ids, rep.(docsbot.NeedCategory).Doc.ID)
 			}
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск"))
+			first := ids[0]
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск", ids))
 			// A pending document of another album and of another user stay untouched.
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "album-2", TgFileUniqueID: "x"})
 			foreign := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusPending, MediaGroupID: "album-1", TgFileUniqueID: "y"})
@@ -368,7 +367,8 @@ func TestService_Receive_duplicateAndDeleteSemantics(t *testing.T) {
 
 	again, err := svc.Receive(ctx, intakeFile("dup"))
 	require.NoError(t, err)
-	require.Equal(t, docsbot.NeedCategory{Doc: pending}, again, "pending file re-asks the category")
+	require.Equal(t, pending.ID, again.(docsbot.NeedCategory).Doc.ID, "pending file re-asks the category")
+	require.True(t, again.(docsbot.NeedCategory).Doc.CreatedAt.After(pending.CreatedAt), "and its wait starts over")
 
 	_, err = svc.ChooseCategory(ctx, user, pending.ID, docsbot.CatOther)
 	require.NoError(t, err)

@@ -142,12 +142,14 @@ func TestAdmit_racesForTheLastSlot(t *testing.T) {
 func TestAdmit_waitsForConflictingWriters(t *testing.T) {
 	tests := []struct {
 		name   string
-		hold   string // run in the open transaction: $1 is the user, $2 an existing document
+		hold   string // run in the open transaction: $1 is the user, $2 the existing document, file "old"
 		commit bool
+		file   string // sent meanwhile
 		want   docsbot.AdmissionOutcome
 	}{
-		{"owner lock", `select from users where id = $1::uuid and $2::uuid is not null for no key update`, false, docsbot.AdmissionCreated},
-		{"same file given to another document", `update documents set tg_file_unique_id = 'new' where user_id = $1::uuid and id = $2::uuid`, true, docsbot.AdmissionDuplicate},
+		{"owner lock", `select from users where id = $1::uuid and $2::uuid is not null for no key update`, false, "new", docsbot.AdmissionCreated},
+		{"same file given to another document", `update documents set tg_file_unique_id = 'new' where user_id = $1::uuid and id = $2::uuid`, true, "new", docsbot.AdmissionDuplicate},
+		{"purge of the pending file sent again", `delete from documents where user_id = $1::uuid and id = $2::uuid`, true, "old", docsbot.AdmissionCreated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,7 +177,7 @@ func TestAdmit_waitsForConflictingWriters(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				adm, err := repo.Admit(ctx, sent(a, "new"), openLimits())
+				adm, err := repo.Admit(ctx, sent(a, tt.file), openLimits())
 				done <- result{adm, err}
 			}()
 			waitBlockedBy(t, pool, tx.Conn().PgConn().PID())
@@ -191,6 +193,91 @@ func TestAdmit_waitsForConflictingWriters(t *testing.T) {
 			if tt.want == docsbot.AdmissionDuplicate {
 				require.Equal(t, existing.ID, got.adm.Doc.ID)
 			}
+		})
+	}
+}
+
+// part is one received file of a scenario; group is "" for a file sent alone.
+type part struct{ unique, group string }
+
+// Sending a file that still waits for its category asks about it again: the wait
+// starts over, and the picker of the album it came with last covers it and
+// everything that waited with it.
+func TestAdmit_pendingFileSentAgain(t *testing.T) {
+	tests := []struct {
+		name   string
+		before []part // 23 hours old
+		saved  string // of them, already categorized
+		again  []part
+		want   map[string][]string // pending files by group
+		fresh  []string            // files whose wait started over
+	}{
+		{"alone", []part{{"a", ""}, {"b", ""}}, "", []part{{"a", ""}}, map[string][]string{"": {"b", "a"}}, []string{"a"}},
+		{"three files as an album", []part{{"a", ""}, {"b", ""}, {"c", ""}}, "", []part{{"a", "B"}, {"b", "B"}, {"c", "B"}},
+			map[string][]string{"B": {"a", "b", "c"}}, []string{"a", "b", "c"}},
+		{"one file of an album alone", []part{{"a", "A"}, {"b", "A"}}, "", []part{{"b", ""}}, map[string][]string{"A": {"a", "b"}}, []string{"b"}},
+		{"the same album", []part{{"a", "A"}, {"b", "A"}}, "", []part{{"a", "B"}, {"b", "B"}}, map[string][]string{"B": {"a", "b"}}, []string{"a", "b"}},
+		{"albums overlap", []part{{"a", "A"}, {"b", "A"}, {"c", "A"}}, "", []part{{"b", "B"}, {"d", "B"}},
+			map[string][]string{"B": {"a", "b", "c", "d"}}, []string{"a", "b", "c", "d"}},
+		{"an album of two others", []part{{"a", "A"}, {"b", "A"}, {"c", "C"}, {"d", "C"}}, "", []part{{"a", "B"}, {"c", "B"}},
+			map[string][]string{"B": {"a", "b", "c", "d"}}, []string{"a", "b", "c", "d"}},
+		{"a saved part stays where it is", []part{{"a", "A"}, {"b", "A"}, {"c", "A"}}, "a", []part{{"a", "B"}, {"b", "B"}},
+			map[string][]string{"B": {"b", "c"}}, []string{"b", "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			repo := newAdapters(pool, noJobs{})
+			user := docsbot.UserID(makeUser(t, repo, 940).ID.String())
+			stranger := docsbot.UserID(makeUser(t, repo, 941).ID.String())
+			ctx := t.Context()
+			ids := map[string]docsbot.DocumentID{}
+			for _, p := range tt.before {
+				ids[p.unique] = albumDoc(t, repo, user, p.group, p.unique).ID
+			}
+			foreign := albumDoc(t, repo, stranger, "A", "a")
+			if tt.saved != "" {
+				mustSave(t, repo, user, ids[tt.saved], docsbot.CatOther)
+			}
+			_, err := pool.Exec(ctx, `update documents set created_at = created_at - interval '23 hours', updated_at = updated_at - interval '23 hours'`)
+			require.NoError(t, err)
+			dayOld := time.Now().Add(-22 * time.Hour)
+
+			for _, p := range tt.again {
+				in := sent(user, p.unique)
+				in.MediaGroupID = p.group
+				adm, err := repo.Admit(ctx, in, openLimits())
+				require.NoError(t, err)
+				if known, ok := ids[p.unique]; ok {
+					require.Equal(t, docsbot.AdmissionDuplicate, adm.Outcome)
+					require.Equal(t, known, adm.Doc.ID)
+				}
+				require.Equal(t, backupOf(t, repo, user, adm.Doc.ID), adm.Doc, "the answer is the document as stored")
+			}
+
+			got, fresh := map[string][]string{}, []string(nil)
+			rows, err := pool.Query(ctx, `select tg_file_unique_id, coalesce(media_group_id, ''), created_at from documents
+				where user_id = $1::uuid and status = 'pending' order by created_at, id`, string(user))
+			require.NoError(t, err)
+			for rows.Next() {
+				var unique, group string
+				var created time.Time
+				require.NoError(t, rows.Scan(&unique, &group, &created))
+				got[group] = append(got[group], unique)
+				if created.After(dayOld) {
+					fresh = append(fresh, unique)
+				}
+			}
+			require.NoError(t, rows.Err())
+			require.Equal(t, tt.want, got)
+			require.ElementsMatch(t, tt.fresh, fresh)
+			if tt.saved != "" {
+				kept := backupOf(t, repo, user, ids[tt.saved])
+				require.Equal(t, "A", kept.MediaGroupID)
+				require.True(t, kept.CreatedAt.Before(dayOld), "a saved document is not touched")
+			}
+			require.Equal(t, "A", backupOf(t, repo, stranger, foreign.ID).MediaGroupID, "another user's album is untouched")
+			require.True(t, backupOf(t, repo, stranger, foreign.ID).CreatedAt.Before(dayOld))
 		})
 	}
 }

@@ -14,7 +14,10 @@ type Repo interface {
 	// limits, in one transaction under the owner's row lock, so parallel sends
 	// of one user are decided one at a time. A file the user already has is
 	// AdmissionDuplicate with that document, whatever the limits; otherwise
-	// limits.Verdict decides. ErrNotFound if the user has no active row.
+	// limits.Verdict decides. If that document is still pending, its wait for a
+	// category starts over (CreatedAt), and a file of an album moves it to that
+	// album, along with whatever was pending in the album it had before.
+	// ErrNotFound if the user has no active row.
 	Admit(ctx context.Context, in IncomingFile, limits IntakeLimits) (Admission, error)
 	// DocumentByFileUniqueID returns the user's document for this Telegram
 	// file, or ErrNotFound.
@@ -26,9 +29,9 @@ type Repo interface {
 	// DeletePendingAlbumDocuments removes only the specified pending originals
 	// in the user's album and returns the number removed.
 	DeletePendingAlbumDocuments(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error)
-	// NumberPendingAlbum retitles the user's still-pending documents of one album to
-	// "base (1)", "base (2)", ... in arrival order, in one statement.
-	NumberPendingAlbum(ctx context.Context, user UserID, group, base string) error
+	// NumberPendingAlbum retitles those of the ordered documents that are still
+	// pending in the user's album to "base (1)", "base (2)", ..., in one statement.
+	NumberPendingAlbum(ctx context.Context, user UserID, group, base string, ordered []DocumentID) error
 	// PurgeStalePending deletes every user's pending documents created before
 	// olderThan and returns how many were removed.
 	PurgeStalePending(ctx context.Context, olderThan time.Time) (int, error)
