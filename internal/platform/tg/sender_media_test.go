@@ -23,6 +23,9 @@ func TestSender_media(t *testing.T) {
 		{"sendDocument", "caption", "cap", func(s Sender, ctx context.Context) (int, error) {
 			return s.TrySendDocument(ctx, 42, Document{Name: "secret name.pdf", Data: []byte("pdf")}, "cap")
 		}},
+		{"sendDocument", "parse_mode", "HTML", func(s Sender, ctx context.Context) (int, error) {
+			return s.TrySendDocument(ctx, 42, Document{Name: "secret name.pdf", Data: []byte("pdf")}, "<b>cap</b>", WithHTML())
+		}},
 		{"editMessageMedia", "media", `{"type":"photo","media":"attach://photo.png","caption":"cap"}`, func(s Sender, ctx context.Context) (int, error) {
 			return 0, s.TryEditPhoto(ctx, 42, 7, []byte("png"), "cap")
 		}},

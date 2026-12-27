@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
@@ -106,7 +107,7 @@ func copyNotes(card docsbot.Card) string {
 	case card.OtherAccount:
 		notes = append(notes, textCopyOtherAccount)
 	}
-	text := iconCloud.tag() + " " + fmt.Sprintf(title, cloud.Loc) + "\n\n"
+	text := emoji.Cloud.Tag() + " " + fmt.Sprintf(title, cloud.Loc) + "\n\n"
 	if len(notes) > 0 {
 		text += strings.Join(notes, "\n") + "\n\n"
 	}

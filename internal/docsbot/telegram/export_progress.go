@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -110,7 +111,7 @@ func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, 
 		msg += textExportLimited
 	}
 	kb := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{iconSend.on(models.InlineKeyboardButton{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)})},
+		{emoji.Send.On(models.InlineKeyboardButton{Text: btnExportRetry, CallbackData: docCB(actExportRetry, "", p.token)})},
 	}}
 	if p.canSkip() {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{

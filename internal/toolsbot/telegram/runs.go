@@ -47,16 +47,15 @@ func (s *dialogs) findOpen(user int64, token string) (draft, tap) {
 	return d, res
 }
 
-// turn shows another step of the open draft of token. msg is the message of the
-// button.
-func (s *dialogs) turn(user int64, token string, msg int, to step) (draft, tap) {
+// turn shows another step of the open draft of token.
+func (s *dialogs) turn(user int64, token string, to next) (draft, tap) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, res := s.findOpen(user, token)
 	if res != tapOK {
 		return draft{}, res
 	}
-	d.step, d.token, d.msg = to, tg.NewToken(), message{id: msg}
+	d.step, d.limit, d.token, d.msg = to.step, to.limit, tg.NewToken(), to.msg
 	s.put(user, d)
 	return d, tapOK
 }
@@ -101,10 +100,11 @@ func (s *dialogs) holds(user int64, token string) bool {
 	return res == tapOK
 }
 
-// next is what a finished operation leaves of its draft.
+// next is where a draft goes: to another step or after an operation.
 type next struct {
 	phase phase
 	step  step
+	limit int     // of stepFormat
 	msg   message // with the live buttons
 	pages int     // of the only file, if they have been counted
 }
@@ -121,7 +121,7 @@ func (s *dialogs) settle(user int64, token string, to next) (d draft, ok bool) {
 	if res != tapOK {
 		return draft{}, false
 	}
-	d.phase, d.step, d.msg = to.phase, to.step, to.msg
+	d.phase, d.step, d.limit, d.msg = to.phase, to.step, to.limit, to.msg
 	if to.phase == phaseOpen && to.step != stepInfo {
 		d.token = tg.NewToken()
 	}

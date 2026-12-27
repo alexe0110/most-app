@@ -81,8 +81,8 @@ func TestPDF_rotate(t *testing.T) {
 			require.Equal(t, []int{100, 120}, widths)
 			require.Equal(t, []int{degrees, degrees}, rotations)
 			require.Equal(t, "Файл 1-изменён.pdf", e.result().name)
-			require.Regexp(t, `^Готово: 2\x{a0}страницы, \d+\x{a0}КБ$`, e.result().text)
-			require.Equal(t, []string{"Ещё раз"}, labels(e.live()))
+			require.Regexp(t, `^<b>Готово</b>\nPDF · 2\x{a0}стр\. · \d+\x{a0}КБ$`, e.result().text)
+			require.Equal(t, []string{again}, labels(e.live()))
 			require.Equal(t, []string{"done"}, e.outcomes())
 		})
 	}
@@ -95,7 +95,7 @@ func TestPDF_merge(t *testing.T) {
 	e.send(e.pdf(1, 100, 110))
 	e.send(e.pdf(2, 120))
 	e.send(e.pdf(2, 120))
-	require.Contains(t, e.live().text, "Склею 3\u00a0файла в том порядке")
+	require.Contains(t, e.live().text, "<b>Склею 3\u00a0файла</b>\nВ том порядке")
 	require.Equal(t, []string{"Склеить", "Отмена"}, labels(e.live()))
 
 	e.tap("Склеить")
@@ -111,7 +111,7 @@ func TestPDF_mergeLimit(t *testing.T) {
 	for i := range 20 {
 		e.send(e.pdf(i+1, 100))
 	}
-	require.Contains(t, e.live().text, "Склею 20\u00a0файлов, больше за раз не возьму")
+	require.Contains(t, e.live().text, "<b>Склею 20\u00a0файлов</b>\nВ том порядке, в котором ты их прислал. Больше за раз не возьму.")
 
 	e.send(e.pdf(21, 100))
 
@@ -163,7 +163,7 @@ func TestDraft_oneKind(t *testing.T) {
 	e := newEnv(t, everythingOn()...)
 	e.send(e.pdf(1, 100))
 	e.send(e.picture(2, 20, 40))
-	require.Equal(t, []string{"PDF", "Отмена"}, labels(e.live()))
+	require.Equal(t, []string{toPDF, "Отмена"}, labels(e.live()))
 	e.send(e.file(3, "a.docx", "", fixture(t, "author.docx"), 0))
 	require.Equal(t, []string{"О файле", "Очистить метаданные", "Отмена"}, labels(e.live()))
 	e.send(e.file(4, "b.docx", "", fixture(t, "author.docx"), 0))

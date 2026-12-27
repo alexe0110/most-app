@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -31,7 +32,7 @@ func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
 			rows := categoryKeyboard(tt.action, "d1").InlineKeyboard
 			if tt.inbox {
 				require.Len(t, rows[0], 1)
-				require.Equal(t, iconInbox.on(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: "d:" + tt.action + ":d1:inbox"}), rows[0][0])
+				require.Equal(t, emoji.Inbox.On(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: "d:" + tt.action + ":d1:inbox"}), rows[0][0])
 				rows = rows[1:]
 			}
 			require.Len(t, rows, 6)

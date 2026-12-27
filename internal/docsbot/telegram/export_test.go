@@ -2,15 +2,13 @@ package telegram
 
 import (
 	"encoding/json"
-	"log/slog"
 	"slices"
 	"testing"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
-	"github.com/alexe0110/most-app/internal/platform/tg"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // Texts shared with the external tests: they assert on the same constants the bot
@@ -140,17 +138,9 @@ const (
 // IconChatID and TagBell are icons as a screen carries them: the id on a button
 // and the tag in a text.
 var (
-	IconChatID = mostEmoji[iconChat].id
-	TagBell    = iconBell.tag()
+	IconChatID = emoji.Chat.On(models.InlineKeyboardButton{}).IconCustomEmojiID
+	TagBell    = emoji.Bell.Tag()
 )
-
-// Screens is the adapter's way out on its own.
-type Screens = screens
-
-// NewScreens makes one over b.
-func NewScreens(b *bot.Bot, log *slog.Logger, customEmoji bool) Screens {
-	return screens{Sender: tg.NewSender(b, log), plain: !customEmoji}
-}
 
 // Glyphs is a screen's text with ordinary emoji in place of the custom ones.
 func Glyphs(text string) string { return glyphs(text) }

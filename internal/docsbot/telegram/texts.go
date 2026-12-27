@@ -41,7 +41,7 @@ const (
 
 // Core flow texts.
 const (
-	// textStart greets a user without documents: iconFolder, iconClip.
+	// textStart greets a user without documents: emoji.Folder, emoji.Clip.
 	textStart = "%s <b>Most Files</b>\n" +
 		"Сохраняй документы в Telegram и находи их по названию.\n\n" +
 		"<blockquote>%s <b>Пришли фото или файл</b>\n" +
@@ -50,7 +50,7 @@ const (
 	// textStartInline answers ?start=inline when inline mode is already on: %s = bot username.
 	textStartInline = "Набери @%s и слово из названия в любом чате — я покажу документы, выбери нужный, и он отправится в этот чат."
 	// textStartToolsSave answers ?start=tools_save, the way here from Most Tools:
-	// iconInbox. The bot cannot see what the user has in the other chat.
+	// emoji.Inbox. The bot cannot see what the user has in the other chat.
 	textStartToolsSave = "%s <b>Сохранить файл из Most Tools</b>\n\n" +
 		"Сам я его не вижу: файлы между ботами не переходят.\n\n" +
 		"Перешли готовый файл из чата с Most Tools сюда или пришли его заново. " +
@@ -204,7 +204,7 @@ const (
 	// copies it.
 	textYandexFile = "Файл <code>%s</code> в папке «%s»."
 
-	// The screen about a copy that the bot does not change, after iconCloud: its
+	// The screen about a copy that the bot does not change, after emoji.Cloud: its
 	// title, what is not certain, the file, what the bot leaves as it is.
 	textCopyTitle        = "<b>Копия %s</b>"            // Loc
 	textCopyTitleUnknown = "<b>Где искать копию %s</b>" // Loc; the upload may have landed or not
@@ -331,7 +331,7 @@ const (
 	textExportExpired      = "Место остановки больше недоступно — возможно, бот перезапустился. Начни заново командой /export."
 	textExportNoMore       = "Больше присылать нечего — остальные документы уже удалены."
 
-	// textDeleteDataPrompt comes after iconTrash: %s = confirmWord.
+	// textDeleteDataPrompt comes after emoji.Trash: %s = confirmWord.
 	textDeleteDataPrompt = "<b>Удалить все твои данные?</b>\n" +
 		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n" +
 		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n" +
@@ -352,14 +352,14 @@ const (
 // Inline button labels for the core flow.
 const (
 	btnConnectCloud   = "Подключить %s" // cloudName.Nom; one cloud per row
-	btnCardSend       = "Прислать файл" // under iconSend
+	btnCardSend       = "Прислать файл" // under emoji.Send
 	btnCardOpenFolder = "Открыть папку" // the folder of a document on Yandex Disk
 	btnCardMore       = "Ещё"
 	btnFindCopy       = "Как найти копию"   // on a card that asks to check the copy by hand
 	btnCopy           = "Копия в облаке"    // in «Ещё»
 	btnBack           = "Назад"             // to the screen before
 	btnPickCategory   = "Выбрать категорию" // on the card of a document in «Входящие»
-	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under iconFolder
+	btnOpenFolder     = "Папка %s"          // cloudName.Loc, under emoji.Folder
 	btnToList         = "К списку"
 	btnToCard         = "К документу"
 	btnRetryUpload    = "Повторить загрузку" // with a count for several documents
@@ -367,7 +367,7 @@ const (
 	btnRetrySync      = "Повторить обновление"
 	btnRename         = "Переименовать"
 	btnChangeCat      = "Категория"
-	btnToInbox        = "Во входящие" // under iconInbox
+	btnToInbox        = "Во входящие" // under emoji.Inbox
 	btnDelete         = "Удалить документ"
 	btnDeleteYes      = "Да, удалить"
 	btnCancel         = "Отмена"
@@ -380,12 +380,12 @@ const (
 	btnDisconnect     = "Отключить %s" // cloudName.Nom
 	btnDisconnectYes  = "Да, отключить"
 	btnContinue       = "Продолжить"
-	btnExportAll      = "Прислать все документы" // under iconSend, as the rest of the export
+	btnExportAll      = "Прислать все документы" // under emoji.Send, as the rest of the export
 	btnExportRetry    = "Продолжить экспорт"
 	btnExportSkip     = "Пропустить документ"
 	btnExportMore     = "Прислать ещё %d"        // the next page's size
-	btnDeleteData     = "Удалить мои данные"     // under iconTrash
-	btnFeedback       = "Написать разработчикам" // under iconChat
+	btnDeleteData     = "Удалить мои данные"     // under emoji.Trash
+	btnFeedback       = "Написать разработчикам" // under emoji.Chat
 	btnReportProblem  = "Сообщить о проблеме"
 )
 
@@ -502,7 +502,7 @@ const (
 
 // /help and its topics (HTML).
 const (
-	// textHelp: iconHelp, iconSearch, iconInbox.
+	// textHelp: emoji.Help, emoji.Search, emoji.Inbox.
 	textHelp = "%s <b>Помощь</b>\n\n" +
 		"%s <b>Найти документ</b>\n" +
 		"Напиши часть названия или категорию. Например, «полис» или «страховки».\n" +
@@ -510,8 +510,8 @@ const (
 		"%s <b>Сохранить документ</b>\n" +
 		"Пришли файл и выбери категорию."
 
-	// textHelpExpiry: iconCal, an example date, the leads (textHelpLead*),
-	// iconBell, the time of a reminder and its zone.
+	// textHelpExpiry: emoji.Cal, an example date, the leads (textHelpLead*),
+	// emoji.Bell, the time of a reminder and its zone.
 	textHelpExpiry = "%s <b>Сроки и напоминания</b>\n\n" +
 		"Открой документ и нажми «Ещё» → «Указать срок». Введи дату, например %s.\n\n" +
 		"Могу напомнить %s.\n\n" +
@@ -522,17 +522,17 @@ const (
 	textHelpLeadOnDay = "в день срока"
 	textListOr        = " или " // before the last of a list
 
-	// textHelpCloud: iconCloud, the clouds one can connect (cloudName.Nom),
+	// textHelpCloud: emoji.Cloud, the clouds one can connect (cloudName.Nom),
 	// docsbot.MaxDriveBytes in MB.
 	textHelpCloud = "%s <b>Копии в облаке</b>\n\n" +
 		"Документы хранятся в Telegram. Если нужны ещё и копии, подключи %s: новые документы буду загружать туда сам.\n\n" +
 		"Одновременно работает одно облако. Если его отключить, загруженные файлы останутся на месте.\n\n" +
 		"Файлы больше %d\u00A0МБ в облако не загружаю."
-	// textHelpPDF: iconFile.
+	// textHelpPDF: emoji.File.
 	textHelpPDF = "%s <b>Работа с PDF</b>\n\n" +
 		"Соберу PDF из фото, склею несколько PDF, поверну страницы, оставлю или уберу лишние. Ещё могу сжать фото.\n\n" +
 		"Открой /convert и выбери, что сделать. Результат пришлю новым файлом."
-	// textHelpChats: iconSend; textInlineHow and textInlineWho follow.
+	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
 	textHelpChats = "%s <b>Отправка в другие чаты</b>"
 )
 
@@ -543,7 +543,7 @@ const (
 	btnToolsPDF   = "PDF"
 	btnToolsMeta  = "Метаданные"
 
-	// textTools: iconFile, btnCardSend. The links below it only open the other bot.
+	// textTools: emoji.File, btnCardSend. The links below it only open the other bot.
 	textTools = "%s <b>Most Tools</b>\n\n" +
 		"Это отдельный бот для разовой работы с файлами: сохранять их в документы не нужно.\n\n" +
 		"Файлы между ботами сами не переходят. Открой Most Tools кнопкой ниже и пришли файл туда. " +
@@ -670,7 +670,7 @@ const (
 	// textReminderDone: the reminder has been closed, or its time has come.
 	textReminderDone = "Время напоминания прошло."
 
-	// textReminderDue is the reminder itself, after iconBell. It names no
+	// textReminderDue is the reminder itself, after emoji.Bell. It names no
 	// document: the notification preview shows it outside the bot.
 	textReminderDue = "Подходит срок одного из документов. Открой, чтобы посмотреть."
 

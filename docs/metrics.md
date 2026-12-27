@@ -37,7 +37,7 @@ awk -v q=activation '/^-- name: /{f=($3==q)} f' docs/metrics.sql |
 |---|---|---|
 | Органика | нет, недопустимый или `inline` (кнопка над inline-результатами: навигация, не привлечение) | `(none)` |
 | Кампания | любой допустимый, например `ad_1`; ссылки раздаёт оператор | значение как есть |
-| Most Tools | `tools_save`: кнопка «В Most Files» под результатом | `tools_save`; только новые пользователи Most Files, как у всех источников |
+| Most Tools | `tools_save`: кнопка «Сохранить в Most Files» под результатом | `tools_save`; только новые пользователи Most Files, как у всех источников |
 | Сайт | `site` | недоступно: сайт ведёт на бота без payload, его посетители считаются органикой |
 | Реферал | `ref_…` | недоступно: бот таких ссылок не выдаёт |
 
@@ -150,7 +150,7 @@ awk -v q=activation '/^-- name: /{f=($3==q)} f' docs/metrics.sql |
 |---|---|---|
 | `file operation finished` | операция закончилась | `op`, `outcome` (`toolsbot.Outcome`), длительность, число файлов, размеры; `first_after_start_from=files` — у первого `done` пользователя в течение часа после ссылки из Most Files |
 | `started from another bot` | `/start` со [знакомой ссылкой](flows/handoff.md#правила), на каждый | `source=files`; `task`: `photo`, `pdf`, `meta`; `offered=false` — задача выключена, показан обычный `/start` |
-| `way to another bot asked` | нажата «В Most Files» | `target=files` |
+| `way to another bot asked` | нажата «Сохранить в Most Files» | `target=files` |
 
 - `done` — только когда Telegram подтвердил доставку файла или экрана «О файле».
 - Удачный подсчёт страниц перед вопросом о них — не операция и строки не даёт, неудачный — неудача `pdf_pages`.

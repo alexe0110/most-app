@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/handoff"
 )
 
@@ -41,7 +42,7 @@ func (d *docs) start(ctx context.Context, b *bot.Bot, u *models.Update) {
 // Tools. A /convert dialogue left open, often the one that led there, would take that
 // file for itself, so it ends.
 func (d *docs) startToolsSave(ctx context.Context, b *bot.Bot, m *models.Message) {
-	text := fmt.Sprintf(textStartToolsSave, iconInbox.tag())
+	text := fmt.Sprintf(textStartToolsSave, emoji.Inbox.Tag())
 	if d.albumPDFs.Leave(ctx, b, m.Chat.ID, m.From.ID) {
 		text += "\n\n" + textStartLeftConvert
 	}

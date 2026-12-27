@@ -1,15 +1,12 @@
 package telegram_test
 
 import (
-	"context"
-	"errors"
 	"html"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
@@ -24,168 +21,6 @@ var (
 	badEmojiInText   = apiFault(http.StatusBadRequest, "Bad Request: invalid custom emoji identifier specified")
 	badEmojiOnButton = apiFault(http.StatusBadRequest, `Bad Request: can't parse inline keyboard button: field "icon_custom_emoji_id" must be a valid Number`)
 )
-
-// iconButton is a keyboard with one button under a custom emoji.
-func iconButton() *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: "Написать", CallbackData: "d:fb:s", IconCustomEmojiID: telegram.IconChatID},
-	}}}
-}
-
-// Only a definite refusal because of a custom emoji is worth a second call, and
-// only one; after any other error the message may be delivered already.
-func TestScreens_plainRetry(t *testing.T) {
-	const plainText, plainLabel = "🔔 Полис", "💬 Написать"
-	tests := []struct {
-		name      string
-		faults    []string
-		noEmoji   bool // the screen carries no custom emoji
-		wantTries int
-		wantErr   func(error) bool // nil: success
-		wantLogs  []string         // levels of what Send and Edit log
-	}{
-		{name: "accepted", wantTries: 1},
-		{name: "bad id in the text", faults: []string{badEmojiInText}, wantTries: 2, wantLogs: []string{"WARN"}},
-		{name: "bad id on a button", faults: []string{badEmojiOnButton}, wantTries: 2, wantLogs: []string{"WARN"}},
-		{name: "emoji document refused", faults: []string{apiFault(400, "Bad Request: DOCUMENT_INVALID")}, wantTries: 2, wantLogs: []string{"WARN"}},
-		{name: "the plain form is refused too", faults: []string{badEmojiInText, badEmojiInText, badEmojiInText}, wantTries: 2,
-			wantErr: isBadRequest, wantLogs: []string{"WARN", "ERROR"}},
-		{name: "blocked before the plain form", faults: []string{badEmojiInText, apiFault(403, "Forbidden: bot was blocked by the user")}, wantTries: 2,
-			wantErr: tg.IsBlocked, wantLogs: []string{"WARN", "INFO"}},
-		{name: "no custom emoji to blame", faults: []string{apiFault(400, "Bad Request: DOCUMENT_INVALID")}, noEmoji: true, wantTries: 1,
-			wantErr: isBadRequest, wantLogs: []string{"ERROR"}},
-		{name: "another bad request", faults: []string{apiFault(400, "Bad Request: can't parse entities: unclosed start tag")}, wantTries: 1,
-			wantErr: isBadRequest, wantLogs: []string{"ERROR"}},
-		{name: "message gone", faults: []string{apiFault(400, "Bad Request: message to edit not found")}, wantTries: 1,
-			wantErr: tg.IsMessageGone, wantLogs: []string{"ERROR"}},
-		{name: "blocked", faults: []string{apiFault(403, "Forbidden: invalid custom emoji identifier")}, wantTries: 1,
-			wantErr: tg.IsBlocked, wantLogs: []string{"INFO"}},
-		{name: "rate limit", faults: []string{apiFault(429, "Too Many Requests: invalid custom emoji identifier")}, wantTries: 1,
-			wantErr: isRateLimit, wantLogs: []string{"ERROR"}},
-		{name: "server error", faults: []string{apiFault(500, "Internal Server Error: invalid custom emoji identifier")}, wantTries: 1,
-			wantErr: isUnknownOutcome, wantLogs: []string{"ERROR"}},
-		{name: "answer that is no JSON", faults: []string{"invalid custom emoji identifier"}, wantTries: 1,
-			wantErr: isUnknownOutcome, wantLogs: []string{"ERROR"}},
-		{name: "connection lost", faults: []string{faultDropped}, wantTries: 1,
-			wantErr: isUnknownOutcome, wantLogs: []string{"ERROR"}},
-	}
-	calls := []struct {
-		name string
-		try  func(context.Context, telegram.Screens, string, *models.InlineKeyboardMarkup) error
-		do   func(context.Context, telegram.Screens, string, *models.InlineKeyboardMarkup)
-	}{
-		{"send", func(ctx context.Context, s telegram.Screens, text string, kb *models.InlineKeyboardMarkup) error {
-			id, err := s.TrySend(ctx, 100, text, kb)
-			if err == nil && id != sentMessageID {
-				return errors.New("the message id is lost")
-			}
-			return err
-		}, func(ctx context.Context, s telegram.Screens, text string, kb *models.InlineKeyboardMarkup) {
-			s.Send(ctx, 100, text, kb)
-		}},
-		{"edit", func(ctx context.Context, s telegram.Screens, text string, kb *models.InlineKeyboardMarkup) error {
-			return s.TryEdit(ctx, 100, 7, text, kb)
-		}, func(ctx context.Context, s telegram.Screens, text string, kb *models.InlineKeyboardMarkup) {
-			s.Edit(ctx, 100, 7, text, kb)
-		}},
-	}
-	for _, call := range calls {
-		for _, tt := range tests {
-			t.Run(call.name+"/"+tt.name, func(t *testing.T) {
-				b, sent, _ := newBot(t)
-				var logs lockedBuffer
-				out := telegram.NewScreens(b, slog.New(slog.NewJSONHandler(&logs, nil)), true)
-				text, kb := telegram.TagBell+" Полис", iconButton()
-				if tt.noEmoji {
-					text, kb = "Полис", nil
-				}
-
-				sent.script(tt.faults...)
-				err := call.try(t.Context(), out, text, kb)
-
-				if tt.wantErr == nil {
-					require.NoError(t, err)
-				} else {
-					require.Error(t, err)
-					require.True(t, tt.wantErr(err), err)
-				}
-				tries := sent.attempts()
-				require.Len(t, tries, tt.wantTries)
-				require.Equal(t, text, tries[0].Get("text"))
-				if tt.wantTries == 2 {
-					require.Equal(t, plainText, tries[1].Get("text"))
-					require.Equal(t, "HTML", tries[1].Get("parse_mode"))
-					require.Contains(t, tries[1].Get("reply_markup"), `"text":"`+plainLabel+`"`)
-					require.NotContains(t, tries[1].Get("reply_markup"), "icon_custom_emoji_id")
-				}
-				require.Equal(t, max(tt.wantTries-1, 0), strings.Count(logs.String(), "\n"), "only the first refusal is logged, the caller owns the error")
-
-				logs = lockedBuffer{}
-				sent.script(tt.faults...)
-				call.do(t.Context(), out, text, kb)
-
-				require.Len(t, sent.attempts(), 2*tt.wantTries)
-				require.Equal(t, len(tt.wantLogs), strings.Count(logs.String(), "\n"), logs.String())
-				for _, level := range tt.wantLogs {
-					require.Equal(t, 1, strings.Count(logs.String(), `"level":"`+level+`"`), logs.String())
-				}
-			})
-		}
-	}
-}
-
-func isBadRequest(err error) bool { return errors.Is(err, bot.ErrorBadRequest) }
-
-func isRateLimit(err error) bool {
-	var limited *bot.TooManyRequestsError
-	return errors.As(err, &limited)
-}
-
-func isUnknownOutcome(err error) bool { return !tg.IsRefusal(err) }
-
-func TestScreens_unchangedEditIsSuccess(t *testing.T) {
-	b, sent, _ := newBot(t)
-	out := telegram.NewScreens(b, slog.New(slog.DiscardHandler), true)
-	unchanged := apiFault(http.StatusBadRequest, "Bad Request: message is not modified")
-	for _, faults := range [][]string{{unchanged}, {badEmojiInText, unchanged}} {
-		before := len(sent.attempts())
-		sent.script(faults...)
-
-		require.NoError(t, out.TryEdit(t.Context(), 100, 7, telegram.TagBell))
-		require.Len(t, sent.attempts(), before+len(faults))
-	}
-}
-
-// An edit without a keyboard says nothing about it, and one with a nil keyboard
-// removes it, in both forms of the screen.
-func TestScreens_keyboardOfAnEdit(t *testing.T) {
-	tests := []struct {
-		name string
-		kb   []*models.InlineKeyboardMarkup
-		want string // reply_markup, "" when the request has none
-	}{
-		{"none given", nil, ""},
-		{"nil removes", []*models.InlineKeyboardMarkup{nil}, `{"inline_keyboard":[]}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, customEmoji := range []bool{true, false} {
-				b, sent, _ := newBot(t)
-				if customEmoji {
-					sent.script(badEmojiInText)
-				}
-
-				telegram.NewScreens(b, slog.New(slog.DiscardHandler), customEmoji).Edit(t.Context(), 100, 7, telegram.TagBell, tt.kb...)
-
-				require.NotEmpty(t, sent.attempts())
-				for _, try := range sent.attempts() {
-					require.Equal(t, tt.want != "", try.Has("reply_markup"))
-					require.Equal(t, tt.want, try.Get("reply_markup"))
-				}
-			}
-		})
-	}
-}
 
 func TestSettings_customEmojiOnAndOff(t *testing.T) {
 	const icon = `"icon_custom_emoji_id"`

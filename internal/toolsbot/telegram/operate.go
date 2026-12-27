@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
@@ -45,20 +46,30 @@ func (h *handlers) onButton(ctx context.Context, b *bot.Bot, u *models.Update) {
 	case codeAgain:
 		h.onAgain(ctx, b, cq, token)
 	case codeBack:
-		h.onStep(ctx, b, cq, token, stepMenu)
+		h.onBack(ctx, b, cq, token)
 	case codeRotate:
-		h.onStep(ctx, b, cq, token, stepRotate)
+		h.onStep(ctx, b, cq, token, next{step: stepRotate})
+	case codeSize:
+		h.onStep(ctx, b, cq, token, next{step: stepSize})
+	case codeCustom:
+		h.onStep(ctx, b, cq, token, next{step: stepCustom})
+	case codeAsJPG:
+		h.onFormat(ctx, b, cq, convert.JPEG, token)
+	case codeAsPNG:
+		h.onFormat(ctx, b, cq, convert.PNG, token)
 	case codeKeep:
 		h.onAskPages(ctx, b, cq, token, stepKeep)
 	case codeDrop:
 		h.onAskPages(ctx, b, cq, token, stepDrop)
 	default:
-		a, known := actionOf(code)
-		if !known {
+		switch a, known := actionOf(code); {
+		case !known:
 			h.onDeadButton(ctx, b, u)
-			return
+		case a.op == toolsbot.OpCompress:
+			h.onSize(ctx, b, cq, a, token)
+		default:
+			h.onAction(ctx, b, cq, a, token)
 		}
-		h.onAction(ctx, b, cq, a, token)
 	}
 }
 
@@ -121,7 +132,7 @@ func (t task) job() toolsbot.Job {
 	}
 	return toolsbot.Job{
 		User: userKey(t.user), Operation: t.op, Files: ids,
-		MaxBytes: t.maxBytes, Degrees: t.degrees, Pages: t.pages,
+		MaxBytes: t.maxBytes, Format: t.format, Degrees: t.degrees, Pages: t.pages,
 	}
 }
 
@@ -144,12 +155,8 @@ func (h *handlers) deliver(ctx context.Context, b *bot.Bot, t task, res toolsbot
 	if repeatable {
 		token = t.draft.token
 	}
-	var opts []tg.MsgOpt
-	if kb := h.resultKeyboard(token); kb != nil {
-		opts = append(opts, tg.WithKeyboard(kb))
-	}
-	doc := tg.Document{Name: resultName(t.draft.files, t.op, res.Found.Type, time.Now()), Data: res.Data}
-	msg, err := h.out(b).TrySendDocument(ctx, t.draft.chat, doc, caption(t.action, res), opts...)
+	doc := tg.Document{Name: resultName(t.draft.files, t.action, res.Found.Type, time.Now()), Data: res.Data}
+	msg, err := h.out(b).TrySendDocument(ctx, t.draft.chat, doc, caption(t.action, res), tg.WithHTML(), tg.WithKeyboard(h.resultKeyboard(token)))
 	return delivered(message{id: msg, file: true}, repeatable, false, err)
 }
 
@@ -166,42 +173,54 @@ func delivered(msg message, live, cut bool, err error) (sent, error) {
 	return sent{}, fmt.Errorf("%w: %w", toolsbot.ErrDeliveryUnknown, err)
 }
 
-// report turns the progress message into the outcome and moves the draft on: a
-// finished one waits for a repeat, one whose file was looked into for its next action,
+// report tells the outcome in the progress message and moves the draft on: a finished
+// one waits for a repeat, one whose file was looked into for its next action,
 // and a failed one gets its actions back. live is the message of the result with
 // buttons, if there is one.
 func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live message, err error) {
 	d := t.draft
 	switch toolsbot.OutcomeOf(err) {
 	case toolsbot.OutcomeDone:
-		text := textDone
-		if t.op == toolsbot.OpFileInfo {
-			text = textDoneInfo
-		}
 		h.dialogs.settle(t.user, d.token, afterResult(t.op, live))
 		h.shown(ctx, b, t.user, d, live)
-		if d.msg.id != 0 { // no new message in its place: it would come below the result
-			h.out(b).Edit(ctx, d.chat, d.msg.id, text, tg.WithKeyboard(nil))
-		}
+		h.clearProgress(ctx, b, d)
 	case toolsbot.OutcomeCanceled:
 		h.dialogs.end(t.user, d.token)
 		h.show(ctx, b, d, textStopped, nil)
 	case toolsbot.OutcomeDeliveryUnknown:
 		if _, ok := h.dialogs.settle(t.user, d.token, afterResult(t.op, d.msg)); ok {
-			msg := h.show(ctx, b, d, textUnsure+" "+fmt.Sprintf(textUnsureAgain, btnAgain), oneButton(btnAgain, codeAgain, d.token))
+			msg := h.show(ctx, b, d, unsureText(fmt.Sprintf(partUnsureAgain, btnAgain)), oneButton(btnAgain, codeAgain, d.token))
 			h.shown(ctx, b, t.user, d, message{id: msg})
 			return
 		}
-		h.show(ctx, b, d, textUnsure+" "+textUnsureResend, nil)
+		h.show(ctx, b, d, unsureText(partUnsureResend), nil)
 	default:
-		text := failureText(t, err)
+		reason := failureText(t, err)
 		reopened, ok := h.dialogs.settle(t.user, d.token, next{phase: phaseOpen, step: stepMenu, msg: d.msg})
 		if !ok {
-			h.show(ctx, b, d, text+"\n\n"+textSendAgain, nil)
+			h.show(ctx, b, d, notDoneText(reason, textSendAgain), nil)
 			return
 		}
-		msg := h.show(ctx, b, reopened, text+"\n\n"+textChooseAgain, menuKeyboard(reopened, h.Svc.Operations()))
+		msg := h.show(ctx, b, reopened, notDoneText(reason, textChooseAgain), menuKeyboard(reopened, h.Svc.Operations()))
 		h.shown(ctx, b, t.user, reopened, message{id: msg})
+	}
+}
+
+// clearProgress removes the progress message once the result is in the chat: the result says
+// «Готово» itself. A message that cannot be deleted is rewritten; no new one takes its
+// place, for it would come below the result.
+func (h *handlers) clearProgress(ctx context.Context, b *bot.Bot, d draft) {
+	if d.msg.id == 0 {
+		return
+	}
+	out := h.out(b)
+	err := out.TryDelete(ctx, d.chat, d.msg.id)
+	if err != nil && !tg.IsRefusal(err) {
+		err = tg.PrivateAPIError("deleteMessage", err)
+	}
+	out.LogFailure(ctx, slog.LevelWarn, "delete telegram message", err)
+	if err != nil && !tg.IsBlocked(err) && !tg.IsMessageGone(err) {
+		out.Edit(ctx, d.chat, d.msg.id, textBelow, nil)
 	}
 }
 
@@ -219,7 +238,7 @@ func afterResult(op toolsbot.Operation, msg message) next {
 func (h *handlers) show(ctx context.Context, b *bot.Bot, d draft, text string, kb *models.InlineKeyboardMarkup) int {
 	if d.msg.id != 0 {
 		out := h.out(b)
-		err := out.TryEdit(ctx, d.chat, d.msg.id, text, tg.WithKeyboard(kb))
+		err := out.TryEdit(ctx, d.chat, d.msg.id, text, kb)
 		if err == nil {
 			return d.msg.id
 		}
@@ -228,7 +247,7 @@ func (h *handlers) show(ctx context.Context, b *bot.Bot, d draft, text string, k
 			return 0
 		}
 	}
-	return h.send(ctx, b, d.chat, text, tg.WithKeyboard(kb))
+	return h.send(ctx, b, d.chat, text, kb)
 }
 
 // onAgain brings the actions back for the files of a finished operation.

@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // expiryQuote (HTML) is a document's expiry, in force or over, with the reminder
@@ -18,10 +19,10 @@ func expiryQuote(r docsbot.Reminder) string {
 	if r.Expired {
 		until = textExpiryOver
 	}
-	text := fmt.Sprintf("%s <b>%s</b>", iconCal.tag(), fmt.Sprintf(until, formatDay(r.ExpiresOn)))
+	text := fmt.Sprintf("%s <b>%s</b>", emoji.Cal.Tag(), fmt.Sprintf(until, formatDay(r.ExpiresOn)))
 	if r.Ahead {
 		at := r.RemindAt
-		text += "\n" + iconBell.tag() + " " + fmt.Sprintf(textFactReminder, formatDay(docsbot.DateOf(at)), formatClock(at), zoneShort(at))
+		text += "\n" + emoji.Bell.Tag() + " " + fmt.Sprintf(textFactReminder, formatDay(docsbot.DateOf(at)), formatClock(at), zoneShort(at))
 	}
 	return "<blockquote>" + text + "</blockquote>"
 }
@@ -47,7 +48,7 @@ func renderReminder(card docsbot.Card) (string, *models.InlineKeyboardMarkup) {
 // opts is not empty.
 func renderLeads(id docsbot.DocumentID, date docsbot.Date, opts []docsbot.ReminderOption) (string, *models.InlineKeyboardMarkup) {
 	at := opts[0].At
-	text := iconBell.tag() + " " + fmt.Sprintf(textReminderLeads, formatDay(date), formatClock(at), zoneShort(at))
+	text := emoji.Bell.Tag() + " " + fmt.Sprintf(textReminderLeads, formatDay(date), formatClock(at), zoneShort(at))
 	rows := make([][]models.InlineKeyboardButton, 0, len(opts)+1)
 	for _, o := range opts {
 		rows = append(rows, []models.InlineKeyboardButton{{
@@ -87,7 +88,7 @@ func renderUpcoming(list []docsbot.UpcomingReminder) (string, *models.InlineKeyb
 	for i, label := range listLabels(upcoming, upcomingRunes) {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: docCB(actOpenCard, list[i].DocID, "u")}})
 	}
-	return iconCal.tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, toCatalogRow())}
+	return emoji.Cal.Tag() + " " + text, &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, toCatalogRow())}
 }
 
 // reminderDueKeyboard is the reminder's button: it opens the document's card,

@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/handoff"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
@@ -78,7 +79,7 @@ func renderTools(username string, entry docsbot.EventEntry) (string, *models.Inl
 	if entry == docsbot.ToolsFromHelp {
 		back = docCB(actHelp, "", helpPDF)
 	}
-	return fmt.Sprintf(textTools, iconFile.tag(), btnCardSend), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+	return fmt.Sprintf(textTools, emoji.File.Tag(), btnCardSend), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 		{
 			{Text: btnToolsPhoto, URL: handoff.Link(username, handoff.FilesPhoto)},
 			{Text: btnToolsPDF, URL: handoff.Link(username, handoff.FilesPDF)},

@@ -65,7 +65,8 @@ func Ext(t convert.FileType) string {
 	return string(t)
 }
 
-func typeName(t convert.FileType) string {
+// TypeName is the type as the texts write it, "" for an unknown one.
+func TypeName(t convert.FileType) string {
 	switch t {
 	case convert.FileJPEG:
 		return typeJPEG

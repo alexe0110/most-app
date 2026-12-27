@@ -29,6 +29,8 @@ func TestLogsNameNobody_operation(t *testing.T) {
 			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
 		{name: "a markup answer cut short", method: "editMessageReplyMarkup", outcome: "done",
 			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
+		{name: "a delete answer cut short", method: "deleteMessage", outcome: "done",
+			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
 		{name: "a menu answer cut short", method: "sendMessage", outcome: "",
 			answer: `{"ok":true,"result":{"chat":{"id":700100200300,"username":"secret"},"text":"secret"`},
 		{name: "blocked", method: "sendDocument", outcome: "not_sent",
@@ -44,7 +46,7 @@ func TestLogsNameNobody_operation(t *testing.T) {
 			e.api.answers[tt.method] = tt.answer
 			e.send(e.file(1, "secret.jpg", "image/jpeg", testJPEG(t, 20, 40), 0))
 			if tt.outcome != "" { // otherwise there is no menu to tap
-				e.tap("PDF")
+				e.tap(toPDF)
 				require.Equal(t, []string{tt.outcome}, e.outcomes())
 				require.Contains(t, e.logs.String(), `"op":"`+string(toolsbot.OpPhotoPDF)+`"`)
 			}

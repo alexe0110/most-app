@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
@@ -21,9 +22,71 @@ func answersFor(ops toolsbot.Operations) answers {
 	}
 	what := wanted(ops)
 	return answers{
-		start: fmt.Sprintf(textStartOn, what), help: helpText(ops),
+		start: fmt.Sprintf(textStartOn, invited(ops), startLines(ops)), help: helpText(ops),
 		otherMedia: fmt.Sprintf(textOtherMediaOn, what), unknown: fmt.Sprintf(textUnknownOn, what),
 	}
+}
+
+// invited is what the greeting asks for, after «пришли»; the exact types are in /help.
+func invited(ops toolsbot.Operations) string {
+	images, pdfs, metadata := convertsImages(ops), takes(ops, kindPDF), readsMetadata(ops)
+	switch {
+	case images && (pdfs || metadata):
+		return partSendAny
+	case images:
+		return partWantImages
+	case metadata:
+		return partSendFile
+	}
+	return partSendPDF
+}
+
+// startLines names the allowed operations in short, a line for each kind of them.
+func startLines(ops toolsbot.Operations) string {
+	var lines []string
+	add := func(line string) { lines = append(lines, "• "+line) }
+	if images := startImages(ops); len(images) > 0 {
+		add(listed(images, partAnd))
+	}
+	switch pages, merge := ops.Has(toolsbot.OpPDFRotate) || ops.Has(toolsbot.OpPDFPages), ops.Has(toolsbot.OpPDFMerge); {
+	case pages && merge:
+		add(partStartPagesMerge)
+	case pages:
+		add(partStartPages)
+	case merge:
+		add(partStartMerge)
+	}
+	switch info, clean := ops.Has(toolsbot.OpFileInfo), ops.Has(toolsbot.OpFileClean); {
+	case info && clean:
+		add(partStartMetadata)
+	case info:
+		add(partStartInfo)
+	case clean:
+		add(partStartClean)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// startImages are the items of the line about photos; the first one names them.
+func startImages(ops toolsbot.Operations) []string {
+	var items []string
+	for _, i := range []struct {
+		op         toolsbot.Operation
+		first, too string
+	}{
+		{toolsbot.OpPhotoPDF, partStartToPDF, ""},
+		{toolsbot.OpCompress, partStartCompress, partStartCompressToo},
+		{toolsbot.OpWebPJPG, partStartToJPG, partStartToJPG},
+	} {
+		switch {
+		case !ops.Has(i.op):
+		case len(items) == 0:
+			items = append(items, i.first)
+		default:
+			items = append(items, i.too)
+		}
+	}
+	return items
 }
 
 // wanted is what the user is invited to send, after «пришли».
@@ -56,9 +119,12 @@ func takenTypes(ops toolsbot.Operations) string {
 	return listed(images, partAnd)
 }
 
-// listed joins two items or more: «a, b и c».
+// listed joins the items, at least one: «a, b и c».
 func listed(items []string, last string) string {
 	n := len(items) - 1
+	if n == 0 {
+		return items[0]
+	}
 	return fmt.Sprintf(last, strings.Join(items[:n], ", "), items[n])
 }
 
@@ -68,7 +134,21 @@ func helpText(ops toolsbot.Operations) string {
 	if takes(ops, kindImage) {
 		limits += " " + textHelpPhoto
 	}
-	return fmt.Sprintf(textHelpOn, wanted(ops), helpLines(ops), limits)
+	return fmt.Sprintf(textHelpOn, emoji.Help.Tag(), sendingHelp(ops), helpLines(ops), limits)
+}
+
+// sendingHelp says what to send and, if files can be joined, how to send several.
+func sendingHelp(ops toolsbot.Operations) string {
+	text := fmt.Sprintf(textHelpSend, wanted(ops))
+	switch photos, pdfs := together(ops, kindImage), together(ops, kindPDF); {
+	case photos && pdfs:
+		return text + " " + fmt.Sprintf(textHelpMany, partManyBoth)
+	case photos:
+		return text + " " + fmt.Sprintf(textHelpMany, partManyPhotos)
+	case pdfs:
+		return text + " " + fmt.Sprintf(textHelpMany, partManyPDFs)
+	}
+	return text
 }
 
 func helpLines(ops toolsbot.Operations) string {
@@ -92,7 +172,7 @@ func helpLine(op toolsbot.Operation) string {
 	case toolsbot.OpPDFPages:
 		return textHelpPages
 	case toolsbot.OpPDFMerge:
-		return fmt.Sprintf(textHelpMerge, fileLimit(maxDraftFiles), megabytes(fileop.MaxPhotosBytes))
+		return fmt.Sprintf(textHelpMerge, fileLimit(), megabytes(fileop.MaxPhotosBytes))
 	case toolsbot.OpFileInfo:
 		return textHelpInfo
 	}

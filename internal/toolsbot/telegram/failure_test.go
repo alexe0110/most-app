@@ -70,15 +70,40 @@ func TestDelivery_unknown(t *testing.T) {
 	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
 	e.api.answers["sendDocument"] = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
-	e.tap("PDF")
+	e.tap(toPDF)
 
-	require.Equal(t, "Не знаю, дошёл ли результат: ответа от Telegram нет. Проверь чат. Если его нет, нажми «Ещё раз».", e.live().text)
+	require.Equal(t, "⚠️ <b>Не знаю, дошёл ли результат</b>\nОтвета от Telegram нет. Проверь чат: если результата там нет, нажми «Обработать ещё».", e.live().text)
 	require.Equal(t, []string{"delivery_unknown"}, e.outcomes())
 
 	delete(e.api.answers, "sendDocument")
-	e.tap("Ещё раз")
-	e.tap("PDF")
+	e.tap(again)
+	e.tap(toPDF)
 	require.Equal(t, []string{"delivery_unknown", "done"}, e.outcomes())
+}
+
+// The progress message goes only after a delivery Telegram has confirmed, and the file
+// is uploaded once.
+func TestDelivery_progressStays(t *testing.T) {
+	for name, answer := range map[string]string{
+		"refused":   `{"ok":false,"error_code":400,"description":"Bad Request: file is wrong"}`,
+		"no answer": `{"ok":false,"error_code":502,"description":"Bad Gateway"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, photosOn()...)
+			e.send(e.picture(1, 20, 40))
+			e.api.answers["sendDocument"] = answer
+
+			e.tap(toPDF)
+
+			calls := map[string]int{}
+			for _, c := range e.api.all() {
+				calls[c.method]++
+			}
+			require.Equal(t, 1, calls["sendDocument"])
+			require.Zero(t, calls["deleteMessage"])
+			require.NotContains(t, e.live().text, "Готово")
+		})
+	}
 }
 
 // Whatever an operation is, it ends before its handler has to, so the user still gets
@@ -86,7 +111,7 @@ func TestDelivery_unknown(t *testing.T) {
 func TestOperation_outOfTime(t *testing.T) {
 	image := func(e *env) *models.Update { return e.picture(1, 20, 40) }
 	pdf := func(e *env) *models.Update { return e.pdf(1, 100, 110) }
-	for button, send := range map[string]func(*env) *models.Update{"PDF": image, keep: pdf, info: pdf} {
+	for button, send := range map[string]func(*env) *models.Update{toPDF: image, keep: pdf, info: pdf} {
 		t.Run(button, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t, everythingOn()...)
@@ -112,12 +137,12 @@ func TestBusy(t *testing.T) {
 		require.NoError(t, err)
 		e.send(e.picture(1, 20, 40))
 
-		e.tap("PDF")
+		e.tap(toPDF)
 
 		require.Contains(t, e.live().text, "Сейчас много файлов в обработке.")
 		require.Empty(t, e.files.all())
 		release()
-		e.tap("PDF")
+		e.tap(toPDF)
 		require.Equal(t, []string{"busy", "done"}, e.outcomes())
 	})
 }
@@ -148,7 +173,7 @@ func TestClean_failedCopy(t *testing.T) {
 		outcome string
 		level   string
 	}{
-		{toolsbot.ErrCleanFailed, "Не получилось убрать метаданные.", "clean_failed", "INFO"},
+		{toolsbot.ErrCleanFailed, "Метаданные убрать не вышло.", "clean_failed", "INFO"},
 		{toolsbot.ErrStillDirty, "Убрал не все метаданные", "still_dirty", "WARN"},
 		{toolsbot.ErrVerifyFailed, "Очищенная копия не прошла проверку", "verify_failed", "WARN"},
 		{toolsbot.ErrResultTooLarge, "Результат вышел слишком большим", "too_large", "INFO"},
@@ -212,6 +237,9 @@ func TestForgedButton_operationOff(t *testing.T) {
 	}{
 		{toolsbot.OpPhotoPDF, picture, []string{"pdf"}},
 		{toolsbot.OpCompress, picture, []string{"c1"}},
+		{toolsbot.OpCompress, picture, []string{"size", "c1"}},
+		{toolsbot.OpCompress, picture, []string{"size", "own"}},
+		{toolsbot.OpCompress, picture, []string{"aspng"}},
 		{toolsbot.OpWebPJPG, picture, []string{"jpg"}},
 		{toolsbot.OpPDFRotate, pdf, []string{"r90"}},
 		{toolsbot.OpPDFRotate, pdf, []string{"rot", "r90"}},

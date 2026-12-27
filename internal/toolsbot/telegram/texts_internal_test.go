@@ -53,6 +53,7 @@ func TestTexts(t *testing.T) {
 	// Most Files is named only on the way to it, which is there only when configured.
 	toFiles := []string{"textToFiles", "btnToFiles", "btnOpenFiles"}
 	fullStop := regexp.MustCompile(`[.!?]$`)
+	heading := regexp.MustCompile(`^(%s )?<b>[^<]*[^<.:]</b>$`) // after an icon or on its own
 	for name, text := range texts(t) {
 		t.Run(name, func(t *testing.T) {
 			for _, b := range banned {
@@ -60,13 +61,15 @@ func TestTexts(t *testing.T) {
 			}
 			require.Equal(t, slices.Contains(toFiles, name), strings.Contains(strings.ToLower(text), "most files"))
 			require.NotContains(t, text, "  ")
+			require.NotRegexp(t, `[<>&]`, strings.NewReplacer("<b>", "", "</b>", "").Replace(text), "headings are all the markup there is")
+			require.Equal(t, strings.Count(text, "<b>"), strings.Count(text, "</b>"))
 			require.NotRegexp(t, `%[^s]`, text, "a number comes with its unit from units.go")
 			require.NotRegexp(t, `\d`, text, "a number comes from its constant, through a non-breaking space")
 			switch {
 			case strings.HasPrefix(name, "text"):
 				for line := range strings.SplitSeq(text, "\n") {
 					// A line may also end with a colon before a list or with the support contact.
-					if line != "" && !strings.HasSuffix(line, ":") && !strings.HasSuffix(line, "%s") {
+					if line != "" && !strings.HasSuffix(line, ":") && !strings.HasSuffix(line, "%s") && !heading.MatchString(line) {
 						require.Regexp(t, fullStop, line, "a sentence has an end")
 					}
 				}
@@ -98,7 +101,7 @@ func TestTexts_commands(t *testing.T) {
 		}
 	}
 	for name, text := range texts(t) {
-		for _, cmd := range regexp.MustCompile(`/[a-z]+`).FindAllString(text, -1) {
+		for _, cmd := range regexp.MustCompile(`/[a-z]+`).FindAllString(strings.ReplaceAll(text, "</b>", ""), -1) {
 			require.True(t, menu[cmd], "%s names %s", name, cmd)
 		}
 	}

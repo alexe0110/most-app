@@ -1,8 +1,12 @@
 package telegram
 
 // User-facing texts of Most Tools. Russian, in the voice of docs/texts.md: «ты»,
-// the bot speaks in the first person, male; every refusal says what to do. Plain
-// text only (no HTML). Numbers come from their constants, through units.go.
+// the bot speaks in the first person, male; every refusal says what to do. Numbers come
+// from their constants, through units.go.
+//
+// Messages (text*) and the captions of results are HTML: a value that is not ours is
+// escaped where it is put. Buttons, toasts and captionFieldList are plain text. An icon
+// is a value too, the first one of its text: an emoji.Icon.
 //
 // The bot keeps nothing, and the texts never say that it does. While no operation
 // is allowed (TOOLS_OPERATIONS) it answers with the first group, which promises no
@@ -41,21 +45,53 @@ const (
 
 // With at least one operation allowed.
 const (
-	textStartOn = "Привет! Я Most Tools. Помогаю с фото и файлами прямо в чате.\n\n" +
-		"Пришли %s — предложу, что можно сделать. Всё, что я умею, — в /help." // partWant*
-	// textHelpOn takes partWant*, the lines of the allowed operations, textHelpTypes.
-	textHelpOn = "Пришли %s, и я предложу, что можно сделать:\n%s\n\n%s\n\n" +
-		"Команды:\n" +
+	// textStartOn takes what to send (invited) and the lines of the allowed operations
+	// (partStart*).
+	textStartOn = "<b>Most Tools</b>\n\n" +
+		"Пришли %s — помогу обработать.\n\n%s"
+	// textStartTask greets a user whom a link has brought for a task. It takes the same,
+	// for the allowed operations of the task.
+	textStartTask = "<b>Most Tools</b>\n\n" +
+		"Пришли %s в этот чат — помогу обработать. " +
+		"Сами файлы сюда не попадают, даже если ты открыл меня по ссылке.\n\n%s\n\n" +
+		"Всё, что я умею, — в /help."
+
+	// What to send first, after «пришли»; for photos alone it is partWantImages.
+	partSendAny  = "фото или файл"
+	partSendPDF  = "PDF"
+	partSendFile = "файл"
+
+	// The lines of the greeting. *Too follow another item of the same line.
+	partStartToPDF       = "Фото в PDF"
+	partStartCompress    = "Сжатие фото"
+	partStartCompressToo = "сжатие"
+	partStartToJPG       = "WEBP в JPG"
+	partStartPages       = "Страницы PDF"
+	partStartPagesMerge  = "Страницы и склейка PDF"
+	partStartMerge       = "Склейка PDF"
+	partStartInfo        = "Просмотр метаданных"
+	partStartClean       = "Очистка метаданных"
+	partStartMetadata    = "Просмотр и очистка метаданных"
+
+	// textHelpOn takes emoji.Help, how to send files (textHelpSend, textHelpMany), the
+	// lines of the allowed operations, textHelpTypes.
+	textHelpOn = "%s <b>Как пользоваться</b>\n%s\n\n" +
+		"<b>Что умею</b>\n%s\n\n" +
+		"<b>Форматы и лимиты</b>\n%s\n\n" +
+		"<b>Команды</b>\n" +
 		"• /cancel — остановить обработку и забыть присланные файлы.\n" +
 		"• /support — куда написать, если есть вопрос или идея.\n" +
 		"• /privacy — что я делаю с твоими сообщениями и файлами."
-	// textStartTask greets a user whom a link has brought for a task: the lines of the
-	// allowed operations, partWant*.
-	textStartTask = "Привет! Я Most Tools. Вот чем могу помочь:\n%s\n\n" +
-		"Пришли %s в этот чат: сами файлы сюда не попадают, даже если ты открыл меня по ссылке. " +
-		"Всё, что я умею, — в /help."
-	textHelpPDF      = "• Собрать PDF из одного или нескольких фото, до %s." // pageLimit
-	textHelpCompress = "• Сжать картинку до %s. Получится JPG."              // the sizes
+	textHelpSend = "Пришли %s — предложу, что можно сделать." // partWant*
+	// textHelpMany takes partMany*.
+	textHelpMany = "Несколько %s присылай альбомом или по одному: " +
+		"соберу в один PDF в том порядке, в котором ты их прислал."
+	partManyPhotos = "фото"
+	partManyPDFs   = "PDF"
+	partManyBoth   = "фото или PDF"
+
+	textHelpPDF      = "• Собрать PDF из одного или нескольких фото, до %s."                                           // pageLimit
+	textHelpCompress = "• Сжать фото до %s или до своего размера. Из PNG — JPG или PNG на выбор, из остального — JPG." // the sizes
 	partOr           = "%s или %s"
 	partAnd          = "%s и %s"
 	textHelpJPG      = "• Перевести WEBP в JPG."
@@ -79,18 +115,26 @@ const (
 	partWantAll       = "фото, картинку файлом, PDF или файл Office"
 
 	// The draft: what it is and what can be added.
-	textDraftOne  = "Что сделать с картинкой?"
-	textDraftAdd  = "Можно прислать ещё: соберу всё в один PDF, до %s." // pageLimit
-	textDraftMany = "В PDF будет %s в том порядке, в котором ты прислал фото. " +
+	// Each begins with an icon, emoji.Photos or emoji.File.
+	textDraftOne  = "%s <b>Что сделать с %s?</b>\n%s"                        // partWith*, the facts
+	textDraftAdd  = "Можно прислать ещё фото: соберу всё в один PDF, до %s." // pageLimit
+	textDraftMany = "%s <b>В PDF будет %s</b>\n" +
+		"Соберу в том порядке, в котором ты прислал фото.\n\n" +
 		"Можно прислать ещё, до %s, или нажать «%s»." // pages, pageLimit, btnBuildPDF
-	textDraftFull      = "В PDF будет %s, больше не поместится. Нажми «%s»." // pages, btnBuildPDF
-	textDraftPDF       = "Что сделать с PDF?"
-	textDraftAddPDF    = "Можно прислать ещё PDF: склею все в один, до %s." // fileLimit
-	textDraftMergeOnly = "Пришли ещё PDF: склею все в один, до %s."         // fileLimit
-	textDraftManyPDF   = "Склею %s в том порядке, в котором ты их прислал. " +
+	textDraftFull = "%s <b>В PDF будет %s</b>\n" +
+		"Соберу в том порядке, в котором ты прислал фото. Больше не поместится.\n\n" +
+		"Нажми «%s»." // pages, btnBuildPDF
+	textDraftAddPDF    = "Можно прислать ещё PDF: склею все в один, до %s."         // fileLimit
+	textDraftMergeOnly = "%s <b>Пришли ещё PDF</b>\n%s\n\nСклею все в один, до %s." // the facts, fileLimit
+	textDraftManyPDF   = "%s <b>Склею %s</b>\n" +
+		"В том порядке, в котором ты их прислал.\n\n" +
 		"Можно прислать ещё, до %s, или нажать «%s»." // files, fileLimit, btnMerge
-	textDraftFullPDF = "Склею %s, больше за раз не возьму. Нажми «%s»." // files, btnMerge
-	textDraftOther   = "Что сделать с файлом?"
+	textDraftFullPDF = "%s <b>Склею %s</b>\n" +
+		"В том порядке, в котором ты их прислал. Больше за раз не возьму.\n\n" +
+		"Нажми «%s»." // files, btnMerge
+	partWithPhoto = "фото"
+	partWithPDF   = "PDF"
+	partWithFile  = "файлом"
 	// textCompressedPhoto: the bot has only the copy Telegram made.
 	textCompressedPhoto = "Исходных метаданных в сжатом фото нет: Telegram пересобрал его. " +
 		"Чтобы проверить оригинал, пришли его файлом."
@@ -112,10 +156,15 @@ const (
 	partNotTakenMany    = "Не взял %s" // counted("файл")
 
 	// What is asked before an operation.
-	textAskRotate = "На сколько градусов повернуть все страницы? Поворот — по часовой стрелке."
-	textAskKeep   = "Какие страницы оставить? Например: %s.\n\nВ этом PDF %s." // pageExample, pages
-	textAskDrop   = "Какие страницы убрать? Например: %s.\n\nВ этом PDF %s."
-	textBadPages  = "Такие страницы не подходят: в PDF %s. " + // pages
+	textAskRotate = "<b>На сколько градусов повернуть?</b>\nПоверну все страницы по часовой стрелке."
+	textAskKeep   = "<b>Какие страницы оставить?</b>\nНапиши номера. Например: %s.\n\nВ этом PDF %s." // pageExample, pages
+	textAskDrop   = "<b>Какие страницы убрать?</b>\nНапиши номера. Например: %s.\n\nВ этом PDF %s."
+	textAskSize   = "<b>До какого размера сжать?</b>\n%s" // the facts
+	textAskCustom = "<b>До какого размера сжать?</b>\n" +
+		"Напиши размер в килобайтах, целым числом от %s до %s. Например: %s." // the limits, an example
+	textAskFormat = "<b>В каком формате прислать?</b>\nСожму до %s, если получится." // targetSize
+	textBadSize   = "Такой размер не подходит: нужно целое число от %s до %s."       // the limits
+	textBadPages  = "Такие страницы не подходят: в PDF %s. " +                       // pages
 		"Пиши номера через запятую, а диапазон — от меньшего к большему."
 	textAllPages   = "Так в PDF не останется ни одной страницы. Оставь хотя бы одну."
 	textOnePage    = "В этом PDF одна страница, выбирать не из чего."
@@ -125,16 +174,19 @@ const (
 
 	// The operation.
 	textWorking  = "Обрабатываю. Остановить можно кнопкой или командой /cancel."
-	textDone     = "Готово, файл ниже."
-	textDoneInfo = "Готово, показал ниже."
+	textBelow    = "Результат ниже." // when this message could not be deleted
 	textStopping = "Останавливаю обработку. Если файл уже был готов, он мог прийти."
 	textStopped  = "Остановил обработку. Чтобы начать заново, пришли файл ещё раз."
-	// textUnsure: the result was sent and no answer came, so it may be in the chat.
-	textUnsure       = "Не знаю, дошёл ли результат: ответа от Telegram нет. Проверь чат."
-	textUnsureAgain  = "Если его нет, нажми «%s»." // btnAgain
-	textUnsureResend = "Если его нет, пришли файл ещё раз."
+	// textUnsure: the result was sent and no answer came, so it may be in the chat. It
+	// takes emoji.Warn, partUnsure*.
+	textUnsure = "%s <b>Не знаю, дошёл ли результат</b>\n" +
+		"Ответа от Telegram нет. Проверь чат: если результата там нет, %s."
+	partUnsureAgain  = "нажми «%s»" // btnAgain
+	partUnsureResend = "пришли файл ещё раз"
 
-	// Why there is no result; one of the two lines after it says what to do.
+	// Why there is no result. textNotDone takes emoji.Warn, one of the reasons and one of
+	// the two lines that say what to do.
+	textNotDone          = "%s <b>Не получилось</b>\n%s\n\n%s"
 	textChooseAgain      = "Выбери действие или отмени."
 	textSendAgain        = "Чтобы попробовать ещё раз, пришли файл заново."
 	textRate             = "Слишком много обработок подряд. Подожди %s и попробуй ещё раз." // waitText
@@ -162,18 +214,18 @@ const (
 	textNothingToClean    = "Очищать нечего: не нашёл метаданных, которые умею проверять."
 	textOwnerPassword     = "Файл зашифрован: прочитать метаданные можно, а очистить такой файл не могу."
 	textSigned            = "В файле есть электронная подпись или метка времени. После очистки она перестанет действовать, поэтому не очищаю."
-	textCleanFailed       = "Не получилось убрать метаданные. Твой файл в чате не изменился."
+	textCleanFailed       = "Метаданные убрать не вышло. Твой файл в чате не изменился."
 	textStillDirty        = "Убрал не все метаданные, которые умею проверять, поэтому копию не прислал. Твой файл в чате не изменился."
 	textVerifyFailed      = "Очищенная копия не прошла проверку, поэтому не прислал её. Твой файл в чате не изменился."
 
 	textFailed = "Что-то сломалось, и файл не получился. Попробуй ещё раз, а если не поможет, напиши в поддержку: /support."
 
-	// Captions of the result.
-	captionPDF       = "Готово: %s, %s"                               // pages, size
-	captionImage     = "Готово: %s (было %s)"                         // sizes
-	captionClean     = "Очищенная копия, %s. Оригинал остался в чате" // size; what was checked follows
+	// Captions of the result: the facts first.
+	captionDone      = "<b>Готово</b>\n%s"
+	captionMissed    = "<b>Готово</b>\n%s\nДо %s сжать не вышло: меньше не получилось"       // targetSize
+	captionClean     = "<b>Готово</b>\n%s\nЭто очищенная копия, оригинал остался в чате\n%s" // what was checked
 	captionFieldList = "Все поля списком: в сообщение они не поместились"
-	captionMissed    = "До %s сжать не вышло, меньше всего получилось %s (было %s)"
+	partWas          = "было %s" // the size of the source
 
 	toastGone  = "Этот файл я уже не помню. Пришли его ещё раз"
 	toastMoved = "Кнопка устарела. Нажми кнопку в последнем сообщении"
@@ -182,42 +234,43 @@ const (
 
 // Buttons.
 const (
-	btnPDF      = "PDF"
-	btnBuildPDF = "Собрать PDF"
-	btnJPG      = "В JPG"
-	btnCompress = "Сжать до %s" // megabytes
-	btnRotate   = "Повернуть"
-	btnDegrees  = "%s°"
-	btnKeep     = "Оставить страницы"
-	btnDrop     = "Убрать страницы"
-	btnMerge    = "Склеить"
-	btnInfo     = "О файле"
-	btnClean    = "Очистить метаданные"
-	btnBack     = "Назад"
-	btnActions  = "К действиям"
-	btnCancel   = "Отмена"
-	btnAgain    = "Ещё раз"
+	btnPDF        = "В PDF"
+	btnBuildPDF   = "Собрать PDF"
+	btnJPG        = "В JPG"
+	btnCompress   = "Сжать"
+	btnCustomSize = "Свой размер"
+	btnRotate     = "Повернуть"
+	btnDegrees    = "%s°"
+	btnKeep       = "Оставить страницы"
+	btnDrop       = "Убрать страницы"
+	btnMerge      = "Склеить"
+	btnInfo       = "О файле"
+	btnClean      = "Очистить метаданные"
+	btnBack       = "Назад"
+	btnActions    = "К действиям"
+	btnCancel     = "Отмена"
+	btnAgain      = "Обработать ещё"
 )
 
 // The way to Most Files, only while its username is configured (FILES_BOT_USERNAME).
 // No other text names a bot of the series.
 const (
-	// textToFiles goes under btnOpenFiles, which only opens the chat.
-	textToFiles = "Most Files — отдельный бот, он хранит документы. Сам я ему ничего не передаю.\n\n" +
+	// textToFiles, after emoji.Inbox, goes above btnOpenFiles, which only opens the chat.
+	textToFiles = "%s <b>Сохранить в Most Files</b>\n" +
+		"Это отдельный бот, он хранит документы. Сам я ему ничего не передаю.\n\n" +
 		"Перешли туда файл, под которым ты нажал кнопку. Если переслать не получится, скачай его и пришли в Most Files."
-	btnToFiles   = "В Most Files"
+	btnToFiles   = "Сохранить в Most Files"
 	btnOpenFiles = "Открыть Most Files"
 )
 
-// Names of the results; the same as in Most Files. %s is the name of the user's
-// file or, in nameScan, the date.
+// Names of the results. %s is the name of the user's file or, in nameScan, the date.
 const (
 	nameFallback     = "фото"
 	nameFallbackFile = "файл"
-	nameScan         = "Скан %s.pdf"
+	nameScan         = "Скан %s.pdf" // the same as in Most Files
 	namePDF          = "%s-PDF.pdf"
 	nameJPG          = "%s-JPG.jpg"
-	nameCompressed   = "%s-сжатый.jpg"
+	nameCompressed   = "%s-сжатый.%s" // and the extension
 	nameEdited       = "%s-изменён.pdf"
 	nameCleaned      = "%s-очищен.%s" // and the extension
 
@@ -236,6 +289,7 @@ const (
 const (
 	unitKilobyte      = "КБ"
 	unitMegabyte      = "МБ"
+	unitPageShort     = "стр."
 	unitPageOne       = "страница"
 	unitPageFew       = "страницы"
 	unitPageMany      = "страниц"
@@ -274,7 +328,7 @@ const (
 		"• Фото и файлы скачиваю, только когда ты выбрал, что с ними сделать. Держу их в оперативной памяти, " +
 		"пока обрабатываю и отправляю результат. Метаданные, которые нашёл, показываю в чате и у себя не оставляю. Всё, что есть в этом чате, хранит Telegram.\n" +
 		"• Вместе с сообщением Telegram передаёт мне твоё имя и ник. Их я никуда не записываю.\n" +
-		"• Чтобы помнить, с чем ты работаешь, держу в оперативной памяти номера, размеры, типы и названия присланных файлов и число страниц в PDF: " +
+		"• Чтобы помнить, с чем ты работаешь, держу в оперативной памяти номера, размеры, типы и названия присланных файлов, число страниц в PDF и размер, до которого сжать: " +
 		"не дольше %s после последнего действия с ними.\n" +
 		"• Там же держу твой Telegram ID и номер альбома, чтобы отвечать на альбом один раз и не обрабатывать слишком много сразу. " +
 		"После перезапуска ничего из этого там нет.\n" +

@@ -109,7 +109,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Домен | `internal/docsbot` | Сущности, `Service` со сценариями, порты в `ports.go`, `Reply`-типы |
 | Входящие адаптеры | `docsbot/telegram` (+ `telegram/converter`), `docsbot/jobs`, `docsbot/web` | Хендлеры и рендер, воркеры River, публичные страницы (нужны для верификации Google OAuth) |
 | Исходящие адаптеры | `docsbot/postgres` | Порты поверх `sqlc`: `Documents`, `StatusMessages`, `Users`, `OAuthStore`, `FolderCache`, `Events`, `Feedback`, `Reminders`, `CloudLocks` |
-| Платформа | `internal/platform/*` | Общее для всех ботов. `platform/stars` — протокол платежей Stars без I/O. `platform/feedback` — обратная связь поверх `platform/tg`; хранение ссылок, тексты и источники остаются у бота. `platform/fileinfo` — экран «О файле» вместе с его текстами: он один на всех ботов, кнопки и отказы у каждого свои. `platform/handoff` — [ссылки между ботами](flows/handoff.md) |
+| Платформа | `internal/platform/*` | Общее для всех ботов. `platform/stars` — протокол платежей Stars без I/O. `platform/feedback` — обратная связь поверх `platform/tg`; хранение ссылок, тексты и источники остаются у бота. `platform/fileinfo` — экран «О файле» вместе с его текстами: он один на всех ботов, кнопки и отказы у каждого свои. `platform/emoji` — [иконки пака Most Emoji](texts.md#эмодзи--одно-значение-одна-иконка) и [отправка экранов с ними](#отправка-сообщений). `platform/handoff` — [ссылки между ботами](flows/handoff.md) |
 | Проводка | `cmd/docsbot` | Ручная сборка зависимостей, адаптеры облаков к доменному `Storage` |
 | Фейки | `docsbot/docsbottest`, `platform/stars/starstest` | Фейки портов и фикстуры платежей, только для `_test.go` |
 
@@ -117,9 +117,9 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 | Пакет | Может импортировать | Не может | Правило |
 |---|---|---|---|
-| `internal/docsbot` | stdlib и пакеты без I/O (`platform/admission`) | адаптеры бота, `platform/tg`, `db`, `gdrive`, `yadisk`, `oauth`, `convert`, `fileop`, `handoff`, внешние SDK (`pgx`, River, `go-telegram/bot`) | `domain` |
+| `internal/docsbot` | stdlib и пакеты без I/O (`platform/admission`) | адаптеры бота, `platform/tg`, `db`, `gdrive`, `yadisk`, `oauth`, `convert`, `fileop`, `handoff`, `emoji`, внешние SDK (`pgx`, River, `go-telegram/bot`) | `domain` |
 | `internal/stickerbot` | stdlib, `platform/admission`, `platform/stars` | адаптеры бота, остальные `platform/*`, те же SDK | `stickerdomain` |
-| `internal/toolsbot` | stdlib, `platform/admission`, `platform/convert` — ради типа `FileInfo` (что нашли в файле): копия этого типа в домене только расходилась бы с ним; сама обработка — за портом `Converter` | адаптеры бота, остальные `platform/*`, SDK Telegram | `toolsdomain` |
+| `internal/toolsbot` | stdlib, `platform/admission`, `platform/convert` — ради типов `FileInfo` (что нашли в файле) и `Format` (во что сжать): их копии в домене только расходились бы с ними; сама обработка — за портом `Converter` | адаптеры бота, остальные `platform/*`, SDK Telegram | `toolsdomain` |
 | входящие адаптеры | домен, `platform/*`, SDK | адаптер `postgres`: нужен порт у потребителя | `inbound`, `stickerinbound` |
 | `<бот>/postgres` | домен, `platform/*`, SDK | входящие адаптеры; у Most Files задачи ставит через свой `JobInserter` | `postgres`, `stickerpostgres` |
 | входящие адаптеры между собой | — | друг друга: связь через порты домена | не проверяется |
@@ -159,11 +159,11 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 2. **Маршрутизация** (`telegram.Register`, выигрывает первый подходящий):
    - **Most Files:** команды ([меню](generated/commands.md) и `/export`) → режим обратной связи → реплаи команды в чате обратной связи → конвертер (`/convert`, `/cancel`, его кнопки и сообщения сессии) → inline-запросы и выбранные результаты → кнопки `d:` → неподдерживаемые медиа → файлы → любой текст (поиск). Команда выводит из режима обратной связи (`leavingFeedback`).
    - **Most Stickers:** команды → служебные сообщения об оплате и `pre_checkout_query` → режим обратной связи → реплаи команды → кнопки `st:` → стикеры → альбомы → прочие медиа → картинки → текст.
-   - **Most Tools:** команды → кнопки (`t:`, остальные не работают) → альбомы → прочие медиа → фото и файлы → текст: ответ на вопрос о страницах, если он задан, иначе подсказка.
+   - **Most Tools:** команды → кнопки (`t:`, остальные не работают) → альбомы → прочие медиа → фото и файлы → текст: ответ на вопрос о страницах или размере, если он задан, иначе подсказка.
 3. **Сценарий:** хендлер вызывает метод `docsbot.Service`, сервис ходит только в порты.
 4. **Ответ:** сервис возвращает смысл (`NeedCategory`, `Saved`, `Card`, …), адаптер выбирает текст (`texts.go`) и клавиатуру и отправляет через [`tg.Sender`](#отправка-сообщений).
 
-У Most Tools `toolsbot.Service.Run` возвращает готовый файл или найденные метаданные вместе со слотом: хендлер отправляет результат и освобождает слот. Операция идёт в обработчике нажатия или текста с номерами страниц, остальные апдейты берут другие обработчики. Операции выключены — хендлер сразу отвечает текстом.
+У Most Tools `toolsbot.Service.Run` возвращает готовый файл или найденные метаданные вместе со слотом: хендлер отправляет результат и освобождает слот. Операция идёт в обработчике нажатия или текста с номерами страниц или размером, остальные апдейты берут другие обработчики. Операции выключены — хендлер сразу отвечает текстом.
 
 Фоновые воркеры (`docsbot/jobs`) зовут те же методы сервиса и сообщают итог пользователю через `telegram.Notifier`.
 
@@ -190,7 +190,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 - 403 — `tg.IsBlocked`: пользователь заблокировал бота, уровень Info без содержимого. «message is not modified» — не ошибка.
 - Из транспортной ошибки убирается URL запроса: в нём токен бота.
 
-В Most Files экраны отправляет `screens` (`telegram/screens.go`) поверх `tg.Sender` — единственный путь для хендлеров документов, `Notifier` и `NotifyConnected`:
+Экраны Most Files и Most Tools отправляет `emoji.Screens` (`platform/emoji`) поверх `tg.Sender`. В Most Files это единственный путь для хендлеров документов, `Notifier` и `NotifyConnected`; Most Tools мимо него отправляет «О файле» и файлы: там кастомных эмодзи нет.
 
 - Текст — HTML, иконки — [кастомные эмодзи](texts.md#эмодзи--одно-значение-одна-иконка); превью ссылок выключено.
 - Telegram отказал 400 из-за эмодзи — один повтор с обычными. Любая другая ошибка не повторяется: сообщение могло дойти.
@@ -219,7 +219,7 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 | Most Stickers: альбом после сборки и номера учтённых сообщений | `albums`, `albumToks`, `asked`, `wiped` | 30 мин | кнопки ответят, что альбом устарел; [добавление остановится](flows/stickers-packs.md#альбом) |
 | Most Stickers: платежи, предложенные в `/paysupport` | `receipts` | 10 мин | кнопка ответит, что список устарел |
 | Most Stickers: оплаты, которые бот не смог записать | `missedCharges` | 24 ч | ничего: бот не стартует, пока [сверка](flows/stars.md#если-процесс-упал) не запишет их. До записи плательщику [ничего не продаётся](flows/stars.md#платёж-не-записался) |
-| Most Tools: черновик, один на пользователя: `file_id`, размеры, типы и имена файлов, число страниц PDF, id сообщений, какой вопрос задан | `toolsbot/telegram` `dialogs.drafts` | 15 мин без действий | кнопки ответят, что файл нужно прислать ещё раз, а номера страниц станут обычным текстом |
+| Most Tools: черновик, один на пользователя: `file_id`, размеры, типы и имена файлов, число страниц PDF, выбранный размер сжатия, id сообщений, какой вопрос задан | `toolsbot/telegram` `dialogs.drafts` | 15 мин без действий | кнопки ответят, что файл нужно прислать ещё раз, а номера страниц или размер станут обычным текстом |
 | Most Tools: идущая операция | `dialogs.runs` | до конца операции | операция умерла с процессом: файл не придёт, сообщение «Обрабатываю» останется |
 | Most Tools: сборка альбома | `toolsbot/telegram` `albums.parts` | 1,5 с после последней части, не дольше 10 с | процесс упал — альбом останется без ответа |
 | Most Tools: альбомы, на которые бот ответил или которые отменили, и попал ли альбом в черновик | `albums.answered` | 10 мин | опоздавшая часть получит ещё один ответ |
@@ -280,8 +280,8 @@ Google Диск и Яндекс Диск вызываются по HTTP свои
 
 - Проводка: `cmd/docsbot/main.go`, `clouds.go` (`newClouds`, `chosenAuth`), `storage.go` (`storageErr`); `cmd/stickerbot/main.go`; `cmd/toolsbot/main.go`.
 - Приём и остановка: `internal/platform/tg/runtime.go` (`Serve`, `ServeWorker`), `updates.go` (очередь, webhook), `polling.go`, `intake.go` (замок), `internal/platform/db` (`IntakeLock`).
-- Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`.
-- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `stores.go`, `notifier.go`, `connect.go`, `screens.go`, `emoji.go`, экраны — `card*.go` и `*_render.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
+- Middleware, отправка, память: `internal/platform/tg/middleware.go`, `sender.go`, `ttlmap.go`, `groups.go`; экраны с иконками — `internal/platform/emoji`.
+- Маршрутизация и рендер: `internal/docsbot/telegram/telegram.go` (`Register`, `Commands`), `docs.go`, `stores.go`, `notifier.go`, `connect.go`, `emoji.go`, экраны — `card*.go` и `*_render.go`; `internal/stickerbot/telegram/telegram.go`, `stores.go`.
 - Обработка файлов: `internal/platform/admission/budget.go`, `internal/platform/tg/download_media.go`, `internal/platform/fileop`, `internal/platform/fileinfo`, `internal/platform/convert`.
 - Домен: `internal/docsbot/service.go` (константы и лимиты), `ports.go`, `reply.go`.
 - Транзакции: `internal/docsbot/postgres/tx.go` (`inTx`), `jobs.go` (`JobInserter`), `documents_sync.go`.

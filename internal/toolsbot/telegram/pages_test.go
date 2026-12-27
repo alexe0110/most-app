@@ -56,7 +56,7 @@ func TestPages_chosen(t *testing.T) {
 			require.Equal(t, tt.want, widths)
 			require.Equal(t, "Файл 1-изменён.pdf", e.result().name)
 			require.Equal(t, []string{"done"}, e.outcomes(), "counting is a step of the operation, not one more")
-			require.Equal(t, []string{"Ещё раз"}, labels(e.live()))
+			require.Equal(t, []string{again}, labels(e.live()))
 			require.Equal(t, question.text, e.messages()[0].text, "the question answered stays")
 		})
 	}
@@ -115,7 +115,7 @@ func TestPages_back(t *testing.T) {
 	require.True(t, strings.HasPrefix(e.last().text, unknownOn), "nothing is asked any more")
 
 	e.tap(drop)
-	require.Contains(t, e.live().text, "Какие страницы убрать? Например: 2.")
+	require.Contains(t, e.live().text, "<b>Какие страницы убрать?</b>\nНапиши номера. Например: 2.")
 	require.Len(t, e.files.all(), 1)
 	e.send(e.press(old, "Назад"))
 	require.Equal(t, "Кнопка устарела. Нажми кнопку в последнем сообщении", e.toast())
@@ -133,8 +133,8 @@ func TestPages_onlyOne(t *testing.T) {
 		want string
 		menu []string // nil: no buttons
 	}{
-		{"other actions are left", pdfsOn(), onePage + "\n\nЧто сделать с PDF?", []string{"Повернуть", "Отмена"}},
-		{"it can still be merged", []toolsbot.Operation{toolsbot.OpPDFPages, toolsbot.OpPDFMerge}, onePage + "\n\nПришли ещё PDF", []string{"Отмена"}},
+		{"other actions are left", pdfsOn(), onePage + "\n\n📄 <b>Что сделать с PDF?</b>\nPDF · 1\u00a0стр.", []string{"Повернуть", "Отмена"}},
+		{"it can still be merged", []toolsbot.Operation{toolsbot.OpPDFPages, toolsbot.OpPDFMerge}, onePage + "\n\n📄 <b>Пришли ещё PDF</b>", []string{"Отмена"}},
 		{"nothing is left", []toolsbot.Operation{toolsbot.OpPDFPages}, onePage + " Пришли PDF, где страниц больше.", nil},
 	}
 	for _, tt := range tests {
@@ -156,8 +156,17 @@ func TestPages_onlyOne(t *testing.T) {
 	}
 }
 
-// What ends the question without an answer: the text after it is just a text.
-func TestPages_abandoned(t *testing.T) {
+// What ends a question without an answer: the text after it is just a text.
+func TestQuestion_abandoned(t *testing.T) {
+	questions := []struct {
+		name      string
+		ask       func(t *testing.T, e *env)
+		answer    string
+		downloads int // before the answer
+	}{
+		{"pages", func(t *testing.T, e *env) { asked(t, e, keep, 100, 110) }, "1", 1},
+		{"size", func(t *testing.T, e *env) { askedSize(t, e, "a.jpg") }, "300", 0},
+	}
 	tests := []struct {
 		name string
 		end  func(*env)
@@ -165,27 +174,31 @@ func TestPages_abandoned(t *testing.T) {
 		{"/cancel", func(e *env) { e.send(text("/cancel")) }},
 		{"the button", func(e *env) { e.tap("Отмена") }},
 		{"one more file", func(e *env) { e.send(e.pdf(2, 100)) }},
+		{"another kind of file", func(e *env) { e.send(e.picture(2, 20, 40)) }},
+		{"back", func(e *env) { e.tap("Назад") }},
 		{"it expired", func(*env) { time.Sleep(15*time.Minute + time.Second) }},
 		{"a restart", func(e *env) { e.restart() }},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				e := newEnv(t, pdfsOn()...)
-				asked(t, e, keep, 100, 110)
-				question := e.live()
+	for _, q := range questions {
+		for _, tt := range tests {
+			t.Run(q.name+"/"+tt.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					e := newEnv(t, everythingOn()...)
+					q.ask(t, e)
+					question := e.live()
 
-				tt.end(e)
-				e.send(text("1"))
+					tt.end(e)
+					e.send(text(q.answer))
 
-				require.True(t, strings.HasPrefix(e.last().text, unknownOn), e.last().text)
-				require.Len(t, e.files.all(), 1, "only the count")
-				require.Empty(t, e.outcomes())
-				e.send(e.press(posted{id: question.id, buttons: question.buttons}, "Назад"))
-				require.Contains(t, []string{"Этот файл я уже не помню. Пришли его ещё раз", "Кнопка устарела. Нажми кнопку в последнем сообщении"}, e.toast())
-				e.send(text("/cancel"))
+					require.True(t, strings.HasPrefix(e.last().text, unknownOn), e.last().text)
+					require.Len(t, e.files.all(), q.downloads)
+					require.Empty(t, e.outcomes())
+					e.send(e.press(posted{id: question.id, buttons: question.buttons}, "Назад"))
+					require.Contains(t, []string{gone, moved}, e.toast())
+					e.send(text("/cancel"))
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -268,7 +281,7 @@ func TestPages_countKeptWithFile(t *testing.T) {
 	e := newEnv(t, pdfsOn()...)
 	asked(t, e, keep, 100, 110)
 	e.send(text("1"))
-	e.tap("Ещё раз")
+	e.tap(again)
 
 	e.tap(drop)
 

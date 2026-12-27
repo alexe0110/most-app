@@ -91,11 +91,11 @@ func TestAlbum_pages(t *testing.T) {
 	}{
 		{"photos out of order", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.picture(3, 40, 40), e.picture(1, 20, 40), e.picture(2, 40, 20)}
-		}, "В PDF будет 3\u00a0страницы", true},
-		{"a single part", photosOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "Что сделать с картинкой?", true},
+		}, "🖼️ <b>В PDF будет 3\u00a0страницы</b>\nСоберу в том порядке, в котором ты прислал фото.\n\nМожно прислать ещё, до 20\u00a0страниц, или нажать «Собрать PDF».", true},
+		{"a single part", photosOn(), func(e *env) []*models.Update { return []*models.Update{e.picture(1, 20, 40)} }, "🖼️ <b>Что сделать с фото?</b>", true},
 		{"the same part twice", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.picture(1, 20, 40), e.picture(1, 20, 40), e.picture(2, 20, 40)}
-		}, "В PDF будет 2\u00a0страницы", true},
+		}, "🖼️ <b>В PDF будет 2\u00a0страницы</b>\nСоберу в том порядке, в котором ты прислал фото.\n\nМожно прислать ещё, до 20\u00a0страниц, или нажать «Собрать PDF».", true},
 		{"some parts are not taken", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{
 				e.picture(1, 20, 40), message(video), message(video), e.file(4, "a.heic", "image/heic", nil, 1),
@@ -103,13 +103,13 @@ func TestAlbum_pages(t *testing.T) {
 			}
 		}, "Не взял 1\u00a0файл: больше 20\u00a0МБ, такие Telegram мне не отдаёт.\n\n" +
 			"Не взял 1\u00a0файл: HEIC, HEIF и AVIF я не читаю. Пришли в JPG, PNG или WEBP.\n\n" +
-			"Не взял 2\u00a0файла: обрабатываю только JPG, PNG и WEBP.\n\nЧто сделать с картинкой?", true},
+			"Не взял 2\u00a0файла: обрабатываю только JPG, PNG и WEBP.\n\n🖼️ <b>Что сделать с фото?</b>", true},
 		{"nothing is taken", photosOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.file(1, "a.pdf", "application/pdf", nil, 1), e.file(2, "b.pdf", "application/pdf", nil, 1)}
 		}, "Не взял 2\u00a0файла: обрабатываю только JPG, PNG и WEBP.\n\nЧто я умею", false},
 		{"PDFs out of order", pdfsOn(), func(e *env) []*models.Update {
 			return []*models.Update{e.pdf(2, 100), e.pdf(1, 100)}
-		}, "Склею 2\u00a0файла", true},
+		}, "📄 <b>Склею 2\u00a0файла</b>\nВ том порядке, в котором ты их прислал.\n\nМожно прислать ещё, до 20\u00a0файлов, или нажать «Склеить».", true},
 		{"several PDFs without merging", []toolsbot.Operation{toolsbot.OpPDFRotate}, func(e *env) []*models.Update {
 			return []*models.Update{e.pdf(2, 100), e.pdf(1, 100)}
 		}, "Несколько таких файлов сразу я не обрабатываю.", false},
@@ -147,7 +147,7 @@ func TestAlbum_latePart(t *testing.T) {
 		e.send(inAlbum(e.picture(2, 40, 40)))
 		wait(longerThanAnAlbum)
 
-		require.True(t, strings.HasPrefix(e.live().text, "В PDF будет 3\u00a0страницы"), e.live().text)
+		require.Contains(t, e.live().text, "<b>В PDF будет 3\u00a0страницы</b>")
 		e.tap("Собрать PDF")
 		require.Equal(t, []string{"file-id-1", "file-id-2", "file-id-3"}, e.files.all())
 	})
@@ -179,7 +179,7 @@ func TestAlbum_canceled(t *testing.T) {
 		{"with a draft", photosOn(), func(_ *testing.T, e *env) { e.send(e.picture(10, 20, 40)) }, dropped, false},
 		{"with an operation", photosOn(), func(t *testing.T, e *env) {
 			e.send(e.picture(10, 20, 40))
-			blocked(t, e, "PDF")
+			blocked(t, e, toPDF)
 		}, "Останавливаю обработку.", false},
 		{"nothing is remembered with the operations off", nil, func(*testing.T, *env) {}, "Отменять нечего", true},
 	}

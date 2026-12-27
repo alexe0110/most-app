@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -20,7 +21,7 @@ const (
 	greeting   = "Привет! Я Most Tools."
 	help       = "Фото и файлы я пока не обрабатываю"
 	cancelled  = "Отменять нечего"
-	contact    = "Есть вопрос, идея или что-то сломалось? Напиши в поддержку: " + support
+	contact    = "Есть вопрос, идея или что-то сломалось? Напиши в поддержку: https://most.example/support?a=1&amp;b=2\n"
 	privacy    = "У меня нет ни базы данных, ни аккаунтов"
 	noFiles    = "Обрабатывать фото и файлы я пока не умею"
 	otherMedia = "Голосовые, видео, стикеры и похожие сообщения я не обрабатываю."
@@ -30,8 +31,8 @@ const (
 
 // How the answers begin when operations are allowed.
 const (
-	greetingOn   = "Привет! Я Most Tools. Помогаю"
-	helpOn       = "Пришли "
+	greetingOn   = "<b>Most Tools</b>\n\nПришли "
+	helpOn       = "❓ <b>Как пользоваться</b>\nПришли "
 	otherMediaOn = "Голосовые, видео, стикеры и похожие сообщения я не обрабатываю. Пришли"
 	unknownOn    = "Текст я не разбираю"
 )
@@ -114,7 +115,7 @@ func TestAnswers(t *testing.T) {
 // With operations allowed the commands describe them, and the rest that the bot
 // does not take is answered as before.
 func TestAnswers_operationsOn(t *testing.T) {
-	const pdf, compress, jpg = "Собрать PDF", "Сжать картинку до 1, 2 или 5\u00a0МБ", "Перевести WEBP в JPG"
+	const pdf, compress, jpg = "Собрать PDF", "Сжать фото до 1, 2 или 5\u00a0МБ или до своего размера", "Перевести WEBP в JPG"
 	one := []toolsbot.Operation{toolsbot.OpCompress}
 	tests := []struct {
 		name    string
@@ -124,14 +125,20 @@ func TestAnswers_operationsOn(t *testing.T) {
 		with    []string // what it names
 		without []string
 	}{
-		{name: "/start", ops: photosOn(), update: text("/start x"), want: greetingOn},
+		{name: "/start", ops: photosOn(), update: text("/start x"), want: greetingOn, with: []string{"Пришли фото или картинку файлом — помогу обработать.\n\n• Фото в PDF, сжатие и WEBP в JPG"},
+			without: []string{"Страницы", "метаданных"}},
+		{name: "/start with everything", ops: everythingOn(), update: text("/start"), want: greetingOn,
+			with: []string{"Пришли фото или файл — помогу обработать.\n\n• Фото в PDF, сжатие и WEBP в JPG\n• Страницы и склейка PDF\n• Просмотр и очистка метаданных"}},
+		{name: "/start with one operation", ops: one, update: text("/start"), want: greetingOn, with: []string{"• Сжатие фото"}, without: []string{"PDF", "WEBP"}},
+		{name: "/start with merging and cleaning", ops: []toolsbot.Operation{toolsbot.OpPDFMerge, toolsbot.OpFileClean}, update: text("/start"), want: greetingOn,
+			with: []string{"Пришли файл", "• Склейка PDF\n• Очистка метаданных"}, without: []string{"фото", "Страницы", "Просмотр"}},
 		{name: "/help", ops: photosOn(), update: text("/help"), want: helpOn, with: []string{pdf, compress, jpg, "до 20\u00a0страниц", "до 20\u00a0МБ"}},
-		{name: "/help with one operation", ops: one, update: text("/help"), want: helpOn, with: []string{compress}, without: []string{pdf, jpg}},
-		{name: "/start with PDFs only", ops: pdfsOn(), update: text("/start"), want: greetingOn, with: []string{"Пришли PDF — предложу"}, without: []string{"картинку"}},
+		{name: "/help with one operation", ops: one, update: text("/help"), want: helpOn, with: []string{compress}, without: []string{pdf, jpg, "Несколько"}},
+		{name: "/start with PDFs only", ops: pdfsOn(), update: text("/start"), want: greetingOn, with: []string{"Пришли PDF — помогу", "• Страницы и склейка PDF"}, without: []string{"фото"}},
 		{name: "/help with PDFs only", ops: pdfsOn(), update: text("/help"), want: helpOn,
-			with: []string{"Пришли PDF, и я предложу", "Повернуть", "нужные страницы", "до 20\u00a0файлов, вместе до 20\u00a0МБ", "Беру PDF,"}, without: []string{pdf, "фото"}},
+			with: []string{"Пришли PDF — предложу", "Несколько PDF присылай альбомом", "Повернуть", "нужные страницы", "до 20\u00a0файлов, вместе до 20\u00a0МБ", "Беру PDF,"}, without: []string{pdf, "фото"}},
 		{name: "/help with photos and PDFs", ops: slices.Concat(photosOn(), pdfsOn()), update: text("/help"), want: helpOn,
-			with: []string{"Пришли фото, картинку файлом или PDF, и", "Беру JPG, PNG, WEBP и PDF,"}, without: []string{"метаданные"}},
+			with: []string{"Пришли фото, картинку файлом или PDF — предложу", "Несколько фото или PDF присылай", "Беру JPG, PNG, WEBP и PDF,"}, without: []string{"метаданные"}},
 		{name: "/help with metadata only", ops: metadataOn(), update: text("/help"), want: helpOn,
 			with: []string{"какие метаданные нашёл", "которые умею проверять", "HEIC, PDF, DOCX, XLSX и PPTX"}, without: []string{"Повернуть", "Склеить"}},
 		{name: "/help with everything", ops: everythingOn(), update: text("/help"), want: helpOn, with: []string{pdf, jpg, "Склеить", "какие метаданные нашёл"}},
@@ -318,6 +325,55 @@ func testLogsNameNobody(t *testing.T, ops []toolsbot.Operation) {
 				require.NotContains(t, logs, strconv.FormatInt(userTg, 10), "no Telegram id either")
 				require.NotContains(t, logs, token)
 			})
+		})
+	}
+}
+
+// Icons are custom emoji unless they are off or Telegram refuses them; then the message
+// goes once more with ordinary ones, and nothing else is repeated.
+func TestIcons(t *testing.T) {
+	const (
+		refused  = `{"ok":false,"error_code":400,"description":"Bad Request: invalid custom emoji identifier specified"}`
+		noAnswer = `{"ok":false,"error_code":502,"description":"Bad Gateway: invalid custom emoji identifier"}`
+		plain    = "🖼️ <b>Что сделать с фото?</b>"
+	)
+	tests := []struct {
+		name   string
+		off    bool   // CUSTOM_EMOJI
+		answer string // of Telegram to the first call
+		calls  int
+		shown  string // how the message begins, "" when there is none
+	}{
+		{name: "on", calls: 1, shown: `<tg-emoji emoji-id="`},
+		{name: "off", off: true, calls: 1, shown: plain},
+		{name: "refused", answer: refused, calls: 2, shown: plain},
+		{name: "no answer: it may have arrived", answer: noAnswer, calls: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, photosOn()...)
+			e.custom = !tt.off
+			e.restart()
+			calls := 0
+			e.api.on["sendMessage"] = func(*http.Request) {
+				if calls++; calls == 1 {
+					e.api.answers["sendMessage"] = tt.answer
+				} else {
+					delete(e.api.answers, "sendMessage")
+				}
+			}
+
+			e.send(e.picture(1, 20, 40))
+
+			require.Equal(t, tt.calls, calls)
+			if tt.shown == "" {
+				require.Empty(t, e.messages())
+				return
+			}
+			require.True(t, strings.HasPrefix(e.last().text, tt.shown), e.last().text)
+			e.tap(toPDF)
+			require.Equal(t, []string{"done"}, e.outcomes())
+			require.Len(t, e.files.all(), 1)
 		})
 	}
 }

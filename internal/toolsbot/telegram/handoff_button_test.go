@@ -24,9 +24,9 @@ func TestToFiles_where(t *testing.T) {
 		text string // answers the question
 		want []string
 	}{
-		{"a converted photo", image, []string{"PDF"}, "", []string{"Ещё раз", toFiles}},
-		{"a rotated PDF", pdf, []string{"Повернуть", "90°"}, "", []string{"Ещё раз", toFiles}},
-		{"chosen pages", pdf, []string{keep}, "1", []string{"Ещё раз", toFiles}},
+		{"a converted photo", image, []string{toPDF}, "", []string{again, toFiles}},
+		{"a rotated PDF", pdf, []string{"Повернуть", "90°"}, "", []string{again, toFiles}},
+		{"chosen pages", pdf, []string{keep}, "1", []string{again, toFiles}},
 		{"the screen of metadata", pdf, []string{info}, "", nil},
 	}
 	for _, tt := range tests {
@@ -80,7 +80,7 @@ func TestToFiles_notUnderFailure(t *testing.T) {
 			e.send(e.file(1, "a.jpg", "image/jpeg", data, 0))
 			e.api.answers["sendDocument"] = tt.answer
 
-			e.tap("PDF")
+			e.tap(toPDF)
 
 			require.Equal(t, []string{tt.outcome}, e.outcomes())
 			for _, m := range e.messages() {
@@ -111,7 +111,7 @@ func TestToFiles_taps(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := withFiles(t, photosOn()...)
 			e.send(e.picture(1, 20, 40))
-			e.tap("PDF")
+			e.tap(toPDF)
 			tap := e.press(e.result(), toFiles)
 			tt.then(e, tap)
 			before := len(e.api.all())
@@ -144,10 +144,10 @@ func (e *env) requireWayToFiles(m posted) {
 	require.Equal(e.t, "https://t.me/most_files_dev_bot?start=tools_save", answer.buttons[0].URL)
 }
 
-// Whatever becomes of the draft, the file keeps its way to Most Files; only «Ещё раз»
+// Whatever becomes of the draft, the file keeps its way to Most Files; only «Обработать ещё»
 // comes and goes.
 func TestToFiles_outlivesTheDraft(t *testing.T) {
-	both, one := []string{"Ещё раз", toFiles}, []string{toFiles}
+	both, one := []string{again, toFiles}, []string{toFiles}
 	tests := []struct {
 		name string
 		then func(e *env, res posted)
@@ -159,7 +159,7 @@ func TestToFiles_outlivesTheDraft(t *testing.T) {
 		{"a restart", func(e *env, _ posted) { e.restart() }, both},
 		{"the operations are turned off", func(e *env, _ posted) { e.ops = nil; e.restart() }, both},
 		{"another file", func(e *env, _ posted) { e.send(e.picture(2, 20, 40)) }, one},
-		{"once more", func(e *env, res posted) { e.send(e.press(res, "Ещё раз")) }, one},
+		{"once more", func(e *env, res posted) { e.send(e.press(res, again)) }, one},
 		{"/cancel", func(e *env, _ posted) { e.send(text("/cancel")) }, one},
 		{"another result", func(e *env, _ posted) { e.convert() }, one},
 	}
@@ -168,7 +168,7 @@ func TestToFiles_outlivesTheDraft(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := withFiles(t, photosOn()...)
 				e.send(e.picture(1, 20, 40))
-				e.tap("PDF")
+				e.tap(toPDF)
 				res := e.result()
 				require.Equal(t, both, labels(res))
 
@@ -181,19 +181,19 @@ func TestToFiles_outlivesTheDraft(t *testing.T) {
 	}
 }
 
-// «Ещё раз» does what it did, next to the other button.
+// «Обработать ещё» does what it did, next to the other button.
 func TestToFiles_againStillWorks(t *testing.T) {
 	e := withFiles(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
-	e.tap("PDF")
+	e.tap(toPDF)
 	res := e.result()
 	e.requireWayToFiles(res)
 
-	e.send(e.press(res, "Ещё раз"))
-	require.Equal(t, []string{"PDF", "Отмена"}, labels(e.last()))
-	e.send(e.press(e.last(), "PDF"))
+	e.send(e.press(res, again))
+	require.Equal(t, []string{toPDF, "Отмена"}, labels(e.last()))
+	e.send(e.press(e.last(), toPDF))
 	require.Equal(t, []string{"done", "done"}, e.outcomes())
-	require.Equal(t, []string{"Ещё раз", toFiles}, labels(e.result()))
+	require.Equal(t, []string{again, toFiles}, labels(e.result()))
 	require.Equal(t, []map[string]any{{"target": "files"}}, e.logged("way to another bot asked"), "one record for one tap, nothing of the user")
 }
 
@@ -208,7 +208,7 @@ func TestToFiles_draftReplacedMeanwhile(t *testing.T) {
 			var once sync.Once
 			e.api.on[method] = func(*http.Request) { once.Do(func() { e.send(more) }) }
 
-			e.send(e.press(menu, "PDF"))
+			e.send(e.press(menu, toPDF))
 
 			require.Equal(t, []string{"done"}, e.outcomes())
 			require.Equal(t, []string{toFiles}, labels(e.result()))
@@ -220,7 +220,7 @@ func TestToFiles_draftReplacedMeanwhile(t *testing.T) {
 func TestToFiles_notConfiguredAnyMore(t *testing.T) {
 	e := withFiles(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
-	e.tap("PDF")
+	e.tap(toPDF)
 	res := e.result()
 	e.filesBot = ""
 	e.restart()

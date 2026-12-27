@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // statusTextLimit is Telegram's cap on a message text. It is measured in UTF-16
@@ -91,7 +92,7 @@ func statusText(st statusTally, folderByCat map[docsbot.Category]string, cut sta
 // statusHeader says how many documents have a confirmed file in the cloud: a
 // failed or an unclear upload is over, but it is not one of them.
 func statusHeader(st statusTally) string {
-	icon := iconCloud.tag() + " "
+	icon := emoji.Cloud.Tag() + " "
 	switch {
 	case st.total == 0:
 		return textStatusEmpty
@@ -184,7 +185,7 @@ func categoryBlock(cat docsbot.Category, titles []string, folderURL string) stri
 	if folderURL != "" {
 		label = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(folderURL), label)
 	}
-	return iconFolder.tag() + " " + fmt.Sprintf(textStatusCategory, label, len(titles))
+	return emoji.Folder.Tag() + " " + fmt.Sprintf(textStatusCategory, label, len(titles))
 }
 
 // statusKeyboard offers to repeat the uploads that may be repeated, as many as

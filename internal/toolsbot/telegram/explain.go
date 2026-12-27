@@ -3,14 +3,26 @@ package telegram
 import (
 	"errors"
 	"fmt"
+	"html"
 
 	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/fileinfo"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
 )
+
+// notDoneText is the screen of an operation that gave no file: why and what to do next.
+func notDoneText(reason, after string) string {
+	return fmt.Sprintf(textNotDone, emoji.Warn.Tag(), reason, after)
+}
+
+// unsureText is the screen of a result that may have arrived. whatToDo is partUnsure*.
+func unsureText(whatToDo string) string {
+	return fmt.Sprintf(textUnsure, emoji.Warn.Tag(), whatToDo)
+}
 
 // failureText says why the operation gave no file. What to do next follows it.
 func failureText(t task, err error) string {
@@ -54,7 +66,7 @@ func imageFailure(t task, err error) string {
 	case errors.Is(err, toolsbot.ErrImageTooLarge):
 		return fmt.Sprintf(textHugeImage, counted(convert.MaxPixels/1_000_000, unitMegapixelFew, unitMegapixelMany, unitMegapixelMany))
 	case errors.Is(err, toolsbot.ErrNoGain):
-		return fmt.Sprintf(textNoGain, megabytes(t.maxBytes))
+		return fmt.Sprintf(textNoGain, targetSize(t.maxBytes))
 	}
 	return textFailed
 }
@@ -99,16 +111,23 @@ func metadataFailure(err error) string {
 	return textFailed
 }
 
-// caption goes under the result: what it is and how large it came out.
+// caption (HTML) goes under the result: what it is and how large it came out.
 func caption(a action, res toolsbot.Result) string {
-	size, was := humanSize(len(res.Data)), humanSize(res.InBytes)
-	switch {
-	case a.op == toolsbot.OpFileClean: // says what was checked, never that nothing is left
-		return fmt.Sprintf(captionClean, size) + "\n" + fileinfo.CleanedSummary(res.Found.FileInfo, res.Left)
-	case res.Pages > 0:
-		return fmt.Sprintf(captionPDF, pages(res.Pages), size)
-	case res.Missed:
-		return fmt.Sprintf(captionMissed, megabytes(a.maxBytes), size, was)
+	size, was := humanSize(len(res.Data)), fmt.Sprintf(partWas, humanSize(res.InBytes))
+	count := ""
+	if res.Pages > 0 {
+		count = shortPages(res.Pages)
 	}
-	return fmt.Sprintf(captionImage, size, was)
+	switch a.op {
+	case toolsbot.OpFileClean: // says what was checked, never that nothing is left
+		summary := html.EscapeString(fileinfo.CleanedSummary(res.Found.FileInfo, res.Left))
+		return fmt.Sprintf(captionClean, facts(fileinfo.TypeName(res.Found.Type), count, size), summary)
+	case toolsbot.OpCompress, toolsbot.OpWebPJPG:
+		known := facts(fileinfo.TypeName(madeType(a.format)), size, was)
+		if res.Missed {
+			return fmt.Sprintf(captionMissed, known, targetSize(a.maxBytes))
+		}
+		return fmt.Sprintf(captionDone, known)
+	}
+	return fmt.Sprintf(captionDone, facts(nameTypePDF, count, size))
 }

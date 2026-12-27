@@ -20,9 +20,9 @@ func (Converter) PhotosToPDF(ctx context.Context, images [][]byte) (toolsbot.Fil
 	return file("photos to pdf", res, err)
 }
 
-// Compress makes a JPG of at most maxBytes, if it can.
-func (Converter) Compress(ctx context.Context, image []byte, maxBytes int) (toolsbot.File, error) {
-	res, err := fileop.Compress(ctx, image, maxBytes, convert.JPEG)
+// Compress makes an image of at most maxBytes, if it can.
+func (Converter) Compress(ctx context.Context, image []byte, maxBytes int, format convert.Format) (toolsbot.File, error) {
+	res, err := fileop.Compress(ctx, image, maxBytes, format)
 	return file("compress", res, err)
 }
 

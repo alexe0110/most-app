@@ -3,11 +3,13 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
@@ -93,7 +95,7 @@ func (h *handlers) refusals(r received, res added) []string {
 	if len(r.files[kindImage]) > 0 {
 		note(res.extra, textNoteExtra, pageLimit(maxDraftFiles))
 	} else {
-		note(res.extra, textNoteExtraPDF, fileLimit(maxDraftFiles))
+		note(res.extra, textNoteExtraPDF, fileLimit())
 	}
 	note(res.tooMuch, textNoteTooMuch, megabytes(fileop.MaxPhotosBytes))
 	return notes
@@ -103,7 +105,7 @@ func (h *handlers) refusals(r received, res added) []string {
 // buttons off the one before it.
 func (h *handlers) present(ctx context.Context, b *bot.Bot, user int64, d draft, notes []string) {
 	text, kb := h.screen(d)
-	msg := h.send(ctx, b, d.chat, strings.Join(append(notes, text), "\n\n"), tg.WithKeyboard(kb))
+	msg := h.send(ctx, b, d.chat, strings.Join(append(notes, text), "\n\n"), kb)
 	h.shown(ctx, b, user, d, message{id: msg})
 }
 
@@ -136,6 +138,12 @@ func (h *handlers) screen(d draft) (string, *models.InlineKeyboardMarkup) {
 		return textAskRotate, rotateKeyboard(d.token)
 	case stepKeep, stepDrop:
 		return questionText(d), backKeyboard(d.token)
+	case stepSize:
+		return fmt.Sprintf(textAskSize, d.files[0].facts()), sizeKeyboard(d)
+	case stepCustom:
+		return fmt.Sprintf(textAskCustom, kilobytes(minCompressKB), kilobytes(maxCompressKB), strconv.Itoa(exampleCompressKB)), backKeyboard(d.token)
+	case stepFormat:
+		return fmt.Sprintf(textAskFormat, targetSize(d.limit)), formatKeyboard(d.token)
 	}
 	ops := h.Svc.Operations()
 	return draftText(d, ops), menuKeyboard(d, ops)
@@ -143,41 +151,54 @@ func (h *handlers) screen(d draft) (string, *models.InlineKeyboardMarkup) {
 
 // draftText says what the draft is and what can be added to it.
 func draftText(d draft, ops toolsbot.Operations) string {
-	first, n := d.files[0], len(d.files)
+	first := d.files[0]
+	pdf, joined := first.kind == kindPDF, together(ops, first.kind)
+	icon := emoji.File
+	if first.kind == kindImage {
+		icon = emoji.Photos
+	}
 	switch {
-	case first.kind == kindPDF:
-		return pdfDraftText(d, ops)
-	case first.kind == kindOther:
-		return textDraftOther
-	case n >= maxDraftFiles:
-		return fmt.Sprintf(textDraftFull, pages(n), btnBuildPDF)
-	case n > 1:
-		return fmt.Sprintf(textDraftMany, pages(n), pageLimit(maxDraftFiles), btnBuildPDF)
+	case len(d.files) > 1:
+		return batchText(icon, first.kind, len(d.files))
+	case pdf && joined && len(choicesFor(d.files, ops)) == 0: // merging is all there is, and one file is not enough
+		return fmt.Sprintf(textDraftMergeOnly, icon.Tag(), first.facts(), fileLimit())
 	}
-	text := textDraftOne
-	if ops.Has(toolsbot.OpPhotoPDF) {
-		text += " " + fmt.Sprintf(textDraftAdd, pageLimit(maxDraftFiles))
+	text := fmt.Sprintf(textDraftOne, icon.Tag(), withKind(first.kind), first.facts())
+	switch {
+	case pdf && joined:
+		text += "\n\n" + fmt.Sprintf(textDraftAddPDF, fileLimit())
+	case joined:
+		text += "\n\n" + fmt.Sprintf(textDraftAdd, pageLimit(maxDraftFiles))
 	}
-	if first.typ == "" && readsMetadata(ops) {
+	if first.kind == kindImage && first.typ == "" && readsMetadata(ops) {
 		text += "\n\n" + textCompressedPhoto
 	}
 	return text
 }
 
-func pdfDraftText(d draft, ops toolsbot.Operations) string {
-	n := len(d.files)
-	limit := fileLimit(maxDraftFiles)
+// batchText is about n files of the kind that become one PDF.
+func batchText(icon emoji.Icon, k kind, n int) string {
+	full := n >= maxDraftFiles
 	switch {
-	case n >= maxDraftFiles:
-		return fmt.Sprintf(textDraftFullPDF, files(n), btnMerge)
-	case n > 1:
-		return fmt.Sprintf(textDraftManyPDF, files(n), limit, btnMerge)
-	case ops.Has(toolsbot.OpPDFMerge) && len(choicesFor(d.files, ops)) == 0: // merging is all there is, and one file is not enough
-		return fmt.Sprintf(textDraftMergeOnly, limit)
-	case ops.Has(toolsbot.OpPDFMerge):
-		return textDraftPDF + " " + fmt.Sprintf(textDraftAddPDF, limit)
+	case k == kindPDF && full:
+		return fmt.Sprintf(textDraftFullPDF, icon.Tag(), files(n), btnMerge)
+	case k == kindPDF:
+		return fmt.Sprintf(textDraftManyPDF, icon.Tag(), files(n), fileLimit(), btnMerge)
+	case full:
+		return fmt.Sprintf(textDraftFull, icon.Tag(), pages(n), btnBuildPDF)
 	}
-	return textDraftPDF
+	return fmt.Sprintf(textDraftMany, icon.Tag(), pages(n), pageLimit(maxDraftFiles), btnBuildPDF)
+}
+
+// withKind names a file of the kind after «что сделать с».
+func withKind(k kind) string {
+	switch k {
+	case kindImage:
+		return partWithPhoto
+	case kindPDF:
+		return partWithPDF
+	}
+	return partWithFile
 }
 
 // noActionsText answers a single file of a known type when no allowed operation can

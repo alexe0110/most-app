@@ -32,7 +32,7 @@ func TestCancel(t *testing.T) {
 				e.send(e.picture(1, 20, 40))
 				menu := e.live()
 				if tt.running {
-					blocked(t, e, "PDF")
+					blocked(t, e, toPDF)
 				}
 
 				tt.cancel(e)
@@ -46,13 +46,13 @@ func TestCancel(t *testing.T) {
 				if tt.running {
 					require.Equal(t, []string{"canceled"}, e.outcomes())
 				}
-				e.send(e.press(menu, "PDF"))
+				e.send(e.press(menu, toPDF))
 				require.Equal(t, "Этот файл я уже не помню. Пришли его ещё раз", e.toast())
 
 				// The slot is free: another file is processed at once.
 				e.files.block = nil
 				e.send(e.picture(2, 20, 40))
-				e.tap("PDF")
+				e.tap(toPDF)
 				require.NotEmpty(t, e.result().data)
 			})
 		})
@@ -85,7 +85,7 @@ func TestCancel_beforeSending(t *testing.T) {
 				e := newEnv(t, photosOn()...)
 				undo := tt.setup(t, e)
 				e.send(e.picture(1, 20, 40))
-				go e.send(e.press(e.last(), "PDF"))
+				go e.send(e.press(e.last(), toPDF))
 				synctest.Wait()
 
 				e.send(text("/cancel"))
@@ -97,7 +97,7 @@ func TestCancel_beforeSending(t *testing.T) {
 				}
 				undo()
 				e.send(e.picture(2, 20, 40))
-				e.tap("PDF")
+				e.tap(toPDF)
 				require.Equal(t, []string{"canceled", "done"}, e.outcomes(), "the slot is free")
 			})
 		})
@@ -110,13 +110,13 @@ func TestCancel_whileSending(t *testing.T) {
 		e := newEnv(t, photosOn()...)
 		e.send(e.picture(1, 20, 40))
 		e.api.on["sendDocument"] = func(r *http.Request) { <-r.Context().Done() }
-		go e.send(e.press(e.live(), "PDF"))
+		go e.send(e.press(e.live(), toPDF))
 		synctest.Wait()
 
 		e.send(text("/cancel"))
 		synctest.Wait()
 
-		require.Equal(t, "Не знаю, дошёл ли результат: ответа от Telegram нет. Проверь чат. Если его нет, пришли файл ещё раз.", e.messages()[0].text)
+		require.Equal(t, "⚠️ <b>Не знаю, дошёл ли результат</b>\nОтвета от Telegram нет. Проверь чат: если результата там нет, пришли файл ещё раз.", e.messages()[0].text)
 		require.Equal(t, []string{"delivery_unknown"}, e.outcomes())
 	})
 }

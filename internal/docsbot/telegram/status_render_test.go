@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 func statusDoc(title string, st docsbot.BackupStatus) docsbot.Document {
@@ -318,7 +319,7 @@ func TestRenderStatusMessage_escapesAndTruncatesTitles(t *testing.T) {
 	long := strings.Repeat("я", docsbot.MaxTitleRunes)
 	tests := []struct{ name, title, want string }{
 		{"markup", `<i>x</i> & "q"`, "&lt;i&gt;x&lt;/i&gt; &amp; &#34;q&#34;"},
-		{"our own tag", iconBell.tag(), html.EscapeString(truncateMiddle(iconBell.tag(), listTitleRunes))},
+		{"our own tag", emoji.Bell.Tag(), html.EscapeString(truncateMiddle(emoji.Bell.Tag(), listTitleRunes))},
 		{"the longest", long, truncateMiddle(long, listTitleRunes)},
 	}
 	for _, tt := range tests {
@@ -340,10 +341,10 @@ func TestRenderStatusMessage_plainForm(t *testing.T) {
 	text, kb := renderGoogleStatus(batchMsg, []docsbot.Document{
 		batchDoc("Скан", docsbot.CatWork, docsbot.BackupBackedUp, ""), batchDoc("Акт", docsbot.CatWork, docsbot.BackupFailed, docsbot.BackupReasonQuota),
 	}, nil)
-	require.Contains(t, text, iconCloud.tag()+" <b>На Google Диске")
-	require.Contains(t, text, iconFolder.tag()+" Работа · 1")
+	require.Contains(t, text, emoji.Cloud.Tag()+" <b>На Google Диске")
+	require.Contains(t, text, emoji.Folder.Tag()+" Работа · 1")
 
-	text, kb = plainForm(text, kb)
+	text, kb = emoji.PlainForm(text, kb)
 
 	require.NotContains(t, text, "tg-emoji")
 	require.True(t, strings.HasPrefix(text, "☁️ <b>На Google Диске — 1 из 2</b>\n"), text)

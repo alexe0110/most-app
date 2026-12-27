@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -39,7 +40,7 @@ func (d *docs) onCheckCopies(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Answer(ctx, p.queryID)
 	forgetSettings(d.settingsMsgs, p.chatID, p.msgID) // the message stops being the settings screen
 	after := p.data.copyCursor()
-	d.out(b).Edit(ctx, p.chatID, p.msgID, iconSearch.tag()+" "+textCheckRunning, checkStopKeyboard())
+	d.out(b).Edit(ctx, p.chatID, p.msgID, emoji.Search.Tag()+" "+textCheckRunning, checkStopKeyboard())
 	res, err := d.svc.CheckCopies(checkCtx, p.user, after)
 	if err != nil {
 		d.fail(ctx, b, p.chatID, "check copies", err)
@@ -126,7 +127,7 @@ func renderCopyCheck(res docsbot.CopyCheck, reconnectURL string, haveURL bool) (
 	if res.Stop == docsbot.CopyCheckNotConnected {
 		return placeLine(textCheckNotConnected), copyCheckKeyboard(res, reconnectURL, haveURL)
 	}
-	return iconSearch.tag() + " " + copyCheckText(res), copyCheckKeyboard(res, reconnectURL, haveURL)
+	return emoji.Search.Tag() + " " + copyCheckText(res), copyCheckKeyboard(res, reconnectURL, haveURL)
 }
 
 func copyCheckText(res docsbot.CopyCheck) string {

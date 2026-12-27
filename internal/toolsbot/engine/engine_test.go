@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"math/rand"
 	"os"
 	"testing"
@@ -43,12 +44,17 @@ func TestConverter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, pages)
 
-	small, err := Converter{}.Compress(t.Context(), photo, target)
+	small, err := Converter{}.Compress(t.Context(), photo, target, convert.JPEG)
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(small.Data), target)
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(small.Data))
 	require.NoError(t, err)
 	require.Equal(t, 2*cfg.Height, cfg.Width, "the proportions stay")
+
+	lossless, err := Converter{}.Compress(t.Context(), photo, target, convert.PNG)
+	require.NoError(t, err)
+	_, err = png.DecodeConfig(bytes.NewReader(lossless.Data))
+	require.NoError(t, err)
 
 	jpg, err := Converter{}.ToJPG(t.Context(), webp)
 	require.NoError(t, err)
@@ -73,7 +79,7 @@ func TestConverter_errors(t *testing.T) {
 		{"one of the photos is broken", func() (toolsbot.File, error) {
 			return Converter{}.PhotosToPDF(t.Context(), [][]byte{photo, photo[:len(photo)/2]})
 		}, toolsbot.ErrUnsupported},
-		{"it fits already", func() (toolsbot.File, error) { return Converter{}.Compress(t.Context(), photo, 1<<20) }, toolsbot.ErrNoGain},
+		{"it fits already", func() (toolsbot.File, error) { return Converter{}.Compress(t.Context(), photo, 1<<20, convert.JPEG) }, toolsbot.ErrNoGain},
 		{"too large together", func() (toolsbot.File, error) {
 			half := make([]byte, fileop.MaxPhotosBytes/2+1)
 			return Converter{}.PhotosToPDF(t.Context(), [][]byte{half, half})

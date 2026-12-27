@@ -9,11 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // glyphs is a screen's text with ordinary emoji in place of the custom ones.
 func glyphs(text string) string {
-	plain, _ := plainForm(text, nil)
+	plain, _ := emoji.PlainForm(text, nil)
 	return plain
 }
 
@@ -96,7 +97,7 @@ func TestNeedsUser_agreesWithTheCard(t *testing.T) {
 				for _, syncReason := range syncReasons {
 					doc := docsbot.Document{BackupStatus: backup, BackupReason: reason, SyncStatus: sync, SyncReason: syncReason, BackupProvider: docsbot.ProviderYandex}
 					state := fmt.Sprintf("%s/%s, %s/%s", backup, reason, sync, syncReason)
-					warns := func(card docsbot.Card) bool { return strings.HasPrefix(storageLine(card), iconWarn.tag()) }
+					warns := func(card docsbot.Card) bool { return strings.HasPrefix(storageLine(card), emoji.Warn.Tag()) }
 
 					require.Equal(t, warns(docsbot.Card{Doc: doc}), needsUser(doc), state)
 					if needsUser(doc) {

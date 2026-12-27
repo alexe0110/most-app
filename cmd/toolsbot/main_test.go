@@ -232,8 +232,8 @@ func TestServe_operation(t *testing.T) {
 
 	res := receive(t, requests)
 	require.Equal(t, "sendDocument", path.Base(res.URL.Path))
-	require.Contains(t, res.FormValue("caption"), "Готово: 1\u00a0страница")
-	require.Contains(t, res.FormValue("reply_markup"), "В Most Files")
+	require.Contains(t, res.FormValue("caption"), "<b>Готово</b>\nPDF · 1\u00a0стр.")
+	require.Contains(t, res.FormValue("reply_markup"), "Сохранить в Most Files")
 	cancel()
 	require.NoError(t, receive(t, finished))
 }

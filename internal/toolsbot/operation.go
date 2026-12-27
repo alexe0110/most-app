@@ -13,7 +13,7 @@ type Operation string
 // The operations the bot knows; which of them are on is up to Operations.
 const (
 	OpPhotoPDF Operation = "photo_pdf" // one or several images to a PDF
-	OpCompress Operation = "compress"  // an image to a JPG of a chosen size
+	OpCompress Operation = "compress"  // an image to a JPG or a PNG of a chosen size
 	OpWebPJPG  Operation = "webp_jpg"  // a WebP image to a JPG
 
 	OpPDFRotate Operation = "pdf_rotate" // every page of a PDF turned

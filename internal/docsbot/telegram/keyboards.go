@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
 // pairRunes is the longest label of a button that shares its row (docs/texts.md).
@@ -43,9 +44,9 @@ func pickerText(doc docsbot.Document) string {
 // pickerHead (HTML) is what a new file is. The title of an unnamed one comes
 // with its category; until then its type stands for it.
 func pickerHead(doc docsbot.Document) string {
-	ic := iconFile
+	ic := emoji.File
 	if doc.Kind == docsbot.KindPhoto {
-		ic = iconPhotos
+		ic = emoji.Photos
 	}
 	title, facts := doc.Title, fileFacts(doc)
 	switch t := fileType(doc); {
@@ -55,7 +56,7 @@ func pickerHead(doc docsbot.Document) string {
 	default:
 		title = textPickerFile
 	}
-	head := fmt.Sprintf("%s <b>%s</b>", ic.tag(), html.EscapeString(title))
+	head := fmt.Sprintf("%s <b>%s</b>", ic.Tag(), html.EscapeString(title))
 	if len(facts) > 0 {
 		head += "\n" + html.EscapeString(strings.Join(facts, " · "))
 	}
@@ -70,7 +71,7 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 	var rows [][]models.InlineKeyboardButton
 	if action == actCategory || action == actCategoryGroup {
 		rows = append(rows, []models.InlineKeyboardButton{
-			iconInbox.on(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox))}),
+			emoji.Inbox.On(models.InlineKeyboardButton{Text: btnToInbox, CallbackData: docCB(action, id, string(docsbot.CatInbox))}),
 		})
 	}
 	categories := make([]models.InlineKeyboardButton, len(docsbot.AllCategories))
@@ -208,7 +209,7 @@ func reconnectKeyboard(url string) *models.InlineKeyboardMarkup {
 // or cancel.
 func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{iconSend.on(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "")})},
+		{emoji.Send.On(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "")})},
 		{{Text: btnCancel, CallbackData: docCB(actDeleteDataNo, "")}},
 	}}
 }
@@ -216,6 +217,6 @@ func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 // exportMoreKeyboard continues the export from where this page ended.
 func exportMoreKeyboard(exp docsbot.Export) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		iconSend.on(models.InlineKeyboardButton{Text: fmt.Sprintf(btnExportMore, exp.NextPage()), CallbackData: exportMoreCB(exp.Next)}),
+		emoji.Send.On(models.InlineKeyboardButton{Text: fmt.Sprintf(btnExportMore, exp.NextPage()), CallbackData: exportMoreCB(exp.Next)}),
 	}}}
 }

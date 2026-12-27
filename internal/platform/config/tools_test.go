@@ -13,7 +13,7 @@ func TestLoadTools(t *testing.T) {
 	}
 	defaults := Tools{
 		Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
-		TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com", MediaSlots: 1,
+		TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com", MediaSlots: 1, CustomEmoji: true,
 	}
 	tests := []struct {
 		name    string
@@ -31,18 +31,19 @@ func TestLoadTools(t *testing.T) {
 			want: Tools{
 				Env: "prod", LogLevel: "debug", HTTPAddr: ":3000",
 				TelegramToken: "t", TelegramMode: "webhook", TelegramWebhookSecret: "sec", TelegramBotUsername: "@most_tools_bot",
-				PublicURL: "https://tools.example", Support: "support@example.com", MediaSlots: 1,
+				PublicURL: "https://tools.example", Support: "support@example.com", MediaSlots: 1, CustomEmoji: true,
 			},
 		},
 		{
-			name:  "operations and the way to the other bot on",
-			extra: map[string]string{"TOOLS_OPERATIONS": "photo_pdf, compress", "MEDIA_SLOTS": "2", "FILES_BOT_USERNAME": "@most_files_dev_bot"},
+			name:  "operations and the way to the other bot on, custom emoji off",
+			extra: map[string]string{"TOOLS_OPERATIONS": "photo_pdf, compress", "MEDIA_SLOTS": "2", "FILES_BOT_USERNAME": "@most_files_dev_bot", "CUSTOM_EMOJI": "false"},
 			want: Tools{
 				Env: "dev", LogLevel: "info", HTTPAddr: ":8080",
 				TelegramToken: "t", TelegramMode: "polling", TelegramBotUsername: "most_tools_dev_bot", Support: "support@example.com",
 				Operations: "photo_pdf, compress", MediaSlots: 2, FilesBotUsername: "most_files_dev_bot",
 			},
 		},
+		{name: "invalid custom emoji switch", extra: map[string]string{"CUSTOM_EMOJI": "off"}, wantErr: "CUSTOM_EMOJI: not true or false"},
 		{name: "too many slots", extra: map[string]string{"MEDIA_SLOTS": "99"}, wantErr: "MEDIA_SLOTS"},
 		{
 			name:  "settings of the other bots change nothing, not even bad ones",
@@ -76,7 +77,7 @@ func TestLoadTools(t *testing.T) {
 			env := map[string]string{
 				"LOG_LEVEL": "", "PORT": "", "TELEGRAM_MODE": "", "TELEGRAM_WEBHOOK_SECRET": "", "PUBLIC_URL": "",
 				"DATABASE_URL": "", "MIGRATE_ON_START": "", "INTAKE_GUARD": "", "MEDIA_SLOTS": "", "FEEDBACK_CHAT_ID": "", "PROCESS_ROLE": "",
-				"TOOLS_OPERATIONS": "", "FILES_BOT_USERNAME": "",
+				"TOOLS_OPERATIONS": "", "FILES_BOT_USERNAME": "", "CUSTOM_EMOJI": "",
 			}
 			maps.Copy(env, valid)
 			maps.Copy(env, tt.extra)

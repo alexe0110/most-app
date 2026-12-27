@@ -27,7 +27,7 @@ func TestDownload_totalBytes(t *testing.T) {
 				e.send(e.file(i+1, "a.png", "image/png", make([]byte, size), 0))
 			}
 
-			e.send(e.press(e.last(), map[bool]string{false: "PDF", true: "Собрать PDF"}[len(tt.sizes) > 1]))
+			e.send(e.press(e.last(), map[bool]string{false: toPDF, true: "Собрать PDF"}[len(tt.sizes) > 1]))
 
 			require.Equal(t, []string{tt.outcome}, e.outcomes())
 			require.Contains(t, e.live().text, tt.want)

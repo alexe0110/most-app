@@ -6,6 +6,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/yadisk"
 )
 
@@ -37,7 +38,7 @@ type cardView struct {
 func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 	doc := v.card.Doc
 	rows := [][]models.InlineKeyboardButton{{
-		iconSend.on(models.InlineKeyboardButton{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID), Style: stylePrimary}),
+		emoji.Send.On(models.InlineKeyboardButton{Text: btnCardSend, CallbackData: docCB(actSend, doc.ID), Style: stylePrimary}),
 	}}
 	if btn, ok := v.fixButton(); ok {
 		rows = append(rows, []models.InlineKeyboardButton{btn})
@@ -115,7 +116,7 @@ func revoked(doc docsbot.Document) bool {
 // the folder is not known or the bot cannot link to it (cloudLinks).
 func folderButton(p docsbot.Provider, id string) (models.InlineKeyboardButton, bool) {
 	url := folderURL(p, id)
-	return iconFolder.on(models.InlineKeyboardButton{Text: fmt.Sprintf(btnOpenFolder, cloudOf(p).Loc), URL: url}), url != ""
+	return emoji.Folder.On(models.InlineKeyboardButton{Text: fmt.Sprintf(btnOpenFolder, cloudOf(p).Loc), URL: url}), url != ""
 }
 
 // openButton is the link to a backed-up document's file or, on Yandex Disk, to

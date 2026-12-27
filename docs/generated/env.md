@@ -66,6 +66,7 @@
 | Переменная | Обязательна | По умолчанию | Описание |
 |---|---|---|---|
 | `APP_ENV` | да | — | dev \| prod: each environment is a Telegram bot of its own |
+| `CUSTOM_EMOJI` | нет | есть | custom emoji in messages; false shows ordinary emoji instead |
 | `FILES_BOT_USERNAME` | нет | — | FilesBotUsername is the Most Files of this environment that a result can be taken to, without the @; empty hides the button. Set by hand in each environment: nothing derives it or tells a dev bot from a prod one. |
 | `LOG_LEVEL` | нет | есть | debug \| info \| warn \| error |
 | `MEDIA_SLOTS` | нет | есть | heavy media operations per process |

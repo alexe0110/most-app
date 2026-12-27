@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -114,7 +115,7 @@ func (d *docs) returnToOrigin(ctx context.Context, b *bot.Bot, p press) {
 
 // editDeleted shows the "deleted" note with a way back to the catalog.
 func (d *docs) editDeleted(ctx context.Context, b *bot.Bot, chatID int64, msgID int) {
-	d.out(b).Edit(ctx, chatID, msgID, iconTrash.tag()+" "+textDeleted, myDocsKeyboard())
+	d.out(b).Edit(ctx, chatID, msgID, emoji.Trash.Tag()+" "+textDeleted, myDocsKeyboard())
 }
 
 // onDeleteNo puts the card back in place of the confirmation.

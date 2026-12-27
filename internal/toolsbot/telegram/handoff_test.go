@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	toFiles    = "В Most Files"
+	toFiles    = "Сохранить в Most Files"
 	deadToast  = "Эта кнопка не работает. Список команд — в /help"
 	filesBot   = "most_files_dev_bot"
-	forTheTask = "Привет! Я Most Tools. Вот чем могу помочь:\n"
+	forTheTask = "в этот чат — помогу обработать. Сами файлы сюда не попадают"
 )
 
 // withFiles is the bot with a way to Most Files.
@@ -42,13 +42,13 @@ func TestStart_link(t *testing.T) {
 		task          string // in the log, "" for no record
 	}{
 		{name: "photos", payload: "files_photo", ops: everythingOn(), want: forTheTask, task: "photo",
-			with: []string{"Собрать PDF", "Сжать картинку", "Перевести WEBP", "Пришли фото или картинку файлом в этот чат"}, without: []string{"Склеить", "метаданные"}},
+			with: []string{"Пришли фото или картинку файлом в этот чат", "• Фото в PDF, сжатие и WEBP в JPG\n\n"}, without: []string{"Страницы", "метаданных"}},
 		{name: "PDFs", payload: "files_pdf", ops: everythingOn(), want: forTheTask, task: "pdf",
-			with: []string{"Повернуть", "нужные страницы", "Склеить", "Пришли PDF в этот чат"}, without: []string{"Сжать", "метаданные"}},
+			with: []string{"Пришли PDF в этот чат", "• Страницы и склейка PDF\n\n"}, without: []string{"сжатие", "метаданных"}},
 		{name: "metadata", payload: "files_meta", ops: everythingOn(), want: forTheTask, task: "meta",
-			with: []string{"какие метаданные нашёл", "без метаданных", "PDF или файл Office в этот чат"}, without: []string{"Склеить", "Сжать"}},
+			with: []string{"Пришли файл в этот чат", "• Просмотр и очистка метаданных\n\n"}, without: []string{"Страницы", "сжатие"}},
 		{name: "a part of the task", payload: "files_photo", ops: []toolsbot.Operation{toolsbot.OpCompress, toolsbot.OpPDFMerge}, want: forTheTask, task: "photo",
-			with: []string{"Сжать"}, without: []string{"Собрать", "Перевести", "Склеить"}},
+			with: []string{"• Сжатие фото\n\n"}, without: []string{"в PDF", "WEBP", "Склейка"}},
 		{name: "nothing of the task", payload: "files_pdf", ops: photosOn(), want: ordinary, task: "pdf"},
 		{name: "nothing at all", payload: "files_meta", want: greeting + " Меня создают", task: "meta"},
 		{name: "no payload", ops: everythingOn(), want: ordinary},
@@ -60,7 +60,7 @@ func TestStart_link(t *testing.T) {
 		{name: "typed by hand", payload: "secret текст 👋", ops: everythingOn(), want: ordinary},
 		{name: "oversized", payload: "secret" + long, ops: everythingOn(), want: ordinary},
 		{name: "photos off, the rest on", payload: "files_photo", ops: append(pdfsOn(), metadataOn()...), want: ordinary, task: "photo"},
-		{name: "metadata off, the rest on", payload: "files_meta", ops: append(photosOn(), pdfsOn()...), want: forTheTask[:0], task: "meta"},
+		{name: "metadata off, the rest on", payload: "files_meta", ops: append(photosOn(), pdfsOn()...), want: ordinary, task: "meta"},
 		{name: "photos, nothing at all", payload: "files_photo", want: greeting + " Меня создают", task: "photo"},
 		{name: "PDFs, nothing at all", payload: "files_pdf", want: greeting + " Меня создают", task: "pdf"},
 		{name: "a space before", payload: " files_pdf", ops: everythingOn(), want: ordinary},
@@ -81,7 +81,8 @@ func TestStart_link(t *testing.T) {
 			got := e.messages()
 			require.Len(t, got, 2)
 			require.Equal(t, got[0].text, got[1].text)
-			require.True(t, strings.HasPrefix(got[0].text, tt.want), got[0].text)
+			require.Contains(t, got[0].text, tt.want)
+			require.Equal(t, tt.want == forTheTask, strings.Contains(got[0].text, forTheTask), "only the task has its greeting")
 			for _, s := range tt.with {
 				require.Contains(t, got[0].text, s)
 			}
@@ -120,7 +121,7 @@ func TestStart_firstResult(t *testing.T) {
 		{"a failure does not take it", func(e *env) {
 			e.send(text("/start files_photo"))
 			e.send(e.file(9, "a.jpg", "image/jpeg", []byte("broken"), 0))
-			e.tap("PDF")
+			e.tap(toPDF)
 			e.send(text("/cancel"))
 			e.convert()
 		}, []any{nil, "files"}},
@@ -177,7 +178,7 @@ func TestStart_firstResult(t *testing.T) {
 func (e *env) convert() {
 	e.t.Helper()
 	e.send(e.picture(100+len(e.messages()), 20, 40))
-	e.send(e.press(e.last(), "PDF"))
+	e.send(e.press(e.last(), toPDF))
 }
 
 // message is what the user sees now of the message m.
@@ -207,7 +208,7 @@ func TestStart_firstResultOfTheSameUser(t *testing.T) {
 	e.send(text("/start files_photo"))
 
 	e.send(as(e.picture(1, 20, 40)))
-	e.send(as(e.press(e.last(), "PDF")))
+	e.send(as(e.press(e.last(), toPDF)))
 	e.convert()
 
 	got := e.logged("file operation finished")
