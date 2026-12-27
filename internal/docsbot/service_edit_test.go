@@ -282,6 +282,41 @@ func TestService_Rename_tooLongIsRefusedNotCut(t *testing.T) {
 	}
 }
 
+// The extension in the title is all that tells the type of a file whose content type
+// says nothing, so a rename does not lose it.
+func TestService_Rename_keepsTheExtensionOfAnUnknownType(t *testing.T) {
+	tests := []struct{ name, mime, old, title, want string }{
+		{"unknown type", "application/octet-stream", "Письмо.p7s", "Договор", "Договор.p7s"},
+		{"a type of many formats", "text/plain", "Выписка.csv", "Декабрь", "Декабрь.csv"},
+		{"no type", "", "Полис.PDF", " Полис  2026 ", "Полис 2026.PDF"},
+		{"the user gives an extension", "", "Полис.pdf", "Полис.docx", "Полис.docx"},
+		{"no extension to keep", "", "Полис 2026", "Договор", "Договор"},
+		{"the type gives it", "application/pdf", "Полис.pdf", "Договор", "Договор"},
+		{"no room for it", "", "Полис.pdf", strings.Repeat("я", docsbot.MaxTitleRunes-3), ""},
+		{"a compressed tar keeps both", "application/gzip", "backup.tar.gz", "Архив", "Архив.tar.gz"},
+		{"a version is not an extension", "application/octet-stream", "Письмо.p7s", "Акт v1.2a", "Акт v1.2a.p7s"},
+		{"a word in the old title", "text/plain", "report.final", "Декабрь", "Декабрь"},
+		{"a word is not an extension", "application/octet-stream", "Письмо.p7s", "report.final", "report.final.p7s"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: tt.old, MIME: tt.mime})
+			svc, _ := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
+
+			card, err := svc.Rename(t.Context(), user, doc.ID, tt.title)
+
+			if tt.want == "" {
+				require.ErrorIs(t, err, docsbot.ErrTitleTooLong)
+				require.Equal(t, tt.old, repo.Docs[doc.ID].Title, "nothing is stored")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, card.Doc.Title)
+		})
+	}
+}
+
 func TestService_Recategorize_driveFileStays(t *testing.T) {
 	tests := []struct {
 		name       string

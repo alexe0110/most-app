@@ -46,7 +46,7 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 			m.Caption = "Справка <2>\nдля школы"
 			return m
 		}(), "📄 <b>Справка &lt;2&gt;</b>\nPNG · 1,0\u00a0МБ"},
-		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив</b>"},
+		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив.rar</b>"},
 		{"nothing known at all", document(models.Document{}), "📄 <b>Файл</b>"},
 		{"a photo without a caption", models.Message{Photo: []models.PhotoSize{{FileID: "f1", FileUniqueID: "u1", Width: 1280, Height: 960, FileSize: 100 << 10}}},
 			"🖼️ <b>Фото</b>\n1280×960 · 100\u00a0КБ"},

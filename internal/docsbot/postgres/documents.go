@@ -109,16 +109,19 @@ func (r *Documents) DeletePendingAlbumDocuments(ctx context.Context, user docsbo
 }
 
 // NumberPendingAlbum retitles the listed documents of one album of the user, those
-// still pending, "base (n)" in the order of the list. It takes the owner lock, as Admit
-// does, which may be moving the same documents to another album.
-func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID, group, base string, ordered []docsbot.DocumentID) error {
+// still pending, "base (n)" and their extension, in the order of the list. It takes the
+// owner lock, as Admit does, which may be moving the same documents to another album.
+func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID, group, base string, ordered []docsbot.AlbumPart) error {
 	uid, err := parseUUID(string(user))
 	if err != nil {
 		return err
 	}
-	docIDs, err := documentUUIDs(ordered)
-	if err != nil {
-		return err
+	docIDs, extensions := make([]pgtype.UUID, len(ordered)), make([]string, len(ordered))
+	for i, part := range ordered {
+		if docIDs[i], err = parseUUID(string(part.ID)); err != nil {
+			return err
+		}
+		extensions[i] = part.Ext
 	}
 	return inTx(ctx, r.pool, func(q *Queries, _ pgx.Tx) error {
 		if err := lockOwner(ctx, q, uid); err != nil {
@@ -129,6 +132,7 @@ func (r *Documents) NumberPendingAlbum(ctx context.Context, user docsbot.UserID,
 			MediaGroupID: pgtype.Text{String: group, Valid: true},
 			Base:         base,
 			DocumentIds:  docIDs,
+			Extensions:   extensions,
 		})
 		if err != nil {
 			return fmt.Errorf("number pending album: %w", err)

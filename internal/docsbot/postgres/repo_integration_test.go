@@ -309,7 +309,7 @@ type numberBeforeSave struct {
 }
 
 func (n numberBeforeSave) SaveChosen(ctx context.Context, c docsbot.SaveChoice) (string, bool, error) {
-	if err := n.NumberPendingAlbum(ctx, c.User, n.group, n.base, []docsbot.DocumentID{c.ID}); err != nil {
+	if err := n.NumberPendingAlbum(ctx, c.User, n.group, n.base, []docsbot.AlbumPart{{ID: c.ID}}); err != nil {
 		return "", false, err
 	}
 	return n.Documents.SaveChosen(ctx, c)

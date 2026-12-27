@@ -81,13 +81,19 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 }
 
 // Rename changes a document's title to a normalized, non-blank value of at most
-// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. The
-// file of a document backed up to the active cloud is renamed by the sync worker.
+// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. A file of
+// unknown type keeps the extension of its old title, which counts too. The file of a
+// document backed up to the active cloud is renamed by the sync worker.
 func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title string) (Card, error) {
 	title = collapseTitle(title)
 	if title == "" {
 		return Card{}, ErrEmptyTitle
 	}
+	old, err := s.repo.DocumentByID(ctx, user, id)
+	if err != nil {
+		return Card{}, fmt.Errorf("load document: %w", err)
+	}
+	title += missingExt(title, old)
 	if len([]rune(title)) > MaxTitleRunes {
 		return Card{}, ErrTitleTooLong
 	}

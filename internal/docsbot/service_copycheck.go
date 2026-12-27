@@ -212,7 +212,15 @@ func (s *Service) checkCopy(ctx context.Context, user UserID, card Card, b Bindi
 func (s *Service) checkExists(ctx context.Context, user UserID, card Card, b Binding, storage Storage) (copyCheck, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, remoteCheckTimeout)
 	defer cancel()
-	exists, err := storage.FileExists(checkCtx, user, remotePlacement(card.Doc))
+	file := remotePlacement(card.Doc)
+	exists, err := storage.FileExists(checkCtx, user, file)
+	// Yandex Disk knows a file by its path and the bot does not rename files there, so a
+	// copy may still be under an earlier form of its name.
+	former := formerRemoteName(card.Doc)
+	if errors.Is(err, ErrStorageManual) && b.Provider == ProviderYandex && former != file.Name {
+		file.Name = former
+		exists, err = storage.FileExists(checkCtx, user, file)
+	}
 	switch {
 	case errors.Is(err, ErrStorageManual):
 		return s.applyVerdict(ctx, user, card, b, checkUnknown)

@@ -211,9 +211,9 @@ func (d *docs) titleAlbum(ctx context.Context, st albumState) {
 	if st.caption == "" || len(st.fresh) < 2 {
 		return
 	}
-	ordered := make([]docsbot.DocumentID, len(st.fresh))
+	ordered := make([]docsbot.Document, len(st.fresh))
 	for i, f := range st.fresh {
-		ordered[i] = f.doc.ID
+		ordered[i] = f.doc
 	}
 	ctx, cancel := context.WithTimeout(ctx, albumDBTimeout)
 	defer cancel()

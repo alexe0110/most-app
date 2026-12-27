@@ -3,6 +3,7 @@ package docsbot
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -99,23 +100,66 @@ func isInvisibleFormat(r rune) bool {
 	return false
 }
 
-// TrimExt drops a trailing file extension from a file name ("ВНЖ.pdf" -> "ВНЖ").
-// A tail that is not extension-like ("Отчёт 2026", "v1.2025") stays, and so does a
-// name that would become empty (".pdf").
-func TrimExt(name string) string {
-	if base := stripExt(name); base != "" {
-		return base
+// FileTitle is the title of a file sent under a name. It goes without the extension
+// when RemoteName gives the same one back for the content type ("ВНЖ.pdf" -> "ВНЖ").
+// Otherwise (the type is unknown, missing or of another file) the extension is all that
+// tells what the file is, so it stays, whatever the length of the name.
+func FileTitle(fileName, mime string) string {
+	name := collapseTitle(fileName)
+	ext := tailExt(name)
+	base := strings.TrimSpace(strings.TrimSuffix(name, ext))
+	if ext == "" || base == "" {
+		return NormalizeTitle(name)
 	}
-	return name
+	// Without its last extension "a.tar.gz" would come back as "a.gz", and so would
+	// "a.tgz": the name of an archive in an archive stays whole.
+	nested := isKnownExt(tailExt(base)) || strings.EqualFold(ext, ".tgz")
+	if sameExt(ext, typeExt(mime, KindDocument)) && !nested {
+		return NormalizeTitle(base)
+	}
+	return withTitleSuffix(base, ext)
 }
 
-// stripExt drops an extension-like tail; the result may be empty.
-func stripExt(name string) string {
-	ext := filepath.Ext(name)
-	if !looksLikeExt(strings.TrimPrefix(ext, ".")) {
-		return name
+// CaptionTitle is the title of a file sent with a caption: the caption, and the
+// extension of the file's name when nothing else tells what the file is.
+func CaptionTitle(caption, fileName, mime string) string {
+	title := NormalizeTitle(caption)
+	file := Document{Title: FileTitle(fileName, mime), MIME: mime, Kind: KindDocument}
+	return withTitleSuffix(title, missingExt(title, file))
+}
+
+// missingExt is what a new title of a document has to end with so that its file keeps
+// the extension it came with; "" when RemoteName brings it back or the title already has
+// an extension we know.
+func missingExt(title string, old Document) string {
+	ext, cur := ownExt(old), tailExt(title)
+	if isKnownExt(cur) || strings.EqualFold(cur, tailExt(old.Title)) {
+		return ""
 	}
-	return strings.TrimSpace(strings.TrimSuffix(name, ext))
+	return ext
+}
+
+// ownExt is the extension in a document's title that its content type does not give, both
+// parts of a ".tar.gz"; "" when there is none.
+func ownExt(doc Document) string {
+	ext, tail := typeExt(doc.MIME, doc.Kind), tailExt(doc.Title)
+	if ext != "" && (!isLooseExt(ext) || !isKnownExt(tail)) {
+		return ""
+	}
+	if inner := tailExt(strings.TrimSuffix(doc.Title, tail)); strings.EqualFold(inner, ".tar") {
+		return inner + tail
+	}
+	return tail
+}
+
+// tailExt returns the extension at the end of a name, with its dot; "" when the tail is
+// not like one ("Отчёт 2026", "v1.2025").
+func tailExt(name string) string {
+	ext := filepath.Ext(name)
+	if !isKnownExt(ext) && !looksLikeExt(strings.TrimPrefix(ext, ".")) {
+		return ""
+	}
+	return ext
 }
 
 // looksLikeExt reports whether s is plausibly a file extension: 1-5 ASCII
@@ -137,49 +181,153 @@ func looksLikeExt(s string) bool {
 
 var remoteNameReplacer = strings.NewReplacer("/", "_", "\\", "_")
 
-// mimeExt maps the content types we store to a file extension.
+// mimeExt maps the content types people send to a file extension. A type that files
+// with different extensions share, "application/x-compressed-tar" of .tar.gz and .tgz,
+// is left out: such a file keeps the name it came with.
 var mimeExt = map[string]string{
 	"application/pdf": ".pdf",
-	"image/jpeg":      ".jpg",
-	"image/jpg":       ".jpg",
-	"image/png":       ".png",
-	"image/webp":      ".webp",
-	"image/heic":      ".heic",
+
+	"image/jpeg":     ".jpg",
+	"image/jpg":      ".jpg",
+	"image/png":      ".png",
+	"image/webp":     ".webp",
+	"image/heic":     ".heic",
+	"image/heif":     ".heif",
+	"image/tiff":     ".tiff",
+	"image/gif":      ".gif",
+	"image/bmp":      ".bmp",
+	"image/x-ms-bmp": ".bmp",
+	"image/svg+xml":  ".svg",
+	"image/vnd.djvu": ".djvu",
+
+	"application/msword":            ".doc",
+	"application/vnd.ms-excel":      ".xls",
+	"application/vnd.ms-powerpoint": ".ppt",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/vnd.oasis.opendocument.text":                                   ".odt",
+	"application/vnd.oasis.opendocument.spreadsheet":                            ".ods",
+	"application/vnd.oasis.opendocument.presentation":                           ".odp",
+	"application/vnd.apple.pages":                                               ".pages",
+	"application/vnd.apple.numbers":                                             ".numbers",
+	"application/vnd.apple.keynote":                                             ".key",
+
+	"application/rtf":      ".rtf",
+	"text/rtf":             ".rtf",
+	"text/plain":           ".txt",
+	"text/csv":             ".csv",
+	"text/html":            ".html",
+	"application/xml":      ".xml",
+	"text/xml":             ".xml",
+	"application/json":     ".json",
+	"text/markdown":        ".md",
+	"application/epub+zip": ".epub",
+	"text/calendar":        ".ics",
+	"text/vcard":           ".vcf",
+	"text/x-vcard":         ".vcf",
+	"message/rfc822":       ".eml",
+
+	"application/zip":              ".zip",
+	"application/x-zip-compressed": ".zip",
+	"application/vnd.rar":          ".rar",
+	"application/x-rar-compressed": ".rar",
+	"application/x-rar":            ".rar",
+	"application/x-7z-compressed":  ".7z",
+	"application/gzip":             ".gz",
+	"application/x-gzip":           ".gz",
+	"application/x-tar":            ".tar",
+
+	"video/mp4":       ".mp4",
+	"video/quicktime": ".mov",
+	"audio/mpeg":      ".mp3",
+	"audio/mp4":       ".m4a",
+	"audio/x-m4a":     ".m4a",
+}
+
+// extAlias maps the other extensions of a type in mimeExt to the one there.
+var extAlias = map[string]string{
+	".jpeg": ".jpg",
+	".jpe":  ".jpg",
+	".jfif": ".jpg",
+	".heif": ".heic", // the container of .heic: phones send one under the type of the other
+	".tif":  ".tiff",
+	".htm":  ".html",
+	".tgz":  ".gz",
+}
+
+// looseExts belong to content types that files of many formats are sent under: a .docx is
+// a zip, a .csv is plain text. The extension such a file came with says more.
+var looseExts = []string{".txt", ".zip", ".xml", ".gz"}
+
+func isLooseExt(ext string) bool { return slices.Contains(looseExts, ext) }
+
+// typeExt is the extension of a content type, "" when it is not known. A photo without
+// a content type is a JPEG.
+func typeExt(mime string, kind Kind) string {
+	if mime == "" && kind == KindPhoto {
+		return ".jpg"
+	}
+	mime, _, _ = strings.Cut(mime, ";")
+	return mimeExt[strings.ToLower(strings.TrimSpace(mime))]
 }
 
 // RemoteName is the file name a document gets in the cloud: the title without
 // path separators plus the extension that matches the content type. A title that
-// already ends with that extension is kept; one that ends with a different
-// extension-like tail (a JPG title for a PDF) gets the tail replaced. A photo
-// without a known content type is a JPEG. An unknown type leaves the title as is.
+// already ends with that extension is kept; one that ends with the extension of
+// another type we know (a JPG title for a PDF) gets it replaced; any other tail
+// ("Акт v1.2a") is a part of the title. An unknown type leaves the title as is, and so
+// does a loose one (looseExts) when the title has the extension of another.
 // Upload and sync both use it, so a file is never renamed back and forth.
 func RemoteName(title, mime string, kind Kind) string {
 	name := remoteNameReplacer.Replace(title)
-	ext := mimeExt[strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))]
-	if ext == "" && kind == KindPhoto && mime == "" {
-		ext = ".jpg"
-	}
-	if ext == "" {
+	ext, cur := typeExt(mime, kind), tailExt(name)
+	known := isKnownExt(cur)
+	if ext == "" || sameExt(cur, ext) || (known && isLooseExt(ext)) {
 		return name
 	}
-	cur := filepath.Ext(name)
-	if looksLikeExt(strings.TrimPrefix(cur, ".")) {
-		if sameExt(cur, ext) {
-			return name
-		}
+	if known {
 		name = strings.TrimSuffix(name, cur)
 	}
 	return name + ext
 }
 
-// sameExt compares extensions case-insensitively, treating .jpeg as .jpg.
-func sameExt(a, b string) bool {
-	norm := func(s string) string {
-		s = strings.ToLower(s)
-		if s == ".jpeg" {
-			return ".jpg"
-		}
-		return s
+// formerRemoteName is the name RemoteName gave to a file while it knew the types of PDF
+// and photos only and took any short tail of a title for an extension. A copy made then
+// may still have it.
+func formerRemoteName(doc Document) string {
+	name := remoteNameReplacer.Replace(doc.Title)
+	ext := typeExt(doc.MIME, doc.Kind)
+	if !slices.Contains([]string{".pdf", ".jpg", ".png", ".webp", ".heic"}, ext) {
+		return name
 	}
-	return norm(a) == norm(b)
+	cur := filepath.Ext(name)
+	if strings.EqualFold(cur, ext) || (ext == ".jpg" && strings.EqualFold(cur, ".jpeg")) {
+		return name
+	}
+	if looksLikeExt(strings.TrimPrefix(cur, ".")) {
+		name = strings.TrimSuffix(name, cur)
+	}
+	return name + ext
+}
+
+// sameExt compares extensions, in any case and spelling (.jpeg is .jpg).
+func sameExt(a, b string) bool { return canonicalExt(a) == canonicalExt(b) }
+
+func canonicalExt(ext string) string {
+	ext = strings.ToLower(ext)
+	if other, ok := extAlias[ext]; ok {
+		return other
+	}
+	return ext
+}
+
+// isKnownExt reports whether ext, with its dot, belongs to a type in mimeExt.
+func isKnownExt(ext string) bool {
+	for _, known := range mimeExt {
+		if sameExt(ext, known) {
+			return true
+		}
+	}
+	return false
 }

@@ -30,8 +30,9 @@ type Repo interface {
 	// in the user's album and returns the number removed.
 	DeletePendingAlbumDocuments(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error)
 	// NumberPendingAlbum retitles those of the ordered documents that are still
-	// pending in the user's album to "base (1)", "base (2)", ..., in one statement.
-	NumberPendingAlbum(ctx context.Context, user UserID, group, base string, ordered []DocumentID) error
+	// pending in the user's album to "base (1)", "base (2)", ... and their
+	// extension, in one statement.
+	NumberPendingAlbum(ctx context.Context, user UserID, group, base string, ordered []AlbumPart) error
 	// PurgeStalePending deletes every user's pending documents created before
 	// olderThan and returns how many were removed.
 	PurgeStalePending(ctx context.Context, olderThan time.Time) (int, error)
@@ -127,6 +128,12 @@ type CopyQuery struct {
 	Account  AccountKey
 	After    ExportCursor
 	Limit    int
+}
+
+// AlbumPart is a document of an album that gets a numbered title.
+type AlbumPart struct {
+	ID  DocumentID
+	Ext string // ends the title; "" for none
 }
 
 // BackupStatusCount is the number of saved documents in one backup_status,

@@ -74,17 +74,23 @@ func (s *Service) PendingAlbum(ctx context.Context, user UserID, group string) (
 }
 
 // TitleAlbum names the given documents of an album, those still pending, after its
-// caption: "caption (1)", "caption (2)", ... in the given order. A blank caption
-// changes nothing. The base is cut so the numbered title still fits MaxTitleRunes.
-func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string, ordered []DocumentID) error {
+// caption: "caption (1)", "caption (2)", ... in the given order, with the extensions
+// their content types do not give. A blank caption changes nothing. The base is cut so
+// the numbered title still fits MaxTitleRunes.
+func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string, ordered []Document) error {
 	base := NormalizeTitle(caption)
 	if group == "" || base == "" || len(ordered) == 0 {
 		return nil
 	}
-	if r := []rune(base); len(r) > MaxTitleRunes-albumNumberRunes {
-		base = strings.TrimSpace(string(r[:MaxTitleRunes-albumNumberRunes]))
+	parts, room := make([]AlbumPart, len(ordered)), MaxTitleRunes-albumNumberRunes
+	for i, doc := range ordered {
+		parts[i] = AlbumPart{ID: doc.ID, Ext: ownExt(doc)}
+		room = min(room, MaxTitleRunes-albumNumberRunes-len(parts[i].Ext)) // extensions are ASCII
 	}
-	if err := s.repo.NumberPendingAlbum(ctx, user, group, base, ordered); err != nil {
+	if r := []rune(base); len(r) > room {
+		base = strings.TrimSpace(string(r[:room]))
+	}
+	if err := s.repo.NumberPendingAlbum(ctx, user, group, base, parts); err != nil {
 		return fmt.Errorf("number album: %w", err)
 	}
 	return nil

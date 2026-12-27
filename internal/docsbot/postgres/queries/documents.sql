@@ -514,10 +514,10 @@ where user_id = @user_id
 
 -- name: NumberPendingAlbum :exec
 -- Titles the listed documents of one album that are still pending "base (1)",
--- "base (2)", ... in the order of the list.
+-- "base (2)", ... in the order of the list, each with its element of @extensions.
 update documents d
-set title = @base::text || ' (' || n.num || ')'
-from (select a.id, row_number() over (order by o.ord) as num
+set title = @base::text || ' (' || n.num || ')' || n.ext
+from (select a.id, row_number() over (order by o.ord) as num, (@extensions::text[])[o.ord] as ext
       from unnest(@document_ids::uuid[]) with ordinality as o (id, ord)
                join documents a on a.id = o.id
       where a.user_id = @user_id

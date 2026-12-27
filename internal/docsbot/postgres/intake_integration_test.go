@@ -75,11 +75,11 @@ func TestDocuments_numberPendingAlbum(t *testing.T) {
 	}
 	savedTitle := titleOf(a, saved.ID)
 
-	ordered := []docsbot.DocumentID{p4.ID, other.ID, saved.ID, p1.ID, foreign.ID, p2.ID}
+	ordered := []docsbot.AlbumPart{{ID: p4.ID}, {ID: other.ID, Ext: ".gz"}, {ID: saved.ID}, {ID: p1.ID, Ext: ".p7s"}, {ID: foreign.ID}, {ID: p2.ID}}
 	require.NoError(t, repo.NumberPendingAlbum(ctx, a, "g1", "Отпуск", ordered))
 
 	require.Equal(t, "Отпуск (1)", titleOf(a, p4.ID), "the given order, not the arrival one")
-	require.Equal(t, "Отпуск (2)", titleOf(a, p1.ID), "numbers skip what is not pending in this album")
+	require.Equal(t, "Отпуск (2).p7s", titleOf(a, p1.ID), "numbers skip what is not pending in this album")
 	require.Equal(t, "Отпуск (3)", titleOf(a, p2.ID))
 	require.Empty(t, titleOf(a, unlisted.ID), "a document of the album that is not listed keeps its title")
 	require.Equal(t, savedTitle, titleOf(a, saved.ID), "a saved document is untouched")

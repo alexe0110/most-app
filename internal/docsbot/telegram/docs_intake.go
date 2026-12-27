@@ -36,16 +36,13 @@ func incomingFile(m *models.Message, user docsbot.UserID) (docsbot.IncomingFile,
 	}
 }
 
-// documentTitle is the first line of the caption, else the file name without its
-// extension; "" when neither exists (the domain then assigns a default name).
+// documentTitle is the first line of the caption, else the title the file name makes;
+// "" when neither exists (the domain then assigns a default name).
 func documentTitle(m *models.Message) string {
 	if t := captionTitle(m.Caption); t != "" {
-		return t
+		return docsbot.CaptionTitle(t, m.Document.FileName, m.Document.MimeType)
 	}
-	if m.Document.FileName != "" {
-		return docsbot.TrimExt(m.Document.FileName)
-	}
-	return ""
+	return docsbot.FileTitle(m.Document.FileName, m.Document.MimeType)
 }
 
 // photoTitle is the first line of the caption, "" when absent.

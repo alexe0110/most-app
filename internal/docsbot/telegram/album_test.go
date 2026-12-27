@@ -177,7 +177,7 @@ func TestAlbum_partsAreToldApart(t *testing.T) {
 		{"photos and a document", 0, nil, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "scan.pdf")},
 			[]string{"📄 <b>2 файла</b>" + files}, false},
 		{"one new file is named", 0, nil, []*models.Update{albumDocument("d1", "Полис.pdf"), albumPhoto("alb", "saved")},
-			[]string{"📄 <b>Полис</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?" + waits}, false},
+			[]string{"📄 <b>Полис.pdf</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?" + waits}, false},
 		{"photos, one refused: no PDF of a part", 18, nil, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
 			[]string{"🖼️ <b>2 фотографии</b>\n\nНе принял: 1" + photos, refusal}, false},
 		{"new, saved and refused", 18, nil, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "a.pdf"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
@@ -240,6 +240,8 @@ func TestAlbum_filesSentAgain(t *testing.T) {
 		{"three photos, then as an album", []*models.Update{single("p1"), single("p2"), single("p3")},
 			[]*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
 			[]string{"🖼️ <b>3 фотографии</b>" + photosOrPDF}, true, 3},
+		{"ten new photos", nil, tenPhotos(),
+			[]string{"🖼️ <b>10 фотографий</b>" + photosOrPDF}, true, 10},
 		{"the same album", []*models.Update{albumPhoto("a", "p1"), albumPhoto("a", "p2")}, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2")},
 			[]string{"🖼️ <b>2 фотографии</b>" + photosOrPDF}, true, 2},
 		// The PDF would lack p1 and p2, and the picker has to save them.
@@ -298,6 +300,103 @@ func TestAlbum_filesSentAgain(t *testing.T) {
 			require.Equal(t, tt.saves, inWork, "a later press moves nothing")
 		})
 	}
+}
+
+func tenPhotos() []*models.Update {
+	var out []*models.Update
+	for i := range 10 {
+		out = append(out, albumPhoto("alb", fmt.Sprintf("p%d", i)))
+	}
+	return out
+}
+
+// pickerData is the data of the «Работа» button of the picker in the last message.
+func pickerData(sent *capture) string {
+	m := regexp.MustCompile(`d:(ga|gpk):([^:"]+)`).FindStringSubmatch(last(sent.snapshot(&sent.markups)))
+	return "d:ga:" + m[2] + ":" + string(docsbot.CatWork)
+}
+
+// categories counts the documents by the category they are in, "" while they wait.
+func categories(repo *docsbottest.FakeRepo) map[docsbot.Category]int {
+	n := map[docsbot.Category]int{}
+	for _, d := range repo.Docs {
+		n[d.Category]++
+	}
+	return n
+}
+
+// New photos, one that waits from an earlier album and a saved one: the question
+// counts what its button saves, and the saved one stays where it was.
+func TestAlbum_newPendingAndSavedTogether(t *testing.T) {
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+	seedPassport(repo, "Паспорт", "saved")
+	send(albumPhoto("a", "p1"))
+	send(albumPhoto("a", "p2"))
+	ft.Fire()
+
+	for _, uid := range []string{"p3", "saved", "p2"} {
+		send(albumPhoto("alb", uid))
+	}
+	ft.Fire()
+
+	text := telegram.Glyphs(last(sent.texts))
+	require.Contains(t, text, "<b>3 фотографии</b>")
+	require.Contains(t, text, fmt.Sprintf(telegram.TextAlbumDuplicates, 1))
+	require.NotContains(t, last(sent.markups), "conv:alb:", "a PDF would leave one out")
+	send(dataCallback(pickerData(sent)))
+	require.Equal(t, "<b>Сохранил 3 фото в категории «Работа».</b>", last(sent.edits))
+	require.Equal(t, map[docsbot.Category]int{docsbot.CatWork: 3, docsbot.CatPassport: 1}, categories(repo))
+}
+
+// The parts of one album can come in two bursts: the second question counts all
+// that waits, and no PDF of a part is offered with it.
+func TestAlbum_twoBursts(t *testing.T) {
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+	send(albumPhoto("alb", "p1"))
+	send(albumPhoto("alb", "p2"))
+	ft.Fire()
+	send(albumPhoto("alb", "p3"))
+	send(albumPhoto("alb", "p4"))
+	ft.Fire()
+
+	require.Len(t, sent.texts, 2)
+	require.Contains(t, sent.texts[1], "4 фотографии")
+	require.NotContains(t, sent.markups[1], "conv:alb:")
+	send(dataCallback(pickerData(sent)))
+	require.Equal(t, map[docsbot.Category]int{docsbot.CatWork: 4}, categories(repo))
+}
+
+// The category is chosen while the rest of the album is still arriving: it is saved
+// with the others, the count says so and nothing is asked about it again.
+func TestAlbum_categoryChosenWhileStillArriving(t *testing.T) {
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+	send(albumPhoto("alb", "p1"))
+	send(albumPhoto("alb", "p2"))
+	ft.Fire()
+	send(albumPhoto("alb", "p3"))
+
+	send(dataCallback(pickerData(sent)))
+	said := len(sent.texts)
+	ft.Fire()
+
+	require.Equal(t, "<b>Сохранил 3 фото в категории «Работа».</b>", last(sent.edits))
+	require.Len(t, sent.texts, said, "nothing is asked about the late photo")
+	require.Equal(t, map[docsbot.Category]int{docsbot.CatWork: 3}, categories(repo))
+}
+
+// Two albums that arrive at once are asked about and saved apart.
+func TestAlbum_interleavedAlbumsAreSavedApart(t *testing.T) {
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+	for _, p := range [][2]string{{"a", "a1"}, {"b", "b1"}, {"a", "a2"}, {"b", "b2"}, {"b", "b3"}} {
+		send(albumPhoto(p[0], p[1]))
+	}
+	ft.Fire()
+
+	require.Len(t, sent.texts, 2)
+	send(dataCallback(pickerData(sent)))
+	saved := categories(repo)[docsbot.CatWork]
+	require.Contains(t, []int{2, 3}, saved)
+	require.Equal(t, 5-saved, categories(repo)[""], "the other album still waits")
 }
 
 // The database does not say what waits: the picker speaks of what came, and one PDF,
@@ -431,7 +530,7 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 				captioned(albumDocument("d1", "scan.pdf"), "\n Отпуск 2026\nвторая строка"),
 				albumPhoto("alb", "p2"),
 			},
-			[]string{"Отпуск 2026 (1)", "Отпуск 2026 (2)", "Отпуск 2026 (3)"},
+			[]string{"Отпуск 2026 (1)", "Отпуск 2026 (2).pdf", "Отпуск 2026 (3)"},
 		},
 		{
 			"caption on the first photo",
@@ -446,12 +545,12 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 		{
 			"no caption keeps the automatic titles",
 			[]*models.Update{albumDocument("d1", "one.pdf"), albumDocument("d2", "two.pdf"), albumPhoto("alb", "p1")},
-			[]string{"one", "two", ""},
+			[]string{"one.pdf", "two.pdf", ""},
 		},
 		{
 			"whitespace caption is no caption",
 			[]*models.Update{captioned(albumDocument("d1", "one.pdf"), " \n "), albumDocument("d2", "two.pdf")},
-			[]string{"one", "two"},
+			[]string{"one.pdf", "two.pdf"},
 		},
 		{
 			"a single captioned file has the plain caption, no number",

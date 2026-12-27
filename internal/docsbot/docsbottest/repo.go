@@ -168,19 +168,19 @@ func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot
 	return n, nil
 }
 
-func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string, ordered []docsbot.DocumentID) error {
+func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string, ordered []docsbot.AlbumPart) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.NumberErr != nil {
 		return r.NumberErr
 	}
 	n := 0
-	for _, id := range ordered {
-		d, ok := r.Docs[id]
+	for _, part := range ordered {
+		d, ok := r.Docs[part.ID]
 		if ok && d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
 			n++
-			d.Title = fmt.Sprintf("%s (%d)", base, n)
-			r.Docs[id] = d
+			d.Title = fmt.Sprintf("%s (%d)%s", base, n, part.Ext)
+			r.Docs[part.ID] = d
 		}
 	}
 	return nil

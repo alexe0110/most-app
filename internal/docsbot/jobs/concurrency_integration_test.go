@@ -188,7 +188,7 @@ func TestUpload_twoClientsEditAndSweepWhileUploading(t *testing.T) {
 	storage.mu.Lock()
 	defer storage.mu.Unlock()
 	require.Equal(t, 1, storage.calls)
-	require.Equal(t, []string{"Новое"}, storage.names)
+	require.Equal(t, []string{"Новое.pdf"}, storage.names)
 	status, remote := backupState(t, pool, id)
 	require.Equal(t, "backed_up", status)
 	require.Equal(t, "drive-1", remote)

@@ -1202,12 +1202,12 @@ func (q *Queries) MovePendingAlbum(ctx context.Context, arg MovePendingAlbumPara
 
 const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
 update documents d
-set title = $1::text || ' (' || n.num || ')'
-from (select a.id, row_number() over (order by o.ord) as num
-      from unnest($3::uuid[]) with ordinality as o (id, ord)
+set title = $1::text || ' (' || n.num || ')' || n.ext
+from (select a.id, row_number() over (order by o.ord) as num, ($3::text[])[o.ord] as ext
+      from unnest($4::uuid[]) with ordinality as o (id, ord)
                join documents a on a.id = o.id
       where a.user_id = $2
-        and a.media_group_id = $4
+        and a.media_group_id = $5
         and a.status = 'pending') n
 where d.id = n.id
   and d.user_id = $2
@@ -1217,16 +1217,18 @@ where d.id = n.id
 type NumberPendingAlbumParams struct {
 	Base         string
 	UserID       pgtype.UUID
+	Extensions   []string
 	DocumentIds  []pgtype.UUID
 	MediaGroupID pgtype.Text
 }
 
 // Titles the listed documents of one album that are still pending "base (1)",
-// "base (2)", ... in the order of the list.
+// "base (2)", ... in the order of the list, each with its element of @extensions.
 func (q *Queries) NumberPendingAlbum(ctx context.Context, arg NumberPendingAlbumParams) error {
 	_, err := q.db.Exec(ctx, numberPendingAlbum,
 		arg.Base,
 		arg.UserID,
+		arg.Extensions,
 		arg.DocumentIds,
 		arg.MediaGroupID,
 	)

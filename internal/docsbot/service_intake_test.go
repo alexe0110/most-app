@@ -67,20 +67,19 @@ func TestService_TitleAlbum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			var ids []docsbot.DocumentID
+			var docs []docsbot.Document
 			for _, title := range []string{"a", "b", "c"} {
-				d := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", Title: title})
-				ids = append(ids, d.ID)
+				docs = append(docs, repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", Title: title}))
 			}
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "other", Title: tt.other})
 			saved := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, MediaGroupID: "alb", Title: "saved"})
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption, []docsbot.DocumentID{other.ID, ids[2], saved.ID, ids[0], ids[1]}))
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption, []docsbot.Document{other, docs[2], saved, docs[0], docs[1]}))
 
 			var got []string
-			for _, id := range ids {
-				got = append(got, repo.Docs[id].Title)
+			for _, d := range docs {
+				got = append(got, repo.Docs[d.ID].Title)
 			}
 			require.Equal(t, tt.want, got)
 			require.Equal(t, tt.other, repo.Docs[other.ID].Title, "another album is untouched")
@@ -119,7 +118,29 @@ func TestService_TitleAlbum_failureIsReturned(t *testing.T) {
 	repo.NumberErr = errors.New("db down")
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск", []docsbot.DocumentID{"a"}), repo.NumberErr)
+	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск", []docsbot.Document{{ID: "a"}}), repo.NumberErr)
+}
+
+// The numbered titles keep the extensions that nothing else tells.
+func TestService_TitleAlbum_keepsExtensions(t *testing.T) {
+	const unknown = "application/octet-stream"
+	repo := docsbottest.NewFakeRepo()
+	var docs []docsbot.Document
+	for _, d := range []docsbot.Document{
+		{Title: "Письмо.p7s", MIME: unknown}, {Title: "Договор", MIME: "application/pdf"}, {Title: "Выписка.csv", MIME: "text/plain"}, {Title: "backup.tar.gz", MIME: "application/gzip"},
+	} {
+		d.UserID, d.Status, d.MediaGroupID, d.Kind = user, docsbot.StatusPending, "alb", docsbot.KindDocument
+		docs = append(docs, repo.Seed(d))
+	}
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
+	long := strings.Repeat("я", docsbot.MaxTitleRunes)
+
+	for caption, base := range map[string]string{"Сделка": "Сделка", long: long[:2*(docsbot.MaxTitleRunes-5-len(".tar.gz"))]} {
+		require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", caption, docs))
+		for i, want := range []string{" (1).p7s", " (2)", " (3).csv", " (4).tar.gz"} {
+			require.Equal(t, base+want, repo.Docs[docs[i].ID].Title)
+		}
+	}
 }
 
 func TestService_ChooseCategoryGroup_parallelTapsSaveOnce(t *testing.T) {
@@ -279,16 +300,16 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
-			var ids []docsbot.DocumentID
+			var docs []docsbot.Document
 			for _, uid := range []string{"p1", "p2", "p3"} {
 				in := intakeFile(uid)
 				in.MediaGroupID = "album-1"
 				rep, err := svc.Receive(t.Context(), in)
 				require.NoError(t, err)
-				ids = append(ids, rep.(docsbot.NeedCategory).Doc.ID)
+				docs = append(docs, rep.(docsbot.NeedCategory).Doc)
 			}
-			first := ids[0]
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск", ids))
+			first := docs[0].ID
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск", docs))
 			// A pending document of another album and of another user stay untouched.
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "album-2", TgFileUniqueID: "x"})
 			foreign := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusPending, MediaGroupID: "album-1", TgFileUniqueID: "y"})
