@@ -31,7 +31,6 @@ func ownsRetired(u *models.Update) bool {
 // unless they include working ones.
 func (d *docs) onRetired(ctx context.Context, b *bot.Bot, u *models.Update) {
 	p := newPress(ctx, u.CallbackQuery)
-	d.dropFeedback(p.tgUser) // as any button does
 	out := d.out(b)
 	if !p.hasMsg {
 		out.Answer(ctx, p.queryID, tg.WithToast(toastButtonGone))

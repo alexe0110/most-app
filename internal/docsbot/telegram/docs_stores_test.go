@@ -208,21 +208,21 @@ func TestOrigins_sizeIsCapped(t *testing.T) {
 
 func TestSearches_keepEntryAndDropExpiredOnSet(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
-	s := tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, func() time.Time { return now })
+	s := tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, func() time.Time { return now })
 
-	s.Set(1, "паспорт")
+	s.Set(originKey{chat: 1, msg: 1}, "паспорт")
 	for range 2 {
-		q, ok := s.Get(1)
+		q, ok := s.Get(originKey{chat: 1, msg: 1})
 		require.True(t, ok, "repeated Назад keeps working")
 		require.Equal(t, "паспорт", q)
 	}
 
-	s.Set(2, "договор")
-	now = now.Add(searchTTL + time.Second)
-	s.Set(3, "счёт")
+	s.Set(originKey{chat: 1, msg: 2}, "договор")
+	now = now.Add(originTTL + time.Second)
+	s.Set(originKey{chat: 1, msg: 3}, "счёт")
 
-	require.Equal(t, 1, s.Len(), "users who never come back do not pile up")
-	_, ok := s.Get(3)
+	require.Equal(t, 1, s.Len(), "messages nobody comes back to do not pile up")
+	_, ok := s.Get(originKey{chat: 1, msg: 3})
 	require.True(t, ok)
 }
 
@@ -240,7 +240,7 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 		{"export progress", d.exportProgress.TTL(), d.exportProgress.Limit(), exportTTL},
 		{"spent export starts", d.exportStarts.TTL(), d.exportStarts.Limit(), exportTTL},
 		{"confirms", d.confirms.TTL(), d.confirms.Limit(), confirmTTL},
-		{"searches", d.searches.TTL(), d.searches.Limit(), searchTTL},
+		{"searches", d.searches.TTL(), d.searches.Limit(), originTTL},
 		{"origins", d.origins.TTL(), d.origins.Limit(), originTTL},
 		{"settings messages", d.settingsMsgs.TTL(), d.settingsMsgs.Limit(), settingsTTL},
 		{"shared renames", NewRenames().m.TTL(), NewRenames().m.Limit(), renameTTL},

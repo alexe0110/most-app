@@ -184,36 +184,6 @@ func TestFeedback_cancel(t *testing.T) {
 	require.True(t, has(e.texts(), "Нашёл"), "an ordinary search: %q", e.texts())
 }
 
-func TestFeedback_otherCommandsAndButtonsEndTheMode(t *testing.T) {
-	tests := []struct {
-		name string
-		do   func(*feedbackEnv)
-	}{
-		{"/list", func(e *feedbackEnv) { e.send(commandUpdate("list")) }},
-		{"/settings", func(e *feedbackEnv) { e.send(commandUpdate("settings")) }},
-		{"/help", func(e *feedbackEnv) { e.send(commandUpdate("help")) }},
-		{"/start", func(e *feedbackEnv) { e.send(commandUpdate("start")) }},
-		{"/export", func(e *feedbackEnv) { e.send(commandUpdate("export")) }},
-		{"/convert", func(e *feedbackEnv) { e.send(commandUpdate("convert")) }},
-		{"/cancel", func(e *feedbackEnv) { e.send(commandUpdate("cancel")) }},
-		{"a docs button", func(e *feedbackEnv) { e.send(dataCallback("d:lb")) }},
-		{"an unknown command", func(e *feedbackEnv) { e.send(commandUpdate("nonsense")) }},
-		{"an unknown command addressed to the bot", func(e *feedbackEnv) { e.send(commandUpdate("nonsense@most_bot")) }},
-		{"a button of the old converter", func(e *feedbackEnv) { e.send(dataCallback("conv:compress")) }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newFeedbackEnv(t, feedbackChat)
-			e.send(commandUpdate("feedback"))
-
-			tt.do(e)
-			e.send(userMessage(55, "что-то"))
-
-			require.Empty(t, e.sent.copies, "the message is not feedback any more")
-		})
-	}
-}
-
 func TestFeedback_winsOverOtherPendingDialogues(t *testing.T) {
 	t.Run("an armed rename, by the command", func(t *testing.T) {
 		e := newFeedbackEnv(t, feedbackChat)

@@ -51,22 +51,22 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 				for i := range 12 {
 					doc := seedPassport(repo, fmt.Sprintf("Паспорт %02d", i), fmt.Sprintf("u%d", i))
 					yandexCopy(repo, doc.ID, docsbot.BackupReasonManual, "app:/Паспорт и ID/a.pdf")
-					b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires+":0"))
+					b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:rms:"+string(doc.ID)+":"+expires+":0"))
 				}
 				b.ProcessUpdate(ctx, textUpdate("паспорт")) // the search its pages belong to
-				b.ProcessUpdate(ctx, dataCallback(page))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, page))
 				text, docs := last(sent.edits), listed(last(sent.editMarkups))
 				require.NotEmpty(t, docs)
 				id := strings.Split(docs[1], ":")[2]
 
-				b.ProcessUpdate(ctx, dataCallback(docs[1]))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, docs[1]))
 				card := last(sent.editMarkups)
 				for i, step := range detour {
 					if strings.HasPrefix(step, "d:") {
 						if !strings.Contains(step, "*") {
 							step += "*"
 						}
-						b.ProcessUpdate(ctx, dataCallback(strings.Replace(step, "*", id, 1)))
+						b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, strings.Replace(step, "*", id, 1)))
 						continue
 					}
 					b.ProcessUpdate(ctx, textUpdateID(50+i, step))
@@ -74,7 +74,7 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 
 				require.Equal(t, card, last(sent.editMarkups), "the same card")
 				require.Contains(t, card, `{"text":"`+telegram.BtnToList+`","callback_data":"`+page+`"}`)
-				b.ProcessUpdate(ctx, dataCallback(page))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, page))
 				require.Equal(t, text, last(sent.edits))
 				require.Equal(t, docs, listed(last(sent.editMarkups)), "the same page")
 			})

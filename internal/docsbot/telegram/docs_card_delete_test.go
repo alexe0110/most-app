@@ -62,8 +62,8 @@ func TestDeleteYes_fromSearchReturnsToSearch(t *testing.T) {
 	gone := seedPassport(repo, "Паспорт два", "u2")
 	b.ProcessUpdate(ctx, textUpdate("паспорт"))
 
-	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(gone.ID)+":s"))
-	b.ProcessUpdate(ctx, dataCallback("d:dy:"+string(gone.ID)))
+	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:oc:"+string(gone.ID)+":s"))
+	b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:dy:"+string(gone.ID)))
 
 	require.Equal(t, found(telegram.TextFoundTitle, 1, telegram.PluralDocumentOne), telegram.Glyphs(last(sent.edits)))
 	require.NotContains(t, repo.Docs, gone.ID)

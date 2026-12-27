@@ -75,6 +75,9 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if !ok {
 		return
 	}
+	if u.Message.From != nil {
+		d.endInput(ctx, b, u.Message.From.ID)
+	}
 	chatID := u.Message.Chat.ID
 	rep, err := d.svc.Receive(ctx, in)
 	if err != nil {

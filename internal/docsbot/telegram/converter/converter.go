@@ -78,9 +78,9 @@ func New(deps Deps) *Converter {
 	}
 }
 
-// Register wires the converter's buttons onto b.
-func (c *Converter) Register(b *bot.Bot) {
-	b.RegisterHandlerMatchFunc(ownsCallback, c.callback)
+// Register wires the converter's buttons onto b. mw runs before a press is handled.
+func (c *Converter) Register(b *bot.Bot, mw ...bot.Middleware) {
+	b.RegisterHandlerMatchFunc(ownsCallback, c.callback, mw...)
 }
 
 // callback handles a button press.

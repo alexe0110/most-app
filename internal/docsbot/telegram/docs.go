@@ -39,9 +39,9 @@ type docs struct {
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
 	confirms *tg.TTLMap[int64, struct{}]
-	// searches: a user's last search query, for «К списку» of a card opened from the
-	// results. get keeps the entry so repeated presses work.
-	searches *tg.TTLMap[int64, string]
+	// searches: the query a results message answers, for its pages and «К списку» of a
+	// card opened from it. Get keeps the entry so repeated presses work.
+	searches *tg.TTLMap[originKey, string]
 	// origins: where each card message was opened from, see originKey.
 	origins *tg.TTLMap[originKey, string]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
@@ -86,7 +86,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		svc: svc, auth: auth, log: log,
 		renames:      tg.NewTTLMap[int64, renameEntry](renameTTL, tg.MaxStoreEntries, time.Now),
 		confirms:     tg.NewTTLMap[int64, struct{}](confirmTTL, tg.MaxStoreEntries, time.Now),
-		searches:     tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, time.Now),
+		searches:     tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
 		settingsMsgs: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now),
 
@@ -150,7 +150,7 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	chatID := u.Message.Chat.ID
 	if strings.HasPrefix(u.Message.Text, "/") {
-		d.dropFeedback(u.Message.From.ID) // any command leaves the feedback mode, an unknown one too
+		d.endInput(ctx, b, u.Message.From.ID) // an unknown command is a command too
 		d.out(b).Send(ctx, chatID, textUnknown)
 		return
 	}
@@ -162,6 +162,12 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onDeleteConfirm(ctx, b, chatID, user, u.Message.Text)
 		return
 	}
+	if isConfirmWord(u.Message.Text) {
+		// The confirmation lapsed, gave way to another prompt or was lost on restart:
+		// the word answers neither that prompt nor a search.
+		d.out(b).Send(ctx, chatID, textDeleteExpired)
+		return
+	}
 	if e, ok := d.renames.Take(u.Message.From.ID); ok {
 		if e.expiry {
 			d.applyExpiry(ctx, b, e, u.Message)
@@ -170,12 +176,6 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		}
 		return
 	}
-	if isConfirmWord(u.Message.Text) {
-		// The confirmation lapsed (or the bot restarted): do not search for the word.
-		d.out(b).Send(ctx, chatID, textDeleteExpired)
-		return
-	}
-	d.searches.Set(u.Message.From.ID, u.Message.Text)
 	d.runSearch(ctx, b, chatID, user, u.Message.Text)
 }
 
@@ -191,13 +191,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		}
 		return
 	}
-	if p.data.action != actFeedback && p.data.action != actFeedbackCancel {
-		d.dropFeedback(p.tgUser) // any other button abandons the feedback prompt
-	}
-	if p.data.action != actRenameCancel {
-		// Any other button abandons a rename prompt that sits on another message.
-		d.releaseRename(ctx, b, p)
-	}
+	d.endInputOnPress(ctx, b, p)
 	switch p.data.action {
 	case actCategory:
 		d.onCategory(ctx, b, p)

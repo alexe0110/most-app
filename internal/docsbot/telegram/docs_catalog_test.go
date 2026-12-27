@@ -83,7 +83,7 @@ func TestSearch_blankQueryIsNotRecorded(t *testing.T) {
 	require.Empty(t, repo.Events)
 }
 
-func TestSearchBack_rerunsLastSearch(t *testing.T) {
+func TestSearchBack_rerunsTheSearchOfItsMessage(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	repo.Seed(docsbot.Document{
@@ -93,7 +93,7 @@ func TestSearchBack_rerunsLastSearch(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("паспорт"))
 
 	for range 2 { // the query survives repeated «К списку»
-		b.ProcessUpdate(ctx, dataCallback("d:sb"))
+		b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:sb"))
 	}
 
 	require.Len(t, sent.edits, 2)
@@ -135,13 +135,13 @@ func TestSearch_pages(t *testing.T) {
 		{"a stale page past the end shows the first", func() string { return "d:sb:9" }, found(telegram.TextFoundMore, 10, 1, 10), 10,
 			[]string{`"d:sb:2"`}, []string{`"d:sb:0"`}},
 		{"back from a card opened on page 3 returns to it", func() string {
-			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(docs[0].ID)+":s:3"))
+			b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:oc:"+string(docs[0].ID)+":s:3"))
 			require.Contains(t, last(sent.editMarkups), `"d:sb:3"`, "the card's «К списку»")
 			return "d:sb:3"
 		}, found(telegram.TextFoundRange, 25, telegram.PluralDocumentMany, 21, 25), 5, []string{`"d:sb:2"`}, nil},
 	}
 	for _, step := range steps {
-		b.ProcessUpdate(ctx, dataCallback(step.press()))
+		b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, step.press()))
 
 		require.Equal(t, step.wantTitle, telegram.Glyphs(last(sent.edits)), step.name)
 		markup := last(sent.editMarkups)
@@ -321,7 +321,7 @@ func TestLists_ordinaryEmoji(t *testing.T) {
 			[]string{"📥 Входящие · 1", "Паспорт и ID · 1", "📅 Сроки · 1"}},
 		{"category", func() *models.Update { return dataCallback("d:lc:passport:1") },
 			"🪪 <b>Паспорт и ID · 1</b>\nСначала новые", []string{"⚠️ Паспорт", "К категориям"}},
-		{"search", func() *models.Update { return dataCallback("d:sb:1") },
+		{"search", func() *models.Update { return dataCallbackMsg(sentMessageID, "d:sb:1") },
 			"🔍 <b>Нашёл 2 документа</b>", []string{"⚠️ Паспорт", "Паспорт мамы", "К категориям"}},
 		{"deadlines", func() *models.Update { return dataCallback("d:rmu") },
 			"📅 <b>Ближайшие сроки</b>", []string{expires.Format("02.01.2006") + " · Паспорт мамы", "К категориям"}},

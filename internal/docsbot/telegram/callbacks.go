@@ -60,7 +60,7 @@ const (
 	actReminderSet    = "rms" // save the reminder: d:rms:<docID>:<yyyymmdd>:<lead days>
 	actReminderDelete = "rmx" // delete the reminder: d:rmx:<docID>
 	actUpcoming       = "rmu" // the upcoming expiries page
-	actSearchBack     = "sb"  // re-run the last search at a page: d:sb[:<page>]
+	actSearchBack     = "sb"  // a page of the search the message answers: d:sb[:<page>]
 	actInline         = "inl" // switch inline mode: d:inl:<1|0> is the wanted state
 	actFeedback       = "fb"  // start feedback: d:fb:s from the settings, d:fb:h from the help, d:fb:e:<scenario>:<unix> under an error
 	actFeedbackCancel = "fbx" // leave the feedback mode

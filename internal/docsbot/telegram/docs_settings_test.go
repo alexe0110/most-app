@@ -328,7 +328,7 @@ func TestDeleteData_prompt(t *testing.T) {
 	require.Equal(t, "🗑️ <b>Удалить все твои данные?</b>\n"+
 		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n"+
 		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n"+
-		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n"+
+		"Советую сначала забрать документы кнопкой ниже.\n\n"+
 		"Чтобы подтвердить, пришли слово <b>УДАЛИТЬ</b>. Любой другой текст отменит удаление.", telegram.Glyphs(sent.texts[0]))
 	require.Equal(t, []string{"HTML"}, sent.sendModes)
 	require.Equal(t, []string{"📤 " + telegram.BtnExportAll, telegram.BtnCancel}, telegram.Labels(t, sent.markups[0]))

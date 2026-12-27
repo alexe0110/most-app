@@ -12,7 +12,6 @@ import (
 const (
 	renameTTL   = 5 * time.Minute
 	originTTL   = 30 * time.Minute
-	searchTTL   = 10 * time.Minute
 	confirmTTL  = 2 * time.Minute
 	settingsTTL = 24 * time.Hour // the user may take a while on Google's consent screen
 	// copyCheckTTL outlives the handler that runs a check: besides the page
@@ -48,7 +47,8 @@ type copyCheckRun struct {
 
 // originKey is a card message; its origin is where the card was opened from (a
 // list page "l:<cat>:<page>", the search "s", or nowhere ""), so edits of the card
-// keep its «К списку». Losing it after originTTL only loses the way back.
+// keep its «К списку». Losing it after originTTL only loses the way back. A search
+// needs its query for that, so searches has the same key and the same TTL.
 type originKey struct {
 	chat int64
 	msg  int

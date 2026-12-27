@@ -89,22 +89,9 @@ func (d *docs) ReportButton(scenario string) models.InlineKeyboardButton {
 	}
 }
 
-// dropFeedback leaves the feedback mode of the user.
-func (d *docs) dropFeedback(tgUser int64) { d.feedback.Drop(tgUser) }
-
 // problemKeyboard is the keyboard of an error message: the report button alone.
 func (d *docs) problemKeyboard(scenario string) *models.InlineKeyboardMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{d.ReportButton(scenario)}}}
-}
-
-// leavingFeedback ends the feedback mode of the user who sends a command.
-func (d *docs) leavingFeedback(h bot.HandlerFunc) bot.HandlerFunc {
-	return func(ctx context.Context, b *bot.Bot, u *models.Update) {
-		if u.Message != nil && u.Message.From != nil {
-			d.dropFeedback(u.Message.From.ID)
-		}
-		h(ctx, b, u)
-	}
 }
 
 // feedbackCmd is /feedback.
@@ -113,7 +100,7 @@ func (d *docs) feedbackCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	entry := feedback.Entry{Source: string(docsbot.FeedbackCommand), Context: textFeedbackFromCommand}
-	d.startFeedback(ctx, b, u.Message.Chat.ID, u.Message.From.ID, entry)
+	d.feedback.Start(ctx, b, u.Message.Chat.ID, u.Message.From.ID, entry)
 }
 
 // feedbackButton starts feedback from a screen: fbSettings or fbHelp.
@@ -134,7 +121,7 @@ func (d *docs) onFeedbackButton(ctx context.Context, b *bot.Bot, p press) {
 		}
 	}
 	// The chat of a private conversation has the id of its user.
-	d.startFeedback(ctx, b, p.tgUser, p.tgUser, entry)
+	d.feedback.Start(ctx, b, p.tgUser, p.tgUser, entry)
 }
 
 // errorEntry reads the scenario and the time of an error button; what does not
@@ -151,20 +138,6 @@ func errorEntry(args []string) feedback.Entry {
 		}
 	}
 	return feedback.Entry{Source: string(docsbot.FeedbackError), Context: where}
-}
-
-// startFeedback asks the user to write and arms the mode.
-func (d *docs) startFeedback(ctx context.Context, b *bot.Bot, chatID, tgUser int64, entry feedback.Entry) {
-	if d.feedback.Enabled() {
-		// The prompt takes over the user's next message: end the other dialogues
-		// that would claim it (a delete confirmation, a rename).
-		d.confirms.Delete(tgUser)
-		user, known := userID(ctx)
-		if e, ok := d.renames.Take(tgUser); ok && known {
-			d.restoreCard(ctx, b, user, e.at(), e.id)
-		}
-	}
-	d.feedback.Start(ctx, b, chatID, tgUser, entry)
 }
 
 // onFeedbackCancel leaves the feedback mode.
