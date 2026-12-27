@@ -32,7 +32,7 @@ func (n *Notifier) SyncDone(ctx context.Context, user docsbot.UserID, doc docsbo
 	}
 	text, kb := cardText(card), cardView{card: card, orig: n.origin(at), yandexFolder: n.yandexFolder}.keyboard()
 	err = n.out.TryEdit(ctx, at.chat, at.msg, text, kb)
-	if shown, ok := n.updating.Get(doc); !ok || shown != at {
+	if !isNoted(n.updating, doc, at) {
 		// The user pressed a button of the card during the edit, which may have
 		// overwritten a rename prompt: a text typed now must not become the title.
 		n.dropRename(at.chat, at.msg)

@@ -251,7 +251,8 @@ func (d *docs) offerPDF(st albumState, each string) *models.InlineKeyboardMarkup
 }
 
 // onGroupPick turns the album choice, offered for photos only, into the category
-// picker for the whole album: d:gpk:<docID>.
+// picker for the whole album: d:gpk:<docID>. The picker names no term: the photos have
+// been waiting since they were sent.
 func (d *docs) onGroupPick(ctx context.Context, b *bot.Bot, p press) {
 	id := p.data.docID
 	if id == "" {
@@ -260,9 +261,11 @@ func (d *docs) onGroupPick(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
-	text := emoji.Photos.Tag() + " " + askNew("<b>"+textChooseCategoryPhotos+"</b>")
-	d.out(b).Edit(ctx, chatID, msgID, text, categoryKeyboard(actCategoryGroup, id))
+	if d.albumPDFs != nil {
+		d.albumPDFs.KeepPhotos(p.user, id)
+	}
+	text := emoji.Photos.Tag() + " <b>" + textChooseCategoryPhotos + "</b>"
+	d.out(b).Edit(ctx, p.chatID, p.msgID, text, categoryKeyboard(actCategoryGroup, id))
 }
 
 // rejectionText is the notice for an intake limit reply.

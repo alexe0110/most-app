@@ -166,9 +166,9 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if isConfirmWord(u.Message.Text) {
-		// The confirmation lapsed, gave way to another prompt or was lost on restart:
-		// the word answers neither that prompt nor a search.
-		d.out(b).Send(ctx, chatID, textDeleteExpired)
+		// The confirmation lapsed, gave way to another prompt, was lost on restart or
+		// never asked for: the word answers neither that prompt nor a search.
+		d.out(b).Send(ctx, chatID, textDeleteNotAsked)
 		return
 	}
 	if e, ok := d.renames.Take(u.Message.From.ID); ok {
@@ -193,9 +193,6 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 			d.out(b).Answer(ctx, p.queryID) // never leave the button spinning
 		}
 		return
-	}
-	if p.hasMsg && p.data.action != actSend && p.data.action != actNoop { // these leave the card as it is
-		forgetCard(d.updating, p.at()) // the handler draws what comes next
 	}
 	d.endInputOnPress(ctx, b, p)
 	switch p.data.action {
@@ -323,8 +320,32 @@ func toastFor(c callbackData) string {
 }
 
 // out is the one way this handler talks to Telegram's message API.
-func (d *docs) out(b *bot.Bot) emoji.Screens {
-	return emoji.NewScreens(tg.NewSender(b, d.log), !d.plainEmoji)
+func (d *docs) out(b *bot.Bot) screens {
+	return screens{Screens: emoji.NewScreens(tg.NewSender(b, d.log), !d.plainEmoji), updating: d.updating}
+}
+
+// screens is emoji.Screens that forgets the card noted on a message (UpdatingCards)
+// when another screen takes its place. It does so before the edit starts, or the end
+// of the sync could be drawn over the screen. The card itself goes out by editNoted.
+type screens struct {
+	emoji.Screens
+	updating *tg.TTLMap[docsbot.DocumentID, originKey]
+}
+
+func (s screens) Edit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) {
+	forgetCard(s.updating, originKey{chatID, msgID})
+	s.Screens.Edit(ctx, chatID, msgID, text, kb...)
+}
+
+func (s screens) TryEdit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) error {
+	forgetCard(s.updating, originKey{chatID, msgID})
+	return s.Screens.TryEdit(ctx, chatID, msgID, text, kb...)
+}
+
+// editNoted is Edit for a card or a status its caller has just passed to noteCard or
+// noteStatusCard.
+func (s screens) editNoted(ctx context.Context, at originKey, text string, kb *models.InlineKeyboardMarkup) {
+	s.Screens.Edit(ctx, at.chat, at.msg, text, kb)
 }
 
 // fail logs the real error once and shows the user a generic message.

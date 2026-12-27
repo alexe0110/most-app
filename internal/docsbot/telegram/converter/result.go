@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -15,8 +16,8 @@ import (
 
 // albumLink leads from a stored PDF back to the photos it was made of. They are
 // dropped only when the PDF is a saved document: until then they are all the user
-// has in the bot. Losing the link is harmless: the photos wait on, and the purge
-// takes them.
+// has in the bot. The link ends when the user chooses to save them one by one, and
+// losing it is harmless: the photos wait on, and the purge takes them.
 type albumLink struct {
 	user   docsbot.UserID
 	group  string
@@ -61,9 +62,8 @@ func (c *Converter) sendPDF(ctx context.Context, b *bot.Bot, chatID int64, title
 // photos stay; when the PDF could not be stored, so does the offer, for another try
 // without a second file.
 func (c *Converter) savePDF(ctx context.Context, b *bot.Bot, run albumRun) {
-	each := eachKeyboard(run.album.each)
 	if run.album.pdf.FileID == "" {
-		c.show(ctx, b, run.chatID, run.msgID, textPDFForward, each)
+		c.show(ctx, b, run.chatID, run.msgID, textPDFForward, eachKeyboard(run.album.each))
 		return
 	}
 	rep, err := c.svc.Receive(ctx, run.album.pdf)
@@ -75,17 +75,35 @@ func (c *Converter) savePDF(ctx context.Context, b *bot.Bot, run albumRun) {
 	}
 	switch r := rep.(type) {
 	case docsbot.NeedCategory:
-		run.msgID = c.show(ctx, b, run.chatID, run.msgID, textPDFReady, each)
-		c.links.Set(r.Doc.ID, run.link()) // before the user can choose the category
+		c.offerPhotos(ctx, b, run, r.Doc.ID, textPDFReady)
 		c.docs.SendNotice(ctx, b, run.chatID, rep)
 	case docsbot.AlreadySaved: // the user has forwarded and saved it before another try
-		run.msgID = c.show(ctx, b, run.chatID, run.msgID, textPDFSaved, each)
+		c.offerPhotos(ctx, b, run, r.Doc.ID, textPDFSaved)
 		c.docs.SendAlreadySaved(ctx, b, run.chatID, run.user, r.Doc.ID)
-		c.discardPhotos(ctx, b, run.link())
+		c.PDFSaved(ctx, b, run.user, r.Doc.ID)
 	default: // over a limit: the notice says which and what to do
 		c.offerAgain(ctx, b, run, notSaved, choice)
 		c.docs.SendNotice(ctx, b, run.chatID, rep)
 	}
+}
+
+// offerPhotos shows text about the stored PDF on the message of the choice, which now
+// offers only its photos one by one. They are linked to the PDF before the button is
+// there, since its press ends the link.
+func (c *Converter) offerPhotos(ctx context.Context, b *bot.Bot, run albumRun, pdf docsbot.DocumentID, text string) {
+	c.links.Set(pdf, run.link())
+	run.msgID = c.show(ctx, b, run.chatID, run.msgID, text, eachKeyboard(run.album.each))
+	if _, ok := c.links.Take(pdf); ok { // not pressed yet; the message may be a new one
+		c.links.Set(pdf, run.link())
+	}
+}
+
+// KeepPhotos is called when the user chose to save the photos of an album one by one;
+// photo is any of them. A PDF of theirs does not replace them any more.
+func (c *Converter) KeepPhotos(user docsbot.UserID, photo docsbot.DocumentID) {
+	c.links.DeleteFunc(func(_ docsbot.DocumentID, l albumLink) bool {
+		return l.user == user && slices.Contains(l.photos, photo)
+	})
 }
 
 // PDFSaved is called when the user has chosen a category for a document. If it is
@@ -97,8 +115,8 @@ func (c *Converter) PDFSaved(ctx context.Context, b *bot.Bot, user docsbot.UserI
 }
 
 // discardPhotos drops the photos of a saved PDF, those still waiting for a category.
-// When that was all of them, the message of the choice loses its button; otherwise it
-// may be the picker or the status of the ones saved one by one, and is left alone.
+// The message of the choice then has nothing left to offer. It is still that message:
+// what turns it into their picker, and then their status, ends the link.
 func (c *Converter) discardPhotos(ctx context.Context, b *bot.Bot, link albumLink) {
 	n, err := c.svc.DiscardAlbum(ctx, link.user, link.group, link.photos)
 	if err != nil {
@@ -106,7 +124,9 @@ func (c *Converter) discardPhotos(ctx context.Context, b *bot.Bot, link albumLin
 		return
 	}
 	c.log.InfoContext(ctx, "album originals discarded", "user_id", link.user, "count", n)
-	if n == len(link.photos) {
-		c.out(b).Edit(ctx, link.chatID, link.msgID, textPDFSaved+" "+textPhotosGone, tg.WithKeyboard(nil))
+	text := textPDFSaved
+	if n > 0 {
+		text += " " + textPhotosGone
 	}
+	c.out(b).Edit(ctx, link.chatID, link.msgID, text, tg.WithKeyboard(nil))
 }

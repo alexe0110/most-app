@@ -183,7 +183,6 @@ type dataTask int
 const (
 	taskNone dataTask = iota
 	taskExport
-	taskExportStale // an export whose checkpoint is about deleted documents
 	taskDeletion
 )
 
@@ -203,28 +202,6 @@ func (d *docs) finishTask(user docsbot.UserID) {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
 	delete(d.exports, user)
-}
-
-// invalidateExport forgets deleted catalog data and keeps a running export's
-// claim until its handler exits. That handler can no longer publish a checkpoint.
-func (d *docs) invalidateExport(user docsbot.UserID) {
-	d.exportsMu.Lock()
-	defer d.exportsMu.Unlock()
-	d.exportProgress.Delete(user)
-	if d.exports[user] == taskExport {
-		d.exports[user] = taskExportStale
-	}
-}
-
-// saveExportProgress serializes checkpoint publication with data deletion.
-func (d *docs) saveExportProgress(user docsbot.UserID, progress exportProgress) bool {
-	d.exportsMu.Lock()
-	defer d.exportsMu.Unlock()
-	if d.exports[user] != taskExport {
-		return false
-	}
-	d.exportProgress.Set(user, progress)
-	return true
 }
 
 // maxRetryAfter is the total rate-limit wait allowed in one page.

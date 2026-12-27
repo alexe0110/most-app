@@ -403,7 +403,7 @@ func TestDeleteData_confirmationIsSingleUse(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("удалить"))
 
 	require.Equal(t, 1, strings.Count(strings.Join(sent.snapshot(&sent.texts), "\n"), "Данные удалены"))
-	require.True(t, has(sent.texts, "Время на подтверждение вышло"), "the second word is not a confirmation any more: %q", sent.texts)
+	require.Equal(t, telegram.TextDeleteNotAsked, last(sent.snapshot(&sent.texts)), "the second word is not a confirmation any more")
 }
 
 func TestDeleteData_wordWithoutPromptIsNotASearch(t *testing.T) {
@@ -423,7 +423,7 @@ func TestDeleteData_wordWithoutPromptIsNotASearch(t *testing.T) {
 
 			b.ProcessUpdate(ctx, textUpdate(tt.reply))
 
-			require.Equal(t, []string{telegram.TextDeleteExpired}, sent.snapshot(&sent.texts))
+			require.Equal(t, []string{telegram.TextDeleteNotAsked}, sent.snapshot(&sent.texts))
 			require.Len(t, repo.Docs, 1, "nothing is deleted")
 			require.Empty(t, repo.Events, "not counted as a search")
 		})
@@ -460,7 +460,7 @@ func TestDeleteData_cancelButton(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("УДАЛИТЬ"))
 	require.Len(t, repo.Docs, 1)
 	require.False(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
-	require.True(t, has(sent.texts, "Время на подтверждение вышло"), "sent %q", sent.texts)
+	require.Equal(t, telegram.TextDeleteNotAsked, last(sent.snapshot(&sent.texts)))
 }
 
 func TestDeleteData_cancelButtonWithoutArmedConfirmation(t *testing.T) {

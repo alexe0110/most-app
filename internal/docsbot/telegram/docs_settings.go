@@ -159,7 +159,7 @@ func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, us
 	}
 	d.log.InfoContext(ctx, "data deleted", "user_id", user)
 	d.settingsMsgs.Delete(chatID) // nothing left to refresh after a connect
-	d.invalidateExport(user)
+	d.exportProgress.Delete(user) // it is about documents that are gone
 	d.out(b).Send(ctx, chatID, textDataDeleted)
 }
 

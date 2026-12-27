@@ -130,17 +130,33 @@ func forgetCard(m *tg.TTLMap[docsbot.DocumentID, originKey], at originKey) {
 	m.DeleteFunc(func(_ docsbot.DocumentID, card originKey) bool { return card == at })
 }
 
-// noteStatusCard is for a status message about to be redrawn: it notes the card
-// of its only document while the copy is being updated, and otherwise forgets the
-// card opened on that message before.
+// noteCard is for a message about to show the document's card: it notes the card
+// if the copy is being updated, and reports that. What was noted of the message
+// before is forgotten either way.
+func noteCard(m *tg.TTLMap[docsbot.DocumentID, originKey], at originKey, doc docsbot.Document) bool {
+	forgetCard(m, at)
+	if !doc.Syncing() {
+		return false
+	}
+	m.Set(doc.ID, at)
+	return true
+}
+
+// noteStatusCard is noteCard for a status message about to be redrawn: only that
+// of a single document is its card.
 func noteStatusCard(m *tg.TTLMap[docsbot.DocumentID, originKey], v docsbot.StatusView) (docsbot.DocumentID, bool) {
 	at := originKey{v.Message.ChatID, v.Message.MessageID}
-	if v.Message.Kind != docsbot.StatusSingle || len(v.Lines) != 1 || !v.Lines[0].Syncing() {
+	if v.Message.Kind != docsbot.StatusSingle || len(v.Lines) != 1 {
 		forgetCard(m, at)
 		return "", false
 	}
-	m.Set(v.Lines[0].ID, at)
-	return v.Lines[0].ID, true
+	return v.Lines[0].ID, noteCard(m, at, v.Lines[0])
+}
+
+// isNoted reports whether the message is still the one noted for the document.
+func isNoted(m *tg.TTLMap[docsbot.DocumentID, originKey], id docsbot.DocumentID, at originKey) bool {
+	shown, ok := m.Get(id)
+	return ok && shown == at
 }
 
 // SettingsMessages is the settings-message memory shared by the docs handlers

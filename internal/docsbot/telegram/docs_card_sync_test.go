@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -139,6 +140,13 @@ func TestCard_updateEndsElsewhere(t *testing.T) {
 			e.b.ProcessUpdate(e.ctx, dataCallbackMsg(8, "d:dy:"+string(e.id)))
 			require.NotContains(t, e.repo.Docs, e.id)
 		}, docsbot.SyncOK, "Документ удалён"},
+		{"the card of another document took the message", func(_ *testing.T, e *syncEnv) {
+			other := e.repo.Seed(docsbot.Document{
+				UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Скан",
+				BackupStatus: docsbot.BackupBackedUp, RemoteID: "f2", SyncStatus: docsbot.SyncPending,
+			})
+			e.b.ProcessUpdate(e.ctx, dataCallback("d:cb:"+string(other.ID)))
+		}, docsbot.SyncOK, "<b>Скан</b>"},
 		{"the file is gone: a notice tells", func(*testing.T, *syncEnv) {}, docsbot.SyncMissing, updatingLine},
 		{"changed again: the next sync tells", func(*testing.T, *syncEnv) {}, docsbot.SyncPending, updatingLine},
 		{"failed: a notice tells", func(*testing.T, *syncEnv) {}, docsbot.SyncFailed, updatingLine},
@@ -174,29 +182,88 @@ func TestCard_updateEndsElsewhere(t *testing.T) {
 	}
 }
 
-// Sending the file leaves the card in place, so its end is still shown.
-func TestCard_updateEndsAfterSendingTheFile(t *testing.T) {
-	e := newSyncEnv(t, false)
-	e.press("d:sc:", ":auto")
-	e.press("d:snd:", "")
+// A press that leaves the card as it is does not end its wait.
+func TestCard_updateEndsAfterAPressThatLeavesTheCard(t *testing.T) {
+	tests := []struct {
+		name  string
+		press func(e *syncEnv)
+	}{
+		{"the file is sent", func(e *syncEnv) { e.press("d:snd:", "") }},
+		{"a category that is no more", func(e *syncEnv) { e.press("d:sc:", ":retired") }},
+		{"a category that is no target", func(e *syncEnv) { e.press("d:sc:", ":inbox") }},
+		{"nothing to repeat", func(e *syncEnv) { e.press("d:rs:", "") }},
+		{"a button that does nothing", func(e *syncEnv) { e.b.ProcessUpdate(e.ctx, dataCallback("d:noop")) }},
+		{"a failure", func(e *syncEnv) {
+			e.repo.ChosenErr = errors.New("db down")
+			e.press("d:sc:", ":work")
+			e.repo.ChosenErr = nil
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			e.press("d:sc:", ":auto")
+			tt.press(e)
+			require.Len(t, e.api.callsOf("editMessageText"), 1, "the card is as it was")
 
-	e.synced(t, docsbot.SyncOK)
+			e.synced(t, docsbot.SyncOK)
 
-	require.Contains(t, e.lastEdit().text, inCloudLine)
+			require.Equal(t, "🚗 <b>Полис</b>\nАвто\n\n"+inCloudLine, e.lastEdit().text)
+		})
+	}
+}
+
+// Once another screen is on its way to the message, the end of the update is not
+// drawn: it could come second and cover the screen.
+func TestCard_updateEndsWhileAnotherScreenOpens(t *testing.T) {
+	for name, press := range map[string]string{"«Ещё»": "d:m:", "a new title": "d:rn:", "a deletion": "d:del:"} {
+		t.Run(name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			e.press("d:sc:", ":auto")
+			e.api.beforeEdit = func() { e.synced(t, docsbot.SyncOK) }
+
+			e.press(press, "")
+
+			require.Len(t, e.api.callsOf("editMessageText"), 2, "the card and the screen")
+		})
+	}
 }
 
 // A press during the redraw may come to Telegram first: the redraw then covers
 // the prompt, and a text typed after it is a search, not the new title.
 func TestCard_redrawOverAPromptEndsIt(t *testing.T) {
-	e := newSyncEnv(t, false)
-	e.press("d:sc:", ":auto")
-	e.api.beforeEdit = func() { e.press("d:rn:", "") }
+	prompt := func(e *syncEnv) func() { return func() { e.press("d:rn:", "") } }
+	tests := []struct {
+		name   string
+		redraw func(t *testing.T, e *syncEnv)
+	}{
+		{"by the worker", func(t *testing.T, e *syncEnv) {
+			e.press("d:sc:", ":auto")
+			e.api.beforeEdit = prompt(e)
+			e.synced(t, docsbot.SyncOK)
+		}},
+		{"by the handler, when the update ended while it drew the card", func(_ *testing.T, e *syncEnv) {
+			e.api.beforeEdit = func() {
+				doc := e.repo.Docs[e.id]
+				doc.SyncStatus = docsbot.SyncOK
+				e.repo.Docs[e.id] = doc
+				e.api.beforeEdit = prompt(e)
+			}
+			e.press("d:sc:", ":auto")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t, false)
+			tt.redraw(t, e)
+			require.Contains(t, e.lastEdit().text, inCloudLine)
 
-	e.synced(t, docsbot.SyncOK)
-	e.b.ProcessUpdate(e.ctx, textUpdateID(9, "полис"))
+			e.b.ProcessUpdate(e.ctx, textUpdateID(9, "полис"))
 
-	require.Contains(t, e.lastEdit().text, inCloudLine)
-	require.Equal(t, "Полис", e.repo.Docs[e.id].Title)
+			require.Contains(t, e.lastEdit().text, inCloudLine)
+			require.Equal(t, "Полис", e.repo.Docs[e.id].Title)
+		})
+	}
 }
 
 // A document renamed while it was being uploaded is uploaded under the old name

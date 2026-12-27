@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -79,6 +80,38 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 				require.Equal(t, docs, listed(last(sent.editMarkups)), "the same page")
 			})
 		}
+	}
+}
+
+// A card opened out of old search results leads back to them for as long as it has
+// the button.
+func TestCard_keepsAnOldSearch(t *testing.T) {
+	tests := []struct {
+		name  string
+		steps []string // presses twenty minutes apart, "*" is the document
+	}{
+		{"opened late", []string{"d:oc:*:s:1"}},
+		{"redrawn", []string{"d:oc:*:s:1", "d:cb:*", "d:cb:*"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithWayBackClock(func() time.Time { return now }))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Паспорт", "u1")
+			b.ProcessUpdate(ctx, textUpdate("паспорт"))
+			results := last(sent.texts)
+			for _, step := range tt.steps {
+				now = now.Add(20 * time.Minute)
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, strings.Replace(step, "*", string(doc.ID), 1)))
+			}
+			require.Contains(t, last(sent.editMarkups), telegram.BtnToList)
+
+			now = now.Add(20 * time.Minute)
+			b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:sb:1"))
+
+			require.Equal(t, results, last(sent.edits))
+		})
 	}
 }
 

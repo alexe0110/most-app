@@ -215,7 +215,11 @@ func (d *docs) showSavedBefore(ctx context.Context, b *bot.Bot, p press) {
 	if !ok {
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
+	syncing := noteCard(d.updating, p.at(), card.Doc)
+	d.out(b).editNoted(ctx, p.at(), textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
+	if syncing {
+		d.settleCard(ctx, b, p.user, card.Doc.ID, p.at())
+	}
 }
 
 // renderSaved turns the text message msgID into the saved document's card (storage

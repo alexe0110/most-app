@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +41,14 @@ func offeredAlbum(t *testing.T, caption string) (*convHarness, func()) {
 func storedPDF(t *testing.T, h *convHarness) docsbot.Document {
 	t.Helper()
 	doc, err := h.repo.DocumentByFileUniqueID(t.Context(), docsbottest.TestUserID, "res-uniq-0")
+	require.NoError(t, err)
+	return doc
+}
+
+// photo is the n-th photo of the album, from 1.
+func photo(t *testing.T, h *convHarness, n int) docsbot.Document {
+	t.Helper()
+	doc, err := h.repo.DocumentByFileUniqueID(t.Context(), docsbottest.TestUserID, fmt.Sprintf("u%02d", n))
 	require.NoError(t, err)
 	return doc
 }
@@ -107,25 +114,34 @@ func TestPDF_asksForACategoryAtOnce(t *testing.T) {
 // those still without one.
 func TestPDF_photosGoWithItsCategory(t *testing.T) {
 	t.Parallel()
+	const (
+		photosGone = converter.TextPDFSaved + " " + converter.TextPhotosGone
+		noButtons  = `|{"inline_keyboard":[]}`
+	)
 	gone := map[docsbot.Status]int{}
+	// save gives n photos a category of their own, each from a message of its own.
+	save := func(n int) func(*convHarness, func(string, int)) {
+		return func(h *convHarness, press func(string, int)) {
+			for i := range n {
+				press("d:cat:"+string(photo(t, h, i+1).ID)+":passport", 90+i)
+			}
+		}
+	}
 	tests := []struct {
 		name   string
 		before func(h *convHarness, press func(data string, msgID int)) // before the PDF gets its category
 		choose string                                                   // %s is the PDF
 		want   map[docsbot.Status]int
-		says   bool // the message of the choice says that the photos are gone
+		says   string // the message of the choice, without its buttons; "" when it stays as it was
 	}{
-		{"a category", nil, "d:cat:%s:work", gone, true},
-		{"the inbox", nil, "d:cat:%s:inbox", gone, true},
-		{"a category for all the files of a later album", nil, "d:ga:%s:work", gone, true},
-		{"the photos are saved one by one before", func(h *convHarness, press func(string, int)) {
-			group := regexp.MustCompile(`d:gpk:([^"]+)"`).FindStringSubmatch(lastChoice(t, h))[1]
-			press("d:gpk:"+group, 5)
-			press("d:ga:"+group+":passport", 5)
-		}, "d:cat:%s:work", map[docsbot.Status]int{docsbot.StatusSaved: 2}, false},
+		{"a category", nil, "d:cat:%s:work", gone, photosGone},
+		{"the inbox", nil, "d:cat:%s:inbox", gone, photosGone},
+		{"a category for all the files of a later album", nil, "d:ga:%s:work", gone, photosGone},
+		{"one photo has a category already", save(1), "d:cat:%s:work", map[docsbot.Status]int{docsbot.StatusSaved: 1}, photosGone},
+		{"every photo has a category already", save(2), "d:cat:%s:work", map[docsbot.Status]int{docsbot.StatusSaved: 2}, converter.TextPDFSaved},
 		{"the photos cannot be removed", func(h *convHarness, _ func(string, int)) {
 			h.repo.DiscardAlbumErr = errors.New("db down")
-		}, "d:cat:%s:work", map[docsbot.Status]int{docsbot.StatusPending: 2}, false},
+		}, "d:cat:%s:work", map[docsbot.Status]int{docsbot.StatusPending: 2}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,6 +154,10 @@ func TestPDF_photosGoWithItsCategory(t *testing.T) {
 			if tt.before != nil {
 				tt.before(h, press)
 			}
+			want := lastChoice(t, h)
+			if tt.says != "" {
+				want = "5:" + tt.says + noButtons
+			}
 
 			for range 2 { // a double tap
 				press(fmt.Sprintf(tt.choose, pdf), 101)
@@ -145,10 +165,66 @@ func TestPDF_photosGoWithItsCategory(t *testing.T) {
 
 			require.Equal(t, docsbot.StatusSaved, h.repo.Docs[pdf].Status)
 			require.Equal(t, tt.want, photosLeft(h))
-			require.Equal(t, tt.says, strings.Contains(lastChoice(t, h), converter.TextPhotosGone), lastChoice(t, h))
-			if tt.says {
-				require.NotContains(t, lastChoice(t, h), "callback_data")
+			require.Equal(t, want, lastChoice(t, h))
+		})
+	}
+}
+
+// Once the user chose to save the photos one by one, the PDF does not take them,
+// whichever category is chosen first, and their picker stays open.
+func TestPDF_photosKeptOnceChosen(t *testing.T) {
+	t.Parallel()
+	saved := map[docsbot.Status]int{docsbot.StatusSaved: 2}
+	tests := []struct {
+		name     string
+		pdfFirst bool
+		// atOnce: the choice is made as soon as the message offers it, before the bot
+		// asks about the PDF.
+		atOnce bool
+	}{
+		{"the category of the PDF first", true, false},
+		{"the category of the photos first", false, false},
+		{"chosen at once, the category of the PDF first", true, true},
+		{"chosen at once, the category of the photos first", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, makePDF := offeredAlbum(t, "")
+			press := func(data string, msgID int) {
+				h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), callbackOn(data, msgID))
 			}
+			first := string(photo(t, h, 1).ID)
+			if tt.atOnce {
+				h.onEdit = func(markup string) {
+					if strings.Contains(markup, "d:gpk:") {
+						press("d:gpk:"+first, 5)
+					}
+				}
+			}
+			makePDF()
+			if !tt.atOnce {
+				press("d:gpk:"+first, 5)
+			}
+			picker := lastChoice(t, h)
+			require.Contains(t, picker, "d:ga:"+first+":passport")
+			pdf := storedPDF(t, h).ID
+			savePDF := func() { press("d:cat:"+string(pdf)+":work", 101) }
+			savePhotos := func() { press("d:ga:"+first+":passport", 5) }
+
+			if tt.pdfFirst {
+				savePDF()
+				require.Equal(t, map[docsbot.Status]int{docsbot.StatusPending: 2}, photosLeft(h))
+				require.Equal(t, picker, lastChoice(t, h))
+				savePhotos()
+			} else {
+				savePhotos()
+				savePDF()
+			}
+
+			require.Equal(t, saved, photosLeft(h))
+			require.Equal(t, docsbot.StatusSaved, h.repo.Docs[pdf].Status)
+			require.Contains(t, lastChoice(t, h), "Сохранил 2 фото")
 		})
 	}
 }
@@ -233,17 +309,40 @@ func TestPDF_notStored(t *testing.T) {
 }
 
 // The user forwarded the PDF to the bot and saved it before the bot stored it itself:
-// it is not asked about again, and the photos are not needed.
+// it is not asked about again, and the photos are not needed, unless the user chooses
+// them right then.
 func TestPDF_alreadySaved(t *testing.T) {
 	t.Parallel()
-	h, press := offeredAlbum(t, "")
-	h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatWork, TgFileUniqueID: "res-uniq-0"})
+	tests := []struct {
+		name   string
+		choose bool // «Сохранить по отдельности» as soon as the message offers it
+		want   map[docsbot.Status]int
+		says   string
+	}{
+		{"the photos go", false, map[docsbot.Status]int{}, converter.TextPhotosGone},
+		{"the photos are chosen", true, map[docsbot.Status]int{docsbot.StatusPending: 2}, "Куда сохранить фотографии?"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, makePDF := offeredAlbum(t, "")
+			h.repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatWork, TgFileUniqueID: "res-uniq-0"})
+			if tt.choose {
+				first := string(photo(t, h, 1).ID)
+				h.onEdit = func(markup string) {
+					if strings.Contains(markup, "d:gpk:") {
+						h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), callbackOn("d:gpk:"+first, 5))
+					}
+				}
+			}
 
-	press()
+			makePDF()
 
-	require.Contains(t, h.lastText(), "Уже есть в твоих документах.")
-	require.Len(t, h.repo.Docs, 1)
-	require.Contains(t, lastChoice(t, h), converter.TextPhotosGone)
+			require.Contains(t, h.lastText(), "Уже есть в твоих документах.")
+			require.Equal(t, tt.want, photosLeft(h))
+			require.Contains(t, lastChoice(t, h), tt.says)
+		})
+	}
 }
 
 // A result over the input limit can't be read back to count its pages; the count

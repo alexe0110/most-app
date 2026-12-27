@@ -61,23 +61,6 @@ func TestExportGuard_race(t *testing.T) {
 	}
 }
 
-// Should the documents ever go while an export runs, it publishes nothing of them.
-func TestInvalidateExport(t *testing.T) {
-	d := newDocs(nil, nil, slog.New(slog.DiscardHandler))
-	require.Equal(t, taskNone, d.startTask("a", taskExport))
-	require.True(t, d.saveExportProgress("a", exportProgress{sent: 1}))
-
-	d.invalidateExport("a")
-
-	_, found := d.exportProgress.Get("a")
-	require.False(t, found)
-	require.False(t, d.saveExportProgress("a", exportProgress{sent: 2}))
-	require.NotEqual(t, taskNone, d.startTask("a", taskExport), "it still holds the claim")
-	d.finishTask("a")
-	require.Equal(t, taskNone, d.startTask("a", taskExport))
-	require.True(t, d.saveExportProgress("a", exportProgress{sent: 1}))
-}
-
 func TestRetryOnRateLimit(t *testing.T) {
 	d := &docs{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	limited := &bot.TooManyRequestsError{Message: "slow down", RetryAfter: 0}

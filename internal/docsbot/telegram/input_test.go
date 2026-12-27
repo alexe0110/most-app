@@ -114,7 +114,7 @@ func TestInput_endedByAnyOtherAction(t *testing.T) {
 				require.Contains(t, e.repo.Docs, doc)
 				require.Equal(t, "Паспорт", e.repo.Docs[doc].Title)
 				if step.reply == "УДАЛИТЬ" {
-					require.Equal(t, telegram.TextDeleteExpired, last(e.texts()))
+					require.Equal(t, telegram.TextDeleteNotAsked, last(e.texts()))
 				}
 			})
 		}
@@ -206,7 +206,7 @@ func TestInput_cancelOfAnEarlierPrompt(t *testing.T) {
 }
 
 // A process that starts anew remembers no step: the reply is a search, or for the
-// deletion the answer that the confirmation lapsed.
+// deletion the answer that no confirmation waits for it.
 func TestInput_lostOnRestart(t *testing.T) {
 	for _, step := range inputSteps() {
 		t.Run(step.name, func(t *testing.T) {
@@ -219,7 +219,7 @@ func TestInput_lostOnRestart(t *testing.T) {
 			require.False(t, step.taken(e, doc))
 			require.Equal(t, "Паспорт", e.repo.Docs[doc].Title)
 			if step.reply == "УДАЛИТЬ" {
-				require.Equal(t, telegram.TextDeleteExpired, last(e.texts()))
+				require.Equal(t, telegram.TextDeleteNotAsked, last(e.texts()))
 			} else {
 				require.Contains(t, last(e.texts()), "Ничего не нашёл")
 			}
@@ -237,7 +237,7 @@ func TestInput_deleteWordIsNotAReplyToAnotherPrompt(t *testing.T) {
 			step.arm(e, doc)
 
 			e.send(textUpdateID(56, " удалить"))
-			require.Equal(t, telegram.TextDeleteExpired, last(e.texts()))
+			require.Equal(t, telegram.TextDeleteNotAsked, last(e.texts()))
 			require.Empty(t, e.repo.Deleted)
 			require.Equal(t, "Паспорт", e.repo.Docs[doc].Title)
 

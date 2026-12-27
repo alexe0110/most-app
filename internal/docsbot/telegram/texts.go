@@ -352,7 +352,9 @@ const (
 	textDataDeleted = "Данные удалены. Файлы в облаке остались у тебя; сообщения в этом чате можно удалить вручную.\n\n" +
 		"Напиши /start, чтобы начать заново."
 	textDeleteWrongWord = "Удаление отменено, твои данные на месте."
-	textDeleteExpired   = "Время на подтверждение вышло — открой /settings ещё раз."
+	// textDeleteNotAsked: the word came and no confirmation waits for it. Whether one
+	// did, the bot does not know.
+	textDeleteNotAsked = "Сейчас удаление не ждёт подтверждения. Начать можно в /settings."
 	// textDeleteWaitsForExport: the word came while the documents were being sent.
 	textDeleteWaitsForExport = "Сейчас присылаю документы, поэтому ничего не удалил. Когда закончу, нажми кнопку ниже."
 	textDeleteRunning        = "Удаляю твои данные — подожди немного."

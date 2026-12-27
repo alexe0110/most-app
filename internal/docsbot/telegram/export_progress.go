@@ -74,9 +74,7 @@ func (p exportProgress) skippedList() string {
 // button. Store the checkpoint before attempting delivery of the summary.
 func (d *docs) reportExport(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, progress exportProgress) {
 	progress.token = tg.NewToken()
-	if !d.saveExportProgress(user, progress) {
-		return
-	}
+	d.exportProgress.Set(user, progress)
 	// Cancellation must stop document sends, but we can still offer recovery.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

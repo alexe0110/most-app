@@ -107,16 +107,17 @@ func (d *docs) redrawStatus(ctx context.Context, b *bot.Bot, user docsbot.UserID
 	if !view.Grouped {
 		return
 	}
-	text, kb := renderStatusMessage(view, d.yandexFolder, d.origin(view.Message.ChatID, view.Message.MessageID))
+	at := originKey{view.Message.ChatID, view.Message.MessageID}
+	text, kb := renderStatusMessage(view, d.yandexFolder, d.origin(at.chat, at.msg))
 	// A redraw replaces a rename prompt shown on this message; the armed rename
 	// must not outlive it. Dropped on both sides of the edit: a prompt armed while
 	// it is in flight is overwritten by it too.
-	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
+	dropRenamesOn(d.renames, at.chat, at.msg)
 	id, syncing := noteStatusCard(d.updating, view)
-	d.out(b).Edit(ctx, view.Message.ChatID, view.Message.MessageID, text, kb)
-	dropRenamesOn(d.renames, view.Message.ChatID, view.Message.MessageID)
+	d.out(b).editNoted(ctx, at, text, kb)
+	dropRenamesOn(d.renames, at.chat, at.msg)
 	if syncing {
-		d.settleCard(ctx, b, user, id, originKey{view.Message.ChatID, view.Message.MessageID})
+		d.settleCard(ctx, b, user, id, at)
 	}
 	if view.AllTerminal {
 		if err := d.svc.CloseStatus(ctx, user, view.Message.ID); err != nil {
