@@ -59,9 +59,23 @@ func newReminderWorkerEnv(t *testing.T) *reminderWorkerEnv {
 
 func (e *reminderWorkerEnv) job(version int64, attempt int) *river.Job[ExpiryReminderArgs] {
 	return &river.Job[ExpiryReminderArgs]{
-		JobRow: &rivertype.JobRow{ID: 9, Attempt: attempt, MaxAttempts: 5},
+		JobRow: &rivertype.JobRow{ID: 9, Attempt: attempt, MaxAttempts: reminderAttempts},
 		Args:   ExpiryReminderArgs{UserID: string(secretDoc.UserID), DocumentID: string(secretDoc.ID), Version: version},
 	}
+}
+
+// A reminder survives an outage of Telegram of some ten hours and is not sent in
+// the night after: that is how long River's own policy spreads its attempts.
+func TestReminder_retriesSpanHalfADay(t *testing.T) {
+	opts := reminderInsertOpts(time.Now())
+	job := &rivertype.JobRow{}
+	var span time.Duration
+	for job.Attempt = 1; job.Attempt < opts.MaxAttempts; job.Attempt++ {
+		require.Zero(t, (&reminderWorker{}).NextRetry(&river.Job[ExpiryReminderArgs]{JobRow: job}), "the worker leaves it to the client's policy")
+		span += time.Until((&river.DefaultClientRetryPolicy{}).NextRetry(job))
+		job.Errors = append(job.Errors, rivertype.AttemptError{Attempt: job.Attempt}) // River asks before it records the failure
+	}
+	require.InDelta(t, 11.1, span.Hours(), 1.2, "about 11 hours, ±10%% of jitter")
 }
 
 // The reminder goes out once and is then closed; anything that makes it stale
@@ -102,7 +116,8 @@ func TestReminderWorker_work(t *testing.T) {
 		{"chat refused: closed, not retried", nil, fmt.Errorf("send reminder: %w", docsbot.ErrChatUnreachable),
 			1, nil, 0, true, "expiry reminder undeliverable"},
 		{"transient failure: retried", nil, boom, 1, boom, 0, false, "expiry reminder retry"},
-		{"last attempt closes the reminder", nil, boom, 5, boom, 0, true, "expiry reminder failed permanently"},
+		{"the last but one is retried too", nil, boom, reminderAttempts - 1, boom, 0, false, "expiry reminder retry"},
+		{"last attempt closes the reminder", nil, boom, reminderAttempts, boom, 0, true, "expiry reminder failed permanently"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

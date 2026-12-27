@@ -61,13 +61,16 @@ func (w *purgeUsersWorker) Work(ctx context.Context, _ *river.Job[PurgeUsersArgs
 	return nil
 }
 
-// RegisterPurgeUsers adds the purge_users worker and returns a daily periodic
-// job. Call it before passing workers to New.
+// RegisterPurgeUsers adds the purge_users worker and returns its periodic job:
+// daily, and on start, since River counts the interval anew in every process and
+// one restarted more often would never purge. A repeated purge finds nothing to
+// delete; it costs a scan of users and index lookups in the other two tables.
+// Call it before passing workers to New.
 func RegisterPurgeUsers(workers *river.Workers, pool *pgxpool.Pool, log *slog.Logger) *river.PeriodicJob {
 	river.AddWorker(workers, &purgeUsersWorker{pool: pool, log: log})
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(purgeInterval),
 		func() (river.JobArgs, *river.InsertOpts) { return PurgeUsersArgs{}, nil },
-		&river.PeriodicJobOpts{RunOnStart: false},
+		&river.PeriodicJobOpts{RunOnStart: true},
 	)
 }

@@ -31,13 +31,14 @@ func reminderPlan(doc docsbot.DocumentID, at time.Time) docsbot.ReminderPlan {
 type reminderJob struct {
 	Queue, State string
 	ScheduledAt  time.Time
+	MaxAttempts  int
 	Args         jobs.ExpiryReminderArgs
 }
 
 func (e txEnv) reminderJobs(t *testing.T) []reminderJob {
 	t.Helper()
 	rows, err := e.pool.Query(t.Context(),
-		`select queue, state::text, scheduled_at, args from river_job where kind = $1 and args->>'UserID' = $2 order by id`,
+		`select queue, state::text, scheduled_at, max_attempts, args from river_job where kind = $1 and args->>'UserID' = $2 order by id`,
 		jobs.ExpiryReminderArgs{}.Kind(), string(e.user))
 	require.NoError(t, err)
 	defer rows.Close()
@@ -45,7 +46,7 @@ func (e txEnv) reminderJobs(t *testing.T) []reminderJob {
 	for rows.Next() {
 		var j reminderJob
 		var raw []byte
-		require.NoError(t, rows.Scan(&j.Queue, &j.State, &j.ScheduledAt, &raw))
+		require.NoError(t, rows.Scan(&j.Queue, &j.State, &j.ScheduledAt, &j.MaxAttempts, &raw))
 		require.NoError(t, json.Unmarshal(raw, &j.Args))
 		out = append(out, j)
 	}
@@ -70,6 +71,7 @@ func TestReminderJob_scheduledUniqueAndCancelled(t *testing.T) {
 	require.Equal(t, jobs.ReminderQueue, got[0].Queue)
 	require.Equal(t, "scheduled", got[0].State)
 	require.True(t, at.Equal(got[0].ScheduledAt), "scheduled at the reminder's instant")
+	require.Equal(t, 12, got[0].MaxAttempts, "more than the client's default")
 	require.Equal(t, jobs.ExpiryReminderArgs{UserID: string(e.user), DocumentID: string(id), Version: first.Version}, got[0].Args)
 
 	tx, err := e.pool.Begin(ctx)
