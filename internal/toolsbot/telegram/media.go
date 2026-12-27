@@ -24,7 +24,8 @@ const (
 // source is a file the bot may work on, as Telegram described it: the bytes are
 // downloaded only when an operation runs, and only they tell the real type.
 type source struct {
-	msgID  int // orders the pages: updates come out of order
+	msgID  int    // orders the pages: updates come out of order
+	album  string // that the message is a part of; "" when none
 	fileID string
 	size   int64 // declared; 0 when unknown
 	// width and height in pixels are declared for a photo only.
@@ -85,7 +86,7 @@ func undecodable(doc *models.Document) bool {
 // sourceOf describes the photo or the file of a message; ok is false for a type the
 // bot has nothing for.
 func sourceOf(m *models.Message) (src source, ok bool) {
-	src.msgID = m.ID
+	src.msgID, src.album = m.ID, m.MediaGroupID
 	if sizes := stillOf(m); len(sizes) > 0 {
 		largest := sizes[len(sizes)-1]
 		src.fileID, src.size = largest.FileID, int64(largest.FileSize)

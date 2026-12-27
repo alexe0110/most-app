@@ -124,6 +124,11 @@ const (
 	textDraftFull = "%s <b>В PDF будет %s</b>\n" +
 		"Соберу в том порядке, в котором ты прислал фото. Больше не поместится.\n\n" +
 		"Нажми «%s»." // pages, btnBuildPDF
+	// textDraftAgain and textDraftAgainPDF: an attempt on the files has ended, and new
+	// ones start a draft of their own.
+	textDraftAgain = "%s <b>В PDF будет %s</b>\n" +
+		"Соберу в том порядке, в котором ты прислал фото.\n\n" +
+		"Нажми «%s». Новые фото возьму отдельно от этих." // pages, btnBuildPDF
 	textDraftAddPDF    = "Можно прислать ещё PDF: склею все в один, до %s."         // fileLimit
 	textDraftMergeOnly = "%s <b>Пришли ещё PDF</b>\n%s\n\nСклею все в один, до %s." // the facts, fileLimit
 	textDraftManyPDF   = "%s <b>Склею %s</b>\n" +
@@ -132,6 +137,9 @@ const (
 	textDraftFullPDF = "%s <b>Склею %s</b>\n" +
 		"В том порядке, в котором ты их прислал. Больше за раз не возьму.\n\n" +
 		"Нажми «%s»." // files, btnMerge
+	textDraftAgainPDF = "%s <b>Склею %s</b>\n" +
+		"В том порядке, в котором ты их прислал.\n\n" +
+		"Нажми «%s». Новые PDF возьму отдельно от этих." // files, btnMerge
 	partWithPhoto = "фото"
 	partWithPDF   = "PDF"
 	partWithFile  = "файлом"

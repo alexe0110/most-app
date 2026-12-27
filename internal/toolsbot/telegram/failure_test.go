@@ -141,8 +141,10 @@ func TestBusy(t *testing.T) {
 
 		require.Contains(t, e.live().text, "Сейчас много файлов в обработке.")
 		require.Empty(t, e.files.all())
+		e.send(e.picture(2, 20, 40))
+		require.Contains(t, e.live().text, "В PDF будет 2\u00a0страницы", "nothing was tried: the files are still being collected")
 		release()
-		e.tap(toPDF)
+		e.tap("Собрать PDF")
 		require.Equal(t, []string{"busy", "done"}, e.outcomes())
 	})
 }

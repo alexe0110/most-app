@@ -103,6 +103,7 @@ func (s *dialogs) holds(user int64, token string) bool {
 // next is where a draft goes: to another step or after an operation.
 type next struct {
 	phase phase
+	tried bool // an attempt has ended
 	step  step
 	limit int     // of stepFormat
 	msg   message // with the live buttons
@@ -122,6 +123,7 @@ func (s *dialogs) settle(user int64, token string, to next) (d draft, ok bool) {
 		return draft{}, false
 	}
 	d.phase, d.step, d.limit, d.msg = to.phase, to.step, to.limit, to.msg
+	d.tried = d.tried || to.tried
 	if to.phase == phaseOpen && to.step != stepInfo {
 		d.token = tg.NewToken()
 	}

@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	pdfapi "github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
@@ -98,7 +100,7 @@ func TestResult_image(t *testing.T) {
 	}
 }
 
-// The same files again: another choice, and more pages.
+// The same files again: another choice, and no new files among them.
 func TestAgain(t *testing.T) {
 	e := newEnv(t, photosOn()...)
 	e.send(e.picture(1, 20, 40))
@@ -109,12 +111,112 @@ func TestAgain(t *testing.T) {
 	e.send(e.press(first, again))
 	require.Equal(t, "Кнопка устарела. Нажми кнопку в последнем сообщении", e.toast(), "a double tap opens it once")
 
-	e.send(e.picture(2, 40, 20))
-	e.tap("Собрать PDF")
-	require.Len(t, pageAspects(t, e.result().data), 2)
+	e.tap(toPDF)
+	require.Len(t, pageAspects(t, e.result().data), 1)
+	require.Equal(t, []string{"file-id-1", "file-id-1"}, e.files.all())
 
 	e.send(e.picture(3, 20, 20))
 	require.Contains(t, e.live().text, "Что сделать с фото?", "after a result a photo starts anew")
+}
+
+// Whatever an attempt has ended with, the next file is not added to the files of it.
+func TestDraft_nextFileAfterAttempt(t *testing.T) {
+	broken := func(name, mime string) func(*env) {
+		return func(e *env) { e.send(e.file(1, name, mime, []byte("text"), 0)) }
+	}
+	brokenPDF := broken("a.pdf", "application/pdf")
+	picture := func(e *env) { e.send(e.picture(1, 20, 40)) }
+	answering := func(answer string) func(*env) {
+		return func(e *env) { picture(e); e.api.answers["sendDocument"] = answer }
+	}
+	nextPicture := func(e *env) { e.send(e.picture(2, 20, 40)) }
+	nextPDF := func(e *env) { e.send(e.pdf(2, 100, 110)) }
+	const onePhoto, onePDF = "Что сделать с фото?", "Что сделать с PDF?"
+	tests := []struct {
+		name    string
+		first   func(*env)
+		taps    []string // the attempt and what follows it
+		outcome string
+		next    func(*env)
+		want    string   // what the message with buttons says then
+		again   []string // taps that work on the next files
+		files   []string
+	}{
+		{"a broken PDF", brokenPDF, []string{"Повернуть", "90°"}, "unreadable", nextPDF, onePDF, []string{"Повернуть", "90°"}, []string{"file-id-2"}},
+		{"its pages cannot be counted", brokenPDF, []string{keep}, "unreadable", nextPDF, onePDF, []string{"Повернуть", "90°"}, []string{"file-id-2"}},
+		{"another action is being chosen", brokenPDF, []string{keep, "Повернуть"}, "unreadable", nextPDF, onePDF, []string{"Повернуть", "90°"}, []string{"file-id-2"}},
+		{"a broken picture", broken("a.png", "image/png"), []string{toPDF}, "unsupported", nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"one of another kind", brokenPDF, []string{keep}, "unreadable", nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"several one by one", brokenPDF, []string{keep}, "unreadable", func(e *env) { nextPDF(e); e.send(e.pdf(3, 100)) }, "Склею 2\u00a0файла",
+			[]string{"Склеить"}, []string{"file-id-2", "file-id-3"}},
+		{"an album", broken("a.png", "image/png"), []string{toPDF}, "unsupported", func(e *env) {
+			e.send(inAlbum(e.picture(3, 20, 40)))
+			e.send(inAlbum(e.picture(2, 20, 40)))
+			wait(longerThanAnAlbum)
+		}, "В PDF будет 2\u00a0страницы", []string{"Собрать PDF"}, []string{"file-id-2", "file-id-3"}},
+		{"canceled after the failure", brokenPDF, []string{keep, "Отмена"}, "unreadable", nextPDF, onePDF, []string{"Повернуть", "90°"}, []string{"file-id-2"}},
+		{"refused by Telegram", answering(`{"ok":false,"error_code":400,"description":"Bad Request: file is wrong"}`), []string{toPDF}, "not_sent",
+			nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"nobody knows if the file has arrived", answering(`{"ok":false,"error_code":502,"description":"Bad Gateway"}`), []string{toPDF, again}, "delivery_unknown",
+			nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"a result", picture, []string{toPDF}, "done", nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"a result to be worked on again", picture, []string{toPDF, again}, "done", nextPicture, onePhoto, []string{toPDF}, []string{"file-id-2"}},
+		{"the actions after the metadata", func(e *env) { e.send(e.pdf(1, 100)) }, []string{info, "К действиям"}, "done",
+			nextPDF, onePDF, []string{"Повернуть", "90°"}, []string{"file-id-2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, everythingOn()...)
+				tt.first(e)
+				for _, label := range tt.taps {
+					e.tap(label)
+				}
+				require.Equal(t, []string{tt.outcome}, e.outcomes())
+				before := len(e.files.all())
+				delete(e.api.answers, "sendDocument")
+
+				tt.next(e)
+
+				require.Contains(t, e.live().text, tt.want)
+				for _, label := range tt.again {
+					e.tap(label)
+				}
+				require.Equal(t, tt.files, e.files.all()[before:])
+				require.Equal(t, []string{tt.outcome, "done"}, e.outcomes())
+				e.send(text("/cancel")) // stops the timer of the draft
+			})
+		})
+	}
+}
+
+// The files of an attempt that has ended are shown without an invitation to add more:
+// the next ones would not be added.
+func TestDraft_againInvitesNoMore(t *testing.T) {
+	const alone = " возьму отдельно от этих."
+	tests := []struct {
+		name  string
+		files func(*env)
+		tap   string
+		want  string
+	}{
+		{"a photo", func(e *env) { e.send(e.picture(1, 20, 40)) }, toPDF, "Что сделать с фото?"},
+		{"photos", func(e *env) { e.send(e.picture(1, 20, 40)); e.send(e.picture(2, 20, 40)) }, "Собрать PDF", "Нажми «Собрать PDF». Новые фото" + alone},
+		{"PDFs", func(e *env) { e.send(e.pdf(1, 100)); e.send(e.pdf(2, 100)) }, "Склеить", "Нажми «Склеить». Новые PDF" + alone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, slices.Concat(photosOn(), pdfsOn())...)
+			tt.files(e)
+			require.Contains(t, e.live().text, "Можно прислать ещё")
+			e.tap(tt.tap)
+
+			e.tap(again)
+
+			require.Contains(t, e.live().text, tt.want)
+			require.NotContains(t, e.live().text, "Можно прислать ещё")
+		})
+	}
 }
 
 // Whatever becomes of the bot's messages, the file is sent once and the slot is

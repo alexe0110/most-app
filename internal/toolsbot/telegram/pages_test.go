@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -127,20 +128,28 @@ func TestPages_back(t *testing.T) {
 
 func TestPages_onlyOne(t *testing.T) {
 	const onePage = "В этом PDF одна страница, выбирать не из чего."
+	pagesAndMerge := []toolsbot.Operation{toolsbot.OpPDFPages, toolsbot.OpPDFMerge}
 	tests := []struct {
-		name string
-		ops  []toolsbot.Operation
-		want string
-		menu []string // nil: no buttons
+		name   string
+		ops    []toolsbot.Operation
+		failed bool // an attempt to count them before
+		want   string
+		menu   []string // nil: no buttons
 	}{
-		{"other actions are left", pdfsOn(), onePage + "\n\n📄 <b>Что сделать с PDF?</b>\nPDF · 1\u00a0стр.", []string{"Повернуть", "Отмена"}},
-		{"it can still be merged", []toolsbot.Operation{toolsbot.OpPDFPages, toolsbot.OpPDFMerge}, onePage + "\n\n📄 <b>Пришли ещё PDF</b>", []string{"Отмена"}},
-		{"nothing is left", []toolsbot.Operation{toolsbot.OpPDFPages}, onePage + " Пришли PDF, где страниц больше.", nil},
+		{"other actions are left", pdfsOn(), false, onePage + "\n\n📄 <b>Что сделать с PDF?</b>\nPDF · 1\u00a0стр.", []string{"Повернуть", "Отмена"}},
+		{"it can still be merged", pagesAndMerge, false, onePage + "\n\n📄 <b>Пришли ещё PDF</b>", []string{"Отмена"}},
+		{"another PDF would not join it", pagesAndMerge, true, onePage + " Пришли PDF, где страниц больше.", nil},
+		{"nothing is left", []toolsbot.Operation{toolsbot.OpPDFPages}, false, onePage + " Пришли PDF, где страниц больше.", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t, tt.ops...)
 			e.send(e.pdf(1, 100))
+			if tt.failed {
+				e.files.err = errors.New("down")
+				e.tap(keep)
+				e.files.err = nil
+			}
 			e.tap(keep)
 
 			require.True(t, strings.HasPrefix(e.last().text, tt.want), e.last().text)
@@ -289,11 +298,9 @@ func TestPages_countKeptWithFile(t *testing.T) {
 	require.Len(t, e.files.all(), 2, "the count and the first operation")
 
 	e.send(e.pdf(2, 100, 110, 120))
-	e.tap("Склеить")
-	e.send(e.pdf(3, 100, 110, 120))
 	e.tap(keep)
 	require.Contains(t, e.live().text, "В этом PDF 3\u00a0страницы.")
-	require.Equal(t, []string{"file-id-1", "file-id-1", "file-id-1", "file-id-2", "file-id-3"}, e.files.all(), "a new file is counted anew")
+	require.Equal(t, []string{"file-id-1", "file-id-1", "file-id-2"}, e.files.all(), "a new file is counted anew")
 }
 
 // While the bot waits for the answer it holds neither the slot nor the run of the user.

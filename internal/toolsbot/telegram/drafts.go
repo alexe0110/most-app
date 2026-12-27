@@ -60,6 +60,7 @@ type draft struct {
 	chat  int64
 	files []source // of one kind, by message id; never empty
 	phase phase
+	tried bool // an attempt on the files has ended, whatever with: new ones do not join them
 	step  step // of phaseOpen
 	limit int  // of stepFormat: the size to compress to, in bytes
 	// token is in the data of the draft's live buttons. Each change of the draft
@@ -74,6 +75,24 @@ type draft struct {
 // asksFormat reports whether there is a format to choose when compressing: a PNG may
 // stay one, anything else becomes a JPG.
 func (d draft) asksFormat() bool { return len(d.files) == 1 && d.files[0].typ == convert.FilePNG }
+
+// joins reports whether in is added to the files of the draft instead of starting
+// another one. Once an attempt has ended, only what belongs to them is: the rest of an
+// album, or a message that Telegram has delivered twice. The next file is mostly sent
+// instead of a bad one.
+func (d draft) joins(in batch) bool {
+	switch {
+	case d.phase == phaseRunning || !in.together || d.files[0].kind != in.files[0].kind:
+		return false
+	case d.phase == phaseOpen && !d.tried:
+		return true
+	}
+	return slices.ContainsFunc(in.files, func(f source) bool {
+		return slices.ContainsFunc(d.files, func(have source) bool {
+			return have.msgID == f.msgID || have.album != "" && have.album == f.album
+		})
+	})
+}
 
 func (d draft) bytes() int64 {
 	var sum int64
@@ -145,10 +164,8 @@ type batch struct {
 	late     bool // the rest of their album is in the draft already
 }
 
-// add puts files into the user's open draft, each once and as many as fit. With no
-// open draft, with one of another kind or when only one file can be worked on, they
-// start a new one. So they do after «О файле», which has given its file a result, as a
-// finished operation has. A late part of an album of another kind never replaces the
+// add puts files into the user's draft, each once and as many as fit, or starts a new
+// one with them: see joins. A late part of an album of another kind never replaces the
 // album.
 func (s *dialogs) add(user, chat int64, in batch) added {
 	s.mu.Lock()
@@ -158,14 +175,11 @@ func (s *dialogs) add(user, chat int64, in batch) added {
 	if old.phase != phaseRunning { // the buttons of a running one belong to its operation
 		d.msg = old.msg
 	}
-	if ok && old.phase == phaseOpen {
-		same := old.files[0].kind == in.files[0].kind
-		switch {
-		case same && in.together && old.step != stepInfo:
-			d.files = slices.Clone(old.files)
-		case !same && in.late:
-			return added{otherKind: len(in.files)}
-		}
+	switch {
+	case ok && old.joins(in):
+		d.files, d.tried = slices.Clone(old.files), old.tried
+	case ok && old.phase == phaseOpen && in.late && old.files[0].kind != in.files[0].kind:
+		return added{otherKind: len(in.files)}
 	}
 	var res added
 	for _, f := range in.files {
