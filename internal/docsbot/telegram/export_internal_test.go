@@ -2,8 +2,11 @@ package telegram
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,12 +24,58 @@ func TestExportGap_scalesWithAlbumSize(t *testing.T) {
 }
 
 func TestExportGuard(t *testing.T) {
-	d := &docs{exports: map[docsbot.UserID]bool{}}
-	require.True(t, d.startExport("a"))
-	require.False(t, d.startExport("a"), "one export at a time per user")
-	require.True(t, d.startExport("b"), "other users are independent")
-	d.finishExport("a")
-	require.True(t, d.startExport("a"), "released after finish")
+	tests := []struct{ first, second dataTask }{
+		{taskExport, taskExport},
+		{taskExport, taskDeletion},
+		{taskDeletion, taskExport},
+		{taskDeletion, taskDeletion},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.first, " then ", tt.second), func(t *testing.T) {
+			d := &docs{exports: map[docsbot.UserID]dataTask{}}
+			require.Equal(t, taskNone, d.startTask("a", tt.first))
+			require.Equal(t, tt.first, d.startTask("a", tt.second), "one at a time per user")
+			require.Equal(t, taskNone, d.startTask("b", tt.second), "other users are independent")
+			d.finishTask("a")
+			require.Equal(t, taskNone, d.startTask("a", tt.second), "released after finish")
+		})
+	}
+}
+
+// Of an export and a deletion started at once exactly one runs.
+func TestExportGuard_race(t *testing.T) {
+	d := &docs{exports: map[docsbot.UserID]dataTask{}}
+	for range 100 {
+		var started atomic.Int32
+		var done sync.WaitGroup
+		for _, task := range []dataTask{taskExport, taskDeletion} {
+			done.Go(func() {
+				if d.startTask("a", task) == taskNone {
+					started.Add(1)
+				}
+			})
+		}
+		done.Wait()
+		require.EqualValues(t, 1, started.Load())
+		d.finishTask("a")
+	}
+}
+
+// Should the documents ever go while an export runs, it publishes nothing of them.
+func TestInvalidateExport(t *testing.T) {
+	d := newDocs(nil, nil, slog.New(slog.DiscardHandler))
+	require.Equal(t, taskNone, d.startTask("a", taskExport))
+	require.True(t, d.saveExportProgress("a", exportProgress{sent: 1}))
+
+	d.invalidateExport("a")
+
+	_, found := d.exportProgress.Get("a")
+	require.False(t, found)
+	require.False(t, d.saveExportProgress("a", exportProgress{sent: 2}))
+	require.NotEqual(t, taskNone, d.startTask("a", taskExport), "it still holds the claim")
+	d.finishTask("a")
+	require.Equal(t, taskNone, d.startTask("a", taskExport))
+	require.True(t, d.saveExportProgress("a", exportProgress{sent: 1}))
 }
 
 func TestRetryOnRateLimit(t *testing.T) {

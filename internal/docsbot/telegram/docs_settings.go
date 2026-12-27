@@ -132,10 +132,23 @@ func (d *docs) onDeleteDataNo(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, p.chatID, p.msgID, textDeleteWrongWord, nil)
 }
 
-// onDeleteConfirm deletes everything once the user typed the exact word.
+// onDeleteConfirm deletes everything once the user typed the exact word. While the
+// documents are being sent it deletes nothing: the user asked for them first, and
+// the rest would never come.
 func (d *docs) onDeleteConfirm(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, text string) {
 	if !isConfirmWord(text) {
 		d.out(b).Send(ctx, chatID, textDeleteWrongWord)
+		return
+	}
+	switch d.startTask(user, taskDeletion) {
+	case taskNone:
+		defer d.finishTask(user)
+	case taskDeletion:
+		d.out(b).Send(ctx, chatID, textDeleteRunning)
+		return
+	default:
+		d.log.InfoContext(ctx, "delete data refused: export running", "user_id", user)
+		d.out(b).Send(ctx, chatID, textDeleteWaitsForExport, deleteDataAgainKeyboard())
 		return
 	}
 	if err := d.svc.DeleteAllData(ctx, user); errors.Is(err, docsbot.ErrRevokeIncomplete) {

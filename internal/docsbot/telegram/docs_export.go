@@ -26,7 +26,7 @@ func (d *docs) onExport(ctx context.Context, b *bot.Bot, p press) {
 	if !d.claimExport(ctx, b, chatID, p.user) {
 		return
 	}
-	defer d.finishExport(p.user)
+	defer d.finishTask(p.user)
 	if len(p.data.args) > 0 && p.data.args[0] == exportFromSettings {
 		d.export(ctx, b, chatID, p.user, exportProgress{})
 		return
@@ -55,7 +55,7 @@ func (d *docs) onExportMore(ctx context.Context, b *bot.Bot, p press) {
 	if !d.claimExport(ctx, b, chatID, p.user) {
 		return
 	}
-	defer d.finishExport(p.user)
+	defer d.finishTask(p.user)
 	after, ok := p.data.exportCursor()
 	progress, found := d.exportProgress.Get(p.user)
 	if !ok || (found && (progress.done || progress.partial || !sameCursor(progress.after, after))) {
@@ -80,7 +80,7 @@ func (d *docs) onExportRecovery(ctx context.Context, b *bot.Bot, p press) {
 	if !d.claimExport(ctx, b, chatID, p.user) {
 		return
 	}
-	defer d.finishExport(p.user)
+	defer d.finishTask(p.user)
 	progress, ok := d.exportProgress.Get(p.user)
 	skip := p.data.action == actExportSkip
 	if !ok || progress.done || !progress.partial || len(p.data.args) != 1 || p.data.args[0] != progress.token || (skip && !progress.canSkip()) {
@@ -103,7 +103,7 @@ func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if !ok || !d.claimExport(ctx, b, chatID, user) {
 		return
 	}
-	defer d.finishExport(user)
+	defer d.finishTask(user)
 	_, args, _ := strings.Cut(u.Message.Text, " ")
 	if strings.TrimSpace(args) == "resume" {
 		d.restoreExport(ctx, b, chatID, user)
@@ -112,13 +112,17 @@ func (d *docs) exportCmd(ctx context.Context, b *bot.Bot, u *models.Update) {
 	d.export(ctx, b, chatID, user, exportProgress{})
 }
 
-// claimExport marks the user's export as running, or says one already is and
-// returns false. The caller releases it with finishExport.
+// claimExport marks the user's export as running, or says what is in its way and
+// returns false. The caller releases it with finishTask.
 func (d *docs) claimExport(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID) bool {
-	if d.startExport(user) {
+	switch d.startTask(user, taskExport) {
+	case taskNone:
 		return true
+	case taskDeletion:
+		d.out(b).Send(ctx, chatID, textDeleteRunning)
+	default:
+		d.out(b).Send(ctx, chatID, textExportRunning)
 	}
-	d.out(b).Send(ctx, chatID, textExportRunning)
 	return false
 }
 
@@ -141,7 +145,7 @@ func (d *docs) export(ctx context.Context, b *bot.Bot, chatID int64, user docsbo
 	}
 	progress.started = true
 	progress.pending = len(exp.Docs) + exp.Remaining
-	progress.failed = docsbot.ExportCursor{}
+	progress.failed, progress.failedTitle = docsbot.ExportCursor{}, ""
 	progress.lastSent = 0
 	progress.skipDeferred = false
 	progress.limited = false
@@ -170,18 +174,32 @@ func (d *docs) exportGap(n int) time.Duration {
 	return d.pauseAlbum * time.Duration(n)
 }
 
-// startExport marks the user's export as running; false if one already is.
-func (d *docs) startExport(user docsbot.UserID) bool {
+// dataTask is what is being done with all of a user's documents. An export and a
+// deletion exclude each other: whichever starts first goes on, the other is
+// refused. The handler of a task releases it however it ends, and a restart ends
+// the handler and the claim alike, so a dead export never blocks the deletion.
+type dataTask int
+
+const (
+	taskNone dataTask = iota
+	taskExport
+	taskExportStale // an export whose checkpoint is about deleted documents
+	taskDeletion
+)
+
+// startTask claims the user's documents for task; it returns the task that holds
+// them, or taskNone when the claim succeeded. The caller releases it with
+// finishTask.
+func (d *docs) startTask(user docsbot.UserID, task dataTask) (holder dataTask) {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
-	if _, active := d.exports[user]; active {
-		return false
+	if holder = d.exports[user]; holder == taskNone {
+		d.exports[user] = task
 	}
-	d.exports[user] = true
-	return true
+	return holder
 }
 
-func (d *docs) finishExport(user docsbot.UserID) {
+func (d *docs) finishTask(user docsbot.UserID) {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
 	delete(d.exports, user)
@@ -193,8 +211,8 @@ func (d *docs) invalidateExport(user docsbot.UserID) {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
 	d.exportProgress.Delete(user)
-	if _, active := d.exports[user]; active {
-		d.exports[user] = false
+	if d.exports[user] == taskExport {
+		d.exports[user] = taskExportStale
 	}
 }
 
@@ -202,7 +220,7 @@ func (d *docs) invalidateExport(user docsbot.UserID) {
 func (d *docs) saveExportProgress(user docsbot.UserID, progress exportProgress) bool {
 	d.exportsMu.Lock()
 	defer d.exportsMu.Unlock()
-	if !d.exports[user] {
+	if d.exports[user] != taskExport {
 		return false
 	}
 	d.exportProgress.Set(user, progress)

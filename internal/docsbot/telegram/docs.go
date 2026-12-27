@@ -71,10 +71,10 @@ type docs struct {
 	albumPDFs *converter.Converter
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
 	pauseFile, pauseAlbum time.Duration
-	// exports holds the users with an export in flight: one at a time per user.
-	// A false value means deletion invalidated the active export's checkpoint.
+	// exports holds the users with an export or a data deletion in flight: one of
+	// them at a time per user, see dataTask.
 	exportsMu      sync.Mutex
-	exports        map[docsbot.UserID]bool
+	exports        map[docsbot.UserID]dataTask
 	exportProgress *tg.TTLMap[docsbot.UserID, exportProgress]
 	exportStarts   *tg.TTLMap[originKey, struct{}]
 	// copyChecks holds each user's running copy check, one at a time;
@@ -96,7 +96,7 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		driveFolder: gdrive.DefaultRootFolder,
 
 		pauseFile: exportPause, pauseAlbum: exportPerFilePause,
-		exports:        map[docsbot.UserID]bool{},
+		exports:        map[docsbot.UserID]dataTask{},
 		exportProgress: tg.NewTTLMap[docsbot.UserID, exportProgress](exportTTL, tg.MaxStoreEntries, time.Now),
 		exportStarts:   tg.NewTTLMap[originKey, struct{}](exportTTL, tg.MaxStoreEntries, time.Now),
 		copyChecks:     tg.NewTTLMap[int64, copyCheckRun](copyCheckTTL, tg.MaxStoreEntries, time.Now),
