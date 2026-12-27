@@ -81,6 +81,8 @@ func pdfFailure(many bool, err error) string {
 		return fmt.Sprintf(textTooManyPagesAll, pageLimit(convert.MaxPDFPages))
 	case errors.Is(err, toolsbot.ErrTooManyPages):
 		return fmt.Sprintf(textTooManyPages, pageLimit(convert.MaxPDFPages))
+	case errors.Is(err, toolsbot.ErrRestricted):
+		return textRestrictedPDFOne
 	}
 	return textFailed
 }
@@ -129,5 +131,9 @@ func caption(a action, res toolsbot.Result) string {
 		}
 		return fmt.Sprintf(captionDone, known)
 	}
-	return fmt.Sprintf(captionDone, facts(nameTypePDF, count, size))
+	done := fmt.Sprintf(captionDone, facts(nameTypePDF, count, size))
+	if res.SignatureLost {
+		done += captionSigned
+	}
+	return done
 }

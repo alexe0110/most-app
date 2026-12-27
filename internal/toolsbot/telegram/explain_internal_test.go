@@ -37,6 +37,8 @@ func TestCaption(t *testing.T) {
 			"<b>Готово</b>\nPNG · 512\u00a0КБ · было 6,0\u00a0МБ\nДо 300\u00a0КБ сжать не вышло: меньше не получилось"},
 		{"to JPG", action{op: toolsbot.OpWebPJPG}, toolsbot.Result{File: toolsbot.File{Data: half}, InBytes: 1 << 10}, "<b>Готово</b>\nJPG · 512\u00a0КБ · было 1\u00a0КБ"},
 		{"a PDF", action{op: toolsbot.OpPDFMerge}, toolsbot.Result{File: toolsbot.File{Data: half, Pages: 2}, InBytes: 1}, "<b>Готово</b>\nPDF · 2\u00a0стр. · 512\u00a0КБ"},
+		{"a PDF from a signed one", action{op: toolsbot.OpPDFRotate}, toolsbot.Result{File: toolsbot.File{Data: half, Pages: 1, SignatureLost: true}, InBytes: 1},
+			"<b>Готово</b>\nPDF · 1\u00a0стр. · 512\u00a0КБ\nЭлектронная подпись или метка времени исходного файла в этом PDF не действует, оригинал остался в чате"},
 		{"cleaned", clean, toolsbot.Result{File: toolsbot.File{Data: half}, Found: toolsbot.Found{FileInfo: gps}, Left: convert.FileInfo{Type: convert.FileJPEG}},
 			"<b>Готово</b>\nJPG · 512\u00a0КБ\nЭто очищенная копия, оригинал остался в чате\nУбрал 2\u00a0поля\n" +
 				"Проверил копию — не нашёл: EXIF (кроме ориентации), XMP, IPTC и комментарий. Может остаться: ориентация и цветовой профиль."},
@@ -78,6 +80,7 @@ func TestFailureText(t *testing.T) {
 
 		{err: toolsbot.ErrUnreadable, op: rotate, files: 1, want: textUnreadablePDF},
 		{err: toolsbot.ErrUnreadable, op: merge, files: 2, want: textUnreadablePDFOne},
+		{err: toolsbot.ErrRestricted, op: merge, files: 2, want: textRestrictedPDFOne},
 		{err: toolsbot.ErrTooManyPages, op: rotate, files: 1, want: "В PDF слишком много страниц: обрабатываю до 500\u00a0страниц. Пришли PDF поменьше."},
 		{err: toolsbot.ErrTooManyPages, op: merge, files: 2, want: "Вместе слишком много страниц: в один PDF помещается до 500\u00a0страниц. Отмени и пришли меньше PDF."},
 		{err: errors.New("anything else"), op: merge, files: 2, want: textFailed},

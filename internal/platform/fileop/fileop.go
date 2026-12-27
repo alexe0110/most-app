@@ -18,8 +18,9 @@ const timeout = 20 * time.Second
 // Result is a file an operation made, with what is known about it.
 type Result struct {
 	Data          []byte
-	Pages         int // 0 when unknown or not a PDF
-	Width, Height int // 0 when unknown or not an image
+	Pages         int  // 0 when unknown or not a PDF
+	Width, Height int  // 0 when unknown or not an image
+	SignatureLost bool // a signature of a source PDF does not hold for Data
 }
 
 // imageResult describes data by its header; a format convert.ImageSize does not

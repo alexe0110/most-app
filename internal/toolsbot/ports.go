@@ -19,6 +19,9 @@ type Files interface {
 type File struct {
 	Data  []byte
 	Pages int // 0 when it is not a PDF or the count is unknown
+	// SignatureLost: a source PDF has an electronic signature or a timestamp, which does
+	// not hold for this file.
+	SignatureLost bool
 }
 
 // Found is what a file carries, by its content and not by its name.
@@ -62,7 +65,7 @@ type PDFs interface {
 	Rotate(ctx context.Context, pdf []byte, degrees int) (File, error)
 	// SelectPages leaves the chosen pages or the others, in the order of the file.
 	SelectPages(ctx context.Context, pdf []byte, pages PageSelection) (File, error)
-	// Merge joins the PDFs in order.
+	// Merge joins the PDFs in order; ErrRestricted if one of them forbids changes.
 	Merge(ctx context.Context, pdfs [][]byte) (File, error)
 }
 

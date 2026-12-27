@@ -73,7 +73,7 @@ func documentOutcome(err error) Outcome {
 		return OutcomeTooManyPages
 	case errors.Is(err, ErrNothingToClean):
 		return OutcomeNothingToClean
-	case errors.Is(err, ErrEncrypted), errors.Is(err, ErrOwnerPassword):
+	case errors.Is(err, ErrEncrypted), errors.Is(err, ErrOwnerPassword), errors.Is(err, ErrRestricted):
 		return OutcomeEncrypted
 	case errors.Is(err, ErrSigned):
 		return OutcomeSigned

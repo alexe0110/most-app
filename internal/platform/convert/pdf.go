@@ -31,7 +31,17 @@ var (
 	ErrPDFTooManyPages = errors.New("convert: pdf exceeds page limit")
 	ErrBadPageRange    = errors.New("convert: bad page range")
 	ErrBadRotation     = errors.New("convert: rotation must be 90, 180 or 270")
+	// ErrPDFRestricted: the permissions of a PDF to merge forbid changing it.
+	ErrPDFRestricted = errors.New("convert: pdf forbids changes")
 )
+
+// EditedPDF is a PDF made from the pages of others.
+type EditedPDF struct {
+	Data []byte
+	// SignatureLost: a source holds a signature or a timestamp (as FileInfo.Signed),
+	// which is about its own bytes and does not hold for Data.
+	SignatureLost bool
+}
 
 // pdfConf is pdfcpu's built-in configuration: it never touches the config
 // directory in $HOME, and validates in relaxed mode (real-world PDFs are sloppy).
@@ -42,69 +52,64 @@ func pdfConf() *model.Configuration {
 	return conf
 }
 
-// MergePDF joins the PDFs in order into one.
-func MergePDF(ctx context.Context, pdfs [][]byte) ([]byte, error) {
+// MergePDF joins the PDFs in order into one. It takes no encrypted one: that is
+// ErrPDFRestricted if its permissions forbid changes, and ErrPDFInvalid otherwise.
+func MergePDF(ctx context.Context, pdfs [][]byte) (EditedPDF, error) {
 	if len(pdfs) == 0 {
-		return nil, ErrPDFInvalid
+		return EditedPDF{}, ErrPDFInvalid
 	}
 	if len(pdfs) > MaxPDFPages {
-		return nil, ErrPDFTooManyPages
+		return EditedPDF{}, ErrPDFTooManyPages
 	}
 	total := 0
 	for _, p := range pdfs {
 		if len(p) > MaxInputBytes-total {
-			return nil, ErrPDFTooLarge
+			return EditedPDF{}, ErrPDFTooLarge
 		}
 		total += len(p)
 	}
-	var out outputBuffer
-	err := pdfOp(ctx, func(ctx context.Context) error {
+	return editPDF(ctx, func(ctx context.Context, out *outputBuffer) (signed bool, err error) {
 		pages := 0
 		readers := make([]io.ReadSeeker, len(pdfs))
 		for i, p := range pdfs {
-			n, err := pageCount(ctx, p)
+			pctx, err := openPDF(ctx, p)
 			if err != nil {
-				return err
+				return false, err
 			}
-			if pages += n; pages > MaxPDFPages {
-				return ErrPDFTooManyPages
+			if changesForbidden(pctx) {
+				return false, ErrPDFRestricted
 			}
+			if pages += pctx.PageCount; pages > MaxPDFPages {
+				return false, ErrPDFTooManyPages
+			}
+			signed = signed || scanPDFObjects(pctx).signed
 			readers[i] = bytes.NewReader(p)
 		}
-		return api.MergeRaw(ctx, readers, &out, false, pdfConf())
+		return signed, api.MergeRaw(ctx, readers, out, false, pdfConf())
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
 }
 
 // SelectPages keeps (keep) or removes the pages of sel ("1-3,5") and returns the
 // rest in page order. Keeping or removing so that no page is left is an error.
-func SelectPages(ctx context.Context, pdf []byte, sel string, keep bool) ([]byte, error) {
+func SelectPages(ctx context.Context, pdf []byte, sel string, keep bool) (EditedPDF, error) {
 	if err := checkPDFSize(pdf); err != nil {
-		return nil, err
+		return EditedPDF{}, err
 	}
-	var out outputBuffer
-	err := pdfOp(ctx, func(ctx context.Context) error {
-		n, err := pageCount(ctx, pdf)
+	return editPDF(ctx, func(ctx context.Context, out *outputBuffer) (signed bool, err error) {
+		pctx, err := openPDF(ctx, pdf)
 		if err != nil {
-			return err
+			return false, err
 		}
-		picked, err := selectedPages(sel, n, keep)
+		picked, err := selectedPages(sel, pctx.PageCount, keep)
 		if err != nil {
-			return err
+			return false, err
 		}
 		names := make([]string, len(picked))
 		for i, p := range picked {
 			names[i] = strconv.Itoa(p)
 		}
-		return api.Collect(ctx, bytes.NewReader(pdf), &out, names, pdfConf())
+		return scanPDFObjects(pctx).signed, api.Collect(ctx, bytes.NewReader(pdf), out, names, pdfConf())
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
 }
 
 // CheckPageSelection reports, without the file, whether SelectPages would refuse
@@ -131,24 +136,20 @@ func selectedPages(sel string, n int, keep bool) ([]int, error) {
 }
 
 // RotatePDF turns every page clockwise by degrees (90, 180 or 270).
-func RotatePDF(ctx context.Context, pdf []byte, degrees int) ([]byte, error) {
+func RotatePDF(ctx context.Context, pdf []byte, degrees int) (EditedPDF, error) {
 	if degrees != 90 && degrees != 180 && degrees != 270 {
-		return nil, ErrBadRotation
+		return EditedPDF{}, ErrBadRotation
 	}
 	if err := checkPDFSize(pdf); err != nil {
-		return nil, err
+		return EditedPDF{}, err
 	}
-	var out outputBuffer
-	err := pdfOp(ctx, func(ctx context.Context) error {
-		if _, err := pageCount(ctx, pdf); err != nil {
-			return err
+	return editPDF(ctx, func(ctx context.Context, out *outputBuffer) (signed bool, err error) {
+		pctx, err := openPDF(ctx, pdf)
+		if err != nil {
+			return false, err
 		}
-		return api.Rotate(ctx, bytes.NewReader(pdf), &out, degrees, nil, pdfConf())
+		return scanPDFObjects(pctx).signed, api.Rotate(ctx, bytes.NewReader(pdf), out, degrees, nil, pdfConf())
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
 }
 
 // PageCount returns the number of pages of a PDF within the limits.
@@ -157,8 +158,11 @@ func PageCount(ctx context.Context, pdf []byte) (int, error) {
 		return 0, err
 	}
 	var n int
-	err := pdfOp(ctx, func(ctx context.Context) (err error) {
-		n, err = pageCount(ctx, pdf)
+	err := pdfOp(ctx, func(ctx context.Context) error {
+		pctx, err := openPDF(ctx, pdf)
+		if err == nil {
+			n = pctx.PageCount
+		}
 		return err
 	})
 	if err != nil {
@@ -251,17 +255,47 @@ func checkPDFSize(pdf []byte) error {
 	return nil
 }
 
-// pageCount reads and validates a PDF and returns its page count, refusing a
-// document over the page limit before anything else is done with it.
-func pageCount(ctx context.Context, pdf []byte) (int, error) {
-	n, err := api.PageCount(ctx, bytes.NewReader(pdf), pdfConf())
+// openPDF reads and validates a PDF, refusing a document over the page limit before
+// anything else is done with it.
+func openPDF(ctx context.Context, pdf []byte) (*model.Context, error) {
+	pctx, err := api.ReadAndValidate(ctx, bytes.NewReader(pdf), pdfConf())
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if n > MaxPDFPages {
-		return 0, ErrPDFTooManyPages
+	if pctx.PageCount > MaxPDFPages {
+		return nil, ErrPDFTooManyPages
 	}
-	return n, nil
+	return pctx, nil
+}
+
+// changesForbidden reports an encrypted PDF whose permissions allow neither changing nor
+// assembling it.
+func changesForbidden(pctx *model.Context) bool {
+	if pctx.E == nil {
+		return false
+	}
+	allowed := model.PermissionModify
+	if pctx.E.R >= 3 { // older revisions do not define this bit
+		allowed |= model.PermissionAssembleRev3
+	}
+	return model.PermissionFlags(pctx.E.P)&allowed == 0
+}
+
+// editPDF runs an operation that writes a PDF to out and reports whether a source is
+// signed.
+func editPDF(ctx context.Context, edit func(ctx context.Context, out *outputBuffer) (signed bool, err error)) (EditedPDF, error) {
+	var (
+		out    outputBuffer
+		signed bool
+	)
+	err := pdfOp(ctx, func(ctx context.Context) (err error) {
+		signed, err = edit(ctx, &out)
+		return err
+	})
+	if err != nil {
+		return EditedPDF{}, err
+	}
+	return EditedPDF{Data: out.Bytes(), SignatureLost: signed}, nil
 }
 
 // pdfOp runs a PDF operation under the shared cap and maps its errors to this
@@ -277,7 +311,7 @@ func mapPDFError(ctx context.Context, err error) error {
 		return nil
 	case ctx.Err() != nil, errors.Is(err, ErrTimeout):
 		return ErrTimeout
-	case errors.Is(err, ErrOutputTooLarge), errors.Is(err, ErrPDFTooManyPages), errors.Is(err, ErrBadPageRange), errors.Is(err, ErrPDFInvalid):
+	case errors.Is(err, ErrOutputTooLarge), errors.Is(err, ErrPDFTooManyPages), errors.Is(err, ErrBadPageRange), errors.Is(err, ErrPDFInvalid), errors.Is(err, ErrPDFRestricted):
 		return err
 	default:
 		return fmt.Errorf("%w: %w", ErrPDFInvalid, err)

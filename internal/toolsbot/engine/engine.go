@@ -91,5 +91,5 @@ func file(op string, res fileop.Result, err error) (toolsbot.File, error) {
 	if err != nil {
 		return toolsbot.File{}, fmt.Errorf("%s: %w", op, domainErr(err))
 	}
-	return toolsbot.File{Data: res.Data, Pages: res.Pages}, nil
+	return toolsbot.File{Data: res.Data, Pages: res.Pages, SignatureLost: res.SignatureLost}, nil
 }

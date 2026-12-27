@@ -21,6 +21,7 @@ var (
 	// behind a password.
 	ErrUnreadable   = errors.New("toolsbot: file is broken or protected")
 	ErrTooManyPages = errors.New("toolsbot: PDF has too many pages")
+	ErrRestricted   = errors.New("toolsbot: PDF forbids changes")
 
 	// Why a file was not cleaned. The first four are known from reading it, the rest
 	// from the copy, which is then not sent.
