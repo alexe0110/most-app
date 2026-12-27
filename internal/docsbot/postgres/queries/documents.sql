@@ -221,33 +221,40 @@ limit @lim offset @off;
 
 -- name: SearchDocuments :many
 -- One search for the chat and inline mode; docsbot.SearchQuery is the rule.
--- @pattern is the query with LIKE metacharacters escaped (backslash escape);
--- @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
--- categories whose label matches the query (docsbot.categoriesMatching); with
--- 'other' among them a slug outside @known (retired, shown as «Другое»)
--- matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+-- Titles and @query are compared folded, as docsbot.FoldSearch does: composed,
+-- lower-cased, «ё» as «е». "offset 0" keeps the planner from repeating that for
+-- every comparison. @cats are the categories whose label matches the query
+-- (docsbot.categoriesMatching); with 'other' among them a slug outside @known
+-- (retired, shown as «Другое») matches too, as in ListDocumentsByCategory.
+-- 0.3 is docsbot.FuzzyThreshold, 0.32 is docsbot.FuzzyWordThreshold.
 -- Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
-select *
-from documents
-where user_id = @user_id
-  and status = 'saved'
+select d.*
+from documents d
+cross join lateral (
+    select translate(lower(normalize(d.title, nfc)), 'ё', 'е') as title,
+           translate(lower(normalize(@query::text, nfc)), 'ё', 'е') as query
+    offset 0
+) f
+where d.user_id = @user_id
+  and d.status = 'saved'
   and (
-      title ilike '%' || @pattern || '%' escape '\'
-      or category = any(@cats::text[])
-      or ('other' = any(@cats::text[]) and category <> all(@known::text[]))
-      or (@fuzzy::boolean and similarity(title, @query) > 0.3)
+      strpos(f.title, f.query) > 0
+      or d.category = any(@cats::text[])
+      or ('other' = any(@cats::text[]) and d.category <> all(@known::text[]))
+      or (@fuzzy::boolean and similarity(f.title, f.query) > 0.3)
+      or (@fuzzy_word::boolean and strict_word_similarity(f.query, f.title) > 0.32)
   )
 order by case
-             when title ilike @pattern escape '\' then 0
-             when title ilike @pattern || '%' escape '\' then 1
-             when title ilike '%' || @pattern || '%' escape '\' then 2
-             when category = any(@cats::text[])
-                  or ('other' = any(@cats::text[]) and category <> all(@known::text[])) then 3
+             when f.title = f.query then 0
+             when starts_with(f.title, f.query) then 1
+             when strpos(f.title, f.query) > 0 then 2
+             when d.category = any(@cats::text[])
+                  or ('other' = any(@cats::text[]) and d.category <> all(@known::text[])) then 3
              else 4
              end,
-         case when @fuzzy::boolean then similarity(title, @query) else 0 end desc,
-         created_at desc,
-         id desc
+         case when @fuzzy::boolean then similarity(f.title, f.query) else 0 end desc,
+         d.created_at desc,
+         d.id desc
 limit @lim offset @off;
 
 -- name: RecentSavedDocuments :many

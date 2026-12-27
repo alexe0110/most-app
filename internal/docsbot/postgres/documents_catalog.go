@@ -3,9 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
-
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
 )
@@ -72,10 +69,6 @@ func knownCategories() []string {
 	return out
 }
 
-// likeEscaper escapes the LIKE metacharacters so user input matches literally;
-// the query's ILIKE uses the default backslash escape.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 // Search finds one page of saved documents matching q, best match first.
 func (r *Documents) Search(ctx context.Context, user docsbot.UserID, q docsbot.SearchQuery) ([]docsbot.Document, error) {
 	uid, err := parseUUID(string(user))
@@ -87,14 +80,14 @@ func (r *Documents) Search(ctx context.Context, user docsbot.UserID, q docsbot.S
 		cats[i] = string(c)
 	}
 	rows, err := r.q.SearchDocuments(ctx, SearchDocumentsParams{
-		UserID:  uid,
-		Pattern: pgtype.Text{String: likeEscaper.Replace(q.Text), Valid: true},
-		Query:   q.Text,
-		Cats:    cats,
-		Known:   knownCategories(),
-		Fuzzy:   q.Fuzzy,
-		Lim:     int32(q.Limit),
-		Off:     int32(q.Offset),
+		UserID:    uid,
+		Query:     q.Text,
+		Cats:      cats,
+		Known:     knownCategories(),
+		Fuzzy:     q.Fuzzy,
+		FuzzyWord: q.FuzzyWord,
+		Lim:       int32(q.Limit),
+		Off:       int32(q.Offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search documents: %w", err)

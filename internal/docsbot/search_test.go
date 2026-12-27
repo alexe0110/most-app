@@ -59,6 +59,36 @@ func TestService_Search_ranking(t *testing.T) {
 			[]string{"Паспорт"},
 		},
 		{
+			"typo in one word of a longer title: shorter title first, below the literal match",
+			[]seed{doc("Договр с опечаткой"), doc("Договор аренды квартиры"), doc("Договор займа"), doc("Полис")},
+			"договр",
+			[]string{"Договр с опечаткой", "Договор займа", "Договор аренды квартиры"},
+		},
+		{
+			"three letters do not match a part of a title by similarity",
+			[]seed{doc("Договор аренды квартиры"), doc("Год рождения")},
+			"дог1",
+			nil,
+		},
+		{
+			"«е» finds «ё», in every rank",
+			[]seed{doc("Чек 1"), doc("Мой счёт"), doc("Счёт за свет"), doc("СЧЁТ")},
+			"счет",
+			[]string{"СЧЁТ", "Счёт за свет", "Мой счёт"},
+		},
+		{
+			"composed query, decomposed title",
+			[]seed{doc("Сче\u0308т"), doc("Трудово\u0438\u0306 договор")},
+			"трудовой",
+			[]string{"Трудово\u0438\u0306 договор"},
+		},
+		{
+			"a label with «ё» is found by «е»",
+			[]seed{{title: "scan", cat: docsbot.CatEducation}, doc("other")},
+			"учеба",
+			[]string{"scan"},
+		},
+		{
 			"short name: prefix before substring, no fuzzy",
 			[]seed{doc("Справка ИП"), doc("ИП Иванов"), doc("Ипотека"), doc("Пи")},
 			"ИП",

@@ -1541,56 +1541,63 @@ func (q *Queries) SaveDocumentCategory(ctx context.Context, arg SaveDocumentCate
 }
 
 const searchDocuments = `-- name: SearchDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
-from documents
-where user_id = $1
-  and status = 'saved'
+select d.id, d.user_id, d.status, d.category, d.title, d.tg_file_id, d.tg_file_unique_id, d.remote_id, d.created_at, d.updated_at, d.kind, d.backup_status, d.status_message_id, d.file_size, d.mime_type, d.media_group_id, d.sync_status, d.sync_reason, d.meta_version, d.content_dirty, d.page_count, d.image_width, d.image_height, d.backup_reason, d.backup_provider, d.backup_account
+from documents d
+cross join lateral (
+    select translate(lower(normalize(d.title, nfc)), 'ё', 'е') as title,
+           translate(lower(normalize($1::text, nfc)), 'ё', 'е') as query
+    offset 0
+) f
+where d.user_id = $2
+  and d.status = 'saved'
   and (
-      title ilike '%' || $2 || '%' escape '\'
-      or category = any($3::text[])
-      or ('other' = any($3::text[]) and category <> all($4::text[]))
-      or ($5::boolean and similarity(title, $6) > 0.3)
+      strpos(f.title, f.query) > 0
+      or d.category = any($3::text[])
+      or ('other' = any($3::text[]) and d.category <> all($4::text[]))
+      or ($5::boolean and similarity(f.title, f.query) > 0.3)
+      or ($6::boolean and strict_word_similarity(f.query, f.title) > 0.32)
   )
 order by case
-             when title ilike $2 escape '\' then 0
-             when title ilike $2 || '%' escape '\' then 1
-             when title ilike '%' || $2 || '%' escape '\' then 2
-             when category = any($3::text[])
-                  or ('other' = any($3::text[]) and category <> all($4::text[])) then 3
+             when f.title = f.query then 0
+             when starts_with(f.title, f.query) then 1
+             when strpos(f.title, f.query) > 0 then 2
+             when d.category = any($3::text[])
+                  or ('other' = any($3::text[]) and d.category <> all($4::text[])) then 3
              else 4
              end,
-         case when $5::boolean then similarity(title, $6) else 0 end desc,
-         created_at desc,
-         id desc
+         case when $5::boolean then similarity(f.title, f.query) else 0 end desc,
+         d.created_at desc,
+         d.id desc
 limit $8 offset $7
 `
 
 type SearchDocumentsParams struct {
-	UserID  pgtype.UUID
-	Pattern pgtype.Text
-	Cats    []string
-	Known   []string
-	Fuzzy   bool
-	Query   string
-	Off     int32
-	Lim     int32
+	Query     string
+	UserID    pgtype.UUID
+	Cats      []string
+	Known     []string
+	Fuzzy     bool
+	FuzzyWord bool
+	Off       int32
+	Lim       int32
 }
 
 // One search for the chat and inline mode; docsbot.SearchQuery is the rule.
-// @pattern is the query with LIKE metacharacters escaped (backslash escape);
-// @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
-// categories whose label matches the query (docsbot.categoriesMatching); with
-// 'other' among them a slug outside @known (retired, shown as «Другое»)
-// matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+// Titles and @query are compared folded, as docsbot.FoldSearch does: composed,
+// lower-cased, «ё» as «е». "offset 0" keeps the planner from repeating that for
+// every comparison. @cats are the categories whose label matches the query
+// (docsbot.categoriesMatching); with 'other' among them a slug outside @known
+// (retired, shown as «Другое») matches too, as in ListDocumentsByCategory.
+// 0.3 is docsbot.FuzzyThreshold, 0.32 is docsbot.FuzzyWordThreshold.
 // Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, searchDocuments,
+		arg.Query,
 		arg.UserID,
-		arg.Pattern,
 		arg.Cats,
 		arg.Known,
 		arg.Fuzzy,
-		arg.Query,
+		arg.FuzzyWord,
 		arg.Off,
 		arg.Lim,
 	)

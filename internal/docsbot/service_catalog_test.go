@@ -44,24 +44,31 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 		wantBlank bool
 		wantQuery string
 		wantFuzzy bool
+		wantWord  bool
 		wantCats  []docsbot.Category
 	}{
-		{"trimmed", "  паспорт \n", false, "паспорт", true, []docsbot.Category{docsbot.CatPassport}},
-		{"empty", "", true, "", false, nil},
-		{"only spaces", "  \t\n ", true, "", false, nil},
-		{"cut to 100 runes", strings.Repeat("я", 10_000), false, strings.Repeat("я", 100), true, nil},
-		{"emoji counted as runes", strings.Repeat("😀", 150), false, strings.Repeat("😀", 100), true, nil},
-		{"exactly 100 is kept", strings.Repeat("a", 100), false, strings.Repeat("a", 100), true, nil},
-		{"metacharacters pass through unchanged", `100%_\`, false, `100%_\`, true, nil},
-		{"two runes are not fuzzy", "ИП", false, "ИП", false, nil},
-		{"two emoji are not fuzzy", "😀😀", false, "😀😀", false, nil},
-		{"three runes are fuzzy", "ОАО", false, "ОАО", true, nil},
-		{"category label part, any case", "ВХОДЯЩ", false, "ВХОДЯЩ", true, []docsbot.Category{docsbot.CatInbox}},
-		{"inside a word is no category", "ки", false, "ки", false, nil},
-		{"one rune is no category", "и", false, "и", false, nil},
-		{"word of a label", "гаран", false, "гаран", true, []docsbot.Category{docsbot.CatReceipts}},
-		{"start of a multi-word label", "чеки и", false, "чеки и", true, []docsbot.Category{docsbot.CatReceipts}},
-		{"two-rune word prefix", "Ме", false, "Ме", false, []docsbot.Category{docsbot.CatMedical}},
+		{"trimmed", "  паспорт \n", false, "паспорт", true, true, []docsbot.Category{docsbot.CatPassport}},
+		{"empty", "", true, "", false, false, nil},
+		{"only spaces", "  \t\n ", true, "", false, false, nil},
+		{"cut to 100 runes", strings.Repeat("я", 10_000), false, strings.Repeat("я", 100), true, true, nil},
+		{"emoji counted as runes", strings.Repeat("😀", 150), false, strings.Repeat("😀", 100), true, false, nil},
+		{"exactly 100 is kept", strings.Repeat("a", 100), false, strings.Repeat("a", 100), true, true, nil},
+		{"metacharacters pass through unchanged", `100%_\`, false, `100%_\`, true, false, nil},
+		{"two runes are not fuzzy", "ИП", false, "ИП", false, false, nil},
+		{"two emoji are not fuzzy", "😀😀", false, "😀😀", false, false, nil},
+		{"three runes are fuzzy", "ОАО", false, "ОАО", true, false, nil},
+		{"category label part, any case", "ВХОДЯЩ", false, "ВХОДЯЩ", true, true, []docsbot.Category{docsbot.CatInbox}},
+		{"inside a word is no category", "ки", false, "ки", false, false, nil},
+		{"one rune is no category", "и", false, "и", false, false, nil},
+		{"word of a label", "гаран", false, "гаран", true, true, []docsbot.Category{docsbot.CatReceipts}},
+		{"start of a multi-word label", "чеки и", false, "чеки и", true, true, []docsbot.Category{docsbot.CatReceipts}},
+		{"three letters match no part of a title", "код1", false, "код1", true, false, nil},
+		{"digits are no word", "2026", false, "2026", true, false, nil},
+		{"«е» for «ё» in a label", "учеба", false, "учеба", true, true, []docsbot.Category{docsbot.CatEducation}},
+		{"«ё» in a label, any case", "УЧЁ", false, "УЧЁ", true, false, []docsbot.Category{docsbot.CatEducation}},
+		{"decomposed «ё» in a label", "уче\u0308ба", false, "уче\u0308ба", true, true, []docsbot.Category{docsbot.CatEducation}},
+		{"a decomposed letter is one", "ме\u0308", false, "ме\u0308", false, false, []docsbot.Category{docsbot.CatMedical}},
+		{"two-rune word prefix", "Ме", false, "Ме", false, false, []docsbot.Category{docsbot.CatMedical}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,7 +83,7 @@ func TestService_Search_normalizesQuery(t *testing.T) {
 				require.Zero(t, spy.calls, "a blank query must not hit the repository")
 				return
 			}
-			require.Equal(t, docsbot.SearchQuery{Text: tt.wantQuery, Cats: tt.wantCats, Fuzzy: tt.wantFuzzy, Limit: 11}, spy.query, "a page and one more")
+			require.Equal(t, docsbot.SearchQuery{Text: tt.wantQuery, Cats: tt.wantCats, Fuzzy: tt.wantFuzzy, FuzzyWord: tt.wantWord, Limit: 11}, spy.query, "a page and one more")
 			require.Equal(t, tt.wantQuery, found.Query)
 		})
 	}
