@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/stretchr/testify/require"
@@ -133,6 +134,12 @@ func TestCard_updateEndsElsewhere(t *testing.T) {
 		}, docsbot.SyncOK, "<b>Авто · 1</b>"},
 		{"the user is typing a title", func(_ *testing.T, e *syncEnv) { e.press("d:rn:", "") }, docsbot.SyncOK, "Пришли новое название"},
 		{"the document is gone", func(_ *testing.T, e *syncEnv) { e.press("d:dy:", "") }, docsbot.SyncOK, "Документ удалён"},
+		{"the user is asked to confirm a deletion", func(_ *testing.T, e *syncEnv) { e.press("d:del:", "") }, docsbot.SyncOK, "Удалить"},
+		{"the document was deleted from another message", func(t *testing.T, e *syncEnv) {
+			e.b.ProcessUpdate(e.ctx, dataCallbackMsg(8, "d:dy:"+string(e.id)))
+			require.NotContains(t, e.repo.Docs, e.id)
+		}, docsbot.SyncOK, "Документ удалён"},
+		{"the file is gone: a notice tells", func(*testing.T, *syncEnv) {}, docsbot.SyncMissing, updatingLine},
 		{"changed again: the next sync tells", func(*testing.T, *syncEnv) {}, docsbot.SyncPending, updatingLine},
 		{"failed: a notice tells", func(*testing.T, *syncEnv) {}, docsbot.SyncFailed, updatingLine},
 		{"a batch status took the message", func(t *testing.T, e *syncEnv) {
@@ -266,4 +273,62 @@ func TestNotifier_SyncDone_editFails(t *testing.T) {
 			require.Empty(t, e.api.callsOf("sendMessage"))
 		})
 	}
+}
+
+// Of a card open in two messages only the one that last said «Обновляю…» is
+// redrawn, and once.
+func TestCard_twoMessagesOfOneDocument(t *testing.T) {
+	e := newSyncEnv(t, false)
+	e.press("d:sc:", ":auto")
+	e.b.ProcessUpdate(e.ctx, dataCallbackMsg(8, "d:oc:"+string(e.id)+":l:auto:1"))
+	edits := len(e.api.callsOf("editMessageText"))
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Len(t, e.api.callsOf("editMessageText"), edits+1)
+	require.Equal(t, "8", e.lastEdit().messageID)
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+	require.Empty(t, e.api.callsOf("sendMessage"))
+}
+
+// A rename and a category change before the worker ran: the card ends with both.
+func TestCard_twoChangesBeforeOneSync(t *testing.T) {
+	e := newSyncEnv(t, false)
+	e.press("d:rn:", "")
+	e.b.ProcessUpdate(e.ctx, textUpdateID(9, "Страховка"))
+	e.press("d:sc:", ":auto")
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Equal(t, "🚗 <b>Страховка</b>\nАвто\n\n"+inCloudLine, e.lastEdit().text)
+}
+
+// The second tap of «Повторить обновление» comes from a keyboard that is gone by
+// then: it starts nothing and must not cost the card its end.
+func TestCard_secondRetryTapKeepsTheWait(t *testing.T) {
+	e := newSyncEnv(t, false)
+	doc := e.repo.Docs[e.id]
+	doc.SyncStatus = docsbot.SyncFailed
+	e.repo.Docs[e.id] = doc
+	e.press("d:rs:", "")
+	e.press("d:rs:", "")
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Contains(t, e.lastEdit().text, inCloudLine)
+}
+
+// A picker left over from the earlier choice becomes the card; while the copy is
+// being updated that card waits for the end like any other.
+func TestCard_leftoverPickerWaitsForTheUpdate(t *testing.T) {
+	e := newSyncEnv(t, false)
+	doc := e.repo.Docs[e.id]
+	doc.SyncStatus, doc.UpdatedAt = docsbot.SyncPending, time.Now().Add(-time.Hour)
+	e.repo.Docs[e.id] = doc
+	e.b.ProcessUpdate(e.ctx, onPicker(dataCallback("d:cat:"+string(e.id)+":auto")))
+	require.Contains(t, e.lastEdit().text, updatingLine)
+
+	e.synced(t, docsbot.SyncOK)
+
+	require.Contains(t, e.lastEdit().text, inCloudLine)
 }

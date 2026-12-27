@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -117,6 +118,12 @@ func TestReminderWorker_work(t *testing.T) {
 			1, nil, 0, true, "expiry reminder undeliverable"},
 		{"transient failure: retried", nil, boom, 1, boom, 0, false, "expiry reminder retry"},
 		{"the last but one is retried too", nil, boom, reminderAttempts - 1, boom, 0, false, "expiry reminder retry"},
+		{"edited while its retries go on", func(_ *testing.T, e *reminderWorkerEnv) int64 { return e.version - 1 },
+			boom, 7, nil, 0, false, `"outcome":"stale"`},
+		{"deleted while its retries go on", func(t *testing.T, e *reminderWorkerEnv) int64 {
+			require.NoError(t, e.rem.DeleteReminder(t.Context(), secretDoc.UserID, secretDoc.ID))
+			return e.version
+		}, boom, 7, nil, 0, false, `"outcome":"stale"`},
 		{"last attempt closes the reminder", nil, boom, reminderAttempts, boom, 0, true, "expiry reminder failed permanently"},
 	}
 	for _, tt := range tests {
@@ -146,5 +153,23 @@ func TestReminderWorker_work(t *testing.T) {
 				require.Equal(t, 1, e.notify.sent, "repeated work sends nothing")
 			}
 		})
+	}
+}
+
+// A job inserted with River's default limit of five keeps it: its fifth attempt is
+// the last and closes the reminder.
+func TestReminderWorker_jobOfTheOldLimit(t *testing.T) {
+	for attempt, closed := range map[int]bool{4: false, 5: true} {
+		e := newReminderWorkerEnv(t)
+		e.notify.err = errors.New("telegram down")
+		job := e.job(e.version, attempt)
+		job.MaxAttempts = 5
+
+		err := (&reminderWorker{svc: e.svc, notify: e.notify, log: slog.New(slog.DiscardHandler)}).Work(t.Context(), job)
+
+		require.ErrorIs(t, err, e.notify.err)
+		row, ok := e.rem.Get(secretDoc.ID)
+		require.True(t, ok)
+		require.Equal(t, closed, !row.SentAt.IsZero(), "attempt %d", attempt)
 	}
 }

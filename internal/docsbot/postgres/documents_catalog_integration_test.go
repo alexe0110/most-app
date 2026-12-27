@@ -108,6 +108,18 @@ func TestSearch_ranking(t *testing.T) {
 			[]string{"счет", "Сче\u0308т"},
 		},
 		{
+			"decomposed «й» and capitals in the query, composed title",
+			[]seed{doc("Трудовой договор"), doc("Трудовои договор")},
+			docsbot.SearchQuery{Text: "ТРУДОВОИ\u0306"},
+			[]string{"Трудовой договор"},
+		},
+		{
+			"quotes are plain text",
+			[]seed{doc(`ТОО "Ромашка" O'Brien`), doc("ТОО Ромашка")},
+			docsbot.SearchQuery{Text: `"Ромашка" O'`},
+			[]string{`ТОО "Ромашка" O'Brien`},
+		},
+		{
 			"without fuzzy a typo finds nothing",
 			[]seed{doc("Паспорт")},
 			docsbot.SearchQuery{Text: "паспрот"},

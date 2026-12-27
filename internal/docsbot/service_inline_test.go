@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -373,4 +374,42 @@ func TestService_Inline_repoErrors(t *testing.T) {
 			require.ErrorIs(t, err, boom)
 		})
 	}
+}
+
+// The chat search and inline mode find the same documents in the same order, over
+// all of their pages.
+func TestService_Inline_sameOrderAsChat(t *testing.T) {
+	repo := inlineRepo(t)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	titles := []string{"Договор", "Договор займа", "Мой договор", "Договр", "Догвор аренды", "Полис"}
+	for i := range 36 {
+		repo.Seed(docsbot.Document{
+			UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatOther,
+			Title: titles[i%len(titles)], CreatedAt: at.Add(time.Duration(i%4) * time.Minute),
+		})
+	}
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
+
+	var chat, inline []docsbot.DocumentID
+	for page, more := 1, true; more; page++ {
+		found, err := svc.Search(t.Context(), user, "договор", page)
+		require.NoError(t, err)
+		for _, d := range found.Docs {
+			chat = append(chat, d.ID)
+		}
+		more = found.More
+	}
+	for offset := ""; ; {
+		res, err := svc.Inline(t.Context(), user, "договор", offset)
+		require.NoError(t, err)
+		for _, d := range res.Docs {
+			inline = append(inline, d.ID)
+		}
+		if offset = res.NextOffset; offset == "" {
+			break
+		}
+	}
+
+	require.Len(t, chat, 30, "every title but «Полис»")
+	require.Equal(t, chat, inline)
 }

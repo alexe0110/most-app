@@ -238,6 +238,19 @@ func TestPrivacy_dataInBothLanguages(t *testing.T) {
 	}
 }
 
+// A fact added to one language only shows as a list item or a heading the other
+// lacks.
+func TestPages_languagesHaveTheSameShape(t *testing.T) {
+	mux := newMux(t)
+	for _, path := range []string{"/", "/privacy", "/terms"} {
+		body := do(t, mux, http.MethodGet, path).Body.String()
+		ru, en := sectionByID(t, body, "ru"), sectionByID(t, body, "en")
+		for _, tag := range []string{"<h3>", "<li>"} {
+			require.Equal(t, strings.Count(ru, tag), strings.Count(en, tag), "%s %s", path, tag)
+		}
+	}
+}
+
 // sectionByID returns the <section> of one language from the page body.
 func sectionByID(t *testing.T, body, id string) string {
 	t.Helper()
