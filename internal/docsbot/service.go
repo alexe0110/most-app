@@ -44,8 +44,9 @@ const (
 	// intakeWindow is the flood-check window: documents created within it count
 	// as recent (IntakeLimits.RecentSince).
 	intakeWindow = time.Minute
-	// pendingTTL is how long a document may wait for a category before it is purged.
-	pendingTTL = 24 * time.Hour
+	// PendingTTL is how long a document may wait for a category, since its file was
+	// last sent, before it is purged.
+	PendingTTL = 24 * time.Hour
 	// remoteCheckTimeout bounds the remote existence check made when a card opens.
 	remoteCheckTimeout = 3 * time.Second
 	// remoteCheckEvery is the minimum gap between existence checks of one remote copy.

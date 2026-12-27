@@ -102,7 +102,7 @@ type PurgeResult struct {
 // and the status messages closed longer ago than that, and counts both. It is
 // the purge_pending job's use case; on error the result keeps what was done.
 func (s *Service) PurgeStalePending(ctx context.Context) (PurgeResult, error) {
-	cutoff := s.now().Add(-pendingTTL)
+	cutoff := s.now().Add(-PendingTTL)
 	var res PurgeResult
 	var err error
 	if res.Pending, err = s.repo.PurgeStalePending(ctx, cutoff); err != nil {

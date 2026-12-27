@@ -61,7 +61,7 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), &models.Update{Message: &tt.msg})
 
 			require.Len(t, sent.texts, 1)
-			require.Equal(t, tt.want+"\n\nКуда сохранить документ?", telegram.Glyphs(sent.texts[0]))
+			require.Equal(t, tt.want+"\n\nКуда сохранить документ?"+waits, telegram.Glyphs(sent.texts[0]))
 			require.Equal(t, categories, telegram.Labels(t, sent.markups[0]), "nothing but the categories")
 			require.Contains(t, sent.markups[0], ":inbox")
 			for _, doc := range repo.Docs {

@@ -88,6 +88,9 @@ const (
 	textChooseCategory       = "Куда сохранить документ?"
 	textChooseCategoryGroup  = "Куда сохранить файлы?"
 	textChooseCategoryPhotos = "Куда сохранить фотографии?"
+	// textPendingTTL is the last line of a question about a file not saved yet:
+	// docsbot.PendingTTL in hours, plural("час").
+	textPendingTTL = "Жду выбора %d\u00A0%s, потом удалю из бота."
 	// textPickerFile stands for a new file with neither a name nor a known type.
 	textPickerFile = "Файл"
 	// textAlbumHead is the new files of an album: count, plural("фотография") or
@@ -248,6 +251,10 @@ const (
 	pluralPhotoOne  = "фотография"
 	pluralPhotoFew  = "фотографии"
 	pluralPhotoMany = "фотографий"
+
+	pluralHourOne  = "час"
+	pluralHourFew  = "часа"
+	pluralHourMany = "часов"
 
 	pluralFileOne  = "файл"
 	pluralFileFew  = "файла"

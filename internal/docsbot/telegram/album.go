@@ -199,7 +199,7 @@ func albumText(st albumState, pending []docsbot.Document, question string) strin
 		parts = append(parts, strings.Join(rest, "\n"))
 	}
 	if question != "" {
-		parts = append(parts, question)
+		parts = append(parts, askNew(question))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -258,7 +258,7 @@ func (d *docs) onGroupPick(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	chatID, msgID := p.chatID, p.msgID
-	text := emoji.Photos.Tag() + " <b>" + textChooseCategoryPhotos + "</b>"
+	text := emoji.Photos.Tag() + " " + askNew("<b>"+textChooseCategoryPhotos+"</b>")
 	d.out(b).Edit(ctx, chatID, msgID, text, categoryKeyboard(actCategoryGroup, id))
 }
 

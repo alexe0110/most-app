@@ -38,7 +38,14 @@ func pairRows(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardBu
 // and the question. It has no category yet, so the icon is that of a file, or of
 // a photo sent as one.
 func pickerText(doc docsbot.Document) string {
-	return pickerHead(doc) + "\n\n" + textChooseCategory
+	return pickerHead(doc) + "\n\n" + askNew(textChooseCategory)
+}
+
+// askNew adds to a question about files not saved yet how long the bot waits for the
+// answer. A saved document waits for nothing, so its questions go without it.
+func askNew(question string) string {
+	hours := int(docsbot.PendingTTL.Hours())
+	return question + "\n" + fmt.Sprintf(textPendingTTL, hours, plural(hours, pluralHourOne, pluralHourFew, pluralHourMany))
 }
 
 // pickerHead (HTML) is what a new file is. The title of an unnamed one comes

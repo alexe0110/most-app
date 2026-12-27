@@ -21,6 +21,9 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
+// waits ends every question about a file that is not saved yet.
+const waits = "\nЖду выбора 24\u00a0часа, потом удалю из бота."
+
 func albumPhoto(group, uniqueID string) *models.Update {
 	return &models.Update{Message: &models.Message{
 		From:         &models.User{ID: 100},
@@ -63,14 +66,14 @@ func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
 
 	// An all-image album first offers one PDF or separate documents.
 	require.Len(t, sent.texts, 1, "exactly one message for the album: %q", sent.texts)
-	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?", telegram.Glyphs(sent.texts[0]))
+	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"+waits, telegram.Glyphs(sent.texts[0]))
 	require.Equal(t, []string{"Собрать в один PDF", "Сохранить по отдельности"}, telegram.Labels(t, sent.markups[0]))
 	require.Contains(t, sent.markups[0], "conv:alb:")
 
 	pick := regexp.MustCompile(`d:gpk:[^"]+`).FindString(sent.markups[0])
 	send(dataCallback(pick))
 
-	require.Equal(t, "🖼️ <b>Куда сохранить фотографии?</b>", telegram.Glyphs(last(sent.edits)))
+	require.Equal(t, "🖼️ <b>Куда сохранить фотографии?</b>"+waits, telegram.Glyphs(last(sent.edits)))
 	require.Equal(t, "📥 "+telegram.BtnToInbox, telegram.Labels(t, last(sent.editMarkups))[0])
 	require.Equal(t, 3, pendingCount(repo), "nothing is saved before the category is chosen")
 }
@@ -151,10 +154,10 @@ func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
 // reason of a refusal is a message of its own, sent once.
 func TestAlbum_partsAreToldApart(t *testing.T) {
 	const (
-		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"
-		newOrPDF    = "\n\nСобрать новые фото в один PDF или сохранить каждое как отдельный документ? Уже сохранённые в PDF не войдут."
-		photos      = "\n\nКуда сохранить фотографии?"
-		files       = "\n\nКуда сохранить файлы?"
+		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?" + waits
+		newOrPDF    = "\n\nСобрать новые фото в один PDF или сохранить каждое как отдельный документ? Уже сохранённые в PDF не войдут." + waits
+		photos      = "\n\nКуда сохранить фотографии?" + waits
+		files       = "\n\nКуда сохранить файлы?" + waits
 		refusal     = "Этот файл я не сохранил: сначала выбери категорию для файлов выше. Потом пришли его ещё раз."
 	)
 	tests := []struct {
@@ -170,11 +173,11 @@ func TestAlbum_partsAreToldApart(t *testing.T) {
 		{"a photo sent twice in the album is one", 0, nil, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1"), albumPhoto("alb", "p2")},
 			[]string{"🖼️ <b>2 фотографии</b>" + photosOrPDF}, true},
 		{"the same photo twice makes no album", 0, nil, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1")},
-			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?"}, false},
+			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?" + waits}, false},
 		{"photos and a document", 0, nil, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "scan.pdf")},
 			[]string{"📄 <b>2 файла</b>" + files}, false},
 		{"one new file is named", 0, nil, []*models.Update{albumDocument("d1", "Полис.pdf"), albumPhoto("alb", "saved")},
-			[]string{"📄 <b>Полис</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?"}, false},
+			[]string{"📄 <b>Полис</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?" + waits}, false},
 		{"photos, one refused: no PDF of a part", 18, nil, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
 			[]string{"🖼️ <b>2 фотографии</b>\n\nНе принял: 1" + photos, refusal}, false},
 		{"new, saved and refused", 18, nil, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "a.pdf"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
@@ -188,7 +191,7 @@ func TestAlbum_partsAreToldApart(t *testing.T) {
 		{"all lost to an error", 0, []string{"p1", "p2"}, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2")},
 			[]string{"Не сохранил из-за сбоя: 2. Пришли альбом ещё раз."}, false},
 		{"saved, refused and lost", 19, []string{"p2"}, []*models.Update{albumPhoto("alb", "saved"), albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
-			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\nНе принял: 1\nНе сохранил из-за сбоя: 1. Пришли альбом ещё раз.\n\nКуда сохранить документ?", refusal}, false},
+			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\nНе принял: 1\nНе сохранил из-за сбоя: 1. Пришли альбом ещё раз.\n\nКуда сохранить документ?" + waits, refusal}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,8 +226,8 @@ func TestAlbum_partsAreToldApart(t *testing.T) {
 func TestAlbum_filesSentAgain(t *testing.T) {
 	single := func(uid string) *models.Update { return albumPhoto("", uid) }
 	const (
-		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"
-		photos      = "\n\nКуда сохранить фотографии?"
+		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?" + waits
+		photos      = "\n\nКуда сохранить фотографии?" + waits
 	)
 	tests := []struct {
 		name  string
@@ -244,12 +247,12 @@ func TestAlbum_filesSentAgain(t *testing.T) {
 			[]*models.Update{albumPhoto("alb", "p3"), albumPhoto("alb", "p4")},
 			[]string{"🖼️ <b>4 фотографии</b>" + photos}, false, 4},
 		{"one photo of an album in another", []*models.Update{albumPhoto("a", "p1"), albumPhoto("a", "p2")}, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "scan.pdf")},
-			[]string{"📄 <b>3 файла</b>\n\nКуда сохранить файлы?"}, false, 3},
+			[]string{"📄 <b>3 файла</b>\n\nКуда сохранить файлы?" + waits}, false, 3},
 		{"one photo of an album alone", []*models.Update{albumPhoto("a", "p1"), albumPhoto("a", "p2")}, []*models.Update{single("p1")},
-			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?"}, false, 1},
+			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?" + waits}, false, 1},
 		// Both albums are still being collected: only the newer one has files left to ask about.
 		{"an album taken over before its picker", nil, []*models.Update{albumPhoto("a", "p1"), albumPhoto("alb", "p1")},
-			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?"}, false, 1},
+			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?" + waits}, false, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -307,7 +310,7 @@ func TestAlbum_unreadableAlbumStillGetsAPicker(t *testing.T) {
 
 	ft.Fire()
 
-	require.Equal(t, "🖼️ <b>2 фотографии</b>\n\nКуда сохранить фотографии?", telegram.Glyphs(last(sent.texts)))
+	require.Equal(t, "🖼️ <b>2 фотографии</b>\n\nКуда сохранить фотографии?"+waits, telegram.Glyphs(last(sent.texts)))
 	repo.PendingAlbumErr = nil
 	send(dataCallback(regexp.MustCompile(`d:ga:[^"]+:work`).FindString(last(sent.markups))))
 	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 2)

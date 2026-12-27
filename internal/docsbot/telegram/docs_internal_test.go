@@ -36,9 +36,9 @@ func TestAlbumText_plurals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.n), func(t *testing.T) {
 			files := slices.Repeat([]docsbot.Document{{Title: "Полис", Kind: docsbot.KindDocument}}, tt.n)
-			require.Equal(t, tt.files+"\n\n?", glyphs(albumText(albumState{}, files, "?")))
+			require.Equal(t, tt.files+"\n\n"+askNew("?"), glyphs(albumText(albumState{}, files, "?")))
 			photos := slices.Repeat([]docsbot.Document{{Title: "Полис", Kind: docsbot.KindPhoto}}, tt.n)
-			require.Equal(t, tt.photos+"\n\n?", glyphs(albumText(albumState{}, photos, "?")))
+			require.Equal(t, tt.photos+"\n\n"+askNew("?"), glyphs(albumText(albumState{}, photos, "?")))
 		})
 	}
 }
