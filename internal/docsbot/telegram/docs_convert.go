@@ -27,27 +27,50 @@ func ownsRetired(u *models.Update) bool {
 }
 
 // onRetired answers a button of the converter that no longer does anything the way
-// /convert is answered, and touches no document. The message loses its buttons,
-// unless they include working ones.
+// /convert is answered, and touches no document; one that was under the PDF of an
+// album says how to save the file. The message loses its buttons, unless they include
+// working ones.
 func (d *docs) onRetired(ctx context.Context, b *bot.Bot, u *models.Update) {
 	p := newPress(ctx, u.CallbackQuery)
 	out := d.out(b)
+	underPDF := choseAboutPDF(u.CallbackQuery.Data)
 	if !p.hasMsg {
-		out.Answer(ctx, p.queryID, tg.WithToast(toastButtonGone))
+		toast := toastButtonGone
+		if underPDF {
+			toast = converter.ToastOld
+		}
+		out.Answer(ctx, p.queryID, tg.WithToast(toast))
 		return
 	}
 	out.Answer(ctx, p.queryID)
 	if !onLiveScreen(u.CallbackQuery.Data) {
 		out.ClearKeyboard(ctx, p.chatID, p.msgID)
 	}
+	if underPDF {
+		out.Send(ctx, p.chatID, textPDFButtonGone)
+		return
+	}
 	d.sendConvertMoved(ctx, b, p.chatID)
+}
+
+// retiredAction is the action of an old button of the converter.
+func retiredAction(data string) string {
+	action, _, _ := strings.Cut(strings.TrimPrefix(data, converter.CallbackPrefix), ":")
+	return action
+}
+
+// choseAboutPDF reports an old button under the PDF of an album: it saved the PDF or
+// left it alone.
+func choseAboutPDF(data string) bool {
+	action := retiredAction(data)
+	return action == "sv" || action == "skip"
 }
 
 // onLiveScreen reports whether an old button of the converter was one of the rows of
 // a category picker or of a card's «Ещё»: without its keyboard the picker's document
 // could not get a category.
 func onLiveScreen(data string) bool {
-	action, _, _ := strings.Cut(strings.TrimPrefix(data, converter.CallbackPrefix), ":")
+	action := retiredAction(data)
 	return action == "doc" || action == "i" // «Преобразовать» and its variants, «О файле»
 }
 

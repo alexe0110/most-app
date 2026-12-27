@@ -169,6 +169,18 @@ func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	d.renderSaved(ctx, b, chatID, msgID, user, saved)
+	d.dropAlbumOf(ctx, b, saved.Doc)
+}
+
+// dropAlbumOf drops the photos of an album whose PDF is among the documents that have
+// just got their category.
+func (d *docs) dropAlbumOf(ctx context.Context, b *bot.Bot, saved ...docsbot.Document) {
+	if d.albumPDFs == nil {
+		return
+	}
+	for _, doc := range saved {
+		d.albumPDFs.PDFSaved(ctx, b, doc.UserID, doc.ID)
+	}
 }
 
 // pickerLeft reports that the pressed message is a category picker left over
@@ -300,6 +312,7 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 	if group.OfferDrive {
 		d.offerDrive(ctx, b, chatID)
 	}
+	d.dropAlbumOf(ctx, b, group.Docs...)
 }
 
 // trackGroupUpload turns the album picker into one status message holding every

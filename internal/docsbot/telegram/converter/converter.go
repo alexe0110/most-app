@@ -16,11 +16,10 @@ import (
 // SavedView shows the docs side of a saved PDF. Declared here, at the consumer; the
 // docs adapter implements it.
 type SavedView interface {
-	// SendAlreadySaved shows the card of a document the user already has, under a
-	// header that says so.
+	// SendAlreadySaved shows the card of a PDF the user already has, under a header
+	// that says so.
 	SendAlreadySaved(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, id docsbot.DocumentID)
-	// SendNotice answers a reply the converter does not own: the category picker
-	// of a new document or an intake limit.
+	// SendNotice shows the category picker of the stored PDF or an intake limit.
 	SendNotice(ctx context.Context, b *bot.Bot, chatID int64, rep docsbot.Reply)
 }
 
@@ -43,18 +42,18 @@ type Deps struct {
 	Problems ProblemReporter
 }
 
-// Converter makes a PDF of an album and saves it. What its buttons act on is in
-// memory, by the token in their data.
+// Converter makes a PDF of an album and stores it as a document. What its button acts
+// on is in memory, by the token in its data.
 type Converter struct {
-	log     *slog.Logger
-	results *tokenMap[convResult]
-	albums  *tokenMap[convAlbum]
-	now     func() time.Time
-	files   tg.FileDownloader
-	media   *admission.Budget
+	log    *slog.Logger
+	albums *tokenMap[convAlbum]
+	// links are the stored PDFs that wait for a category, as long as they may wait.
+	links *tg.TTLMap[docsbot.DocumentID, albumLink]
+	files tg.FileDownloader
+	media *admission.Budget
 
 	svc *docsbot.Service
-	// docs shows what saving a result produced; the docs adapter owns that rendering.
+	// docs shows what storing a PDF produced; the docs adapter owns that rendering.
 	docs SavedView
 	// problems adds the report button to error messages; may be nil.
 	problems ProblemReporter
@@ -67,9 +66,8 @@ func New(deps Deps) *Converter {
 	}
 	return &Converter{
 		log:      deps.Log,
-		results:  newTokenMap[convResult](time.Now),
 		albums:   newTokenMap[convAlbum](time.Now),
-		now:      time.Now,
+		links:    tg.NewTTLMap[docsbot.DocumentID, albumLink](docsbot.PendingTTL, tg.MaxStoreEntries, time.Now),
 		files:    deps.Files,
 		media:    deps.Media,
 		svc:      deps.Svc,
@@ -78,7 +76,7 @@ func New(deps Deps) *Converter {
 	}
 }
 
-// Register wires the converter's buttons onto b. mw runs before a press is handled.
+// Register wires the converter's button onto b. mw runs before a press is handled.
 func (c *Converter) Register(b *bot.Bot, mw ...bot.Middleware) {
 	b.RegisterHandlerMatchFunc(ownsCallback, c.callback, mw...)
 }
@@ -87,18 +85,11 @@ func (c *Converter) Register(b *bot.Bot, mw ...bot.Middleware) {
 func (c *Converter) callback(ctx context.Context, b *bot.Bot, update *models.Update) {
 	p := newPress(ctx, update.CallbackQuery)
 	if !p.hasMsg { // too old a message for its token to be remembered
-		c.out(b).Answer(ctx, p.queryID, tg.WithToast(toastOld))
+		c.out(b).Answer(ctx, p.queryID, tg.WithToast(ToastOld))
 		return
 	}
 	c.out(b).Answer(ctx, p.queryID)
-	switch p.data.action {
-	case actAlbum:
-		c.onAlbum(ctx, b, p)
-	case actSave:
-		c.onSave(ctx, b, p)
-	case actSkip:
-		c.onSkip(ctx, b, p)
-	}
+	c.onAlbum(ctx, b, p)
 }
 
 // out is the one way this handler talks to Telegram's message API.
@@ -128,17 +119,6 @@ func (c *Converter) show(ctx context.Context, b *bot.Bot, chatID int64, msgID in
 	return msgID // both failed: the old message stays
 }
 
-// finish removes the progress message once the result is sent; if it can't be
-// deleted it turns into a short "done" note without buttons.
-func (c *Converter) finish(ctx context.Context, b *bot.Bot, chatID int64, msgID int) {
-	if msgID == 0 {
-		return
-	}
-	if err := c.out(b).TryDelete(ctx, chatID, msgID); err != nil {
-		c.show(ctx, b, chatID, msgID, textDone, nil)
-	}
-}
-
 // Scenarios named in the report button, so the team sees what failed.
 const (
 	scenarioAlbum = "convert_album"
@@ -161,6 +141,6 @@ func (c *Converter) reportable(kb *models.InlineKeyboardMarkup, scenario string)
 // Reset discards what the buttons act on after all updates and album callbacks
 // have returned.
 func (c *Converter) Reset() {
-	c.results.m.Clear()
 	c.albums.m.Clear()
+	c.links.Clear()
 }

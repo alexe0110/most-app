@@ -158,7 +158,7 @@ func TestHelp_root(t *testing.T) {
 
 // A topic takes the place of the help, says only what the bot does, and leads back.
 func TestHelp_topics(t *testing.T) {
-	const pdf = `^📄 <b>Работа с PDF</b>\n\nПришли несколько новых фото альбомом.* до 20 страниц и до 20\x{a0}МБ фото\.\n\nГотовый PDF пришлю в чат.*\n\n`
+	const pdf = `^📄 <b>Работа с PDF</b>\n\nПришли несколько новых фото альбомом.* до 10 страниц и до 20\x{a0}МБ фото\.\n\nГотовый PDF пришлю в чат.*\n\n`
 	const root = `^❓ <b>Помощь</b>`
 	all := []telegram.Option{telegram.WithBotUsername("most_files_bot"), telegram.WithYandex(yandexAuth{}, "Most Files")}
 	tests := []struct {

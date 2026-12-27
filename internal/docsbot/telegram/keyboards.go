@@ -9,7 +9,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
@@ -86,14 +85,6 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 		categories[i] = models.InlineKeyboardButton{Text: c.Label(), CallbackData: docCB(action, id, string(c))}
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, pairRows(categories)...)}
-}
-
-// albumChoiceKeyboard offers an album as one PDF or saved file by file.
-func albumChoiceKeyboard(token string, pickDoc docsbot.DocumentID) *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: converter.BtnAlbumPDF, CallbackData: converter.AlbumCB(token)}},
-		{{Text: btnAlbumEach, CallbackData: docCB(actGroupPick, pickDoc)}},
-	}}
 }
 
 // renameCancelKeyboard is the single "Отмена" button under the rename prompt.

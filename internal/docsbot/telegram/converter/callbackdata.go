@@ -14,12 +14,8 @@ import (
 // adapter answers the ones that no longer do anything.
 const CallbackPrefix = "conv:"
 
-// Actions of the buttons, "conv:<action>:<token>".
-const (
-	actAlbum = "alb"  // merges an album into a PDF
-	actSave  = "sv"   // saves the result
-	actSkip  = "skip" // keeps only the file
-)
+// actAlbum merges an album into a PDF: "conv:alb:<token>".
+const actAlbum = "alb"
 
 // callbackData is the parsed data of an inline button. Telegram limits the data to
 // 64 bytes, so it holds a short token only.
@@ -46,17 +42,13 @@ func buttonData(action, token string) string { return CallbackPrefix + action + 
 // RegisterAlbum.
 func AlbumCB(token string) string { return buttonData(actAlbum, token) }
 
-// ownsCallback matches the buttons that work.
+// ownsCallback matches the button that works.
 func ownsCallback(update *models.Update) bool {
 	if update.CallbackQuery == nil {
 		return false
 	}
 	data, _ := parseCallback(update.CallbackQuery.Data) // the zero data matches no action
-	switch data.action {
-	case actAlbum, actSave, actSkip:
-		return true
-	}
-	return false
+	return data.action == actAlbum
 }
 
 // press is one inline-button press, read once from the update so that handlers
@@ -69,9 +61,8 @@ type press struct {
 	chatID  int64
 	msgID   int
 	// hasMsg is false when Telegram no longer gives the message (too old); then
-	// chatID and msgID are zero and msg is nil.
+	// chatID and msgID are zero.
 	hasMsg bool
-	msg    *models.Message
 	data   callbackData
 }
 
@@ -81,7 +72,7 @@ func newPress(ctx context.Context, q *models.CallbackQuery) press {
 	data, _ := parseCallback(q.Data) // the zero data matches no action
 	p := press{queryID: q.ID, tgUser: q.From.ID, user: docsbot.UserID(user), hasUser: hasUser, data: data}
 	if m := q.Message.Message; m != nil {
-		p.chatID, p.msgID, p.hasMsg, p.msg = m.Chat.ID, m.ID, true, m
+		p.chatID, p.msgID, p.hasMsg = m.Chat.ID, m.ID, true
 	}
 	return p
 }

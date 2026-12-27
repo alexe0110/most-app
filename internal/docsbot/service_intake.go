@@ -43,8 +43,8 @@ func replyForExisting(doc Document) Reply {
 	return NeedCategory{Doc: doc}
 }
 
-// DiscardAlbum deletes still-pending originals from a delivered PDF and returns
-// the number removed. The PDF offer may represent only part of the album.
+// DiscardAlbum deletes the still-pending originals of a saved PDF and returns the
+// number removed. The PDF offer may represent only part of the album.
 func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error) {
 	if group == "" || len(offered) == 0 {
 		return 0, nil
@@ -88,6 +88,18 @@ func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption st
 		return fmt.Errorf("number album: %w", err)
 	}
 	return nil
+}
+
+// scanTitle names the PDF of an album without a caption; its date follows.
+const scanTitle = "Скан"
+
+// AlbumPDFTitle is the title of an album's PDF: the album's caption, else «Скан» with
+// today's date in the service's time zone.
+func (s *Service) AlbumPDFTitle(caption string) string {
+	if title := NormalizeTitle(caption); title != "" {
+		return title
+	}
+	return scanTitle + " " + s.now().In(s.loc).Format("02.01.2006")
 }
 
 // PurgeResult counts what one purge removed.

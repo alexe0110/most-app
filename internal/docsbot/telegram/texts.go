@@ -450,11 +450,6 @@ const (
 	btnInlineDisabled = "Включить в настройках"
 )
 
-// Inline button labels for an album of images; the other one is converter.BtnAlbumPDF.
-const (
-	btnAlbumEach = "Сохранить по отдельности"
-)
-
 // The status message of a batch of uploads (HTML). A «count» is countText: «4
 // фото» when all of them are photos, «4 документа» otherwise.
 const (
@@ -526,12 +521,12 @@ const (
 		"Документы хранятся в Telegram. Если нужны ещё и копии, подключи %s: новые документы буду загружать туда сам.\n\n" +
 		"Одновременно работает одно облако. Если его отключить, загруженные файлы останутся на месте.\n\n" +
 		"Файлы больше %d\u00A0МБ в облако не загружаю."
-	// textHelpPDF: emoji.File, fileop.MaxPhotos, fileop.MaxPhotosBytes in MB. One of
-	// the lines below follows, by whether Most Tools is configured.
+	// textHelpPDF: emoji.File, maxAlbumFiles, fileop.MaxPhotosBytes in MB. One of the
+	// lines below follows, by whether Most Tools is configured.
 	textHelpPDF = "%s <b>Работа с PDF</b>\n\n" +
 		"Пришли несколько новых фото альбомом — предложу собрать их в один PDF. " +
 		"Страницы пойдут в том же порядке. В один PDF помещается до %d страниц и до %d\u00A0МБ фото.\n\n" +
-		"Готовый PDF пришлю в чат, его можно сохранить в документы."
+		"Готовый PDF пришлю в чат и спрошу, в какую категорию его сохранить."
 	textHelpPDFTools = "Для остальной работы с PDF и фото есть отдельный бот — Most Tools."
 	textHelpPDFOnly  = "Других действий с PDF здесь нет."
 	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
@@ -566,6 +561,8 @@ const (
 	// toastButtonGone answers a button that has outlived what it did, where there is
 	// no message to answer with.
 	toastButtonGone = "Эта кнопка больше не работает. Подробнее — /convert"
+	// textPDFButtonGone answers the buttons that older PDFs of albums have under them.
+	textPDFButtonGone = "Эта кнопка уже не работает. Чтобы сохранить файл, перешли его сюда."
 )
 
 // /settings and its sections (HTML).

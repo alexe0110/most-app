@@ -89,6 +89,31 @@ func TestService_TitleAlbum(t *testing.T) {
 	}
 }
 
+// A scan without a caption is dated by the user's day, not by that of UTC.
+func TestService_AlbumPDFTitle(t *testing.T) {
+	lateEvening := time.Date(2026, 11, 9, 22, 30, 0, 0, time.UTC)
+	almaty := time.FixedZone("UTC+5", 5*60*60)
+	tests := []struct {
+		name, caption string
+		loc           *time.Location
+		want          string
+	}{
+		{"no caption, the next day by the service's clock", "", almaty, "Скан 10.11.2026"},
+		{"no caption, UTC", "", time.UTC, "Скан 09.11.2026"},
+		{"a blank caption", " \n\t", almaty, "Скан 10.11.2026"},
+		{"a caption", " Договор  аренды\n", almaty, "Договор аренды"},
+		{"a long caption", strings.Repeat("я", 300), almaty, strings.Repeat("я", docsbot.MaxTitleRunes)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := docsbottest.NewService(docsbottest.NewFakeRepo(), docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, nil, nil, nil, nil,
+				docsbot.WithClock(func() time.Time { return lateEvening }), docsbot.WithLocation(tt.loc))
+
+			require.Equal(t, tt.want, svc.AlbumPDFTitle(tt.caption))
+		})
+	}
+}
+
 func TestService_TitleAlbum_failureIsReturned(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	repo.NumberErr = errors.New("db down")

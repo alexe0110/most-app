@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -185,9 +186,6 @@ func helpKeyboards() keyboardList {
 	return kbs
 }
 
-// albumToken is the token of the album PDF in builtKeyboards.
-const albumToken = "0123456789abcdef"
-
 // builtKeyboards is every inline keyboard the bot renders, with the worst-case
 // values the limits care about.
 func builtKeyboards() keyboardList {
@@ -196,7 +194,7 @@ func builtKeyboards() keyboardList {
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
 		kbs.add(categoryKeyboard(action, uuidDoc))
 	}
-	kbs.add(albumChoiceKeyboard(albumToken, uuidDoc))
+	kbs.add(converter.New(converter.Deps{Log: slog.New(slog.DiscardHandler)}).RegisterAlbum(converter.AlbumOffer{Each: docCB(actGroupPick, uuidDoc)}))
 	kbs.add(transferOfferKeyboard())
 	kbs.add(exportMoreKeyboard(docsbot.Export{Next: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1)}, Remaining: 5000}))
 	// The feedback desk draws the prompt's cancel button from this data.
@@ -231,7 +229,7 @@ func TestBuiltButtons_everyOneParsesFitsAndIsKnown(t *testing.T) {
 	require.NotEmpty(t, data)
 	for _, d := range data {
 		require.LessOrEqual(t, len(d), 64, d)
-		if d == converter.AlbumCB(albumToken) {
+		if strings.HasPrefix(d, converter.AlbumCB("")) {
 			continue // the only button of the converter on a screen of this package
 		}
 		cd, ok := parseCallback(d)

@@ -86,7 +86,7 @@ func renderHelpCloud(info screenInfo) (string, *models.InlineKeyboardMarkup) {
 // renderHelpPDF explains the PDF of an album; tools: Most Tools can be offered for
 // the rest.
 func renderHelpPDF(tools bool) (string, *models.InlineKeyboardMarkup) {
-	text := fmt.Sprintf(textHelpPDF, emoji.File.Tag(), fileop.MaxPhotos, fileop.MaxPhotosBytes>>20) + "\n\n"
+	text := fmt.Sprintf(textHelpPDF, emoji.File.Tag(), maxAlbumFiles, fileop.MaxPhotosBytes>>20) + "\n\n"
 	if tools {
 		return text + textHelpPDFTools, topicKeyboard(toolsButton())
 	}

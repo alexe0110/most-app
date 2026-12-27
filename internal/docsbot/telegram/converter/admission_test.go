@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
-	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
@@ -97,7 +96,7 @@ func TestAlbumSlot_freedHoweverItEnds(t *testing.T) {
 		says  string // what the user reads last, "" when nothing can be shown
 		kept  bool   // the offer is still there for another try
 	}{
-		{"done", func(*scriptedFiles) {}, textDone, false}, // the fake refuses the delete
+		{"done", func(*scriptedFiles) {}, textPDFForward, false}, // the fake does not echo the file
 		{"the first file is too large", func(f *scriptedFiles) { f.data["a"] = make([]byte, convert.MaxInputBytes+1) }, tooBig, true},
 		{"the second overflows the total", func(f *scriptedFiles) { f.data["a"], f.data["b"] = make([]byte, half), make([]byte, half) }, tooBig, true},
 		{"the second download fails", func(f *scriptedFiles) { f.errs["b"] = errors.New("connection reset") }, textDownloadFailed, true},
@@ -194,10 +193,9 @@ func TestAlbumWork_endsBeforeTheHandler(t *testing.T) {
 		files := &scriptedFiles{data: map[string][]byte{"a": photo}}
 		c := New(Deps{Log: slog.New(slog.DiscardHandler), Svc: svc, Files: files})
 		c.albums.put("tok", 1, convAlbum{user: docsbottest.TestUserID, images: []AlbumImage{{FileID: "a"}}})
-		offer := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: BtnAlbumPDF, CallbackData: AlbumCB("tok")}}}}
 
 		c.onAlbum(ctx, b, press{tgUser: 1, user: docsbottest.TestUserID, hasUser: true, chatID: 1, msgID: 10,
-			msg: &models.Message{ID: 10, ReplyMarkup: offer}, data: callbackData{action: actAlbum, token: "tok"}})
+			data: callbackData{action: actAlbum, token: "tok"}})
 
 		require.NoError(t, ctx.Err(), "the handler has time left")
 		require.Len(t, api.shown, 2)

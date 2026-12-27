@@ -122,7 +122,7 @@ func (d *docs) flushAlbum(ctx context.Context, b *bot.Bot, st albumState) {
 		if st.dups > 0 {
 			question = textAlbumChoiceNew
 		}
-		kb = albumChoiceKeyboard(d.registerPDF(st), pending[0].ID)
+		kb = d.offerPDF(st, docCB(actGroupPick, pending[0].ID))
 	case len(pending) > 0:
 		question = albumQuestion(pending)
 		kb = categoryKeyboard(actCategoryGroup, pending[0].ID)
@@ -238,13 +238,16 @@ func (st albumState) broughtAll(pending []docsbot.Document) bool {
 	})
 }
 
-// registerPDF remembers the album's photos for the "one PDF" button and returns its token.
-func (d *docs) registerPDF(st albumState) string {
+// offerPDF remembers the album for the "one PDF" button and returns the keyboard of
+// the choice; each is the data of its other button.
+func (d *docs) offerPDF(st albumState, each string) *models.InlineKeyboardMarkup {
 	images := make([]converter.AlbumImage, len(st.fresh))
 	for i, f := range st.fresh {
 		images[i] = converter.AlbumImage{MsgID: f.msgID, FileID: f.doc.TgFileID, Size: f.doc.FileSize, DocumentID: f.doc.ID}
 	}
-	return d.albumPDFs.RegisterAlbum(st.user, st.tgUser, st.group, images)
+	return d.albumPDFs.RegisterAlbum(converter.AlbumOffer{
+		User: st.user, TgUser: st.tgUser, Group: st.group, Caption: st.caption, Images: images, Each: each,
+	})
 }
 
 // onGroupPick turns the album choice, offered for photos only, into the category

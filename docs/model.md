@@ -63,7 +63,7 @@
 |---|---|---|
 | — → `pending` | Пришёл файл | `Service.Receive` → `Admit` → `InsertDocument` (`postgres/admit.go`) |
 | `pending` → `saved` | Выбрана категория или «Входящие» (`inbox`) | `SaveChosen` → `SaveDocumentCategory` (`postgres/documents_sync.go`) |
-| `pending` → удалён | Не сохранён за 24 ч; оригинал вошёл в доставленный [PDF из альбома](flows/files-saving.md#pdf-из-альбома); удаление данных | `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` → `DeletePendingAlbumDocuments`; `DeleteUserData` |
+| `pending` → удалён | Не сохранён за 24 ч; оригинал вошёл в сохранённый [PDF из альбома](flows/files-saving.md#pdf-из-альбома); удаление данных | `purge_pending` → `DeleteStalePending`; `Service.DiscardAlbum` → `DeletePendingAlbumDocuments`; `DeleteUserData` |
 | `saved` → удалён | Удаление документа; удаление данных | `Service.Delete` → `DeleteDocument`; `DeleteUserData` |
 
 - Повторный файл с тем же `tg_file_unique_id` строку не создаёт (`on conflict do nothing`). У `pending` он обновляет `created_at` и может сменить `media_group_id` ([зачем](flows/files-saving.md#сохранение-и-выгрузка)); `saved` не меняет.
