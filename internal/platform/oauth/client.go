@@ -15,34 +15,25 @@ import (
 // the access token automatically. A revoked grant surfaces as ErrAccessRevoked.
 // The first token comes from the cache or a refresh made now, so a revoked
 // grant is detected here rather than mid-request; later refreshes take the same
-// cached, per-user serialized path.
+// cached, per-user serialized path. The client has no timeout of its own: how
+// long a request may take is up to the caller.
 func (s *Service) Client(ctx context.Context, userID, bot string) (*http.Client, error) {
-	tok, err := s.token(ctx, userID, bot)
+	tok, err := s.token(ctx, userID, bot, "")
 	if err != nil {
 		return nil, err
 	}
-	src := userTokenSource{ctx: ctx, s: s, userID: userID, bot: bot}
-	return oauth2.NewClient(ctx, oauth2.ReuseTokenSource(tok, src)), nil
+	return &http.Client{Transport: &userTransport{ctx: ctx, s: s, userID: userID, bot: bot, tok: tok}}, nil
 }
-
-// userTokenSource adapts Service.token to oauth2.TokenSource. It keeps ctx
-// because Token takes none (the same as oauth2.Config.TokenSource does); it
-// lives only as long as the client built for that ctx.
-type userTokenSource struct {
-	ctx         context.Context
-	s           *Service
-	userID, bot string
-}
-
-func (u userTokenSource) Token() (*oauth2.Token, error) { return u.s.token(u.ctx, u.userID, u.bot) }
 
 // token returns a live access token for the user: a cached one minted from the
 // stored refresh token, or a fresh refresh. The status is read on every call,
 // under the per-user lock so parallel callers share one refresh. On
 // invalid_grant the integration is marked revoked and ErrAccessRevoked is
 // returned. A refresh also fills in an unknown account where the provider's
-// lookup is not optional.
-func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token, error) {
+// lookup is not optional. rejected is an access token the provider has just
+// refused ("" for none): it is not handed out again, while a token another
+// caller got since is.
+func (s *Service) token(ctx context.Context, userID, bot, rejected string) (*oauth2.Token, error) {
 	ctx, release, err := s.lockGrant(ctx, userID, bot)
 	if err != nil {
 		return nil, fmt.Errorf("lock grant: %w", err)
@@ -67,6 +58,9 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 		return nil, ErrAccessRevoked
 	case StatusDisconnected:
 		return nil, ErrAccessDisconnected
+	}
+	if rejected != "" {
+		s.tokens.forget(key, rejected)
 	}
 	if tok, ok := s.tokens.get(key, ig.RefreshTokenEnc, time.Now()); ok {
 		if err := checkAccount(ctx, ig); err != nil {
@@ -112,7 +106,13 @@ func (s *Service) token(ctx context.Context, userID, bot string) (*oauth2.Token,
 // sets the Authorization header itself (Yandex Disk's "OAuth <token>"). Errors
 // are as for Client.
 func (s *Service) AccessToken(ctx context.Context, userID, bot string) (string, error) {
-	tok, err := s.token(ctx, userID, bot)
+	return s.RenewAccessToken(ctx, userID, bot, "") // nothing was refused yet
+}
+
+// RenewAccessToken is AccessToken after the provider refused the token
+// rejected: a provider may withdraw one before its expiry.
+func (s *Service) RenewAccessToken(ctx context.Context, userID, bot, rejected string) (string, error) {
+	tok, err := s.token(ctx, userID, bot, rejected)
 	if err != nil {
 		return "", err
 	}

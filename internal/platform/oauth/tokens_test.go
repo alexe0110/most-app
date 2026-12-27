@@ -84,6 +84,19 @@ func TestTokenCache_sizeCap(t *testing.T) {
 	}
 }
 
+func TestTokenCache_forgetOnlyTheRejected(t *testing.T) {
+	c := newTokenCache()
+	tok := tokenExpiring(time.Now().Add(time.Hour))
+	c.put("k", []byte("e"), tok, time.Now())
+
+	c.forget("k", "older-token")
+	c.forget("other", tok.AccessToken)
+	require.Len(t, c.entries, 1)
+
+	c.forget("k", tok.AccessToken)
+	require.Empty(t, c.entries)
+}
+
 func TestTokenCache_drop(t *testing.T) {
 	c := newTokenCache()
 	c.put("k", []byte("e"), tokenExpiring(time.Now().Add(time.Hour)), time.Now())
