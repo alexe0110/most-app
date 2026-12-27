@@ -16,8 +16,8 @@ import (
 // documents and queues their uploads in one transaction, so a claimed document
 // never waits for the sweeper to get its job.
 
-// RetryUpload moves a failed document (or a backed-up one whose remote file is
-// missing) to pending and queues its upload in the same transaction. It reports
+// RetryUpload takes a failed document (or a backed-up one whose remote file is
+// missing) and queues its upload in the same transaction. It reports
 // false, changing nothing, for any other state or a foreign document. A set card
 // becomes the document's status message, see trackOnCard.
 func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, card docsbot.CardMessage) (queued bool, err error) {
@@ -32,7 +32,7 @@ func (r *Documents) RetryUpload(ctx context.Context, user docsbot.UserID, id doc
 		if err := lockCloudBinding(ctx, q, uid, true); err != nil {
 			return err
 		}
-		n, err := q.ClaimFailedForRetry(ctx, ClaimFailedForRetryParams{ID: docID, UserID: uid})
+		n, err := q.ClaimFailedForRetry(ctx, ClaimFailedForRetryParams{ID: docID, UserID: uid, Cloud: claimCloud(ctx)})
 		if err != nil {
 			return fmt.Errorf("claim failed for retry: %w", err)
 		}
@@ -122,13 +122,20 @@ func (r *Documents) StartGroupedUpload(ctx context.Context, g docsbot.GroupedUpl
 	return id, ok, nil
 }
 
-// claimGrouped moves the user's documents that claim picks to pending and
-// returns them oldest first.
+// claimCloud is the active cloud of the connection the claim was checked under, ""
+// when it is not known.
+func claimCloud(ctx context.Context) string {
+	b, _ := docsbot.ExpectedBinding(ctx)
+	return string(b.Cloud())
+}
+
+// claimGrouped takes the user's documents that claim picks and returns them
+// oldest first.
 func claimGrouped(ctx context.Context, q *Queries, uid pgtype.UUID, claim docsbot.GroupedClaim) ([]claimedID, error) {
 	var out []claimedID
 	switch claim {
 	case docsbot.ClaimNotBackedUp:
-		rows, err := q.ClaimTransferableDocuments(ctx, uid)
+		rows, err := q.ClaimTransferableDocuments(ctx, ClaimTransferableDocumentsParams{UserID: uid, Cloud: claimCloud(ctx)})
 		if err != nil {
 			return nil, fmt.Errorf("claim transferable documents: %w", err)
 		}
@@ -136,7 +143,7 @@ func claimGrouped(ctx context.Context, q *Queries, uid pgtype.UUID, claim docsbo
 			out = append(out, claimedID{id: row.ID, createdAt: row.CreatedAt.Time})
 		}
 	case docsbot.ClaimFailedUploads:
-		rows, err := q.ClaimFailedDocuments(ctx, uid)
+		rows, err := q.ClaimFailedDocuments(ctx, ClaimFailedDocumentsParams{UserID: uid, Cloud: claimCloud(ctx)})
 		if err != nil {
 			return nil, fmt.Errorf("claim failed documents: %w", err)
 		}

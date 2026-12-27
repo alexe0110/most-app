@@ -64,6 +64,16 @@ var ErrFileTrashed = fmt.Errorf("%w: in the trash", ErrFileNotFound)
 // ErrNotOwner means Drive cannot confirm the current account owns the file.
 var ErrNotOwner = errors.New("gdrive: file owner differs")
 
+// ErrUploadUnclear means the file may be in Drive although Upload failed: Drive
+// did not say for certain that it refused the file, or a file of the document is
+// there and could not be put in its place. Any other error of Upload means it
+// stored nothing. The cause stays in the chain.
+var ErrUploadUnclear = errors.New("gdrive: file may be stored")
+
+// ErrUploadNotListed means Upload was only to look for the file of an earlier one
+// and Drive does not list it: it may still appear.
+var ErrUploadNotListed = errors.New("gdrive: earlier upload not listed")
+
 // errNotFound is an internal signal for a 404 response.
 var errNotFound = errors.New("gdrive: not found")
 
@@ -148,6 +158,9 @@ type Upload struct {
 	MIME       string // content type of Data (may be "")
 	Data       []byte
 	DocID      string // stable document id, written to Drive appProperties for idempotent re-upload
+	// FindOnly sends no file: it puts the one an earlier upload left for DocID in
+	// its place, or fails with ErrUploadNotListed.
+	FindOnly bool
 }
 
 // File is an uploaded Drive file.
@@ -156,7 +169,8 @@ type File struct {
 }
 
 // Upload stores the file in the user's category folder and returns its id. With
-// a DocID it is safe to repeat after a lost answer: the file is looked up first.
+// a DocID it is safe to repeat after a lost answer (ErrUploadUnclear) once Drive
+// had the time to list the file: it is looked up first.
 func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, error) {
 	httpc, err := s.client(ctx, userID)
 	if err != nil {
@@ -165,22 +179,32 @@ func (s *Service) Upload(ctx context.Context, userID string, up Upload) (File, e
 
 	f, err := s.resolveAndUpload(ctx, httpc, userID, up)
 	if errors.Is(err, errNotFound) {
+		found := errors.Is(err, ErrUploadUnclear) // it was the placing that failed
 		// A cached folder passed the alive-check but vanished before use (race):
 		// drop the category cache and retry the whole resolve+upload once.
 		// The root folder is not cached (its cacheKey is empty), so the
 		// retry re-resolves it via findFolder and needs no separate cache reset.
 		if slot := (folderSlot{userID, up.Account, up.CacheKey}); slot.cached() {
 			if derr := s.cache.DeleteFolderID(ctx, userID, up.Account, up.CacheKey); derr != nil {
-				return File{}, fmt.Errorf("reset folder cache: %w", derr)
+				return File{}, unclearIf(found, fmt.Errorf("reset folder cache: %w", derr))
 			}
 			s.log.InfoContext(ctx, "drive folder cache reset", "user_id", userID, "reason", "stale_folder")
 		}
 		f, err = s.resolveAndUpload(ctx, httpc, userID, up)
+		err = unclearIf(found, err)
 	}
 	if err != nil {
 		return File{}, err
 	}
 	return f, nil
+}
+
+// unclearIf marks err with ErrUploadUnclear when the file may be stored.
+func unclearIf(stored bool, err error) error {
+	if err == nil || !stored || errors.Is(err, ErrUploadUnclear) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrUploadUnclear, err)
 }
 
 // client returns an authenticated HTTP client whose requests end, translating
@@ -212,25 +236,40 @@ func accessErr(err error) error {
 // resolveAndUpload resolves the root and category folders, then uploads the
 // file unless a previous attempt already did.
 func (s *Service) resolveAndUpload(ctx context.Context, httpc *http.Client, userID string, up Upload) (File, error) {
-	folderID, err := s.resolveFolder(ctx, httpc, folderSlot{userID, up.Account, up.CacheKey}, up.FolderName)
-	if err != nil {
-		return File{}, fmt.Errorf("ensure category folder: %w", err)
-	}
-
-	if up.DocID != "" {
-		// A previous attempt may have uploaded the file and died before saving
-		// the result; reuse that file instead of creating "name (1)".
-		f, found, err := s.findFileByDocID(ctx, httpc, up.DocID)
+	var (
+		f     listedFile
+		found bool
+		err   error
+	)
+	if up.FindOnly {
+		// Without the file there is nothing to make a folder for.
+		f, found, err = s.findFileByDocID(ctx, httpc, up.DocID)
 		if err != nil {
 			return File{}, fmt.Errorf("find uploaded file: %w", err)
 		}
-		if found {
-			// A 404 here is errNotFound, retried by Upload with a fresh folder.
-			if err := s.place(ctx, httpc, f.ID, f.fileMeta, folderID, up.Name); err != nil {
-				return File{}, fmt.Errorf("place uploaded file: %w", err)
-			}
-			return File{ID: f.ID}, nil
+		if !found {
+			return File{}, ErrUploadNotListed
 		}
+	}
+	folderID, err := s.resolveFolder(ctx, httpc, folderSlot{userID, up.Account, up.CacheKey}, up.FolderName)
+	if err != nil {
+		return File{}, unclearIf(found, fmt.Errorf("ensure category folder: %w", err))
+	}
+
+	if up.DocID != "" && !found {
+		// A previous attempt may have uploaded the file and died before saving
+		// the result; reuse that file instead of creating "name (1)".
+		f, found, err = s.findFileByDocID(ctx, httpc, up.DocID)
+		if err != nil {
+			return File{}, fmt.Errorf("find uploaded file: %w", err)
+		}
+	}
+	if found {
+		// A 404 here is errNotFound, retried by Upload with a fresh folder.
+		if err := s.place(ctx, httpc, f.ID, f.fileMeta, folderID, up.Name); err != nil {
+			return File{}, unclearIf(true, fmt.Errorf("place uploaded file: %w", err))
+		}
+		return File{ID: f.ID}, nil
 	}
 
 	ctx, release, err := s.lockNames(ctx, folderID)
@@ -339,7 +378,7 @@ func (s *Service) findFileByDocID(ctx context.Context, httpc *http.Client, docID
 		return listedFile{}, false, nil
 	}
 	if len(out.Files) > 1 {
-		return listedFile{}, false, ErrNotOwner
+		return listedFile{}, false, unclearIf(true, ErrNotOwner)
 	}
 	return out.Files[0], true, nil
 }
@@ -360,10 +399,10 @@ func (s *Service) upload(ctx context.Context, httpc *http.Client, folderID, name
 	}
 	u := s.baseURL + "/upload/drive/v3/files?uploadType=multipart&fields=id"
 	if err := s.do(ctx, "files.upload", httpc, http.MethodPost, u, ct, body, &out); err != nil {
-		return File{}, fmt.Errorf("drive upload: %w", err)
+		return File{}, unclearIf(!refused(err), fmt.Errorf("drive upload: %w", err))
 	}
 	if out.ID == "" {
-		return File{}, errors.New("drive upload: no id in the answer")
+		return File{}, unclearIf(true, errors.New("drive upload: no id in the answer"))
 	}
 	return File{ID: out.ID}, nil
 }

@@ -89,6 +89,9 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		return nil
 	case admission.Rejected(err), errors.Is(err, docsbot.ErrCloudBusy), errors.Is(err, docsbot.ErrUploadChanged):
 		return river.JobSnooze(5 * time.Second)
+	case errors.Is(err, docsbot.ErrUploadSettling):
+		w.log.DebugContext(ctx, "earlier upload may still land", "job_id", job.ID, "attempt", job.Attempt, "err", err, "user_id", user, "doc_id", id)
+		return river.JobSnooze(docsbot.UploadSettleTime)
 	case errors.Is(err, docsbot.ErrStorageManual), errors.Is(err, docsbot.ErrIndependentCopy):
 		reason := docsbot.BackupReasonManual
 		if res.Binding != nil && res.Binding.Provider == docsbot.ProviderGoogle {
@@ -106,13 +109,13 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		notifyWarn(resultCtx, w.log, "UploadOutcome", w.notify.UploadOutcome(resultCtx, user, id), user, id)
 		return nil
 	case errors.Is(err, docsbot.ErrAccountUnknown):
-		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonUnavailable); err != nil {
+		if err := w.svc.MarkBackupFailed(ctx, user, id, giveUpReason(res, docsbot.BackupReasonUnavailable)); err != nil {
 			return err
 		}
 		notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 		return nil
 	case errors.Is(err, docsbot.ErrStorageRevoked):
-		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonRevoked); err != nil {
+		if err := w.svc.MarkBackupFailed(ctx, user, id, giveUpReason(res, docsbot.BackupReasonRevoked)); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
 			if errors.Is(err, docsbot.ErrBindingChanged) {
 				return nil
@@ -125,7 +128,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		return nil
 	case errors.Is(err, docsbot.ErrStorageFull):
 		// Terminal at once, like a revoked grant, but there is nothing to reconnect.
-		if err := w.svc.MarkBackupFailed(ctx, user, id, docsbot.BackupReasonQuota); err != nil {
+		if err := w.svc.MarkBackupFailed(ctx, user, id, giveUpReason(res, docsbot.BackupReasonQuota)); err != nil {
 			w.log.ErrorContext(ctx, "mark backup failed", "err", err, "user_id", user, "doc_id", id)
 			if errors.Is(err, docsbot.ErrBindingChanged) {
 				return nil
@@ -137,7 +140,7 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 		return nil
 	case err != nil:
 		if job.Attempt >= job.MaxAttempts && res.Binding != nil {
-			if markErr := w.svc.MarkBackupFailed(ctx, user, id, docsbot.GiveUpReason(res.Doc, res.Binding.Provider)); markErr != nil {
+			if markErr := w.svc.MarkBackupFailed(ctx, user, id, giveUpReason(res, docsbot.BackupReasonUnavailable)); markErr != nil {
 				w.log.ErrorContext(ctx, "mark backup failed", "err", markErr, "user_id", user, "doc_id", id)
 				if errors.Is(markErr, docsbot.ErrBindingChanged) {
 					return nil
@@ -164,6 +167,15 @@ func (w *uploadWorker) Work(ctx context.Context, job *river.Job[UploadDocumentAr
 	// still updates its status line.
 	notifyWarn(ctx, w.log, "UploadOutcome", w.notify.UploadOutcome(ctx, user, id), user, id)
 	return nil
+}
+
+// giveUpReason is what to record for an upload that ends with res for cause.
+func giveUpReason(res docsbot.BackupResult, cause docsbot.BackupReason) docsbot.BackupReason {
+	var provider docsbot.Provider
+	if res.Binding != nil {
+		provider = res.Binding.Provider
+	}
+	return docsbot.GiveUpReason(res.Doc, provider, cause)
 }
 
 // RegisterUploadDocument registers the upload worker; gate caps the owner's

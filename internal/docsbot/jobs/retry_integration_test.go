@@ -5,6 +5,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -128,6 +129,7 @@ type lostAnswerCloud struct {
 	fakeDrive
 	mu    sync.Mutex
 	sent  int
+	early int      // repeats that only looked for the file and did not find it yet
 	asked []string // locators of continued uploads
 }
 
@@ -135,8 +137,14 @@ func (c *lostAnswerCloud) Upload(ctx context.Context, user docsbot.UserID, in do
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent++
-	if c.sent == 1 {
-		return docsbot.RemoteFile{}, errors.New("connection reset")
+	switch {
+	case c.sent == 1:
+		return docsbot.RemoteFile{}, fmt.Errorf("%w: connection reset", docsbot.ErrUploadUnclear)
+	case !in.FindOnly:
+		return docsbot.RemoteFile{}, errors.New("sent again while the first file may turn up")
+	case c.early > 0:
+		c.early--
+		return docsbot.RemoteFile{}, docsbot.ErrUploadSettling
 	}
 	return c.fakeDrive.Upload(ctx, user, in)
 }
@@ -206,4 +214,38 @@ func TestUploadDocument_lostAnswerIsSettledByNextAttempt(t *testing.T) {
 	require.Equal(t, 2, google.sent)
 	require.Equal(t, 1, yandex.sent, "the reserved path is asked about, not sent to blindly")
 	require.Equal(t, []string{reservedPath}, yandex.asked)
+}
+
+// While the first file may still turn up, the job waits aside: no attempt is
+// spent, the wait is not started over, and nothing is told.
+func TestUploadDocument_waitsForAnEarlierFile(t *testing.T) {
+	ctx := t.Context()
+	storage := &lostAnswerCloud{early: 1}
+	pool, user, id, spy, enq, queue := setupUpload(t, storage, slog.New(slog.DiscardHandler))
+	startQueue(t, queue)
+	require.NoError(t, enqueueUpload(ctx, pool, enq, user, id))
+
+	var left int // attempts
+	var wait time.Duration
+	require.Eventually(t, func() bool {
+		var state string
+		var at time.Time
+		require.NoError(t, pool.QueryRow(ctx, `select state, max_attempts - attempt, scheduled_at from river_job where kind = 'upload_document'`).Scan(&state, &left, &at))
+		wait = time.Until(at)
+		return state == "scheduled"
+	}, 20*time.Second, 50*time.Millisecond)
+	require.InDelta(t, docsbot.UploadSettleTime.Seconds(), wait.Seconds(), 10)
+	require.Equal(t, 4, left, "one attempt of five is spent")
+	status, _ := backupState(t, pool, id)
+	require.Equal(t, "uploading", status)
+	require.Empty(t, spy.seen())
+
+	_, err := pool.Exec(ctx, `update river_job set scheduled_at = now() where kind = 'upload_document'`)
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		status, _ := backupState(t, pool, id)
+		return status == "backed_up"
+	}, 20*time.Second, 50*time.Millisecond)
+	require.Equal(t, 3, storage.sent)
 }

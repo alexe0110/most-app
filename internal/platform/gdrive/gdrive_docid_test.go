@@ -220,6 +220,27 @@ func TestUpload_docIDIsEscapedInQuery(t *testing.T) {
 	require.Contains(t, d.lastFileQ, `value='x\' or trashed=true or name=\''`)
 }
 
+// The file is known to be there once it is found: a folder that then cannot be
+// resolved for the second try to move it does not change that.
+func TestUpload_foundFileStaysKnownThroughTheFolderRetry(t *testing.T) {
+	t.Parallel()
+	moved := false
+	d := &fakeDrive{stored: []storedFile{{id: "f1", docID: "doc-1", parent: "old-folder", name: "scan.pdf"}}, patch404: 1}
+	tr := &faultyTransport{fault: faultUnavailable, times: 1, match: func(r *http.Request) bool {
+		retry := moved // the first request after the move
+		moved = moved || r.Method == http.MethodPatch
+		return retry
+	}}
+	svc := newFaultyService(t, d, newFakeCache(), tr)
+	up := testUpload()
+	up.DocID = "doc-1"
+
+	_, err := svc.Upload(t.Context(), "user-1", up)
+
+	require.ErrorIs(t, err, ErrUploadUnclear)
+	require.Zero(t, d.uploads)
+}
+
 // Whatever became of the first create, a repeat of the document's upload ends
 // with one file: it looks for the file before making another.
 func TestUpload_repeatAfterLostAnswerKeepsOneFile(t *testing.T) {
@@ -241,6 +262,7 @@ func TestUpload_repeatAfterLostAnswerKeepsOneFile(t *testing.T) {
 				_, err := svc.Upload(t.Context(), "user-1", up)
 				require.Error(t, err)
 				require.NotErrorIs(t, err, ErrNotOwner, "a repeat may help")
+				require.Equal(t, !f.refused(), errors.Is(err, ErrUploadUnclear))
 
 				got, err := svc.Upload(t.Context(), "user-1", up)
 				require.NoError(t, err)
@@ -286,6 +308,7 @@ func TestUpload_unsureLookupCreatesNothing(t *testing.T) {
 
 			require.Error(t, err)
 			require.Equal(t, tt.refused, errors.Is(err, ErrNotOwner))
+			require.Equal(t, len(tt.stored) > 0, errors.Is(err, ErrUploadUnclear), "the file is there")
 			require.Zero(t, d.uploads)
 			require.Empty(t, d.patches)
 		})

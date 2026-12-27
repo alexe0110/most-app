@@ -139,6 +139,8 @@ func docCloud(doc docsbot.Document, chosen docsbot.Provider) docsbot.Provider {
 	switch {
 	case doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonIndependent:
 		return docsbot.ProviderYandex
+	case doc.BackupReason == docsbot.BackupReasonUncertain:
+		return docsbot.ProviderGoogle
 	case doc.BackupProvider != "":
 		return doc.BackupProvider
 	}

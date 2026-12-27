@@ -233,9 +233,9 @@ func (n *Notifier) singleOutcome(ctx context.Context, user docsbot.UserID, view 
 		}
 		text, kb = placeLine(fmt.Sprintf(textBackedUp, html.EscapeString(doc.Title), cloud.Loc)), openFileKeyboard(doc)
 	case docsbot.BackupFailed:
-		if doc.BackupReason.Manual() {
-			// Nothing to repeat: where the copy is or may be, and the card's own actions.
-			card := docsbot.Card{Doc: doc, Chosen: chosen}
+		if doc.BackupReason.Manual() || doc.BackupReason == docsbot.BackupReasonUncertain {
+			// No plain failure: where the copy is or may be, and the card's own actions.
+			card := docsbot.Card{Doc: doc, Chosen: chosen, CanUpload: view.Binding().CanUpload()}
 			text, kb = cardTitle(doc)+"\n\n"+storageLine(card), cardView{card: card, yandexFolder: n.yandexFolder}.keyboard()
 			break
 		}

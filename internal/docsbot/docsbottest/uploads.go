@@ -85,7 +85,8 @@ func (u *FakeUploads) RetryUpload(ctx context.Context, user docsbot.UserID, id d
 	if err := u.fence(ctx, user); err != nil {
 		return false, err
 	}
-	if !u.Repo.claimFailed(user, id) {
+	b, _ := docsbot.ExpectedBinding(ctx)
+	if !u.Repo.claimFailed(user, id, b.Cloud()) {
 		return false, nil
 	}
 	if card != (docsbot.CardMessage{}) {
@@ -157,7 +158,8 @@ func (u *FakeUploads) StartGroupedUpload(ctx context.Context, g docsbot.GroupedU
 	default:
 		return "", false, fmt.Errorf("unknown grouped claim %q", g.Claim)
 	}
-	ids := u.Repo.claim(g.User, from...)
+	b, _ := docsbot.ExpectedBinding(ctx)
+	ids := u.Repo.claim(g.User, b.Cloud(), from...)
 	if len(ids) == 0 {
 		return "", false, nil
 	}

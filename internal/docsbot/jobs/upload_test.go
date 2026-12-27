@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -16,19 +18,32 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/admission"
 )
 
-func TestUploadWorkerAdmissionSnoozesWithoutMarkingFailure(t *testing.T) {
-	svc := &revokedBackuper{err: admission.ErrBusy}
-	notify := &spyReconnect{}
-	w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	job := &river.Job[UploadDocumentArgs]{
-		JobRow: &rivertype.JobRow{ID: 1, Attempt: 3, MaxAttempts: 3},
-		Args:   UploadDocumentArgs{UserID: "u", DocumentID: "d"},
+// Waiting costs the upload nothing: not an attempt, not even the last one, and no
+// failure is recorded or told.
+func TestUploadWorker_snoozesWithoutMarkingFailure(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want time.Duration
+	}{
+		{"no room for one more upload", admission.ErrBusy, 5 * time.Second},
+		{"an earlier upload may still turn up", docsbot.ErrUploadSettling, docsbot.UploadSettleTime},
 	}
-	err := w.Work(t.Context(), job)
-	var snooze *river.JobSnoozeError
-	require.ErrorAs(t, err, &snooze)
-	require.False(t, svc.marked)
-	require.Zero(t, notify.outcome+notify.reconnect)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &revokedBackuper{err: fmt.Errorf("upload to storage: %w", tt.err)}
+			notify := &spyReconnect{}
+			w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.DiscardHandler)}
+
+			err := w.Work(t.Context(), uploadJob(3))
+
+			var snooze *river.JobSnoozeError
+			require.ErrorAs(t, err, &snooze)
+			require.Equal(t, tt.want, snooze.Duration)
+			require.False(t, svc.marked)
+			require.Zero(t, notify.outcome+notify.reconnect)
+		})
+	}
 }
 
 type revokedBackuper struct {
@@ -104,41 +119,51 @@ func TestUploadWorker_revokedAsksToReconnect(t *testing.T) {
 
 // A failure is classified into the stored reason: a full Drive is terminal at
 // once (no reconnect prompt), the last attempt of any other error is
-// "unavailable", and an earlier attempt is left to River.
+// "unavailable", and an earlier attempt is left to River. While a file may be in
+// the cloud, that is recorded instead, and the user is still asked to reconnect.
 func TestUploadWorker_failureReasons(t *testing.T) {
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	const pending, uploading = docsbot.BackupPending, docsbot.BackupUploading
+	unclear := func(cause error) error { return fmt.Errorf("%w: %w", docsbot.ErrUploadUnclear, cause) }
+	boom := errors.New("boom")
 	tests := []struct {
-		name       string
-		err        error
-		attempt    int
-		wantReason docsbot.BackupReason
-		wantRetry  bool
-		status     docsbot.BackupStatus // the row after the attempt
+		name          string
+		err           error
+		attempt       int
+		provider      docsbot.Provider
+		status        docsbot.BackupStatus // the row after the attempt
+		wantReason    docsbot.BackupReason
+		wantRetry     bool
+		wantReconnect int
 	}{
-		{"drive full is terminal", docsbot.ErrStorageFull, 1, docsbot.BackupReasonQuota, false, ""},
-		{"unconfirmed Yandex copy needs manual inspection", docsbot.ErrStorageManual, 1, docsbot.BackupReasonManual, false, ""},
-		{"acknowledged Yandex creation is independent", docsbot.ErrIndependentCopy, 1, docsbot.BackupReasonIndependent, false, ""},
-		{"last attempt is unavailable", errors.New("boom"), 3, docsbot.BackupReasonUnavailable, true, docsbot.BackupPending},
-		{"last attempt that may have sent the bytes is uncertain", errors.New("boom"), 3, docsbot.BackupReasonUncertain, true, docsbot.BackupUploading},
-		{"early attempt is retried unmarked", errors.New("boom"), 1, "", true, docsbot.BackupUploading},
+		{"drive full is terminal", docsbot.ErrStorageFull, 1, google, pending, docsbot.BackupReasonQuota, false, 0},
+		{"drive full, an earlier file may be there", docsbot.ErrStorageFull, 1, google, uploading, docsbot.BackupReasonUncertain, false, 0},
+		{"access lost", docsbot.ErrStorageRevoked, 1, google, pending, docsbot.BackupReasonRevoked, false, 1},
+		{"access lost, an earlier file may be there", docsbot.ErrStorageRevoked, 1, google, uploading, docsbot.BackupReasonUncertain, false, 1},
+		{"access lost once the file was found", unclear(docsbot.ErrStorageRevoked), 1, google, uploading, docsbot.BackupReasonUncertain, false, 1},
+		{"account unknown", docsbot.ErrAccountUnknown, 1, google, pending, docsbot.BackupReasonUnavailable, false, 0},
+		{"account unknown, an earlier file may be there", docsbot.ErrAccountUnknown, 1, google, uploading, docsbot.BackupReasonUncertain, false, 0},
+		{"unconfirmed Google file, nothing to repeat with", docsbot.ErrStorageManual, 1, google, uploading, docsbot.BackupReasonUncertain, false, 0},
+		{"unconfirmed Yandex copy needs manual inspection", docsbot.ErrStorageManual, 1, yandex, pending, docsbot.BackupReasonManual, false, 0},
+		{"acknowledged Yandex creation is independent", docsbot.ErrIndependentCopy, 1, yandex, pending, docsbot.BackupReasonIndependent, false, 0},
+		{"last attempt is unavailable", boom, 3, google, pending, docsbot.BackupReasonUnavailable, true, 0},
+		{"last attempt that may have sent the bytes is uncertain", unclear(boom), 3, google, uploading, docsbot.BackupReasonUncertain, true, 0},
+		{"early attempt is retried unmarked", unclear(boom), 1, google, uploading, "", true, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := &revokedBackuper{err: tt.err, res: docsbot.BackupResult{Binding: &docsbot.Binding{}, Doc: docsbot.Document{BackupStatus: tt.status}}}
+			svc := &revokedBackuper{err: tt.err, res: docsbot.BackupResult{Binding: &docsbot.Binding{Provider: tt.provider}, Doc: docsbot.Document{BackupStatus: tt.status}}}
 			notify := &spyReconnect{}
-			w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-			job := &river.Job[UploadDocumentArgs]{
-				JobRow: &rivertype.JobRow{ID: 1, Attempt: tt.attempt, MaxAttempts: 3},
-				Args:   UploadDocumentArgs{UserID: "u", DocumentID: "d"},
-			}
+			w := &uploadWorker{svc: svc, notify: notify, log: slog.New(slog.DiscardHandler)}
 
-			err := w.Work(t.Context(), job)
+			err := w.Work(t.Context(), uploadJob(tt.attempt))
 			if tt.wantRetry {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 			require.Equal(t, tt.wantReason, svc.reason)
-			require.Zero(t, notify.reconnect, "no reconnect prompt")
+			require.Equal(t, tt.wantReconnect, notify.reconnect)
 		})
 	}
 }
@@ -209,9 +234,9 @@ var secretDoc = docsbot.Document{
 	Category: docsbot.CatPassport, BackupStatus: docsbot.BackupBackedUp,
 }
 
-func uploadJob(attempt, maxAttempts int) *river.Job[UploadDocumentArgs] {
+func uploadJob(attempt int) *river.Job[UploadDocumentArgs] {
 	return &river.Job[UploadDocumentArgs]{
-		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: maxAttempts},
+		JobRow: &rivertype.JobRow{ID: 7, Attempt: attempt, MaxAttempts: 3},
 		Args:   UploadDocumentArgs{UserID: "u1", DocumentID: "d1"},
 	}
 }
@@ -254,7 +279,7 @@ func TestUploadWorker_logsLifecycle(t *testing.T) {
 			log, buf := debugJSONLog()
 			w := &uploadWorker{svc: tt.svc, notify: &spyReconnect{}, log: log}
 
-			err := w.Work(t.Context(), uploadJob(1, 3))
+			err := w.Work(t.Context(), uploadJob(1))
 
 			if tt.wantErr {
 				require.Error(t, err)
@@ -291,7 +316,7 @@ func TestUploadWorker_resultBranches(t *testing.T) {
 			notify := &spyReconnect{}
 			w := &uploadWorker{svc: &revokedBackuper{res: tt.res}, notify: notify, log: log}
 
-			require.NoError(t, w.Work(t.Context(), uploadJob(1, 3)))
+			require.NoError(t, w.Work(t.Context(), uploadJob(1)))
 
 			require.Equal(t, tt.wantOutcome, notify.outcome)
 			out := buf.String()

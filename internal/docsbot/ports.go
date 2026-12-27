@@ -164,8 +164,9 @@ func (c BackupStatusCount) document() Document {
 // is part of Repo.CloudBinding.
 type Storage interface {
 	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
-	// returns ErrStorageRevoked. A repeat after a lost result finds the file by
-	// DocID and makes no second one.
+	// returns ErrStorageRevoked. ErrUploadUnclear means the file may be there, any
+	// other error that nothing was stored. A repeat finds the file by DocID and
+	// makes no second one, provided the cloud lists it by then (FindOnly).
 	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
 	// Revoke best-effort revokes the user's storage access at the provider and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
@@ -249,6 +250,9 @@ type StorageUpload struct {
 	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
 	// Account is the connection's account, which scopes the folder cache ("" skips it).
 	Account AccountKey
+	// FindOnly takes only a file that an earlier upload has left: nothing is sent,
+	// and without one the answer is ErrUploadSettling.
+	FindOnly bool
 }
 
 // RemoteFile is a stored remote file.
@@ -327,16 +331,18 @@ type Uploads interface {
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
 	// RetryUpload moves a failed document to pending and queues its upload in the
 	// same transaction; a backed-up document whose remote file is missing is
-	// taken too and loses its file id. queued is false, changing nothing, for any
+	// taken too and loses its file id. One of unknown outcome goes to uploading,
+	// and only while the connection ctx expects is to Google Drive
+	// (Document.UploadRetryable). queued is false, changing nothing, for any
 	// other state or a foreign document. With card set, the same transaction also
 	// opens a single status message there and moves the document to it, so that
 	// the outcome redraws the card; a document of a status message where another
 	// upload is still running (UploadsRunning) stays in it.
 	RetryUpload(ctx context.Context, user UserID, id DocumentID, card CardMessage) (queued bool, err error)
-	// StartGroupedUpload, in one transaction, moves the documents g.Claim picks to
-	// pending, opens a transfer status message on g's Telegram message, attaches
-	// them to it and queues their uploads. ok is false, changing nothing, when no
-	// document qualifies. Concurrent callers never take the same document.
+	// StartGroupedUpload, in one transaction, takes the documents g.Claim picks as
+	// RetryUpload does, opens a transfer status message on g's Telegram message,
+	// attaches them to it and queues their uploads. ok is false, changing nothing,
+	// when no document qualifies. Concurrent callers never take the same document.
 	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
 }
 

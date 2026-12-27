@@ -56,8 +56,9 @@ func (s *Service) Settings(ctx context.Context, user UserID) (SettingsView, erro
 			}
 		case c.Status == BackupBackedUp || c.Reason == BackupReasonIndependent:
 			view.addCopies(b, c, others)
-		case c.Reason == BackupReasonManual || c.Status == BackupUploading && b.Cloud() == ProviderYandex:
+		case c.Reason == BackupReasonManual || c.Reason == BackupReasonUncertain || c.Status == BackupUploading && b.Cloud() == ProviderYandex:
 			view.Unknown += c.Count
+			view.addRetryable(b, c)
 		default:
 			view.addTelegramOnly(b, c)
 		}
@@ -96,14 +97,19 @@ func (v *SettingsView) addTelegramOnly(b Binding, c BackupStatusCount) {
 		v.Pending += c.Count
 	case BackupFailed:
 		v.Failed += c.Count
-		if b.CanUpload() {
-			v.Retryable += c.Count
-			v.Uploadable += c.Count
-		}
+		v.addRetryable(b, c)
 	case BackupNone:
 		if b.CanUpload() {
 			v.Uploadable += c.Count
 		}
+	}
+}
+
+// addRetryable counts documents whose upload the retry button would repeat.
+func (v *SettingsView) addRetryable(b Binding, c BackupStatusCount) {
+	if b.CanUpload() && c.document().UploadRetryable(b.Provider) {
+		v.Retryable += c.Count
+		v.Uploadable += c.Count
 	}
 }
 

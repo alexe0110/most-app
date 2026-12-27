@@ -71,7 +71,7 @@ func settingsText(v docsbot.SettingsView, info screenInfo) string {
 	}
 	uploads := uploadLines(v)
 	if v.Retryable > 0 {
-		uploads += "\n" + textSettingsRetry
+		uploads = strings.TrimPrefix(uploads+"\n"+textSettingsRetry, "\n")
 	}
 	paragraph(b, uploads)
 	paragraph(b, privacyLink(info))

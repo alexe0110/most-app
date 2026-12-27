@@ -80,16 +80,16 @@ stateDiagram-v2
     pending --> uploading: MarkUploading, Google
     pending --> backed_up: нашлась прежняя копия на Яндекс Диске
     uploading --> backed_up: MarkBackedUp
-    uploading --> pending: ErrCloudBusy, запроса на запись не было
-    uploading --> too_large: Telegram не отдаёт файл
+    uploading --> pending: первая попытка ничего не отправила
     pending --> failed: FailBackup, ReserveIndependent (Яндекс)
     uploading --> failed: FailBackup, ResetPendingUploads
     pending --> none: ResetPendingUploads или облака нет
     failed --> pending: RetryUpload, StartGroupedUpload, ReleaseIndependent (Яндекс)
+    failed --> uploading: RetryUpload, StartGroupedUpload, если uncertain
     backed_up --> pending: RetryUpload, если sync missing
 ```
 
-- `uploading` выставляет воркер, только для Google: запрос мог уйти. Для Яндекса перед отправкой пишется сразу `failed` (`manual`), ответ меняет причину, а отказ Диска возвращает `pending` ([как создаётся копия](flows/files-sync.md#проверка-копии-на-яндекс-диске)).
+- `uploading` — только для Google: файл мог уйти, [что делает повтор](flows/files-saving.md#неясный-исход-на-google-диске). Для Яндекса перед отправкой пишется сразу `failed` (`manual`), ответ меняет причину, а отказ Диска возвращает `pending` ([как создаётся копия](flows/files-sync.md#проверка-копии-на-яндекс-диске)).
 - `ResetPendingUploads` срабатывает при отключении выбранного облака и при новом подключении, если облако уже было выбрано: `pending` → `none`, `uploading` → `failed` (`uncertain`, для Яндекса `manual`).
 - «Загрузить заново» для пропавшего файла (`backed_up` + `missing`) стирает `remote_id`, `backup_provider` и `backup_account`, ставит `sync_status` = `ok` и начинает загрузку с нуля. Действует, только если копия своя: то же облако и тот же аккаунт.
 - Массовая загрузка берёт `saved` в статусе `none` и `failed`, кроме причин без повтора из таблицы ниже; их число — `SettingsView.Uploadable`. Подключение не готово к загрузке (`Binding.CanUpload`) — ноль.
@@ -101,11 +101,12 @@ stateDiagram-v2
 | `quota` | в облаке нет места | да |
 | `revoked` | доступ отозван | да |
 | `unavailable` | остальное: кончились попытки или загрузка зависла до отправки, аккаунт подключения неизвестен | да |
-| `uncertain` | Google: запрос мог дойти, исход неизвестен, или у файла другой владелец, или их несколько. Повтор сначала ищет файл по `most_doc_id` | да |
+| `uncertain` | Google: файл мог дойти, чем бы загрузка ни кончилась, или у файла другой владелец, или их несколько. Повтор сначала ищет файл по `most_doc_id` | да, если выбран Google Диск |
 | `manual` | Яндекс: результат или связь с файлом не подтверждены | только сама задача, [по записанному пути](flows/files-sync.md#проверка-копии-на-яндекс-диске) |
 | `independent` | Яндекс: отдельная копия создана. Это успех, а не ошибка | нет |
 
 - Без повтора — значит исключены и «Повторить загрузку», и массовая загрузка: вторая запись могла бы создать дубль. Файл остаётся в Telegram, его можно сохранить в облако вручную.
+- При `uncertain` аккаунт, в который ушёл файл, не записан: повтор идёт в подключённый. Он другой — файл там не найдётся, и появится копия в нём.
 - При `manual` и `independent` `remote_id` — путь попытки, а не управляемая копия: бот её не меняет и не удаляет. Пути может не быть: байты не отправлялись или запись старая.
 
 ### `documents.sync_status`

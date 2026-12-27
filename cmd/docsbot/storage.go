@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
@@ -62,7 +63,12 @@ func (d gdriveStorage) Upload(ctx context.Context, user docsbot.UserID, in docsb
 		MIME:       in.MIME,
 		Data:       in.Data,
 		DocID:      in.DocID,
+		FindOnly:   in.FindOnly,
 	})
+	if errors.Is(err, gdrive.ErrUploadUnclear) {
+		// The cause goes along: lost access or a full Drive ends the job at once.
+		return docsbot.RemoteFile{}, fmt.Errorf("%w: %w", docsbot.ErrUploadUnclear, storageErr(err))
+	}
 	if err != nil {
 		return docsbot.RemoteFile{}, storageErr(err)
 	}
@@ -199,6 +205,8 @@ func storageErr(err error) error {
 		return docsbot.ErrStorageDisconnected
 	case errors.Is(err, gdrive.ErrStorageFull), errors.Is(err, yadisk.ErrStorageFull):
 		return docsbot.ErrStorageFull
+	case errors.Is(err, gdrive.ErrUploadNotListed):
+		return docsbot.ErrUploadSettling
 	case errors.Is(err, gdrive.ErrFileTrashed):
 		return docsbot.ErrRemoteTrashed
 	case errors.Is(err, gdrive.ErrFileNotFound), errors.Is(err, yadisk.ErrFileNotFound):

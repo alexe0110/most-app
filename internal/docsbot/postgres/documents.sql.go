@@ -55,24 +55,31 @@ func (q *Queries) BindDocumentAccount(ctx context.Context, arg BindDocumentAccou
 
 const claimFailedDocuments = `-- name: ClaimFailedDocuments :many
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
   and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $2::text = 'google')
 returning id, created_at
 `
+
+type ClaimFailedDocumentsParams struct {
+	UserID pgtype.UUID
+	Cloud  string
+}
 
 type ClaimFailedDocumentsRow struct {
 	ID        pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
-// Atomically takes every failed upload of the user for retry.
-func (q *Queries) ClaimFailedDocuments(ctx context.Context, userID pgtype.UUID) ([]ClaimFailedDocumentsRow, error) {
-	rows, err := q.db.Query(ctx, claimFailedDocuments, userID)
+// Atomically takes every failed upload of the user for retry, as
+// ClaimFailedForRetry does.
+func (q *Queries) ClaimFailedDocuments(ctx context.Context, arg ClaimFailedDocumentsParams) ([]ClaimFailedDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, claimFailedDocuments, arg.UserID, arg.Cloud)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +100,7 @@ func (q *Queries) ClaimFailedDocuments(ctx context.Context, userID pgtype.UUID) 
 
 const claimFailedForRetry = `-- name: ClaimFailedForRetry :execrows
 update documents
-set backup_status   = 'pending',
+set backup_status   = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason   = null,
     sync_status     = 'ok',
     sync_reason     = null,
@@ -101,27 +108,34 @@ set backup_status   = 'pending',
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
     backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
-    updated_at      = now()
+    updated_at      = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where id = $1
   and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
   and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $3::text = 'google')
 `
 
 type ClaimFailedForRetryParams struct {
 	ID     pgtype.UUID
 	UserID pgtype.UUID
+	Cloud  string
 }
 
 // Atomically takes a failed upload for retry; 0 rows means it is not failed
 // (already retried, in flight, done) or not the user's.
+// One of unknown outcome is taken only while @cloud, the user's active cloud, is
+// Google Drive (Document.UploadRetryable) and goes back to uploading: a file may
+// be there. Its updated_at keeps an early retry from sending another file before
+// docsbot.UploadSettleTime (the interval here) is over, and a late one from
+// looking stuck to the sweeper.
 // A backed-up document whose Drive file is gone (sync_status missing) is claimed
 // too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 // the current Telegram file, so there is no pending content change any more.
 // backup_provider and backup_account go with remote_id: the fresh upload may go
 // to another cloud or account.
 func (q *Queries) ClaimFailedForRetry(ctx context.Context, arg ClaimFailedForRetryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID)
+	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID, arg.Cloud)
 	if err != nil {
 		return 0, err
 	}
@@ -205,15 +219,21 @@ func (q *Queries) ClaimSyncFailed(ctx context.Context, arg ClaimSyncFailedParams
 
 const claimTransferableDocuments = `-- name: ClaimTransferableDocuments :many
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
   and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $2::text = 'google')
 returning id, created_at
 `
+
+type ClaimTransferableDocumentsParams struct {
+	UserID pgtype.UUID
+	Cloud  string
+}
 
 type ClaimTransferableDocumentsRow struct {
 	ID        pgtype.UUID
@@ -221,9 +241,10 @@ type ClaimTransferableDocumentsRow struct {
 }
 
 // Atomically takes every saved document not yet on Drive (none, failed) for
-// upload; a concurrent caller gets no rows for the same documents.
-func (q *Queries) ClaimTransferableDocuments(ctx context.Context, userID pgtype.UUID) ([]ClaimTransferableDocumentsRow, error) {
-	rows, err := q.db.Query(ctx, claimTransferableDocuments, userID)
+// upload; a concurrent caller gets no rows for the same documents. A failed one
+// is taken as ClaimFailedForRetry does.
+func (q *Queries) ClaimTransferableDocuments(ctx context.Context, arg ClaimTransferableDocumentsParams) ([]ClaimTransferableDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, claimTransferableDocuments, arg.UserID, arg.Cloud)
 	if err != nil {
 		return nil, err
 	}

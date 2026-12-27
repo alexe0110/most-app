@@ -54,7 +54,8 @@ func troubleCases() []troubleCase {
 		{"a reason the bot does not know", "", failed("weird"),
 			"<b>Не загрузил «Скан»</b>\nЗагрузка не завершилась. Попробуй повторить её.", true},
 		{"outcome unknown on Google Drive", "", failed(docsbot.BackupReasonUncertain),
-			"<b>Не загрузил «Скан»</b>\nЗагрузка не завершилась. Попробуй повторить её.", true},
+			"<b>Не удалось проверить загрузку: «Скан»</b>\nРезультат неизвестен: при повторе сначала поищу файл на Google Диске.", true},
+		{"outcome unknown on Google Drive, Yandex Disk chosen since", yandex, failed(docsbot.BackupReasonUncertain), fmt.Sprintf(unknown, "на Google Диске"), false},
 		{"outcome unknown on Yandex Disk", yandex, failed(docsbot.BackupReasonManual), fmt.Sprintf(unknown, "на Яндекс Диске"), false},
 		{"too large", "", batchDoc("Скан", docsbot.CatWork, docsbot.BackupTooLarge, ""),
 			"<b>Только в Telegram: «Скан»</b>\nФайлы больше 20\u00a0МБ в облако не загружаю.", false},
@@ -95,7 +96,7 @@ func TestRenderStatusMessage_troubles(t *testing.T) {
 				text, kb := renderStatusMessage(docsbot.StatusView{Message: batchMsg, Lines: mix.lines, Chosen: chosen, Active: true, Account: "a"}, "", "")
 
 				require.Equal(t, mix.want, glyphs(text))
-				require.Equal(t, tt.retry, tt.doc.UploadRetryable())
+				require.Equal(t, tt.retry, tt.doc.UploadRetryable(chosen))
 				if !tt.retry {
 					require.Equal(t, [][]string{{btnMyDocs}}, labels(kb))
 					return
@@ -208,7 +209,8 @@ func TestRenderStatusMessage_mixedTroubles(t *testing.T) {
 
 	require.Equal(t, "☁️ <b>На Google Диске — 1 из 7</b>\nВсе 7 документов есть в Telegram.\n\n"+
 		"<b>Не загрузил 2 документа</b>\n• Акт (3)\n• Акт (4)\nНа Google Диске нет места. Освободи место и повтори загрузку.\n\n"+
-		"<b>Не загрузил 2 документа</b>\n• Чек\n• Акт (1)\nЗагрузка не завершилась. Попробуй повторить её.\n\n"+
+		"<b>Не загрузил «Акт (1)»</b>\nЗагрузка не завершилась. Попробуй повторить её.\n\n"+
+		"<b>Не удалось проверить загрузку: «Чек»</b>\nРезультат неизвестен: при повторе сначала поищу файл на Google Диске.\n\n"+
 		"<b>Не удалось проверить загрузку: «Счёт»</b>\nПроверь папку на Яндекс Диске. Возможно, копия уже там. Подробнее — в карточке документа.\n\n"+
 		"<b>Только в Telegram: «Видео»</b>\nФайлы больше 20\u00a0МБ в облако не загружаю.\n\n"+
 		"📁 Работа · 1\n<blockquote expandable>• Акт (2)</blockquote>", glyphs(text))

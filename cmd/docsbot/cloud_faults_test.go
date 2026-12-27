@@ -27,6 +27,7 @@ type answerFault struct {
 
 var (
 	fault429     = answerFault{name: "429", status: http.StatusTooManyRequests}
+	fault401     = answerFault{name: "401", status: http.StatusUnauthorized}
 	fault503     = answerFault{name: "503", status: http.StatusServiceUnavailable}
 	faultTimeout = answerFault{name: "timeout", err: errors.New("deadline exceeded while awaiting headers")}
 	faultBroken  = answerFault{name: "broken connection", err: errors.New("connection reset by peer")}
@@ -73,11 +74,16 @@ const (
 )
 
 // attempts runs work as the queue does: again after an error, at the queue's
-// pace, until the last attempt. It returns the last error.
+// pace, until the last attempt. It returns the last error. Waiting for an earlier
+// upload to turn up is no attempt.
 func attempts(work func() error) error {
 	var policy river.DefaultClientRetryPolicy
 	for n := 1; ; n++ {
 		err := work()
+		for errors.Is(err, docsbot.ErrUploadSettling) {
+			time.Sleep(docsbot.UploadSettleTime)
+			err = work()
+		}
 		if err == nil || n == jobAttempts {
 			return err
 		}
@@ -119,22 +125,25 @@ func (e faultEnv) doc() docsbot.Document { return e.repo.Docs[e.id] }
 // upload runs the document's upload job to its end.
 func (e faultEnv) upload(t *testing.T) {
 	t.Helper()
-	fail := func(reason docsbot.BackupReason) error {
+	var res docsbot.BackupResult
+	fail := func(cause docsbot.BackupReason) error {
+		reason := docsbot.GiveUpReason(res.Doc, res.Binding.Provider, cause)
 		return e.svc.MarkBackupFailed(t.Context(), docsbottest.TestUserID, e.id, reason)
 	}
-	var res docsbot.BackupResult
 	err := attempts(func() (err error) {
 		res, err = e.svc.Backup(t.Context(), docsbottest.TestUserID, e.id)
 		switch { // the ends the worker does not repeat after
 		case errors.Is(err, docsbot.ErrStorageManual):
 			return fail(docsbot.BackupReasonManual)
+		case errors.Is(err, docsbot.ErrStorageRevoked):
+			return fail(docsbot.BackupReasonRevoked)
 		case errors.Is(err, docsbot.ErrStorageFull):
 			return fail(docsbot.BackupReasonQuota)
 		}
 		return err
 	})
 	if err != nil {
-		require.NoError(t, fail(docsbot.GiveUpReason(res.Doc, res.Binding.Provider)))
+		require.NoError(t, fail(docsbot.BackupReasonUnavailable))
 	}
 }
 

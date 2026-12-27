@@ -47,6 +47,7 @@ func seedEveryPlace(repo *docsbottest.FakeRepo) []docsbot.Document {
 		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent, BackupProvider: yandex},
 		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent},
 		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonManual},
+		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain},
 		{BackupStatus: docsbot.BackupFailed},
 		{BackupStatus: docsbot.BackupNone},
 		{BackupStatus: docsbot.BackupTooLarge},

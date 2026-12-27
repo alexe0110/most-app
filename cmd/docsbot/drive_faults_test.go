@@ -33,10 +33,15 @@ type driveFile struct {
 	Trashed       bool              `json:"trashed"`
 	OwnedByMe     bool              `json:"ownedByMe"`
 	AppProperties map[string]string `json:"appProperties"`
+	created       time.Time
 }
 
-// memoryDrive is the part of Google Drive the bot uses.
-type memoryDrive struct{ files []*driveFile }
+// memoryDrive is the part of Google Drive the bot uses. A new file, not a folder,
+// is listed only once it is listedAfter old.
+type memoryDrive struct {
+	files       []*driveFile
+	listedAfter time.Duration
+}
 
 var (
 	driveByName   = regexp.MustCompile(`name='([^']*)'`)
@@ -48,7 +53,7 @@ func (d *memoryDrive) search(q string) []*driveFile {
 	found := []*driveFile{}
 	for _, f := range d.files {
 		name, parent, doc := driveByName.FindStringSubmatch(q), driveByParent.FindStringSubmatch(q), driveByDoc.FindStringSubmatch(q)
-		if f.Trashed || name != nil && f.Name != name[1] || parent != nil && !slices.Contains(f.Parents, parent[1]) ||
+		if f.Trashed || f.MIME != driveFolder && time.Since(f.created) < d.listedAfter || name != nil && f.Name != name[1] || parent != nil && !slices.Contains(f.Parents, parent[1]) ||
 			doc != nil && f.AppProperties["most_doc_id"] != doc[1] || strings.Contains(q, driveFolder) && f.MIME != driveFolder {
 			continue
 		}
@@ -58,7 +63,7 @@ func (d *memoryDrive) search(q string) []*driveFile {
 }
 
 func (d *memoryDrive) add(f driveFile) *driveFile {
-	f.ID, f.OwnedByMe = fmt.Sprintf("id-%d", len(d.files)+1), true
+	f.ID, f.OwnedByMe, f.created = fmt.Sprintf("id-%d", len(d.files)+1), true, time.Now()
 	d.files = append(d.files, &f)
 	return &f
 }
@@ -181,9 +186,13 @@ func TestGoogleDrive_faultsLeaveOneFile(t *testing.T) {
 				}
 				for _, times := range []int{1, always} {
 					name := fmt.Sprintf("%s/%s/landed=%t/times=%d", call.name, fault.name, landed, times)
+					reason := docsbot.BackupReasonUnavailable // of an upload that gives up
+					if call.name == "create file" && !fault.refuses() {
+						reason = docsbot.BackupReasonUncertain
+					}
 					t.Run(name, func(t *testing.T) {
 						synctest.Test(t, func(t *testing.T) {
-							testDriveFault(t, &spoiledCloud{match: call.match, fault: fault, landed: landed, times: times})
+							testDriveFault(t, &spoiledCloud{match: call.match, fault: fault, landed: landed, times: times}, reason)
 						})
 					})
 				}
@@ -192,7 +201,7 @@ func TestGoogleDrive_faultsLeaveOneFile(t *testing.T) {
 	}
 }
 
-func testDriveFault(t *testing.T, tr *spoiledCloud) {
+func testDriveFault(t *testing.T, tr *spoiledCloud, gaveUp docsbot.BackupReason) {
 	drive := &memoryDrive{}
 	tr.cloud = drive
 	broken := tr.times == always && !tr.landed // it can never work
@@ -203,8 +212,8 @@ func testDriveFault(t *testing.T, tr *spoiledCloud) {
 	if e.doc().BackupStatus != docsbot.BackupBackedUp {
 		require.True(t, broken)
 		require.Equal(t, docsbot.BackupFailed, e.doc().BackupStatus)
-		require.Equal(t, docsbot.BackupReasonUncertain, e.doc().BackupReason)
-		require.True(t, e.doc().UploadRetryable())
+		require.Equal(t, gaveUp, e.doc().BackupReason)
+		require.True(t, e.doc().UploadRetryable(docsbot.ProviderGoogle))
 		require.Zero(t, drive.count(false))
 		mend()
 		require.NoError(t, e.svc.RetryBackup(t.Context(), docsbottest.TestUserID, e.id, docsbot.CardMessage{}))
@@ -304,6 +313,49 @@ func TestGoogleDrive_unknownResultIsSettledByRetry(t *testing.T) {
 				require.Equal(t, docsbot.BackupBackedUp, e.doc().BackupStatus)
 				require.Equal(t, 1, drive.count(false))
 			})
+		}
+	}
+}
+
+// Drive may list a new file late. Until then a repeat, by the queue or by the
+// user, must not take «not listed» for «not there» and send a second one.
+func TestGoogleDrive_lateListingLeavesOneFile(t *testing.T) {
+	sends := func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/upload/") }
+	all := func(*http.Request) bool { return true }
+	ends := []struct {
+		name string
+		next *answerFault // how Drive answers everything after the first send, nil for well
+	}{
+		{"settled by the job", nil},
+		{"access lost, repeated at once", &fault401},
+		{"outage until the last attempt, repeated at once", &fault503},
+	}
+	for _, listedAfter := range []time.Duration{5 * time.Second, 115 * time.Second} {
+		for _, fault := range []answerFault{fault503, faultTimeout, faultBroken} {
+			for _, end := range ends {
+				t.Run(fmt.Sprintf("%s/%s/%s", listedAfter, fault.name, end.name), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						drive := &memoryDrive{listedAfter: listedAfter}
+						tr := &spoiledCloud{cloud: drive, match: sends, fault: fault, landed: true, times: 1}
+						e := newFaultEnv(docsbot.ProviderGoogle, newMemoryDrive(tr), nil)
+						_, err := e.svc.Backup(t.Context(), docsbottest.TestUserID, e.id)
+						require.ErrorIs(t, err, docsbot.ErrUploadUnclear)
+
+						if end.next != nil {
+							tr.match, tr.fault, tr.landed, tr.times = all, *end.next, false, always
+							e.upload(t)
+							require.Equal(t, docsbot.BackupFailed, e.doc().BackupStatus)
+							require.Equal(t, docsbot.BackupReasonUncertain, e.doc().BackupReason, "the file is not forgotten")
+							tr.times = 0
+							require.NoError(t, e.svc.RetryBackup(t.Context(), docsbottest.TestUserID, e.id, docsbot.CardMessage{}))
+						}
+						e.upload(t)
+
+						require.Equal(t, docsbot.BackupBackedUp, e.doc().BackupStatus)
+						require.Equal(t, 1, drive.count(false))
+					})
+				})
+			}
 		}
 	}
 }

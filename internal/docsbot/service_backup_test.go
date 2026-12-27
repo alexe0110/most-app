@@ -123,7 +123,7 @@ func TestService_Backup_contextCanceledIsRetryable(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Category: docsbot.CatPassport, TgFileID: "tg"})
 	var uploads int
-	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Uploads: &uploads, UploadErr: context.Canceled}, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
+	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{Uploads: &uploads, UploadErr: errors.Join(docsbot.ErrUploadUnclear, context.Canceled)}, docsbottest.FakeFiles{Data: []byte("x")}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
 
 	_, err := svc.Backup(t.Context(), user, doc.ID)
 	require.ErrorIs(t, err, context.Canceled)
@@ -230,19 +230,19 @@ func TestService_Backup(t *testing.T) {
 			name:    "revoked grant is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
 			storage: docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageRevoked},
-			wantErr: docsbot.ErrStorageRevoked, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			wantErr: docsbot.ErrStorageRevoked, wantStatus: docsbot.BackupPending, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "full drive is terminal",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
 			storage: docsbottest.FakeStorage{UploadErr: docsbot.ErrStorageFull},
-			wantErr: docsbot.ErrStorageFull, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			wantErr: docsbot.ErrStorageFull, wantStatus: docsbot.BackupPending, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "transient upload error is retryable",
 			files:   docsbottest.FakeFiles{Data: []byte("x")},
 			storage: docsbottest.FakeStorage{UploadErr: errBoom},
-			wantErr: errBoom, wantStatus: docsbot.BackupUploading, wantDownload: 1, wantUpload: 1,
+			wantErr: errBoom, wantStatus: docsbot.BackupPending, wantDownload: 1, wantUpload: 1,
 		},
 		{
 			name:    "transient download error is retryable",
@@ -250,17 +250,17 @@ func TestService_Backup(t *testing.T) {
 			wantErr: errBoom, wantStatus: docsbot.BackupNone, wantDownload: 1,
 		},
 		{
-			name:       "a repeat after a lost answer uploads like the first attempt",
+			name:       "a repeat long after a lost answer uploads like the first attempt",
 			backup:     docsbot.BackupUploading,
 			files:      docsbottest.FakeFiles{Data: []byte("x"), MIME: "application/pdf"},
 			storage:    docsbottest.FakeStorage{UploadFile: docsbot.RemoteFile{ID: "drv-1"}},
 			wantStatus: docsbot.BackupBackedUp, wantFileID: "drv-1", wantProvider: docsbot.ProviderGoogle, wantDownload: 1, wantUpload: 1,
 		},
 		{
-			name:         "too large on a repeat",
-			backup:       docsbot.BackupUploading,
-			files:        docsbottest.FakeFiles{Err: docsbot.ErrFileTooLarge},
-			wantTooLarge: true, wantStatus: docsbot.BackupTooLarge, wantDownload: 1,
+			name:    "too large on a repeat keeps the possible file in mind",
+			backup:  docsbot.BackupUploading,
+			files:   docsbottest.FakeFiles{Err: docsbot.ErrFileTooLarge},
+			wantErr: docsbot.ErrStorageManual, wantStatus: docsbot.BackupUploading, wantDownload: 1,
 		},
 		{
 			name:    "revoked on a repeat",

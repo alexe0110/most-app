@@ -28,7 +28,7 @@ type BackupStatus string
 const (
 	BackupNone      BackupStatus = "none"
 	BackupPending   BackupStatus = "pending"
-	BackupUploading BackupStatus = "uploading"
+	BackupUploading BackupStatus = "uploading" // a file may have been sent to Google Drive
 	BackupBackedUp  BackupStatus = "backed_up"
 	BackupFailed    BackupStatus = "failed"
 	// BackupTooLarge marks a file above the Telegram download limit; it stays in Telegram.
@@ -90,7 +90,8 @@ const (
 	BackupReasonManual BackupReason = "manual"
 	// BackupReasonUncertain marks a Google Drive upload without a confirmed
 	// result: the file may be there. A repeat looks for it first, so the user may
-	// repeat it like any other failure.
+	// repeat it, but only to Google Drive. The account it was sent to is not
+	// recorded: the repeat goes to the connected one.
 	BackupReasonUncertain BackupReason = "uncertain"
 	// BackupReasonIndependent records Yandex acknowledging a separate copy.
 	BackupReasonIndependent BackupReason = "independent"
@@ -183,13 +184,17 @@ type Document struct {
 	UpdatedAt       time.Time
 }
 
-// UploadRetryable reports that the document's upload failed and may be repeated:
-// not when it left, or may have left, a separate copy on Yandex Disk, a blind
-// repeat would make another file. ClaimFailedForRetry has the same rule in SQL and
-// decides at the moment of the retry; it also takes a backed-up document whose
-// file is gone, which is no failed upload and is repeated from its card.
-func (d Document) UploadRetryable() bool {
-	return d.BackupStatus == BackupFailed && !d.BackupReason.Manual()
+// UploadRetryable reports that the document's upload failed and may be repeated
+// to the user's chosen cloud ("" for none), once the connection to it can take it
+// (Binding.CanUpload). A blind repeat could make a second file, so it may not when
+// the upload left, or may have left, a separate copy on Yandex Disk; and one that
+// may have left a file on Google Drive is repeated only there, where the file is
+// looked for first. ClaimFailedForRetry has the same rule in SQL and decides at
+// the moment of the retry; it also takes a backed-up document whose file is gone,
+// which is no failed upload and is repeated from its card.
+func (d Document) UploadRetryable(chosen Provider) bool {
+	return d.BackupStatus == BackupFailed && !d.BackupReason.Manual() &&
+		(d.BackupReason != BackupReasonUncertain || chosen == ProviderGoogle)
 }
 
 // PlaceRepeatable reports that the pending change of the document's copy may be

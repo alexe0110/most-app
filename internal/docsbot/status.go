@@ -153,7 +153,7 @@ func (s *Service) RetryStatusFailed(ctx context.Context, user UserID, id StatusM
 	}
 	n := 0
 	for _, d := range docs {
-		if !d.UploadRetryable() {
+		if !d.UploadRetryable(b.Provider) {
 			continue
 		}
 		queued, err := s.claimAndRequeue(ctx, user, b, d.ID, CardMessage{})

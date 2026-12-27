@@ -215,6 +215,7 @@ func (r *FakeRepo) SetBackupStatus(_ context.Context, user docsbot.UserID, id do
 	return r.update(user, id, func(d *docsbot.Document) {
 		if !uploadSettled(*d) {
 			d.BackupStatus, d.BackupReason = s, ""
+			r.touchLocked(id, time.Now())
 		}
 	})
 }
@@ -223,8 +224,17 @@ func (r *FakeRepo) FailBackup(_ context.Context, user docsbot.UserID, id docsbot
 	return r.update(user, id, func(d *docsbot.Document) {
 		if !uploadSettled(*d) {
 			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason
+			r.touchLocked(id, time.Now())
 		}
 	})
+}
+
+// touchLocked records when the document was last updated. The caller holds mu.
+func (r *FakeRepo) touchLocked(id docsbot.DocumentID, at time.Time) {
+	if r.Updated == nil {
+		r.Updated = map[docsbot.DocumentID]time.Time{}
+	}
+	r.Updated[id] = at
 }
 
 // uploadSettled mirrors the guard of the real updates: a late job leaves a
@@ -281,25 +291,6 @@ func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*d
 		r.Docs[id] = d
 	}
 	return nil
-}
-
-// claimFailed mirrors ClaimFailedForRetry: failed (or backed up and missing) -> pending, once.
-func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d, ok := r.Docs[id]
-	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing
-	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) ||
-		d.BackupReason.Manual() {
-		return false
-	}
-	if missing {
-		d.RemoteID, d.BackupProvider = "", ""
-	}
-	d.BackupReason = ""
-	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
-	r.Docs[id] = d
-	return true
 }
 
 // StuckUploads mirrors the real query, assuming every user has an active

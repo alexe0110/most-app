@@ -78,9 +78,9 @@ func TestRenderDeleteConfirm(t *testing.T) {
 		{"unknown Yandex upload without a recorded path: no guess", failed(docsbot.BackupReasonManual, ""), nil, connected(yandex),
 			"Последняя операция с файлом на Яндекс Диске не подтверждена. Проверь вручную, остался ли он там.", withFolder},
 		{"unknown Google upload", failed(docsbot.BackupReasonUncertain, ""), nil, connected(google),
-			"Последняя операция с файлом в облаке не подтверждена. Проверь вручную, остался ли он там.", only},
-		{"unknown upload, another cloud chosen since: it is not named", failed(docsbot.BackupReasonUncertain, ""), func(c *docsbot.Card) { c.Chosen = yandex }, connected(yandex),
-			"Последняя операция с файлом в облаке не подтверждена. Проверь вручную, остался ли он там.", only},
+			"Последняя операция с файлом на Google Диске не подтверждена. Проверь вручную, остался ли он там.", only},
+		{"unknown Google upload, another cloud chosen since", failed(docsbot.BackupReasonUncertain, ""), func(c *docsbot.Card) { c.Chosen = yandex }, connected(yandex),
+			"Последняя операция с файлом на Google Диске не подтверждена. Проверь вручную, остался ли он там.", only},
 		{"uploading right now", docsbot.Document{BackupStatus: docsbot.BackupUploading}, nil, connected(google),
 			"Последняя операция с файлом на Google Диске не подтверждена. Проверь вручную, остался ли он там.", only},
 		{"unknown Google update", in(google, func(d *docsbot.Document) {

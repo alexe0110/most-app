@@ -71,6 +71,11 @@ func TestRenderSettings_mainScreen(t *testing.T) {
 			"☁️ <b>Облако не подключено</b>\nОтправка в другие чаты выключена\n\n<b>3 документа</b>\n• Файла больше нет в облаке — 1\n• Только в Telegram — 2",
 		},
 		{
+			"unknown outcomes that can be repeated", docsbot.SettingsView{Storage: google, Chosen: google, Total: 2, Unknown: 2, Retryable: 2, Uploadable: 2},
+			"☁️ <b>Google Диск подключён</b>\nОтправка в другие чаты выключена\n\n" +
+				"<b>2 документа</b>\n• Результат загрузки неизвестен — 2\n\nПовторить загрузку можно в разделе «Облако».",
+		},
+		{
 			"only unknown outcomes: nothing is said to be in Telegram alone", docsbot.SettingsView{Storage: yandex, Chosen: yandex, Total: 2, Unknown: 2},
 			"☁️ <b>Яндекс Диск подключён</b>\nОтправка в другие чаты выключена\n\n<b>2 документа</b>\n• Результат загрузки неизвестен — 2",
 		},

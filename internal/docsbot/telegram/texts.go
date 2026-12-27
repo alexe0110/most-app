@@ -192,7 +192,10 @@ const (
 	textStorageUnverified = "Не удалось подтвердить аккаунт копии %s. Проверь файл вручную. Документ в Telegram на месте."
 	// textStorageSyncRevoked: Dat, then cloudName.Account.
 	textStorageSyncRevoked = "Нет доступа %s. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же %s."
-	// textStorageUploadUnknown: the upload may have landed or not: Loc.
+	// textStorageUploadUnclear: the upload may have landed or not, and a repeat
+	// finds out: Acc.
+	textStorageUploadUnclear = "Результат загрузки %s неизвестен: при повторе сначала поищу файл там. Документ в Telegram на месте."
+	// textStorageUploadUnknown: the same, but the bot will not find out: Loc.
 	textStorageUploadUnknown = "Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку %s. Возможно, копия уже там."
 	// textUploadOtherAccount goes with it, here and on the copy's screen, when
 	// that was another account of the cloud.
@@ -497,6 +500,7 @@ const (
 	textReasonRevoked = "Я потерял доступ %s. Подключи его заново в /settings и повтори загрузку."
 	// textReasonUnavailable: the reason is not known, only that the upload is over.
 	textReasonUnavailable = "Загрузка не завершилась. Попробуй повторить её."
+	textReasonUnclear     = "Результат неизвестен: при повторе сначала поищу файл %s."                     // cloudName.Loc
 	textReasonUnknown     = "Проверь папку %s. Возможно, копия уже там. Подробнее — в карточке документа." // cloudName.Loc
 	textReasonTooLarge    = "Файлы больше %d\u00A0МБ в облако не загружаю."                                // docsbot.MaxDriveBytes in MB
 )
@@ -605,7 +609,8 @@ const (
 	// Uploads that have not reached the cloud, among those in Telegram only.
 	textSettingsPending = "В очереди на загрузку — %d"
 	textSettingsFailed  = "Не загрузились — %d"
-	// textSettingsRetry follows textSettingsFailed where the retry button is not.
+	// textSettingsRetry: some of textSettingsFailed or textSettingsUnknown can be
+	// repeated, where the retry button is not.
 	textSettingsRetry = "Повторить загрузку можно в разделе «Облако»."
 	// textSettingsRestore: some of textSettingsMissing can be uploaded again.
 	textSettingsRestore = "Каких файлов нет, покажет «Проверить копии» в разделе «Облако». Загрузить заново можно из карточки."

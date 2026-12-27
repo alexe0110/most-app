@@ -175,16 +175,18 @@ type SettingsView struct {
 	// AccountUnknown means the chosen grant works but its account is unknown:
 	// nothing can be uploaded again until it is known (Binding.CanUpload).
 	AccountUnknown bool
-	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud
+	// OnlyTelegram counts saved documents without a recorded or possible cloud
 	// copy. Pending (queued or being uploaded) and Failed are among them.
 	OnlyTelegram int
 	Pending      int
 	Failed       int
-	// Retryable is what RetryFailed would take now, Uploadable what TransferSaved
-	// would: the same documents and those never sent to a cloud.
+	// Retryable is what RetryFailed would take now, among Failed and Unknown;
+	// Uploadable what TransferSaved would: the same documents and those never sent
+	// to a cloud.
 	Retryable  int
 	Uploadable int
-	// Unknown counts documents whose upload ended without a known outcome.
+	// Unknown counts documents whose upload to either cloud ended without a known
+	// outcome; those sent to Google Drive may be repeated there.
 	Unknown int
 	// Missing counts documents whose file is known to be gone from its cloud,
 	// whichever that is; Restorable are those of them RetryBackup would take now.

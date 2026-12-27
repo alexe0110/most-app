@@ -131,13 +131,18 @@ where id = @id
 -- name: ClaimFailedForRetry :execrows
 -- Atomically takes a failed upload for retry; 0 rows means it is not failed
 -- (already retried, in flight, done) or not the user's.
+-- One of unknown outcome is taken only while @cloud, the user's active cloud, is
+-- Google Drive (Document.UploadRetryable) and goes back to uploading: a file may
+-- be there. Its updated_at keeps an early retry from sending another file before
+-- docsbot.UploadSettleTime (the interval here) is over, and a late one from
+-- looking stuck to the sweeper.
 -- A backed-up document whose Drive file is gone (sync_status missing) is claimed
 -- too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 -- the current Telegram file, so there is no pending content change any more.
 -- backup_provider and backup_account go with remote_id: the fresh upload may go
 -- to another cloud or account.
 update documents
-set backup_status   = 'pending',
+set backup_status   = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason   = null,
     sync_status     = 'ok',
     sync_reason     = null,
@@ -145,11 +150,12 @@ set backup_status   = 'pending',
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
     backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
-    updated_at      = now()
+    updated_at      = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where id = @id
   and documents.user_id = @user_id::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent');
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google');
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
@@ -383,15 +389,17 @@ where documents.id = @id
 
 -- name: ClaimTransferableDocuments :many
 -- Atomically takes every saved document not yet on Drive (none, failed) for
--- upload; a concurrent caller gets no rows for the same documents.
+-- upload; a concurrent caller gets no rows for the same documents. A failed one
+-- is taken as ClaimFailedForRetry does.
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
   and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google')
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
@@ -410,15 +418,17 @@ where user_id = @user_id
 group by 1, 2, 3, 4, 5, 6;
 
 -- name: ClaimFailedDocuments :many
--- Atomically takes every failed upload of the user for retry.
+-- Atomically takes every failed upload of the user for retry, as
+-- ClaimFailedForRetry does.
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
   and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google')
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many

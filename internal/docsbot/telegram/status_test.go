@@ -212,11 +212,11 @@ func TestRetryBatch_countIsWhatItRepeats(t *testing.T) {
 	repeated := 0
 	for id, doc := range repo.Docs {
 		if doc.BackupStatus == before[id].BackupStatus {
-			require.False(t, id != elsewhere.ID && doc.UploadRetryable(), "left behind: %+v", doc)
+			require.False(t, id != elsewhere.ID && doc.UploadRetryable(docsbot.ProviderGoogle), "left behind: %+v", doc)
 			continue
 		}
-		require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
-		require.True(t, before[id].UploadRetryable(), "%+v", before[id])
+		require.Equal(t, claimedStatus(before[id]), doc.BackupStatus)
+		require.True(t, before[id].UploadRetryable(docsbot.ProviderGoogle), "%+v", before[id])
 		repeated++
 	}
 	require.Equal(t, 5, repeated)

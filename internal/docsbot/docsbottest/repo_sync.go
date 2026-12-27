@@ -43,23 +43,55 @@ func (r *FakeRepo) SetSyncStatus(_ context.Context, user docsbot.UserID, id docs
 	return r.update(user, id, func(d *docsbot.Document) { d.SyncStatus, d.SyncReason = s, reason })
 }
 
-// claim atomically (under the lock) moves the user's saved documents in one of
-// the given states to pending and returns their ids, oldest first. It mirrors
-// ClaimTransferableDocuments (none, failed) and ClaimFailedDocuments (failed).
-func (r *FakeRepo) claim(user docsbot.UserID, from ...docsbot.BackupStatus) []docsbot.DocumentID {
+// claimFailed mirrors ClaimFailedForRetry while cloud is active: a failed (or
+// backed up and missing) document is taken, once.
+func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID, cloud docsbot.Provider) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Docs[id]
+	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing && !d.BackupReason.Manual()
+	if !ok || d.UserID != user || !d.UploadRetryable(cloud) && !missing {
+		return false
+	}
+	if missing {
+		d.RemoteID, d.BackupProvider = "", ""
+	}
+	d.SyncStatus, d.SyncReason = docsbot.SyncOK, ""
+	r.takeLocked(d)
+	return true
+}
+
+// takeLocked puts a claimed document back into the queue as the claim queries do.
+// The caller holds mu.
+func (r *FakeRepo) takeLocked(d docsbot.Document) {
+	status, at := docsbot.BackupPending, time.Now()
+	if d.BackupReason == docsbot.BackupReasonUncertain {
+		status, at = docsbot.BackupUploading, at.Add(-docsbot.UploadSettleTime)
+		if last := r.Updated[d.ID]; last.After(at) {
+			at = last
+		}
+	}
+	d.BackupStatus, d.BackupReason = status, ""
+	r.Docs[d.ID] = d
+	r.touchLocked(d.ID, at)
+}
+
+// claim atomically (under the lock) takes the user's saved documents in one of
+// the given states for upload to cloud and returns their ids, oldest first. It
+// mirrors ClaimTransferableDocuments (none, failed) and ClaimFailedDocuments (failed).
+func (r *FakeRepo) claim(user docsbot.UserID, cloud docsbot.Provider, from ...docsbot.BackupStatus) []docsbot.DocumentID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var docs []docsbot.Document
 	for _, d := range r.SavedFor(user) {
-		if slices.Contains(from, d.BackupStatus) && !d.BackupReason.Manual() {
+		if slices.Contains(from, d.BackupStatus) && (d.BackupStatus != docsbot.BackupFailed || d.UploadRetryable(cloud)) {
 			docs = append(docs, d)
 		}
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].CreatedAt.Before(docs[j].CreatedAt) })
 	out := make([]docsbot.DocumentID, 0, len(docs))
 	for _, d := range docs {
-		d.BackupStatus, d.BackupReason = docsbot.BackupPending, ""
-		r.Docs[d.ID] = d
+		r.takeLocked(d)
 		out = append(out, d.ID)
 	}
 	return out

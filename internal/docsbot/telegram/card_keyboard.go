@@ -74,7 +74,7 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 		if v.status != "" {
 			btn.CallbackData = docCB(actRetryBatch, "", string(v.status))
 		}
-		return btn, doc.UploadRetryable() && v.card.CanUpload
+		return btn, doc.UploadRetryable(v.card.Chosen) && v.card.CanUpload
 	case !doc.InDrive() || v.card.OtherAccount || v.card.Unverified:
 		return models.InlineKeyboardButton{}, false
 	case doc.SyncStatus == docsbot.SyncMissing:

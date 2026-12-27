@@ -149,6 +149,8 @@ func troubleTexts(t trouble) (label, reason string) {
 		return textTroubleFailed, fmt.Sprintf(textReasonRevoked, cloud.Dat)
 	case uploadUnavailable:
 		return textTroubleFailed, textReasonUnavailable
+	case uploadUnclear:
+		return textTroubleUnknown, fmt.Sprintf(textReasonUnclear, cloud.Loc)
 	case uploadUnknown:
 		return textTroubleUnknown, fmt.Sprintf(textReasonUnknown, cloud.Loc)
 	case uploadMissing:
