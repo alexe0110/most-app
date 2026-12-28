@@ -240,23 +240,37 @@ func TestService_ReplaceContent_storageError(t *testing.T) {
 	require.Error(t, err)
 }
 
+// inFlight leaves a seeded document's change as its dead worker did.
+func inFlight(d *docsbot.Document) { d.SyncReason = docsbot.SyncReasonInFlight }
+
 func TestService_SweepStuckSyncs(t *testing.T) {
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name         string
 		age          time.Duration
+		mod          func(*docsbot.Document)
 		wantRequeued int
 		wantFailed   int
 		wantSync     docsbot.SyncStatus
+		wantReason   string
 	}{
-		{"fresh is left alone", 10 * time.Minute, 0, 0, docsbot.SyncPending},
-		{"stale is requeued", time.Hour, 1, 0, docsbot.SyncPending},
-		{"stuck for a day is failed", 24 * time.Hour, 0, 1, docsbot.SyncFailed},
+		{"fresh is left alone", 10 * time.Minute, nil, 0, 0, docsbot.SyncPending, ""},
+		{"stale is requeued", time.Hour, nil, 1, 0, docsbot.SyncPending, ""},
+		{"stuck for a day is failed", 24 * time.Hour, nil, 0, 1, docsbot.SyncFailed, ""},
+		{"unfinished change is requeued", time.Hour, inFlight, 1, 0, docsbot.SyncPending, docsbot.SyncReasonInFlight},
+		{"unfinished change stuck for a day is failed", 24 * time.Hour, inFlight, 0, 1, docsbot.SyncFailed, ""},
+		{"unfinished change on Yandex Disk is left to the user", time.Hour, func(d *docsbot.Document) { inFlight(d); inYandex(d) }, 0, 1, docsbot.SyncFailed, docsbot.SyncReasonUncertain},
+		{"unfinished new content is left to the user", time.Hour, func(d *docsbot.Document) { inFlight(d); d.ContentDirty = true }, 0, 1, docsbot.SyncFailed, docsbot.SyncReasonUncertain},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			doc := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending })
+			doc := backedUpDoc(repo, func(d *docsbot.Document) {
+				d.SyncStatus = docsbot.SyncPending
+				if tt.mod != nil {
+					tt.mod(d)
+				}
+			})
 			repo.Updated = map[docsbot.DocumentID]time.Time{doc.ID: now.Add(-tt.age)}
 			syncs := &docsbottest.FakeSyncs{Repo: repo}
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs, docsbot.WithClock(func() time.Time { return now }))
@@ -268,6 +282,7 @@ func TestService_SweepStuckSyncs(t *testing.T) {
 			require.Equal(t, tt.wantFailed, res.SyncsFailed)
 			require.Len(t, syncs.Jobs, tt.wantRequeued)
 			require.Equal(t, tt.wantSync, repo.Docs[doc.ID].SyncStatus)
+			require.Equal(t, tt.wantReason, repo.Docs[doc.ID].SyncReason)
 		})
 	}
 }

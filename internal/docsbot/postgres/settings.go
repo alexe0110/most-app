@@ -15,8 +15,8 @@ import (
 // breakdown, the export listing, the inline switch and the one-transaction
 // deletion of all of a user's data.
 
-// BackupStatusCounts returns the user's saved-document counts grouped by
-// backup_status, backup_provider and the copy's account.
+// BackupStatusCounts returns the user's saved-document counts grouped by the
+// state of the upload and of the copy.
 func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID) ([]docsbot.BackupStatusCount, error) {
 	uid, err := parseUUID(string(user))
 	if err != nil {
@@ -29,11 +29,13 @@ func (r *Documents) BackupStatusCounts(ctx context.Context, user docsbot.UserID)
 	out := make([]docsbot.BackupStatusCount, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, docsbot.BackupStatusCount{
-			Status:   docsbot.BackupStatus(row.BackupStatus),
-			Reason:   docsbot.BackupReason(row.BackupReason),
-			Provider: docsbot.Provider(row.BackupProvider.String),
-			Account:  docsbot.AccountKey(row.BackupAccount),
-			Count:    int(row.N),
+			Status:     docsbot.BackupStatus(row.BackupStatus),
+			Reason:     docsbot.BackupReason(row.BackupReason),
+			Provider:   docsbot.Provider(row.BackupProvider.String),
+			Account:    docsbot.AccountKey(row.BackupAccount),
+			Sync:       docsbot.SyncStatus(row.SyncStatus),
+			SyncReason: row.SyncReason,
+			Count:      int(row.N),
 		})
 	}
 	return out, nil

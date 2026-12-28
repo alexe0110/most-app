@@ -352,7 +352,6 @@ func TestSyncs_retrySyncGuards(t *testing.T) {
 		{"missing file", "backed_up", "missing", "", false, "missing"},
 		{"not backed up", "pending", "failed", "", false, "failed"},
 		{"left to the user", "backed_up", "failed", "manual", false, "failed"},
-		{"outcome unknown", "backed_up", "failed", "uncertain", false, "failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -378,6 +377,69 @@ func TestSyncs_retrySyncGuards(t *testing.T) {
 		require.False(t, queued)
 		require.Zero(t, m.calls)
 	})
+}
+
+// A change without a confirmed result may be made again only where a repeat is
+// harmless. Every query that decides it agrees with Document.PlaceRepeatable.
+func TestSyncs_unconfirmedChange(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider docsbot.Provider
+		dirty    bool
+		want     bool
+	}{
+		{"google", docsbot.ProviderGoogle, false, true},
+		{"google, new content", docsbot.ProviderGoogle, true, false},
+		{"yandex", docsbot.ProviderYandex, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t)
+			ctx := t.Context()
+			seed := func(uniq string, sync docsbot.SyncStatus, reason string) docsbot.DocumentID {
+				id := e.seed(t, e.user, uniq, "backed_up", string(sync))
+				_, err := e.pool.Exec(ctx, `update documents set sync_reason = $2, backup_provider = $3, content_dirty = $4 where id = $1::uuid`,
+					string(id), reason, string(tt.provider), tt.dirty)
+				require.NoError(t, err)
+				return id
+			}
+			require.Equal(t, tt.want, backupOf(t, e.repo, e.user, seed("rule", docsbot.SyncFailed, docsbot.SyncReasonUncertain)).PlaceRepeatable())
+
+			actions := map[string]func(postgres.JobInserter, docsbot.DocumentID) (bool, error){
+				"rename": func(m postgres.JobInserter, id docsbot.DocumentID) (bool, error) {
+					return e.with(m).SetTitle(ctx, e.user, id, "Новое", active(tt.provider))
+				},
+				"category": func(m postgres.JobInserter, id docsbot.DocumentID) (bool, error) {
+					return e.with(m).SetCategory(ctx, e.user, id, docsbot.CatPassport, active(tt.provider))
+				},
+				"retry": func(m postgres.JobInserter, id docsbot.DocumentID) (bool, error) {
+					return e.with(m).RetrySync(ctx, e.user, id)
+				},
+			}
+			for name, act := range actions {
+				id := seed(name, docsbot.SyncFailed, docsbot.SyncReasonUncertain)
+				m := &marker{pool: e.pool}
+				queued, err := act(m, id)
+				require.NoError(t, err)
+				require.Equal(t, tt.want, queued, name)
+				require.Equal(t, btoi(tt.want), m.calls, name)
+				got := backupOf(t, e.repo, e.user, id)
+				if tt.want {
+					require.Equal(t, docsbot.SyncPending, got.SyncStatus, name)
+					require.Empty(t, got.SyncReason, name)
+				} else {
+					require.Equal(t, docsbot.SyncFailed, got.SyncStatus, name)
+					require.Equal(t, docsbot.SyncReasonUncertain, got.SyncReason, name)
+				}
+			}
+
+			dead := seed("dead", docsbot.SyncPending, docsbot.SyncReasonInFlight)
+			won, err := e.repo.ClaimRemoteSync(ctx, e.user, backupOf(t, e.repo, e.user, dead))
+			require.NoError(t, err)
+			require.Equal(t, tt.want, won, "taking over a dead worker's change")
+			require.Equal(t, docsbot.SyncReasonInFlight, backupOf(t, e.repo, e.user, dead).SyncReason)
+		})
+	}
 }
 
 func TestSyncs_retrySyncClaimsOnce(t *testing.T) {

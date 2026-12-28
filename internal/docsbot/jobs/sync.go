@@ -37,6 +37,8 @@ type Syncer interface {
 type SyncNotifier interface {
 	// SyncOutcome shows the document's card after a failed or missing sync.
 	SyncOutcome(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error
+	// SyncDone redraws the card that waits for a sync that succeeded; it sends nothing.
+	SyncDone(ctx context.Context, user docsbot.UserID, doc docsbot.DocumentID) error
 	Reconnect(ctx context.Context, user docsbot.UserID) error
 }
 
@@ -113,6 +115,7 @@ func (w *syncWorker) Work(ctx context.Context, job *river.Job[StorageSyncArgs]) 
 	case res.Noop:
 		w.log.DebugContext(ctx, "sync noop", "job_id", job.ID, "user_id", user, "doc_id", id)
 	default:
+		notifyWarn(ctx, w.log, "SyncDone", w.notify.SyncDone(ctx, user, id), user, id)
 		w.log.InfoContext(ctx, "sync finished", "user_id", user, "doc_id", id, "duration_ms", time.Since(start).Milliseconds())
 	}
 	return nil

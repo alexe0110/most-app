@@ -71,6 +71,7 @@ func TestRestart_screens(t *testing.T) {
 		{"the question about pages", pdf, []string{keep}},
 		{"the screen of metadata", pdf, []string{info}},
 		{"a result", pdf, []string{"Повернуть", "90°"}},
+		{"a failure", func(e *env) *models.Update { return e.file(1, "a.pdf", "application/pdf", []byte("text"), 0) }, []string{keep}},
 		{"the sizes", picture, []string{compress}},
 		{"the question about the size", picture, []string{compress, ownSize}},
 		{"the formats", picture, []string{compress, "1\u00a0МБ"}},

@@ -134,13 +134,14 @@ func deletedRemoteKeyboard(provider docsbot.Provider, appFolder string, keyboard
 }
 
 // docCloud is the cloud a document is about: the one its file was uploaded to,
-// else chosen, where its upload goes. An upload of unknown outcome that did not
-// record its cloud has none: the user may have chosen another one since.
+// else chosen, where its upload goes.
 func docCloud(doc docsbot.Document, chosen docsbot.Provider) docsbot.Provider {
 	switch {
 	case doc.BackupReason == docsbot.BackupReasonManual || doc.BackupReason == docsbot.BackupReasonIndependent:
 		return docsbot.ProviderYandex
-	case doc.BackupProvider != "" || doc.BackupReason == docsbot.BackupReasonUncertain:
+	case doc.BackupReason == docsbot.BackupReasonUncertain:
+		return docsbot.ProviderGoogle
+	case doc.BackupProvider != "":
 		return doc.BackupProvider
 	}
 	return chosen

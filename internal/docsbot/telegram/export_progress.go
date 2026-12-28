@@ -3,6 +3,8 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"html"
+	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -15,8 +17,12 @@ import (
 
 const exportTTL = 24 * time.Hour
 
-// exportProgress contains only catalog cursors and counts. It is kept until
-// expiry even on completion so a stale button cannot replay an earlier page.
+// exportNames is how many skipped documents an export remembers by title.
+const exportNames = 10
+
+// exportProgress contains catalog cursors, counts and the titles of documents
+// that were not sent, for the summary only: they must not get into the logs. It is
+// kept until expiry even on completion so a stale button cannot replay an earlier page.
 // Partial offers use a rotating token because the zero cursor and a retry that
 // confirms nothing can otherwise generate the same callback twice.
 type exportProgress struct {
@@ -24,6 +30,8 @@ type exportProgress struct {
 	token                    string
 	sent, lastSent           int
 	skipped, pending         int
+	failedTitle              string   // of the document failed points at
+	skippedTitles            []string // of the first exportNames skipped ones
 	started, partial         bool
 	skipDeferred             bool
 	uncertain, limited, done bool
@@ -46,13 +54,27 @@ func cursorAfter(a, b docsbot.ExportCursor) bool {
 	return order > 0 || (order == 0 && a.ID > b.ID)
 }
 
+// skippedList names the skipped documents (HTML), "" when there are none.
+func (p exportProgress) skippedList() string {
+	if p.skipped == 0 {
+		return ""
+	}
+	titles := make([]string, 0, len(p.skippedTitles))
+	for _, title := range p.skippedTitles {
+		titles = append(titles, html.EscapeString(title))
+	}
+	lines := append([]string{textExportSkipped}, titleLines(titles, false, len(titles))...)
+	if hidden := p.skipped - len(titles); hidden > 0 {
+		lines = append(lines, fmt.Sprintf(textStatusMore, countText(hidden, false)))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // reportExport publishes a fresh message, independent of editing the spent
 // button. Store the checkpoint before attempting delivery of the summary.
 func (d *docs) reportExport(ctx context.Context, b *bot.Bot, chatID int64, user docsbot.UserID, progress exportProgress) {
 	progress.token = tg.NewToken()
-	if !d.saveExportProgress(user, progress) {
-		return
-	}
+	d.exportProgress.Set(user, progress)
 	// Cancellation must stop document sends, but we can still offer recovery.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -81,13 +103,13 @@ func (d *docs) sendExportProgress(ctx context.Context, b *bot.Bot, chatID int64,
 		d.out(b).Send(ctx, chatID, msg)
 		return
 	}
-	noun := plural(p.lastSent, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)
+	noun := plural(p.sent, pluralDocumentOne, pluralDocumentFew, pluralDocumentMany)
 	if p.done {
-		d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportDone, p.lastSent, noun))
+		d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportDone, p.sent, noun))
 		return
 	}
 	exp := docsbot.Export{Next: p.after, Remaining: p.pending}
-	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, p.lastSent, noun, p.pending), exportMoreKeyboard(exp))
+	d.out(b).Send(ctx, chatID, fmt.Sprintf(textExportTruncated, p.sent, noun, p.pending), exportMoreKeyboard(exp))
 }
 
 func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, p exportProgress) {
@@ -97,10 +119,14 @@ func (d *docs) sendPartialExport(ctx context.Context, b *bot.Bot, chatID int64, 
 	}
 	counts := fmt.Sprintf(textExportCounts, p.sent, p.skipped, pending)
 	if p.done {
-		d.out(b).Send(ctx, chatID, textExportFinished+counts)
+		d.out(b).Send(ctx, chatID, textExportFinished+counts+p.skippedList())
 		return
 	}
-	msg := textExportPaused + counts + textExportResume
+	msg := textExportPaused + counts
+	if p.failedTitle != "" {
+		msg += fmt.Sprintf(textExportRefused, html.EscapeString(p.failedTitle))
+	}
+	msg += textExportResume
 	if p.skipDeferred {
 		msg += textExportSkipDeferred
 	}

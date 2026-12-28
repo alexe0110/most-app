@@ -46,7 +46,7 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 			m.Caption = "Справка <2>\nдля школы"
 			return m
 		}(), "📄 <b>Справка &lt;2&gt;</b>\nPNG · 1,0\u00a0МБ"},
-		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив</b>"},
+		{"nothing known but the name", document(models.Document{FileName: "Архив.rar"}), "📄 <b>Архив.rar</b>"},
 		{"nothing known at all", document(models.Document{}), "📄 <b>Файл</b>"},
 		{"a photo without a caption", models.Message{Photo: []models.PhotoSize{{FileID: "f1", FileUniqueID: "u1", Width: 1280, Height: 960, FileSize: 100 << 10}}},
 			"🖼️ <b>Фото</b>\n1280×960 · 100\u00a0КБ"},
@@ -61,7 +61,7 @@ func TestReceive_asksWhereToSave(t *testing.T) {
 			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), &models.Update{Message: &tt.msg})
 
 			require.Len(t, sent.texts, 1)
-			require.Equal(t, tt.want+"\n\nКуда сохранить документ?", telegram.Glyphs(sent.texts[0]))
+			require.Equal(t, tt.want+"\n\nКуда сохранить документ?"+waits, telegram.Glyphs(sent.texts[0]))
 			require.Equal(t, categories, telegram.Labels(t, sent.markups[0]), "nothing but the categories")
 			require.Contains(t, sent.markups[0], ":inbox")
 			for _, doc := range repo.Docs {
@@ -174,7 +174,9 @@ func TestChooseCategory_leftPicker(t *testing.T) {
 	}
 }
 
-func TestReceive_duplicateShowsFolderButton(t *testing.T) {
+// A document that is only in Telegram has no link to the cloud, even to its
+// category's folder: the file is not there.
+func TestReceive_duplicateNotInTheCloudHasNoLink(t *testing.T) {
 	b, sent, repo := newBot(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 
@@ -192,7 +194,7 @@ func TestReceive_duplicateShowsFolderButton(t *testing.T) {
 	require.Len(t, sent.texts, 1)
 	require.Equal(t, "Уже есть в твоих документах.\n\n📁 <b>Паспорт</b>\nДругое\n\n☁️ Telegram", telegram.Glyphs(sent.texts[0]))
 	require.Len(t, repo.Docs, 1, "no second document")
-	require.True(t, has(sent.markups, "https://drive.google.com/drive/folders/fld-1"), "markups %q", sent.markups)
+	require.False(t, has(sent.markups, "https://"), "markups %q", sent.markups)
 }
 
 func TestReceive_duplicateBackedUpLinksFileOnly(t *testing.T) {

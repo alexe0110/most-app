@@ -36,16 +36,13 @@ func incomingFile(m *models.Message, user docsbot.UserID) (docsbot.IncomingFile,
 	}
 }
 
-// documentTitle is the first line of the caption, else the file name without its
-// extension; "" when neither exists (the domain then assigns a default name).
+// documentTitle is the first line of the caption, else the title the file name makes;
+// "" when neither exists (the domain then assigns a default name).
 func documentTitle(m *models.Message) string {
 	if t := captionTitle(m.Caption); t != "" {
-		return t
+		return docsbot.CaptionTitle(t, m.Document.FileName, m.Document.MimeType)
 	}
-	if m.Document.FileName != "" {
-		return docsbot.TrimExt(m.Document.FileName)
-	}
-	return ""
+	return docsbot.FileTitle(m.Document.FileName, m.Document.MimeType)
 }
 
 // photoTitle is the first line of the caption, "" when absent.
@@ -75,15 +72,21 @@ func (d *docs) receive(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if !ok {
 		return
 	}
+	if u.Message.From != nil {
+		d.endInput(ctx, b, u.Message.From.ID)
+	}
 	chatID := u.Message.Chat.ID
 	rep, err := d.svc.Receive(ctx, in)
-	if err != nil {
-		d.fail(ctx, b, chatID, "receive document", err)
+	if in.MediaGroupID != "" {
+		if err != nil {
+			d.logError(ctx, "receive document", err) // the album's one message tells the user
+		}
+		d.logReceived(ctx, user, rep)
+		d.collectAlbum(ctx, b, u.Message, in, rep)
 		return
 	}
-	if in.MediaGroupID != "" {
-		d.logReceived(ctx, user, rep)
-		d.collectAlbum(ctx, b, u.Message, rep, in)
+	if err != nil {
+		d.fail(ctx, b, chatID, "receive document", err)
 		return
 	}
 	switch r := rep.(type) {
@@ -163,6 +166,18 @@ func (d *docs) onCategory(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	d.renderSaved(ctx, b, chatID, msgID, user, saved)
+	d.dropAlbumOf(ctx, b, saved.Doc)
+}
+
+// dropAlbumOf drops the photos of an album whose PDF is among the documents that have
+// just got their category.
+func (d *docs) dropAlbumOf(ctx context.Context, b *bot.Bot, saved ...docsbot.Document) {
+	if d.albumPDFs == nil {
+		return
+	}
+	for _, doc := range saved {
+		d.albumPDFs.PDFSaved(ctx, b, doc.UserID, doc.ID)
+	}
 }
 
 // pickerLeft reports that the pressed message is a category picker left over
@@ -200,7 +215,11 @@ func (d *docs) showSavedBefore(ctx context.Context, b *bot.Bot, p press) {
 	if !ok {
 		return
 	}
-	d.out(b).Edit(ctx, p.chatID, p.msgID, textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
+	syncing := noteCard(d.updating, p.at(), card.Doc)
+	d.out(b).editNoted(ctx, p.at(), textAlreadySaved+"\n\n"+cardText(card), d.cardKeyboard(ctx, cardView{card: card}))
+	if syncing {
+		d.settleCard(ctx, b, p.user, card.Doc.ID, p.at())
+	}
 }
 
 // renderSaved turns the text message msgID into the saved document's card (storage
@@ -294,6 +313,7 @@ func (d *docs) onCategoryGroup(ctx context.Context, b *bot.Bot, p press) {
 	if group.OfferDrive {
 		d.offerDrive(ctx, b, chatID)
 	}
+	d.dropAlbumOf(ctx, b, group.Docs...)
 }
 
 // trackGroupUpload turns the album picker into one status message holding every

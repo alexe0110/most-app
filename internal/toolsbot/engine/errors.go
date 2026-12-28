@@ -34,6 +34,7 @@ func domainErr(err error) error {
 		{convert.ErrEncrypted, toolsbot.ErrEncrypted},
 		{convert.ErrUnreadable, toolsbot.ErrUnreadable},
 		{convert.ErrPDFInvalid, toolsbot.ErrUnreadable},
+		{convert.ErrPDFRestricted, toolsbot.ErrRestricted},
 		{convert.ErrBadPageRange, toolsbot.ErrBadInput},
 		{convert.ErrBadRotation, toolsbot.ErrBadInput},
 	} {

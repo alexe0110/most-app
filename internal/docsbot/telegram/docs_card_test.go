@@ -1,12 +1,14 @@
 package telegram_test
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
@@ -39,6 +41,60 @@ func TestSetCategory_backedUpCard(t *testing.T) {
 			require.Equal(t, docsbot.CatAuto, repo.Docs[doc.ID].Category)
 			require.True(t, has(sent.edits, tt.want), "edits %q", sent.edits)
 			require.False(t, has(sent.edits, "прежней папке") && tt.connected, "edits %q", sent.edits)
+		})
+	}
+}
+
+// A change of a document whose copy the bot never touches says what is known of
+// the copy: a separate one is there, under its old name and folder; one of an
+// unclear upload may be there.
+func TestEdit_copyOutOfReach(t *testing.T) {
+	const (
+		stays = "Изменение сохранено в Telegram. Копия на Яндекс Диске осталась с прежним именем и в прежней папке."
+		maybe = "Изменение сохранено в Telegram. Если копия есть на Яндекс Диске, измени её вручную."
+	)
+	tests := []struct {
+		name     string
+		reason   docsbot.BackupReason
+		remoteID string
+		want     string
+	}{
+		{"separate copy", docsbot.BackupReasonIndependent, "app:/Другое/a.pdf", stays},
+		{"separate copy without a recorded path", docsbot.BackupReasonIndependent, "", stays},
+		{"unclear upload", docsbot.BackupReasonManual, "app:/Другое/a.pdf", maybe},
+		{"unclear upload without a recorded path", docsbot.BackupReasonManual, "", maybe},
+		{"plain failure", docsbot.BackupReasonQuota, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for edit, act := range map[string]func(ctx context.Context, b *bot.Bot, id string){
+				"category": func(ctx context.Context, b *bot.Bot, id string) {
+					b.ProcessUpdate(ctx, dataCallback("d:sc:"+id+":auto"))
+				},
+				"title": func(ctx context.Context, b *bot.Bot, id string) {
+					b.ProcessUpdate(ctx, dataCallback("d:rn:"+id))
+					b.ProcessUpdate(ctx, textUpdate("Полис"))
+				},
+			} {
+				b, sent, repo := newBotWith(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{IsConnected: true})
+				ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+				d := docsbot.Document{
+					UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "a",
+					BackupStatus: docsbot.BackupFailed, BackupReason: tt.reason, RemoteID: tt.remoteID,
+				}
+				if tt.remoteID != "" {
+					d.BackupProvider = docsbot.ProviderYandex
+				}
+				doc := repo.Seed(d)
+
+				act(ctx, b, string(doc.ID))
+
+				if tt.want == "" {
+					require.NotContains(t, last(sent.edits), "Изменение сохранено", edit)
+					continue
+				}
+				require.True(t, strings.HasSuffix(last(sent.edits), "\n\n"+tt.want), "%s: %q", edit, last(sent.edits))
+			}
 		})
 	}
 }

@@ -282,22 +282,53 @@ func TestService_Rename_tooLongIsRefusedNotCut(t *testing.T) {
 	}
 }
 
-func TestService_Recategorize_driveFileStays(t *testing.T) {
-	tests := []struct {
-		name       string
-		doc        docsbot.Document
-		wantNote   bool
-		wantFolder string
-	}{
-		{"backed up: file stays, no new folder link",
-			docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}, true, ""},
-		{"telegram only: plain move, folder link as usual",
-			docsbot.Document{BackupStatus: docsbot.BackupNone}, false, "folder-new"},
+// The extension in the title is all that tells the type of a file whose content type
+// says nothing, so a rename does not lose it.
+func TestService_Rename_keepsTheExtensionOfAnUnknownType(t *testing.T) {
+	tests := []struct{ name, mime, old, title, want string }{
+		{"unknown type", "application/octet-stream", "Письмо.p7s", "Договор", "Договор.p7s"},
+		{"a type of many formats", "text/plain", "Выписка.csv", "Декабрь", "Декабрь.csv"},
+		{"no type", "", "Полис.PDF", " Полис  2026 ", "Полис 2026.PDF"},
+		{"the user gives an extension", "", "Полис.pdf", "Полис.docx", "Полис.docx"},
+		{"no extension to keep", "", "Полис 2026", "Договор", "Договор"},
+		{"the type gives it", "application/pdf", "Полис.pdf", "Договор", "Договор"},
+		{"no room for it", "", "Полис.pdf", strings.Repeat("я", docsbot.MaxTitleRunes-3), ""},
+		{"a compressed tar keeps both", "application/gzip", "backup.tar.gz", "Архив", "Архив.tar.gz"},
+		{"a version is not an extension", "application/octet-stream", "Письмо.p7s", "Акт v1.2a", "Акт v1.2a.p7s"},
+		{"a word in the old title", "text/plain", "report.final", "Декабрь", "Декабрь"},
+		{"a word is not an extension", "application/octet-stream", "Письмо.p7s", "report.final", "report.final.p7s"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			repo.Folders = map[docsbot.Category]string{docsbot.CatAuto: "folder-new"}
+			doc := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: tt.old, MIME: tt.mime})
+			svc, _ := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
+
+			card, err := svc.Rename(t.Context(), user, doc.ID, tt.title)
+
+			if tt.want == "" {
+				require.ErrorIs(t, err, docsbot.ErrTitleTooLong)
+				require.Equal(t, tt.old, repo.Docs[doc.ID].Title, "nothing is stored")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, card.Doc.Title)
+		})
+	}
+}
+
+func TestService_Recategorize_driveFileStays(t *testing.T) {
+	tests := []struct {
+		name     string
+		doc      docsbot.Document
+		wantNote bool
+	}{
+		{"backed up: file stays", docsbot.Document{BackupStatus: docsbot.BackupBackedUp, RemoteID: "file-1"}, true},
+		{"telegram only: plain move", docsbot.Document{BackupStatus: docsbot.BackupNone}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := docsbottest.NewFakeRepo()
 			tt.doc.UserID, tt.doc.Status, tt.doc.Category = user, docsbot.StatusSaved, docsbot.CatOther
 			doc := repo.Seed(tt.doc)
 			svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), &docsbottest.FakeSyncs{Repo: repo})
@@ -306,7 +337,6 @@ func TestService_Recategorize_driveFileStays(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, docsbot.CatAuto, card.Doc.Category)
 			require.Equal(t, tt.wantNote, card.FileInOldFolder)
-			require.Equal(t, tt.wantFolder, card.CategoryFolderID)
 			require.Equal(t, tt.doc.RemoteID, card.Doc.RemoteID, "the Drive file id is untouched")
 		})
 	}

@@ -55,24 +55,31 @@ func (q *Queries) BindDocumentAccount(ctx context.Context, arg BindDocumentAccou
 
 const claimFailedDocuments = `-- name: ClaimFailedDocuments :many
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $2::text = 'google')
 returning id, created_at
 `
+
+type ClaimFailedDocumentsParams struct {
+	UserID pgtype.UUID
+	Cloud  string
+}
 
 type ClaimFailedDocumentsRow struct {
 	ID        pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
-// Atomically takes every failed upload of the user for retry.
-func (q *Queries) ClaimFailedDocuments(ctx context.Context, userID pgtype.UUID) ([]ClaimFailedDocumentsRow, error) {
-	rows, err := q.db.Query(ctx, claimFailedDocuments, userID)
+// Atomically takes every failed upload of the user for retry, as
+// ClaimFailedForRetry does.
+func (q *Queries) ClaimFailedDocuments(ctx context.Context, arg ClaimFailedDocumentsParams) ([]ClaimFailedDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, claimFailedDocuments, arg.UserID, arg.Cloud)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +100,7 @@ func (q *Queries) ClaimFailedDocuments(ctx context.Context, userID pgtype.UUID) 
 
 const claimFailedForRetry = `-- name: ClaimFailedForRetry :execrows
 update documents
-set backup_status   = 'pending',
+set backup_status   = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason   = null,
     sync_status     = 'ok',
     sync_reason     = null,
@@ -101,27 +108,34 @@ set backup_status   = 'pending',
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
     backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
-    updated_at      = now()
+    updated_at      = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where id = $1
   and documents.user_id = $2::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $3::text = 'google')
 `
 
 type ClaimFailedForRetryParams struct {
 	ID     pgtype.UUID
 	UserID pgtype.UUID
+	Cloud  string
 }
 
 // Atomically takes a failed upload for retry; 0 rows means it is not failed
 // (already retried, in flight, done) or not the user's.
+// One of unknown outcome is taken only while @cloud, the user's active cloud, is
+// Google Drive (Document.UploadRetryable) and goes back to uploading: a file may
+// be there. Its updated_at keeps an early retry from sending another file before
+// docsbot.UploadSettleTime (the interval here) is over, and a late one from
+// looking stuck to the sweeper.
 // A backed-up document whose Drive file is gone (sync_status missing) is claimed
 // too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 // the current Telegram file, so there is no pending content change any more.
 // backup_provider and backup_account go with remote_id: the fresh upload may go
 // to another cloud or account.
 func (q *Queries) ClaimFailedForRetry(ctx context.Context, arg ClaimFailedForRetryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID)
+	result, err := q.db.Exec(ctx, claimFailedForRetry, arg.ID, arg.UserID, arg.Cloud)
 	if err != nil {
 		return 0, err
 	}
@@ -140,7 +154,8 @@ where id = $1 and user_id = $2
   and sync_status = $7
   and sync_status = 'pending'
   and sync_reason is not distinct from $8::text
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+  and (coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+    or (sync_reason = 'in_flight' and backup_provider = 'google' and not content_dirty))
 `
 
 type ClaimRemoteSyncParams struct {
@@ -154,6 +169,9 @@ type ClaimRemoteSyncParams struct {
 	FromReason  pgtype.Text
 }
 
+// A change already in flight belongs to a worker that is gone, since the caller
+// holds the document's lock. It is taken over only where repeating it is safe
+// (Document.PlaceRepeatable).
 func (q *Queries) ClaimRemoteSync(ctx context.Context, arg ClaimRemoteSyncParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimRemoteSync,
 		arg.ID,
@@ -180,7 +198,8 @@ where id = $1
   and user_id = $2
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+  and (coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+    or (sync_reason = 'uncertain' and backup_provider = 'google' and not content_dirty))
 `
 
 type ClaimSyncFailedParams struct {
@@ -188,7 +207,8 @@ type ClaimSyncFailedParams struct {
 	UserID pgtype.UUID
 }
 
-// Atomically takes a failed sync for retry; 0 rows means it is not failed.
+// Atomically takes a failed sync for retry; 0 rows means it is not failed or
+// must not be repeated. Document.SyncRetryable is the same rule.
 func (q *Queries) ClaimSyncFailed(ctx context.Context, arg ClaimSyncFailedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimSyncFailed, arg.ID, arg.UserID)
 	if err != nil {
@@ -199,15 +219,21 @@ func (q *Queries) ClaimSyncFailed(ctx context.Context, arg ClaimSyncFailedParams
 
 const claimTransferableDocuments = `-- name: ClaimTransferableDocuments :many
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = $1::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or $2::text = 'google')
 returning id, created_at
 `
+
+type ClaimTransferableDocumentsParams struct {
+	UserID pgtype.UUID
+	Cloud  string
+}
 
 type ClaimTransferableDocumentsRow struct {
 	ID        pgtype.UUID
@@ -215,9 +241,10 @@ type ClaimTransferableDocumentsRow struct {
 }
 
 // Atomically takes every saved document not yet on Drive (none, failed) for
-// upload; a concurrent caller gets no rows for the same documents.
-func (q *Queries) ClaimTransferableDocuments(ctx context.Context, userID pgtype.UUID) ([]ClaimTransferableDocumentsRow, error) {
-	rows, err := q.db.Query(ctx, claimTransferableDocuments, userID)
+// upload; a concurrent caller gets no rows for the same documents. A failed one
+// is taken as ClaimFailedForRetry does.
+func (q *Queries) ClaimTransferableDocuments(ctx context.Context, arg ClaimTransferableDocumentsParams) ([]ClaimTransferableDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, claimTransferableDocuments, arg.UserID, arg.Cloud)
 	if err != nil {
 		return nil, err
 	}
@@ -315,9 +342,10 @@ select count(*) as total,
 from documents
 where user_id = $3
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $4)
-    or (backup_reason = 'independent' and $4 = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $4
+  and (coalesce(backup_account, '') = '' or $5::text = '' or backup_account = $5::text)
 `
 
 type CountCopiesToCheckParams struct {
@@ -482,11 +510,13 @@ select backup_status,
        coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       sync_status,
+       coalesce(sync_reason, '')::text                                              as sync_reason,
        count(*)                                                                     as n
 from documents
 where user_id = $1
   and status = 'saved'
-group by 1, 2, 3, 4
+group by 1, 2, 3, 4, 5, 6
 `
 
 type DocumentBackupStatusCountsRow struct {
@@ -494,6 +524,8 @@ type DocumentBackupStatusCountsRow struct {
 	BackupReason   string
 	BackupProvider pgtype.Text
 	BackupAccount  string
+	SyncStatus     string
+	SyncReason     string
 	N              int64
 }
 
@@ -513,6 +545,8 @@ func (q *Queries) DocumentBackupStatusCounts(ctx context.Context, userID pgtype.
 			&i.BackupReason,
 			&i.BackupProvider,
 			&i.BackupAccount,
+			&i.SyncStatus,
+			&i.SyncReason,
 			&i.N,
 		); err != nil {
 			return nil, err
@@ -795,9 +829,10 @@ select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remo
 from documents
 where user_id = $1
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = $2)
-    or (backup_reason = 'independent' and $2 = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = $2
+  and (coalesce(backup_account, '') = '' or $3::text = '' or backup_account = $3::text)
   and ($4::uuid is null
     or (created_at, id) > ($5::timestamptz, $4::uuid))
 order by created_at, id
@@ -814,10 +849,10 @@ type ListCopiesToCheckParams struct {
 }
 
 // One page of the explicit copy check: the user's saved documents with a copy
-// recorded in the provider, including independent Yandex acknowledgements
-// without a locator, not known to be in another account than @account
+// recorded in the provider, not known to be in another account than @account
 // (” unknown matches every copy), after the keyset cursor (created_at, id),
-// oldest first; a null cursor starts from the beginning.
+// oldest first; a null cursor starts from the beginning. A separate copy on
+// Yandex Disk (backup_reason independent) is never checked, so it is not listed.
 func (q *Queries) ListCopiesToCheck(ctx context.Context, arg ListCopiesToCheckParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, listCopiesToCheck,
 		arg.UserID,
@@ -1171,9 +1206,11 @@ func (q *Queries) MarkDocumentUploading(ctx context.Context, arg MarkDocumentUpl
 	return result.RowsAffected(), nil
 }
 
-const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
+const movePendingAlbum = `-- name: MovePendingAlbum :exec
 update documents d
-set title = $1::text || ' (' || n.num || ')'
+set media_group_id = $1,
+    created_at     = now() + n.num * interval '1 microsecond',
+    updated_at     = now()
 from (select a.id, row_number() over (order by a.created_at, a.id) as num
       from documents a
       where a.user_id = $2
@@ -1184,16 +1221,52 @@ where d.id = n.id
   and d.status = 'pending'
 `
 
+type MovePendingAlbumParams struct {
+	ToGroup   pgtype.Text
+	UserID    pgtype.UUID
+	FromGroup pgtype.Text
+}
+
+// The still-pending documents of one album join another, and their wait for a
+// category starts over. created_at is their order, and now() is one value for the
+// whole transaction: the microseconds keep them apart.
+func (q *Queries) MovePendingAlbum(ctx context.Context, arg MovePendingAlbumParams) error {
+	_, err := q.db.Exec(ctx, movePendingAlbum, arg.ToGroup, arg.UserID, arg.FromGroup)
+	return err
+}
+
+const numberPendingAlbum = `-- name: NumberPendingAlbum :exec
+update documents d
+set title = $1::text || ' (' || n.num || ')' || n.ext
+from (select a.id, row_number() over (order by o.ord) as num, ($3::text[])[o.ord] as ext
+      from unnest($4::uuid[]) with ordinality as o (id, ord)
+               join documents a on a.id = o.id
+      where a.user_id = $2
+        and a.media_group_id = $5
+        and a.status = 'pending') n
+where d.id = n.id
+  and d.user_id = $2
+  and d.status = 'pending'
+`
+
 type NumberPendingAlbumParams struct {
 	Base         string
 	UserID       pgtype.UUID
+	Extensions   []string
+	DocumentIds  []pgtype.UUID
 	MediaGroupID pgtype.Text
 }
 
-// Titles the still-pending documents of one album "base (1)", "base (2)", ... in
-// arrival order (the order of ListPendingByMediaGroup).
+// Titles the listed documents of one album that are still pending "base (1)",
+// "base (2)", ... in the order of the list, each with its element of @extensions.
 func (q *Queries) NumberPendingAlbum(ctx context.Context, arg NumberPendingAlbumParams) error {
-	_, err := q.db.Exec(ctx, numberPendingAlbum, arg.Base, arg.UserID, arg.MediaGroupID)
+	_, err := q.db.Exec(ctx, numberPendingAlbum,
+		arg.Base,
+		arg.UserID,
+		arg.Extensions,
+		arg.DocumentIds,
+		arg.MediaGroupID,
+	)
 	return err
 }
 
@@ -1256,6 +1329,90 @@ func (q *Queries) RecentSavedDocuments(ctx context.Context, arg RecentSavedDocum
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseIndependentUpload = `-- name: ReleaseIndependentUpload :execrows
+update documents
+set backup_status = 'pending',
+    backup_reason = null,
+    remote_id = null,
+    backup_provider = null,
+    backup_account = null
+where id = $1
+  and user_id = $2
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = $3::text
+`
+
+type ReleaseIndependentUploadParams struct {
+	ID      pgtype.UUID
+	UserID  pgtype.UUID
+	Locator string
+}
+
+// Nothing was stored at the reserved path: the upload is queued as before the
+// reservation. Only this attempt's reservation is dropped, as above.
+func (q *Queries) ReleaseIndependentUpload(ctx context.Context, arg ReleaseIndependentUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseIndependentUpload, arg.ID, arg.UserID, arg.Locator)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewPending = `-- name: RenewPending :one
+update documents
+set media_group_id = coalesce($1, media_group_id),
+    created_at     = greatest(created_at, now()),
+    updated_at     = now()
+where id = $2
+  and user_id = $3
+  and status = 'pending'
+returning id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
+`
+
+type RenewPendingParams struct {
+	MediaGroupID pgtype.Text
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+}
+
+// Restarts the wait of a pending document that was sent again; without a new album
+// it stays in its own. MovePendingAlbum may have given it a later place already.
+func (q *Queries) RenewPending(ctx context.Context, arg RenewPendingParams) (Document, error) {
+	row := q.db.QueryRow(ctx, renewPending, arg.MediaGroupID, arg.ID, arg.UserID)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Status,
+		&i.Category,
+		&i.Title,
+		&i.TgFileID,
+		&i.TgFileUniqueID,
+		&i.RemoteID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.BackupStatus,
+		&i.StatusMessageID,
+		&i.FileSize,
+		&i.MimeType,
+		&i.MediaGroupID,
+		&i.SyncStatus,
+		&i.SyncReason,
+		&i.MetaVersion,
+		&i.ContentDirty,
+		&i.PageCount,
+		&i.ImageWidth,
+		&i.ImageHeight,
+		&i.BackupReason,
+		&i.BackupProvider,
+		&i.BackupAccount,
+	)
+	return i, err
 }
 
 const replaceDocumentContent = `-- name: ReplaceDocumentContent :one
@@ -1413,56 +1570,63 @@ func (q *Queries) SaveDocumentCategory(ctx context.Context, arg SaveDocumentCate
 }
 
 const searchDocuments = `-- name: SearchDocuments :many
-select id, user_id, status, category, title, tg_file_id, tg_file_unique_id, remote_id, created_at, updated_at, kind, backup_status, status_message_id, file_size, mime_type, media_group_id, sync_status, sync_reason, meta_version, content_dirty, page_count, image_width, image_height, backup_reason, backup_provider, backup_account
-from documents
-where user_id = $1
-  and status = 'saved'
+select d.id, d.user_id, d.status, d.category, d.title, d.tg_file_id, d.tg_file_unique_id, d.remote_id, d.created_at, d.updated_at, d.kind, d.backup_status, d.status_message_id, d.file_size, d.mime_type, d.media_group_id, d.sync_status, d.sync_reason, d.meta_version, d.content_dirty, d.page_count, d.image_width, d.image_height, d.backup_reason, d.backup_provider, d.backup_account
+from documents d
+cross join lateral (
+    select translate(lower(normalize(d.title, nfc)), 'ё', 'е') as title,
+           translate(lower(normalize($1::text, nfc)), 'ё', 'е') as query
+    offset 0
+) f
+where d.user_id = $2
+  and d.status = 'saved'
   and (
-      title ilike '%' || $2 || '%' escape '\'
-      or category = any($3::text[])
-      or ('other' = any($3::text[]) and category <> all($4::text[]))
-      or ($5::boolean and similarity(title, $6) > 0.3)
+      strpos(f.title, f.query) > 0
+      or d.category = any($3::text[])
+      or ('other' = any($3::text[]) and d.category <> all($4::text[]))
+      or ($5::boolean and similarity(f.title, f.query) > 0.3)
+      or ($6::boolean and strict_word_similarity(f.query, f.title) > 0.32)
   )
 order by case
-             when title ilike $2 escape '\' then 0
-             when title ilike $2 || '%' escape '\' then 1
-             when title ilike '%' || $2 || '%' escape '\' then 2
-             when category = any($3::text[])
-                  or ('other' = any($3::text[]) and category <> all($4::text[])) then 3
+             when f.title = f.query then 0
+             when starts_with(f.title, f.query) then 1
+             when strpos(f.title, f.query) > 0 then 2
+             when d.category = any($3::text[])
+                  or ('other' = any($3::text[]) and d.category <> all($4::text[])) then 3
              else 4
              end,
-         case when $5::boolean then similarity(title, $6) else 0 end desc,
-         created_at desc,
-         id desc
+         case when $5::boolean then similarity(f.title, f.query) else 0 end desc,
+         d.created_at desc,
+         d.id desc
 limit $8 offset $7
 `
 
 type SearchDocumentsParams struct {
-	UserID  pgtype.UUID
-	Pattern pgtype.Text
-	Cats    []string
-	Known   []string
-	Fuzzy   bool
-	Query   string
-	Off     int32
-	Lim     int32
+	Query     string
+	UserID    pgtype.UUID
+	Cats      []string
+	Known     []string
+	Fuzzy     bool
+	FuzzyWord bool
+	Off       int32
+	Lim       int32
 }
 
 // One search for the chat and inline mode; docsbot.SearchQuery is the rule.
-// @pattern is the query with LIKE metacharacters escaped (backslash escape);
-// @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
-// categories whose label matches the query (docsbot.categoriesMatching); with
-// 'other' among them a slug outside @known (retired, shown as «Другое»)
-// matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+// Titles and @query are compared folded, as docsbot.FoldSearch does: composed,
+// lower-cased, «ё» as «е». "offset 0" keeps the planner from repeating that for
+// every comparison. @cats are the categories whose label matches the query
+// (docsbot.categoriesMatching); with 'other' among them a slug outside @known
+// (retired, shown as «Другое») matches too, as in ListDocumentsByCategory.
+// 0.3 is docsbot.FuzzyThreshold, 0.32 is docsbot.FuzzyWordThreshold.
 // Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
 func (q *Queries) SearchDocuments(ctx context.Context, arg SearchDocumentsParams) ([]Document, error) {
 	rows, err := q.db.Query(ctx, searchDocuments,
+		arg.Query,
 		arg.UserID,
-		arg.Pattern,
 		arg.Cats,
 		arg.Known,
 		arg.Fuzzy,
-		arg.Query,
+		arg.FuzzyWord,
 		arg.Off,
 		arg.Lim,
 	)
@@ -1749,9 +1913,9 @@ const updateDocumentCategory = `-- name: UpdateDocumentCategory :one
 update documents
 set category     = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
@@ -1786,9 +1950,9 @@ const updateDocumentTitle = `-- name: UpdateDocumentTitle :one
 update documents
 set title        = $1,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = $2::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif($3::text, '') or ($2::text = 'google' and (backup_account is null or $3::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = $4
@@ -1809,7 +1973,9 @@ type UpdateDocumentTitleParams struct {
 // follow: a document backed up to @cloud (the user's active cloud, ” for none),
 // held by @account or an unknown one (” unknown), with a live file goes to
 // sync_status pending; queued reports that. A file in another cloud or account
-// stays as it is. The caller enqueues the sync job in the same transaction.
+// stays as it is, and so does one whose last change is unconfirmed, unless the
+// change may be repeated (Document.PlaceRepeatable). The caller enqueues the
+// sync job in the same transaction.
 func (q *Queries) UpdateDocumentTitle(ctx context.Context, arg UpdateDocumentTitleParams) (bool, error) {
 	row := q.db.QueryRow(ctx, updateDocumentTitle,
 		arg.Title,

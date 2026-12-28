@@ -20,6 +20,9 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
+// waits ends every question about a file that is not saved yet.
+const waits = "\nЖду выбора 24\u00a0часа, потом удалю из бота."
+
 func albumPhoto(group, uniqueID string) *models.Update {
 	return &models.Update{Message: &models.Message{
 		From:         &models.User{ID: 100},
@@ -62,14 +65,14 @@ func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
 
 	// An all-image album first offers one PDF or separate documents.
 	require.Len(t, sent.texts, 1, "exactly one message for the album: %q", sent.texts)
-	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?", telegram.Glyphs(sent.texts[0]))
+	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"+waits, telegram.Glyphs(sent.texts[0]))
 	require.Equal(t, []string{"Собрать в один PDF", "Сохранить по отдельности"}, telegram.Labels(t, sent.markups[0]))
 	require.Contains(t, sent.markups[0], "conv:alb:")
 
 	pick := regexp.MustCompile(`d:gpk:[^"]+`).FindString(sent.markups[0])
 	send(dataCallback(pick))
 
-	require.Equal(t, "🖼️ <b>Куда сохранить фотографии?</b>", telegram.Glyphs(last(sent.edits)))
+	require.Equal(t, "🖼️ <b>Куда сохранить фотографии?</b>", telegram.Glyphs(last(sent.edits)), "the wait began when they were sent, so no term here")
 	require.Equal(t, "📥 "+telegram.BtnToInbox, telegram.Labels(t, last(sent.editMarkups))[0])
 	require.Equal(t, 3, pendingCount(repo), "nothing is saved before the category is chosen")
 }
@@ -85,24 +88,6 @@ func TestAlbum_callbackDataFitsTelegramLimit(t *testing.T) {
 		require.LessOrEqual(t, len(data), 64, data)
 	}
 	require.True(t, strings.Contains(sent.markups[0], "d:ga:"))
-}
-
-func TestAlbum_withDuplicateReportsCount(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-	repo.Seed(docsbot.Document{
-		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatOther,
-		TgFileID: "f-p2", TgFileUniqueID: "p2", BackupStatus: docsbot.BackupNone,
-	})
-
-	for _, uid := range []string{"p1", "p2", "p3"} {
-		send(albumPhoto("alb", uid))
-	}
-	ft.Fire()
-
-	require.Equal(t, 2, pendingCount(repo), "the duplicate creates no document")
-	require.Len(t, sent.texts, 1)
-	require.Contains(t, sent.texts[0], "2 фотографии") // the PDF choice replaces the picker
-	require.Contains(t, sent.texts[0], fmt.Sprintf(telegram.TextAlbumDuplicates, 1))
 }
 
 func TestAlbum_pickerSavesWholeAlbum(t *testing.T) {
@@ -146,61 +131,20 @@ func TestAlbum_twoAlbumsGetTwoPickers(t *testing.T) {
 	require.Len(t, sent.texts, 2)
 }
 
-// An album says what is new, what was saved before and what was refused; the
-// reason of a refusal is a message of its own, sent once.
-func TestAlbum_partsAreToldApart(t *testing.T) {
-	const (
-		photosOrPDF = "\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"
-		files       = "\n\nКуда сохранить файлы?"
-		refusal     = "Этот файл я не сохранил: сначала выбери категорию для файлов выше. Потом пришли его ещё раз."
-	)
-	tests := []struct {
-		name    string
-		pending int // documents waiting for a category before the album, 20 at most
-		send    []*models.Update
-		want    []string
-		offer   bool // one PDF is offered
-	}{
-		{"photos, one saved before", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2")},
-			[]string{"🖼️ <b>2 фотографии</b>\n\nУже есть в твоих документах: 1" + photosOrPDF}, true},
-		{"a photo sent twice in the album is one", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1"), albumPhoto("alb", "p2")},
-			[]string{"🖼️ <b>2 фотографии</b>" + photosOrPDF}, true},
-		{"the same photo twice makes no album", 0, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p1")},
-			[]string{"🖼️ <b>Фото</b>\n1\u00a0КБ\n\nКуда сохранить документ?"}, false},
-		{"photos and a document", 0, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "scan.pdf")},
-			[]string{"📄 <b>2 файла</b>" + files}, false},
-		{"one new file is named", 0, []*models.Update{albumDocument("d1", "Полис.pdf"), albumPhoto("alb", "saved")},
-			[]string{"📄 <b>Полис</b>\n1\u00a0КБ\n\nУже есть в твоих документах: 1\n\nКуда сохранить документ?"}, false},
-		{"photos, one refused: no PDF of a part", 18, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
-			[]string{"🖼️ <b>2 фотографии</b>\n\nНе принял: 1\n\nКуда сохранить фотографии?", refusal}, false},
-		{"new, saved and refused", 18, []*models.Update{albumPhoto("alb", "p1"), albumDocument("d1", "a.pdf"), albumPhoto("alb", "saved"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
-			[]string{"📄 <b>2 файла</b>\n\nУже есть в твоих документах: 1\nНе принял: 2" + files, refusal}, false},
-		{"saved and refused", 20, []*models.Update{albumPhoto("alb", "saved"), albumPhoto("alb", "p1")},
-			[]string{"Уже есть в твоих документах: 1\nНе принял: 1", refusal}, false},
-		{"all refused", 20, []*models.Update{albumPhoto("alb", "p1"), albumPhoto("alb", "p2"), albumPhoto("alb", "p3")},
-			[]string{refusal}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-			seedPassport(repo, "Паспорт", "saved")
-			for i := range tt.pending {
-				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusPending, TgFileUniqueID: fmt.Sprintf("old%d", i), CreatedAt: time.Now().Add(-time.Hour)})
-			}
+// The database does not say what waits: the picker speaks of what came, and one PDF,
+// which must not leave anything out, is not offered.
+func TestAlbum_unreadableAlbumStillGetsAPicker(t *testing.T) {
+	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
+	repo.PendingAlbumErr = errors.New("db down")
+	send(albumPhoto("alb", "p1"))
+	send(albumPhoto("alb", "p2"))
 
-			for _, u := range tt.send {
-				send(u)
-			}
-			ft.Fire()
+	ft.Fire()
 
-			var got []string
-			for _, text := range sent.texts {
-				got = append(got, telegram.Glyphs(text))
-			}
-			require.Equal(t, tt.want, got)
-			require.Equal(t, tt.offer, strings.Contains(sent.markups[0], "conv:alb:"))
-		})
-	}
+	require.Equal(t, "🖼️ <b>2 фотографии</b>\n\nКуда сохранить фотографии?"+waits, telegram.Glyphs(last(sent.texts)))
+	repo.PendingAlbumErr = nil
+	send(dataCallback(regexp.MustCompile(`d:ga:[^"]+:work`).FindString(last(sent.markups))))
+	require.Len(t, repo.SavedFor(docsbottest.TestUserID), 2)
 }
 
 func TestUnsupportedMedia_repliesForEveryType(t *testing.T) {
@@ -283,6 +227,12 @@ func TestChooseCategory_tooLargeStaysInTelegram(t *testing.T) {
 	require.True(t, has(sent.edits, fmt.Sprintf(telegram.TextStorageTooLarge, 20)), "edits %q", sent.edits)
 }
 
+// albumMessage gives an album element its message id.
+func albumMessage(id int, u *models.Update) *models.Update {
+	u.Message.ID = id
+	return u
+}
+
 // captioned puts a caption on an album element, as Telegram does for one of them.
 func captioned(u *models.Update, caption string) *models.Update {
 	u.Message.Caption = caption
@@ -312,7 +262,7 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 				captioned(albumDocument("d1", "scan.pdf"), "\n Отпуск 2026\nвторая строка"),
 				albumPhoto("alb", "p2"),
 			},
-			[]string{"Отпуск 2026 (1)", "Отпуск 2026 (2)", "Отпуск 2026 (3)"},
+			[]string{"Отпуск 2026 (1)", "Отпуск 2026 (2).pdf", "Отпуск 2026 (3)"},
 		},
 		{
 			"caption on the first photo",
@@ -320,14 +270,19 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 			[]string{"Чеки (1)", "Чеки (2)"},
 		},
 		{
+			"numbers follow the messages, not their arrival",
+			[]*models.Update{albumMessage(13, albumPhoto("alb", "p3")), captioned(albumMessage(11, albumPhoto("alb", "p1")), "Чеки"), albumMessage(12, albumPhoto("alb", "p2"))},
+			[]string{"Чеки (3)", "Чеки (1)", "Чеки (2)"},
+		},
+		{
 			"no caption keeps the automatic titles",
 			[]*models.Update{albumDocument("d1", "one.pdf"), albumDocument("d2", "two.pdf"), albumPhoto("alb", "p1")},
-			[]string{"one", "two", ""},
+			[]string{"one.pdf", "two.pdf", ""},
 		},
 		{
 			"whitespace caption is no caption",
 			[]*models.Update{captioned(albumDocument("d1", "one.pdf"), " \n "), albumDocument("d2", "two.pdf")},
-			[]string{"one", "two"},
+			[]string{"one.pdf", "two.pdf"},
 		},
 		{
 			"a single captioned file has the plain caption, no number",
@@ -380,40 +335,6 @@ func albumDocument(uniqueID, name string) *models.Update {
 		MediaGroupID: "alb",
 		Document:     &models.Document{FileID: "f-" + uniqueID, FileUniqueID: uniqueID, FileName: name, FileSize: 1000},
 	}}
-}
-
-func TestAlbum_allDuplicatesShowNoPicker(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-	for _, uid := range []string{"p1", "p2"} {
-		repo.Seed(docsbot.Document{
-			UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindPhoto, Category: docsbot.CatOther,
-			TgFileID: "f-" + uid, TgFileUniqueID: uid, BackupStatus: docsbot.BackupNone,
-		})
-	}
-
-	send(albumPhoto("alb", "p1"))
-	send(albumPhoto("alb", "p2"))
-	ft.Fire()
-
-	require.Zero(t, pendingCount(repo))
-	require.Len(t, sent.texts, 1, "one summary, no picker: %q", sent.texts)
-	require.Contains(t, sent.texts[0], fmt.Sprintf(telegram.TextAlbumDuplicates, 2))
-	require.NotContains(t, sent.markups[0], "d:ga:")
-}
-
-func TestAlbum_photosAndDocumentsGetOnePicker(t *testing.T) {
-	ft, send, sent, repo := albumBot(t, docsbottest.FakeStorage{})
-
-	send(albumPhoto("alb", "p1"))
-	send(albumDocument("d1", "scan.pdf"))
-	send(albumDocument("d2", "scan2.pdf"))
-	ft.Fire()
-
-	require.Equal(t, 3, pendingCount(repo))
-	require.Len(t, sent.texts, 1)
-	require.Contains(t, sent.markups[0], "d:ga:")
-	require.Contains(t, sent.markups[0], telegram.BtnToInbox)
-	require.Regexp(t, `d:ga:[^"]+:inbox`, sent.markups[0])
 }
 
 func TestAlbum_pickerAfterRestartStillSavesAlbum(t *testing.T) {

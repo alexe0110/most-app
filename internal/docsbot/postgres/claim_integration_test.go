@@ -3,7 +3,10 @@
 package postgres_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -174,25 +177,82 @@ func TestRetryUpload_claimsOnlyFailed(t *testing.T) {
 	}
 }
 
-// The retry button counts documents by Document.UploadRetryable, the query
-// decides: whatever the reason of the failure, they agree.
+// The upload buttons count documents by Document.UploadRetryable, the queries
+// decide: whatever the reason of the failure and the cloud, they agree. A file
+// that may be in Google Drive is not forgotten by the claim, and what is left of
+// the wait for it is neither cut short nor started over.
 func TestRetryUpload_claimsWhatTheDomainOffers(t *testing.T) {
-	repo, a, _ := claimUsers(t)
-	for _, reason := range []docsbot.BackupReason{
-		"", "weird", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
-		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent,
-	} {
-		t.Run("reason "+string(reason), func(t *testing.T) {
-			id := titled(t, repo, a, "r-"+string(reason), "d").ID
-			require.NoError(t, repo.FailBackup(t.Context(), a, id, reason))
-			failed := backupOf(t, repo, a, id)
-			require.Equal(t, reason, failed.BackupReason)
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	e := newSyncEnv(t)
+	repo := e.with(uploadJobs{})
+	e.connect(t, "google", "a", 1)
+	e.connect(t, "yandex", "a", 1)
+	grouped := func(claim docsbot.GroupedClaim) func(context.Context, docsbot.DocumentID) (bool, error) {
+		return func(ctx context.Context, _ docsbot.DocumentID) (bool, error) {
+			_, ok, err := repo.StartGroupedUpload(ctx, docsbot.GroupedUpload{User: e.user, ChatID: 1, MessageID: 1, Claim: claim})
+			return ok, err
+		}
+	}
+	claims := map[string]func(context.Context, docsbot.DocumentID) (bool, error){
+		"one": func(ctx context.Context, id docsbot.DocumentID) (bool, error) {
+			return repo.RetryUpload(ctx, e.user, id, docsbot.CardMessage{ChatID: 1, MessageID: 2})
+		},
+		"every failed":  grouped(docsbot.ClaimFailedUploads),
+		"not backed up": grouped(docsbot.ClaimNotBackedUp),
+	}
+	failures := []struct {
+		reason  docsbot.BackupReason
+		age     time.Duration
+		wantAge time.Duration // once claimed
+	}{
+		{"", time.Hour, 0},
+		{"weird", time.Hour, 0},
+		{docsbot.BackupReasonQuota, time.Hour, 0},
+		{docsbot.BackupReasonRevoked, time.Hour, 0},
+		{docsbot.BackupReasonUnavailable, time.Hour, 0},
+		{docsbot.BackupReasonManual, time.Hour, 0},
+		{docsbot.BackupReasonIndependent, time.Hour, 0},
+		{docsbot.BackupReasonUncertain, time.Hour, docsbot.UploadSettleTime},
+		{docsbot.BackupReasonUncertain, 48 * time.Hour, docsbot.UploadSettleTime},
+		{docsbot.BackupReasonUncertain, time.Minute, time.Minute},
+	}
+	for _, chosen := range []docsbot.Provider{google, yandex} {
+		_, err := e.pool.Exec(t.Context(), `insert into docs_settings (user_id, storage_provider) values ($1::uuid, $2)
+			on conflict (user_id) do update set storage_provider = excluded.storage_provider`, string(e.user), string(chosen))
+		require.NoError(t, err)
+		ctx := docsbot.WithBinding(t.Context(), docsbot.Binding{Provider: chosen, Active: true, Account: "a", Generation: 1})
+		for _, tt := range failures {
+			for name, claim := range claims {
+				unique := fmt.Sprintf("%s/%s/%s/%s", chosen, tt.reason, tt.age, name)
+				t.Run(unique, func(t *testing.T) {
+					id := e.seed(t, e.user, unique, "failed", "ok")
+					_, err := e.pool.Exec(t.Context(), `update documents set backup_reason = nullif($2, ''), updated_at = now() - $3::interval where id = $1::uuid`,
+						string(id), string(tt.reason), tt.age.String())
+					require.NoError(t, err)
+					failed := backupOf(t, repo, e.user, id)
 
-			claimed, err := repo.RetryUpload(t.Context(), a, id, docsbot.CardMessage{})
+					claimed, err := claim(ctx, id)
 
-			require.NoError(t, err)
-			require.Equal(t, failed.UploadRetryable(), claimed)
-		})
+					require.NoError(t, err)
+					require.Equal(t, failed.UploadRetryable(chosen), claimed)
+					got := backupOf(t, repo, e.user, id)
+					if !claimed {
+						require.Equal(t, failed, got)
+						// Out of the way of the next claims.
+						_, err = e.pool.Exec(t.Context(), `delete from documents where id = $1::uuid`, string(id))
+						require.NoError(t, err)
+						return
+					}
+					want := docsbot.BackupPending
+					if tt.reason == docsbot.BackupReasonUncertain {
+						want = docsbot.BackupUploading
+					}
+					require.Equal(t, want, got.BackupStatus)
+					require.Empty(t, got.BackupReason)
+					require.WithinDuration(t, time.Now().Add(-tt.wantAge), got.UpdatedAt, 5*time.Second)
+				})
+			}
+		}
 	}
 }
 

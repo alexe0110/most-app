@@ -13,8 +13,8 @@ var errNoOwner = errors.New("gdrive: file has no single owner")
 
 // Owner returns the permissionId of the file's owner, the account that holds it
 // in My Drive; compare it with the connection's own (about.get). The field mask
-// asks for nothing else, no names or emails. A missing or trashed file is
-// ErrFileNotFound.
+// asks for nothing else, no names or emails. A missing file is ErrFileNotFound,
+// a trashed one ErrFileTrashed.
 func (s *Service) Owner(ctx context.Context, userID, fileID string) (string, error) {
 	httpc, err := s.client(ctx, userID)
 	if err != nil {
@@ -31,7 +31,7 @@ func (s *Service) Owner(ctx context.Context, userID, fileID string) (string, err
 		return "", fileErr("drive get owner", err)
 	}
 	if meta.Trashed {
-		return "", ErrFileNotFound
+		return "", ErrFileTrashed
 	}
 	if len(meta.Owners) != 1 || meta.Owners[0].PermissionID == "" {
 		return "", errNoOwner

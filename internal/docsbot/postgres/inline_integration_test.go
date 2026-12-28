@@ -203,23 +203,39 @@ func TestInline_searchNoDuplicateWhenTitleAndCategoryMatch(t *testing.T) {
 	require.Equal(t, []string{"Паспорт папы"}, titles(got))
 }
 
-// Equal created_at must not make pages overlap or skip rows.
+// Equal ranks must not make pages overlap or skip rows, whether the matches are
+// literal or fuzzy.
 func TestInline_paginationStableWithEqualCreatedAt(t *testing.T) {
+	tests := []struct {
+		name, title string // of each of the documents, followed by its number
+		query       docsbot.SearchQuery
+	}{
+		{"literal", "same %d", docsbot.SearchQuery{Text: "same", Fuzzy: true}},
+		{"typo in a word of the title", "Договор аренды квартиры %d", docsbot.SearchQuery{Text: "догвор", Fuzzy: true, FuzzyWord: true}},
+	}
 	repo, pool := inlineEnv(t)
 	ctx := t.Context()
-	u := docsbot.UserID(makeUser(t, repo, 952).ID.String())
-	for i := range 7 {
-		savedAt(t, repo, pool, u, fmt.Sprintf("same %d", i), docsbot.CatOther, time.Hour)
-	}
+	for n, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := docsbot.UserID(makeUser(t, repo, int64(952+10000*(n+1))).ID.String())
+			for i := range 7 {
+				savedAt(t, repo, pool, u, fmt.Sprintf(tt.title, i), docsbot.CatOther, time.Hour)
+			}
+			_, err := pool.Exec(ctx, "update documents set created_at = '2026-01-01' where user_id = $1", string(u))
+			require.NoError(t, err)
 
-	var found []string
-	for off := 0; off < 20; off += 3 {
-		page, err := repo.Search(ctx, u, docsbot.SearchQuery{Text: "same", Fuzzy: true, Limit: 3, Offset: off})
-		require.NoError(t, err)
-		found = append(found, titles(page)...)
+			var found []string
+			q := tt.query
+			q.Limit = 3
+			for q.Offset = 0; q.Offset < 20; q.Offset += q.Limit {
+				page, err := repo.Search(ctx, u, q)
+				require.NoError(t, err)
+				found = append(found, titles(page)...)
+			}
+			require.Len(t, found, 7)
+			require.Len(t, uniq(found), 7, "no duplicates across pages: %v", found)
+		})
 	}
-	require.Len(t, found, 7)
-	require.Len(t, uniq(found), 7, "no duplicates across pages: %v", found)
 }
 
 func uniq(in []string) map[string]struct{} {

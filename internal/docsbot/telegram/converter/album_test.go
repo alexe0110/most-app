@@ -54,8 +54,7 @@ func TestConvertAlbum_shuffledPhotosMakeOnePDFInOrder(t *testing.T) {
 	require.Len(t, h.docs, 1, "one PDF")
 	require.Contains(t, string(h.docs[0].data), "/Count 4")
 	require.True(t, strings.HasPrefix(h.docs[0].filename, "Скан "))
-	require.Empty(t, h.repo.Docs, "the album's pending documents are dropped")
-	require.NotNil(t, resultToken.FindStringSubmatch(h.docMarkups[0]), "the PDF can be saved")
+	require.Len(t, h.repo.Docs, 5, "the photos wait on, and so does the PDF")
 	require.Equal(t, "Готово: 4 страницы.", h.docs[0].caption)
 	require.Equal(t, []docsbot.Event{{User: docsbottest.TestUserID, Name: docsbot.EventConvertDone,
 		Props: docsbot.EventProps{Operation: docsbot.ConvertAlbumPDF, Entry: docsbot.ConvertFromDocument}}}, h.repo.Events)
@@ -81,14 +80,16 @@ func TestConvertAlbum_saveOneByOneShowsGroupPicker(t *testing.T) {
 	}
 }
 
+// A saved PDF replaces the photos it was made of and no others: not a photo that came
+// late, nor the ones that got a category of their own.
 func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 	tests := []struct {
 		name     string
 		save     bool
 		wantDocs int
 	}{
-		{"a late photo remains pending", false, 1},
-		{"a category chosen after the PDF offer preserves the originals", true, 3},
+		{"a late photo remains pending", false, 2},
+		{"a category chosen after the PDF offer preserves the originals", true, 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,6 +115,8 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 
 			require.Len(t, h.docs, 1)
 			require.Equal(t, []string{"img01", "img02"}, h.downloads)
+			require.Len(t, h.repo.Docs, 4)
+			h.bot.ProcessUpdate(ctx, callbackOn("d:cat:"+string(storedPDF(t, h).ID)+":work", 6))
 			require.Len(t, h.repo.Docs, tt.wantDocs)
 			late, err := h.repo.DocumentByFileUniqueID(ctx, docsbottest.TestUserID, "u03")
 			require.NoError(t, err)
@@ -129,7 +132,7 @@ func TestConvertAlbum_discardsOnlyOfferedPendingOriginals(t *testing.T) {
 				h.bot.ProcessUpdate(ctx, callbackOn(category, 5))
 
 				require.Contains(t, h.events, "edit:5:Этого документа уже нет.")
-				require.Len(t, h.repo.Docs, 1)
+				require.Len(t, h.repo.Docs, 2)
 				require.Equal(t, late, h.repo.Docs[late.ID])
 			}
 		})

@@ -55,9 +55,6 @@ func (v cardView) keyboard() *models.InlineKeyboardMarkup {
 	} else {
 		rows = append(rows, []models.InlineKeyboardButton{more})
 	}
-	if folder, ok := folderButton(v.card.Chosen, v.card.CategoryFolderID); ok {
-		rows = append(rows, []models.InlineKeyboardButton{folder})
-	}
 	if back := backFromOrig(v.orig); back != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: btnToList, CallbackData: back}})
 	}
@@ -77,7 +74,7 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 		if v.status != "" {
 			btn.CallbackData = docCB(actRetryBatch, "", string(v.status))
 		}
-		return btn, doc.UploadRetryable() && v.card.CanUpload
+		return btn, doc.UploadRetryable(v.card.Chosen) && v.card.CanUpload
 	case !doc.InDrive() || v.card.OtherAccount || v.card.Unverified:
 		return models.InlineKeyboardButton{}, false
 	case doc.SyncStatus == docsbot.SyncMissing:
@@ -86,8 +83,7 @@ func (v cardView) fixButton() (models.InlineKeyboardButton, bool) {
 		return models.InlineKeyboardButton{Text: btnReconnect, URL: v.reconnectURL}, v.reconnectURL != "" && v.canReconnect()
 	}
 	btn := models.InlineKeyboardButton{Text: btnRetrySync, CallbackData: docCB(actRetrySync, doc.ID)}
-	return btn, doc.SyncStatus == docsbot.SyncFailed &&
-		doc.SyncReason != docsbot.SyncReasonManual && doc.SyncReason != docsbot.SyncReasonUncertain
+	return btn, doc.SyncRetryable()
 }
 
 // copyElsewhere reports a copy in another cloud than the chosen one.

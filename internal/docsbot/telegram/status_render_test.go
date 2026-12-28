@@ -45,9 +45,9 @@ func TestRenderStatusMessage_single(t *testing.T) {
 	}{
 		{"queued", func(*docsbot.Document) {}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle}, "",
 			head + "☁️ Загружаю на Google Диск…", [][]string{{"📤 Прислать файл"}, {btnCardMore}}},
-		{"uploaded, the folder is known", func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupBackedUp },
+		{"uploaded: the link to the file is enough", func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupBackedUp },
 			docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Account: "a", FolderByCat: folders}, "",
-			head + "☁️ Telegram · Google Диск", [][]string{{"📤 Прислать файл"}, {"Google Диск", btnCardMore}, {"📁 " + googleFolderBtn()}}},
+			head + "☁️ Telegram · Google Диск", [][]string{{"📤 Прислать файл"}, {"Google Диск", btnCardMore}}},
 		{"failed", func(d *docsbot.Document) {
 			d.BackupStatus, d.BackupReason, d.BackupProvider, d.RemoteID = docsbot.BackupFailed, docsbot.BackupReasonQuota, "", ""
 		}, docsbot.StatusView{Chosen: docsbot.ProviderGoogle, Active: true, Account: "a"}, "",
@@ -407,7 +407,8 @@ func TestRenderStatusMessage_fitsTelegramLimit(t *testing.T) {
 	}
 	everyTrouble := slices.Clone(uploaded)
 	for _, tt := range troubleCases() {
-		if tt.chosen == "" {
+		// An unknown outcome is Yandex's alone, whatever cloud is chosen now.
+		if tt.chosen == "" || tt.doc.BackupReason == docsbot.BackupReasonManual {
 			doc := tt.doc
 			doc.Title = hostile
 			everyTrouble = append(everyTrouble, batchOf(30, doc)...)
@@ -426,7 +427,7 @@ func TestRenderStatusMessage_fitsTelegramLimit(t *testing.T) {
 			[]string{"На Google Диске — 480 из 980", "<b>Не загрузил 500 документов</b>\n• Акт приёмки", "\nи ещё ", reason, "Работа</a> · 40"}, 500},
 		{"every reason at once", everyTrouble,
 			[]string{"На Google Диске — 480 из", reason, "/settings", "Загрузка не завершилась", "Возможно, копия уже там", "Файла нет на Google Диске:",
-				"Файлы больше 20", "Аккаунт копии не проверен:", "Копия в другом аккаунте:", "Копия в другом облаке:", "\nи ещё "}, 150},
+				"Файлы больше 20", "Аккаунт копии не проверен:", "Копия в другом аккаунте:", "Копия в другом облаке:", "\nи ещё "}, 180},
 		{"still running", append(append(slices.Clone(uploaded), failed(30, "Акт")...), batchDoc("p", docsbot.CatWork, docsbot.BackupPending, "")),
 			[]string{"Загрузил 480 из 511", strings.Repeat("• Акт\n", 30) + reason}, 30},
 	}

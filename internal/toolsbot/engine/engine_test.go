@@ -111,6 +111,7 @@ func TestDomainErr(t *testing.T) {
 		convert.ErrPDFTooLarge:       toolsbot.ErrFileTooLarge,
 		convert.ErrPDFTooManyPages:   toolsbot.ErrTooManyPages,
 		convert.ErrPDFInvalid:        toolsbot.ErrUnreadable,
+		convert.ErrPDFRestricted:     toolsbot.ErrRestricted,
 		convert.ErrUnreadable:        toolsbot.ErrUnreadable,
 		convert.ErrUnsupportedFormat: toolsbot.ErrUnsupported,
 		convert.ErrEncrypted:         toolsbot.ErrEncrypted,
@@ -163,8 +164,15 @@ func TestConverter_pdf(t *testing.T) {
 			counted, err := Converter{}.PageCount(t.Context(), got.Data)
 			require.NoError(t, err)
 			require.Equal(t, tt.pages, counted)
+			require.False(t, got.SignatureLost)
 		})
 	}
+}
+
+func TestConverter_signatureLost(t *testing.T) {
+	got, err := Converter{}.Rotate(t.Context(), fixture(t, "pdf_active.pdf"), 90)
+	require.NoError(t, err)
+	require.True(t, got.SignatureLost)
 }
 
 func TestConverter_metadata(t *testing.T) {

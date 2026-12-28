@@ -34,7 +34,7 @@ func TestIncomingFile(t *testing.T) {
 			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", FileSize: 7, MIME: "application/pdf"},
 		},
 		{
-			name: "document file name loses its extension",
+			name: "document file name loses the extension its type gives back",
 			msg: &models.Message{Document: &models.Document{
 				FileID: "d", FileUniqueID: "ud", FileName: "scan.pdf", FileSize: 99, MimeType: "application/pdf",
 			}},
@@ -58,14 +58,14 @@ func TestIncomingFile(t *testing.T) {
 			msg: &models.Message{Caption: "\n  \n  Договор аренды  \nвторая строка", Document: &models.Document{
 				FileID: "d", FileUniqueID: "ud", FileName: "scan.pdf",
 			}},
-			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "Договор аренды"},
+			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "Договор аренды.pdf"}, // no type: only the name tells it
 		},
 		{
 			name: "whitespace-only caption falls back to the file name",
 			msg: &models.Message{Caption: " \n\t ", Document: &models.Document{
 				FileID: "d", FileUniqueID: "ud", FileName: "scan.pdf",
 			}},
-			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "scan"},
+			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "scan.pdf"},
 		},
 		{
 			name: "photo multi-line caption: first line only",
@@ -82,7 +82,7 @@ func TestIncomingFile(t *testing.T) {
 			msg: &models.Message{Caption: "\u200b\u200b", Document: &models.Document{
 				FileID: "d", FileUniqueID: "ud", FileName: "scan.pdf",
 			}},
-			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "scan"},
+			want: docsbot.IncomingFile{UserID: "u", Kind: docsbot.KindDocument, FileID: "d", FileUniqueID: "ud", Title: "scan.pdf"},
 		},
 		{
 			name: "document caption used when no file name",

@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/platform/emoji"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 // Texts shared with the external tests: they assert on the same constants the bot
@@ -90,7 +92,7 @@ const (
 	TextConnectIntro         = textConnectIntro
 	TextConnectLater         = textConnectLater
 	TextDeletedRemoteKept    = textDeletedRemoteKept
-	TextDeleteExpired        = textDeleteExpired
+	TextDeleteNotAsked       = textDeleteNotAsked
 	TextDeleteWrongWord      = textDeleteWrongWord
 	TextFoundTitle           = textFoundTitle
 	TextFoundMore            = textFoundMore
@@ -141,6 +143,14 @@ var (
 	IconChatID = emoji.Chat.On(models.InlineKeyboardButton{}).IconCustomEmojiID
 	TagBell    = emoji.Bell.Tag()
 )
+
+// WithWayBackClock sets the clock of what «К списку» needs.
+func WithWayBackClock(now func() time.Time) Option {
+	return func(d *docs) {
+		d.origins = tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, now)
+		d.searches = tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, now)
+	}
+}
 
 // Glyphs is a screen's text with ordinary emoji in place of the custom ones.
 func Glyphs(text string) string { return glyphs(text) }

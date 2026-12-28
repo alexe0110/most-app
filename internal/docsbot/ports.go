@@ -14,7 +14,10 @@ type Repo interface {
 	// limits, in one transaction under the owner's row lock, so parallel sends
 	// of one user are decided one at a time. A file the user already has is
 	// AdmissionDuplicate with that document, whatever the limits; otherwise
-	// limits.Verdict decides. ErrNotFound if the user has no active row.
+	// limits.Verdict decides. If that document is still pending, its wait for a
+	// category starts over (CreatedAt), and a file of an album moves it to that
+	// album, along with whatever was pending in the album it had before.
+	// ErrNotFound if the user has no active row.
 	Admit(ctx context.Context, in IncomingFile, limits IntakeLimits) (Admission, error)
 	// DocumentByFileUniqueID returns the user's document for this Telegram
 	// file, or ErrNotFound.
@@ -26,9 +29,10 @@ type Repo interface {
 	// DeletePendingAlbumDocuments removes only the specified pending originals
 	// in the user's album and returns the number removed.
 	DeletePendingAlbumDocuments(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error)
-	// NumberPendingAlbum retitles the user's still-pending documents of one album to
-	// "base (1)", "base (2)", ... in arrival order, in one statement.
-	NumberPendingAlbum(ctx context.Context, user UserID, group, base string) error
+	// NumberPendingAlbum retitles those of the ordered documents that are still
+	// pending in the user's album to "base (1)", "base (2)", ... and their
+	// extension, in one statement.
+	NumberPendingAlbum(ctx context.Context, user UserID, group, base string, ordered []AlbumPart) error
 	// PurgeStalePending deletes every user's pending documents created before
 	// olderThan and returns how many were removed.
 	PurgeStalePending(ctx context.Context, olderThan time.Time) (int, error)
@@ -43,6 +47,9 @@ type Repo interface {
 	ReserveIndependent(ctx context.Context, user UserID, id DocumentID, attempt IndependentReservation) (bool, error)
 	// FinishIndependent records the definitive result only for that reservation.
 	FinishIndependent(ctx context.Context, user UserID, id DocumentID, result IndependentResult) error
+	// ReleaseIndependent queues the upload again and forgets that reservation:
+	// nothing was stored at its locator.
+	ReleaseIndependent(ctx context.Context, user UserID, id DocumentID, locator string) error
 	// CountSaved counts the user's saved documents.
 	CountSaved(ctx context.Context, user UserID) (int, error)
 	CategoryCounts(ctx context.Context, user UserID) ([]CategoryCount, error)
@@ -73,17 +80,17 @@ type Repo interface {
 	// or the connection the check ran under got a new consent, so a stale check
 	// never overwrites newer state.
 	TransitionSyncStatus(ctx context.Context, user UserID, id DocumentID, change SyncTransition) (bool, error)
-	// BackupStatusCounts returns the user's saved-document counts grouped by
-	// backup_status, backup_provider and the account of the copy.
+	// BackupStatusCounts returns the user's saved-document counts grouped by the
+	// state of the upload and of the copy (BackupStatusCount).
 	BackupStatusCounts(ctx context.Context, user UserID) ([]BackupStatusCount, error)
 	// SavedForExport lists up to limit of the user's saved documents after the
 	// cursor, ordered by (CreatedAt, ID), to resend from Telegram.
 	SavedForExport(ctx context.Context, user UserID, after ExportCursor, limit int) ([]Document, error)
 	// CountSavedAfter counts the user's saved documents after the cursor.
 	CountSavedAfter(ctx context.Context, user UserID, after ExportCursor) (int, error)
-	// CopiesToCheck lists up to q.Limit of the user's saved documents with a
-	// recorded copy in q.Provider (including independent copies) not known to be in
-	// another account than q.Account, after q.After, ordered by (CreatedAt, ID).
+	// CopiesToCheck lists up to q.Limit of the user's saved documents backed up to
+	// q.Provider, not known to be in another account than q.Account, after q.After,
+	// ordered by (CreatedAt, ID). Separate copies on Yandex Disk are not among them.
 	CopiesToCheck(ctx context.Context, user UserID, q CopyQuery) ([]Document, error)
 	// CountCopiesToCheck counts the documents CopiesToCheck goes through: all
 	// of them, and those after q.After.
@@ -126,22 +133,40 @@ type CopyQuery struct {
 	Limit    int
 }
 
-// BackupStatusCount is the number of saved documents in one backup_status,
-// backup_provider and copy account; Provider is "" for documents never placed
-// in a cloud, Account "" for copies not verified.
+// AlbumPart is a document of an album that gets a numbered title.
+type AlbumPart struct {
+	ID  DocumentID
+	Ext string // ends the title; "" for none
+}
+
+// BackupStatusCount is the number of saved documents that share the state of
+// the upload and of the copy; Provider is "" for documents never placed in a
+// cloud, Account "" for copies not verified.
 type BackupStatusCount struct {
-	Status   BackupStatus
-	Reason   BackupReason
-	Provider Provider
-	Account  AccountKey
-	Count    int
+	Status     BackupStatus
+	Reason     BackupReason
+	Provider   Provider
+	Account    AccountKey
+	Sync       SyncStatus
+	SyncReason string
+	Count      int
+}
+
+// document is any of the counted documents, as far as its copy goes.
+func (c BackupStatusCount) document() Document {
+	return Document{
+		BackupStatus: c.Status, BackupReason: c.Reason, BackupProvider: c.Provider, BackupAccount: c.Account,
+		SyncStatus: c.Sync, SyncReason: c.SyncReason,
+	}
 }
 
 // Storage stores files in one cloud. Whether the user's connection to it works
 // is part of Repo.CloudBinding.
 type Storage interface {
 	// Upload stores the document's bytes on the user's cloud storage. A revoked grant
-	// returns ErrStorageRevoked.
+	// returns ErrStorageRevoked. ErrUploadUnclear means the file may be there, any
+	// other error that nothing was stored. A repeat finds the file by DocID and
+	// makes no second one, provided the cloud lists it by then (FindOnly).
 	Upload(ctx context.Context, user UserID, in StorageUpload) (RemoteFile, error)
 	// Revoke best-effort revokes the user's storage access at the provider and marks the
 	// integration revoked locally. The adapter guarantees the local revoke even if
@@ -162,8 +187,8 @@ type Storage interface {
 	// placement in the same operation returns the verified locator.
 	Replace(ctx context.Context, user UserID, r Replacement) (ReplacementResult, error)
 	// Owner returns the account key of the remote file's owner, as the current
-	// connection sees it. A missing or trashed file is ErrRemoteMissing; a cloud
-	// that cannot tell returns ErrStorageManual.
+	// connection sees it. A missing file is ErrRemoteMissing, one in the trash
+	// ErrRemoteTrashed; a cloud that cannot tell returns ErrStorageManual.
 	Owner(ctx context.Context, user UserID, file RemoteRef) (AccountKey, error)
 }
 
@@ -218,15 +243,16 @@ type ReplacementResult struct {
 
 // StorageUpload is a file to copy to the user's cloud storage.
 type StorageUpload struct {
-	// Reconcile permits only lookup of an already-created copy after a lost outcome.
-	Reconcile bool
-	Category  Category
-	Name      string
-	MIME      string
-	Data      []byte
-	DocID     string // stable document id the adapter stores with the remote file for idempotent re-upload
+	Category Category
+	Name     string
+	MIME     string
+	Data     []byte
+	DocID    string // stable document id the adapter stores with the remote file for idempotent re-upload
 	// Account is the connection's account, which scopes the folder cache ("" skips it).
 	Account AccountKey
+	// FindOnly takes only a file that an earlier upload has left: nothing is sent,
+	// and without one the answer is ErrUploadSettling.
+	FindOnly bool
 }
 
 // RemoteFile is a stored remote file.
@@ -241,10 +267,20 @@ type PreparedUpload struct {
 	Href string
 }
 
-// IndependentStorage prepares a non-overwriting copy for a durable reservation.
+// IndependentStorage makes a copy that never overwrites a file, at a path that
+// is durably reserved before the file is sent.
 type IndependentStorage interface {
+	// PrepareUpload sends no file. ErrStorageManual means a previous copy may exist.
 	PrepareUpload(context.Context, UserID, StorageUpload) (PreparedUpload, error)
-	PutIndependent(context.Context, PreparedUpload, StorageUpload) error
+	// PutIndependent sends the file. ErrIndependentCopy means it is stored,
+	// ErrUploadRefused and ErrStorageFull that it is not; after any other error
+	// that is not known.
+	PutIndependent(context.Context, UserID, PreparedUpload, StorageUpload) error
+	// ResumeIndependent looks for the file at the reserved locator after an
+	// unknown result and sends it there again if there is none.
+	// ErrIndependentCopy means it is stored, ErrStorageManual that another file is
+	// in its place; after any other error the result is still not known.
+	ResumeIndependent(ctx context.Context, user UserID, locator string, in StorageUpload) error
 }
 
 // IndependentReservation identifies the document snapshot used for preparation.
@@ -295,16 +331,18 @@ type Uploads interface {
 	RequeueUpload(ctx context.Context, user UserID, id DocumentID) error
 	// RetryUpload moves a failed document to pending and queues its upload in the
 	// same transaction; a backed-up document whose remote file is missing is
-	// taken too and loses its file id. queued is false, changing nothing, for any
+	// taken too and loses its file id. One of unknown outcome goes to uploading,
+	// and only while the connection ctx expects is to Google Drive
+	// (Document.UploadRetryable). queued is false, changing nothing, for any
 	// other state or a foreign document. With card set, the same transaction also
 	// opens a single status message there and moves the document to it, so that
 	// the outcome redraws the card; a document of a status message where another
 	// upload is still running (UploadsRunning) stays in it.
 	RetryUpload(ctx context.Context, user UserID, id DocumentID, card CardMessage) (queued bool, err error)
-	// StartGroupedUpload, in one transaction, moves the documents g.Claim picks to
-	// pending, opens a transfer status message on g's Telegram message, attaches
-	// them to it and queues their uploads. ok is false, changing nothing, when no
-	// document qualifies. Concurrent callers never take the same document.
+	// StartGroupedUpload, in one transaction, takes the documents g.Claim picks as
+	// RetryUpload does, opens a transfer status message on g's Telegram message,
+	// attaches them to it and queues their uploads. ok is false, changing nothing,
+	// when no document qualifies. Concurrent callers never take the same document.
 	StartGroupedUpload(ctx context.Context, g GroupedUpload) (id StatusMessageID, ok bool, err error)
 }
 

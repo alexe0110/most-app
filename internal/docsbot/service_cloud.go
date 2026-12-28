@@ -37,9 +37,12 @@ func (e *ownerLookupError) Unwrap() error { return e.error }
 // binding's account. owner is that account's key, own whether it is the
 // binding's. A connection whose account is not known yet is read once more:
 // the lookup itself refreshed the token, which learns a Google account. A
-// missing file gives no proof of ownership.
+// missing file gives no proof of ownership; one in the trash is ErrRemoteTrashed.
 func (s *Service) ownerProof(ctx context.Context, user UserID, b Binding, storage Storage, file RemoteRef) (owner AccountKey, own bool, err error) {
 	owner, err = storage.Owner(ctx, user, file)
+	if errors.Is(err, ErrRemoteTrashed) {
+		return "", false, ErrRemoteTrashed
+	}
 	if errors.Is(err, ErrRemoteMissing) {
 		return "", false, ErrAccountUnknown
 	}
@@ -70,6 +73,9 @@ func (s *Service) ownerProof(ctx context.Context, user UserID, b Binding, storag
 func (s *Service) proveCopy(ctx context.Context, user UserID, b Binding, storage Storage, doc Document) (own bool, err error) {
 	ref := RemoteRef{DocID: doc.ID, RemoteID: doc.RemoteID}
 	owner, own, err := s.ownerProof(ctx, user, b, storage, ref)
+	if errors.Is(err, ErrRemoteTrashed) {
+		return false, ErrAccountUnknown // gone for the document, like a missing file
+	}
 	if err != nil {
 		return false, err
 	}

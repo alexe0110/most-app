@@ -56,7 +56,11 @@ func manualEditNote(doc docsbot.Document) string {
 	if !doc.BackupReason.Manual() {
 		return ""
 	}
-	return fmt.Sprintf(textIndependentEdit, cloudOf(docCloud(doc, "")).Loc)
+	note := textManualCopyEdit
+	if doc.BackupReason == docsbot.BackupReasonIndependent {
+		note = textSeparateCopyKept
+	}
+	return fmt.Sprintf(note, cloudOf(docCloud(doc, "")).Loc)
 }
 
 // loadCard loads the card a handler needs. It reports false when the handler must
@@ -206,8 +210,39 @@ func (d *docs) restoreCard(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 
 // showCard puts a document's card on a message, with note (HTML) under it unless
 // empty, and keeps where the card was opened from for longer. On the document's
-// own live status message the card stays that status, with its retry and folder.
+// own live status message the card stays that status, with its retry. A card that
+// says the copy is being updated is noted for the worker, which redraws it then.
 func (d *docs) showCard(ctx context.Context, b *bot.Bot, at originKey, card docsbot.Card, note string) {
+	syncing := noteCard(d.updating, at, card.Doc)
+	d.drawCard(ctx, b, at, card, note)
+	if syncing {
+		d.settleCard(ctx, b, card.Doc.UserID, card.Doc.ID, at)
+	}
+}
+
+// settleCard redraws a card just drawn as being updated if that is over. The
+// worker stores the outcome before it looks for the card: one that came before
+// the drawing is stored by now, and a later one finds the card noted.
+func (d *docs) settleCard(ctx context.Context, b *bot.Bot, user docsbot.UserID, id docsbot.DocumentID, at originKey) {
+	card, err := d.svc.Card(ctx, user, id)
+	if errors.Is(err, docsbot.ErrNotFound) {
+		return // deleted from another message
+	}
+	if err != nil {
+		d.log.WarnContext(ctx, "load card again", "err", err, "user_id", user, "doc_id", id)
+		return
+	}
+	if card.Doc.Syncing() || !isNoted(d.updating, id, at) {
+		return
+	}
+	d.drawCard(ctx, b, at, card, "")
+	if !isNoted(d.updating, id, at) {
+		dropRenamesOn(d.renames, at.chat, at.msg) // as in SyncDone: the card may have covered a prompt
+	}
+}
+
+// drawCard is showCard without the wait for a sync; the caller notes the card.
+func (d *docs) drawCard(ctx context.Context, b *bot.Bot, at originKey, card docsbot.Card, note string) {
 	v := cardView{card: card, orig: d.origin(at.chat, at.msg)}
 	if view, ok := d.statusAt(ctx, at, card.Doc); ok {
 		v.card, v.status = view.Card(card.Doc), view.Message.ID
@@ -216,8 +251,11 @@ func (d *docs) showCard(ctx context.Context, b *bot.Bot, at originKey, card docs
 	if note != "" {
 		text += "\n\n" + note
 	}
-	d.out(b).Edit(ctx, at.chat, at.msg, text, d.cardKeyboard(ctx, v))
+	d.out(b).editNoted(ctx, at, text, d.cardKeyboard(ctx, v))
 	d.origins.Set(at, v.orig)
+	if q, ok := d.searches.Get(at); ok {
+		d.searches.Set(at, q) // «К списку» to a search needs its query for as long
+	}
 }
 
 // statusAt is the status message of the document if it is the message at and

@@ -27,6 +27,7 @@ func TestOutcomeOf(t *testing.T) {
 		{toolsbot.ErrNothingToClean, toolsbot.OutcomeNothingToClean},
 		{toolsbot.ErrEncrypted, toolsbot.OutcomeEncrypted},
 		{toolsbot.ErrOwnerPassword, toolsbot.OutcomeEncrypted},
+		{toolsbot.ErrRestricted, toolsbot.OutcomeEncrypted},
 		{toolsbot.ErrSigned, toolsbot.OutcomeSigned},
 		{toolsbot.ErrCleanFailed, toolsbot.OutcomeCleanFailed},
 		{toolsbot.ErrStillDirty, toolsbot.OutcomeStillDirty},

@@ -20,10 +20,13 @@ import (
 // as a real adapter does.
 type copyCloud struct {
 	docsbottest.FakeStorage
-	mu     sync.Mutex
-	gone   map[string]bool
-	errs   map[string]error
-	owner  docsbot.AccountKey
+	mu    sync.Mutex
+	gone  map[string]bool
+	errs  map[string]error
+	owner docsbot.AccountKey
+	// names are the names of the files, by remote id. As on Yandex Disk, a file asked
+	// for under another name is not recognized.
+	names  map[string]string
 	calls  []string
 	onCall func(ctx context.Context, n int)
 }
@@ -45,6 +48,9 @@ func (c *copyCloud) lookup(ctx context.Context, op, remoteID string) error {
 func (c *copyCloud) FileExists(ctx context.Context, _ docsbot.UserID, p docsbot.Placement) (bool, error) {
 	if err := c.lookup(ctx, "exists", p.RemoteID); err != nil {
 		return false, err
+	}
+	if name, ok := c.names[p.RemoteID]; ok && name != p.Name {
+		return false, docsbot.ErrStorageManual
 	}
 	return !c.gone[p.RemoteID], nil
 }
@@ -166,9 +172,9 @@ func TestService_CheckCopies(t *testing.T) {
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, false},
 		{"a second press on a Yandex copy of an unknown account is still skipped, never a past result", yandex, 2, unverified, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Skipped: 2, Total: 2}, nil, map[int]docsbot.SyncStatus{0: docsbot.SyncOK, 1: docsbot.SyncOK}, true},
-		{"independent Yandex copies count without a lookup", yandex, 1, func(_ int, d *docsbot.Document) {
+		{"separate Yandex copies are never checked, so there is nothing to check", yandex, 2, func(_ int, d *docsbot.Document) {
 			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, docsbot.BackupReasonIndependent
-		}, &copyCloud{}, docsbot.CopyCheck{Skipped: 1, Total: 1}, nil, nil, false},
+		}, &copyCloud{}, docsbot.CopyCheck{}, nil, nil, false},
 		{"a Yandex copy of the account is checked", yandex, 1, nil, &copyCloud{gone: map[string]bool{"r0": true}},
 			docsbot.CopyCheck{Missing: 1, Total: 1}, []string{"exists:r0"}, map[int]docsbot.SyncStatus{0: docsbot.SyncMissing}, false},
 		{"a Google copy of an unknown account is proven by its owner, as on the card", google, 1, unverified, &copyCloud{},
@@ -215,6 +221,37 @@ func TestService_CheckCopies_googleOwnerIsRecorded(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, docsbottest.AccountA, e.repo.Docs[doc.ID].BackupAccount, "proved like OpenCard does")
+}
+
+// A copy on Yandex Disk keeps the name it was uploaded under, and the bot did not give
+// all of them the extension it gives now. Such a copy is in its place all the same.
+func TestService_CheckCopies_yandexCopyUnderItsFormerName(t *testing.T) {
+	const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	tests := []struct {
+		name, title, mime, file string
+		want                    docsbot.SyncStatus
+		lookups                 int
+	}{
+		{"the name of today", "Договор", docx, "Договор.docx", docsbot.SyncOK, 1},
+		{"no extension", "Договор", docx, "Договор", docsbot.SyncOK, 2},
+		{"a part of the title taken for an extension", "Акт v1.2a", "application/pdf", "Акт v1.pdf", docsbot.SyncOK, 2},
+		{"a rare spelling replaced", "Скан.jfif", "image/jpeg", "Скан.jpg", docsbot.SyncOK, 2},
+		{"another name", "Договор", docx, "Договор.doc", docsbot.SyncFailed, 2},
+		{"another name of a type that has kept its extension", "Договор", "application/pdf", "Акт.pdf", docsbot.SyncFailed, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newCheckEnv(t, docsbot.ProviderYandex, &copyCloud{names: map[string]string{"r0": tt.file}})
+			doc := e.seed(1, func(_ int, d *docsbot.Document) { d.Title, d.MIME, d.Kind = tt.title, tt.mime, docsbot.KindDocument })[0]
+
+			card, err := e.svc.OpenCard(t.Context(), user, doc.ID)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, card.Doc.SyncStatus)
+			require.Equal(t, tt.want, e.repo.Docs[doc.ID].SyncStatus)
+			require.Len(t, e.cloud.Calls(), tt.lookups)
+		})
+	}
 }
 
 func TestService_CheckCopies_continuesFromTheCursor(t *testing.T) {

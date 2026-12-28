@@ -26,6 +26,9 @@ func (d *docs) deliverExport(ctx context.Context, b *bot.Bot, chatID int64, docs
 			p.after = p.skip
 			p.skip = docsbot.ExportCursor{}
 			p.skipped++
+			if len(p.skippedTitles) < exportNames {
+				p.skippedTitles = append(slices.Clip(p.skippedTitles), batch[0].Title) // earlier copies of p keep theirs
+			}
 			p.pending--
 			continue
 		}
@@ -46,7 +49,7 @@ func (d *docs) deliverExport(ctx context.Context, b *bot.Bot, chatID int64, docs
 		if err != nil {
 			p.partial = true
 			if errors.Is(err, bot.ErrorBadRequest) {
-				p.failed = cursorFor(batch[n])
+				p.failed, p.failedTitle = cursorFor(batch[n]), batch[n].Title
 				if !p.skip.IsZero() {
 					// An earlier document now blocks the selected one. Let the
 					// user decide about that document before selecting another skip.

@@ -86,7 +86,8 @@ func (h *handlers) showCount(ctx context.Context, b *bot.Bot, t task, n int, to 
 		after.step, note = stepMenu, textOnePage
 		only, ops := t.draft.files[0], h.Svc.Operations()
 		only.pages = n
-		if useless = len(choicesFor([]source{only}, ops)) == 0 && !together(ops, kindPDF); useless {
+		joinable := !t.draft.tried && together(ops, kindPDF)
+		if useless = len(choicesFor([]source{only}, ops)) == 0 && !joinable; useless {
 			after = next{phase: phaseDone}
 		}
 	}

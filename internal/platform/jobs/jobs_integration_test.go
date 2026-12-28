@@ -249,11 +249,31 @@ func TestClient_restartDoesNotLoseJobs(t *testing.T) {
 	}
 }
 
-// TestPurgeUsers covers: purge_users deletes a soft-deleted user and cascades
-// to its documents, while leaving other users and their documents intact.
+// runPeriodic starts a process with one periodic job, waits for the run its start
+// schedules, not for the interval, and stops it.
+func runPeriodic(t *testing.T, pool *pgxpool.Pool, kind string, register func(*river.Workers, *pgxpool.Pool, *slog.Logger) *river.PeriodicJob) {
+	t.Helper()
+	runs := func() int {
+		return countRows(t, pool, `select count(*) from river_job where kind = $1 and state = 'completed'`, kind)
+	}
+	before := runs()
+	workers := river.NewWorkers()
+	queue, err := jobs.New(pool, discardLog(), workers, nil, register(workers, pool, discardLog()))
+	require.NoError(t, err)
+	require.NoError(t, queue.Start(t.Context()))
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, queue.Stop(stopCtx))
+	}()
+	require.Eventually(t, func() bool { return runs() == before+1 }, 20*time.Second, 50*time.Millisecond, "%s runs on start", kind)
+}
+
+// TestPurgeUsers covers: purge_users, run by its own schedule as a process starts,
+// deletes a soft-deleted user and cascades to its documents, while leaving other
+// users and their documents intact. The next start changes nothing.
 func TestPurgeUsers(t *testing.T) {
 	pool := dbtest.New(t)
-	ctx := t.Context()
 
 	keptID := insertUser(t, pool, 1, false)
 	delID := insertUser(t, pool, 2, true)
@@ -267,28 +287,11 @@ func TestPurgeUsers(t *testing.T) {
 	insertFeedback(t, pool, keptID, 1, "181 days")
 	insertFeedback(t, pool, keptID, 2, "179 days")
 
-	workers := river.NewWorkers()
-	purge := jobs.RegisterPurgeUsers(workers, pool, discardLog())
-	queue, err := jobs.New(pool, discardLog(), workers, nil, purge)
-	require.NoError(t, err)
-	require.NoError(t, queue.Start(ctx))
-	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		require.NoError(t, queue.Stop(stopCtx))
-	})
+	for range 2 {
+		runPeriodic(t, pool, jobs.PurgeUsersArgs{}.Kind(), jobs.RegisterPurgeUsers)
+	}
 
-	_, err = queue.Insert(ctx, jobs.PurgeUsersArgs{}, nil)
-	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		var n int
-		if err := pool.QueryRow(ctx, `select count(*) from users where deleted_at is not null`).Scan(&n); err != nil {
-			return false
-		}
-		return n == 0
-	}, 10*time.Second, 100*time.Millisecond, "soft-deleted user must be purged")
-
+	require.Equal(t, 0, countRows(t, pool, `select count(*) from users where id = $1::uuid`, delID), "soft-deleted user must be purged")
 	require.Equal(t, 1, countRows(t, pool, `select count(*) from users where id = $1::uuid`, keptID), "kept user survives")
 	require.Equal(t, 1, countRows(t, pool, `select count(*) from documents where user_id = $1::uuid`, keptID), "kept user's document survives")
 	require.Equal(t, 0, countRows(t, pool, `select count(*) from documents where user_id = $1::uuid`, delID), "deleted user's document cascades")
@@ -453,8 +456,8 @@ func TestClient_extraQueueKeepsDefault(t *testing.T) {
 	}
 }
 
-// TestPurgeOAuthStates covers: purge_oauth_states removes expired states and
-// keeps fresh ones.
+// TestPurgeOAuthStates covers: purge_oauth_states, run by its own schedule as a
+// process starts, removes expired states and keeps fresh ones, however often it runs.
 func TestPurgeOAuthStates(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := t.Context()
@@ -467,22 +470,10 @@ func TestPurgeOAuthStates(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	workers := river.NewWorkers()
-	periodic := jobs.RegisterPurgeOAuthStates(workers, pool, discardLog())
-	queue, err := jobs.New(pool, discardLog(), workers, nil, periodic)
-	require.NoError(t, err)
-	require.NoError(t, queue.Start(ctx))
-	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		require.NoError(t, queue.Stop(stopCtx))
-	})
+	for range 2 {
+		runPeriodic(t, pool, jobs.PurgeOAuthStatesArgs{}.Kind(), jobs.RegisterPurgeOAuthStates)
+	}
 
-	_, err = queue.Insert(ctx, jobs.PurgeOAuthStatesArgs{}, nil)
-	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		return countRows(t, pool, `select count(*) from oauth_states where state = $1`, "expired") == 0
-	}, 10*time.Second, 100*time.Millisecond, "expired state must be purged")
+	require.Equal(t, 0, countRows(t, pool, `select count(*) from oauth_states where state = $1`, "expired"), "expired state must be purged")
 	require.Equal(t, 1, countRows(t, pool, `select count(*) from oauth_states where state = $1`, "fresh"), "fresh state stays")
 }

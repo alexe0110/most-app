@@ -66,14 +66,14 @@ func (s *Service) placement(ctx context.Context, userID, locator string, to Plac
 	if _, ok := locatorName(locator); !ok || !validSegment(to.FolderName) || !validSegment(to.Name) || to.DocID == "" {
 		return "", errUnverified
 	}
-	token, err := s.token(ctx, userID)
+	sess, err := s.session(ctx, userID)
 	if err != nil {
 		return "", err
 	}
-	err = s.checkWithToken(ctx, token, locator, to.DocID, want)
+	err = s.checkWithToken(ctx, sess, locator, to.DocID, want)
 	switch {
 	case errors.Is(err, ErrFileNotFound):
-		locator, err = s.findPrevious(ctx, token, to, want, false)
+		locator, err = s.findPrevious(ctx, sess, to, want, false)
 	case err != nil:
 		return "", err
 	}
@@ -90,19 +90,19 @@ func (s *Service) check(ctx context.Context, userID, locator, docID string, want
 	if _, ok := locatorName(locator); !ok || docID == "" {
 		return errUnverified
 	}
-	token, err := s.token(ctx, userID)
+	sess, err := s.session(ctx, userID)
 	if err != nil {
 		return err
 	}
-	return s.checkWithToken(ctx, token, locator, docID, want)
+	return s.checkWithToken(ctx, sess, locator, docID, want)
 }
 
-func (s *Service) checkWithToken(ctx context.Context, token, locator, docID string, want *content) error {
+func (s *Service) checkWithToken(ctx context.Context, sess *session, locator, docID string, want *content) error {
 	name, ok := locatorName(locator)
 	if !ok || docID == "" {
 		return errUnverified
 	}
-	r, err := s.meta(ctx, token, locator, ownershipFields)
+	r, err := s.meta(ctx, sess, locator, ownershipFields)
 	if err != nil {
 		return fileErr("yadisk read ownership", err)
 	}

@@ -62,6 +62,7 @@ type capture struct {
 	filesDown      bool                // sendDocument/sendPhoto fail with 400
 	messageFaults  []string            // see script
 	tries          []url.Values        // see attempts
+	ownIDs         bool                // every sendMessage gets the next id from sentMessageID on, see lastSentID
 }
 
 // faultDropped is a scripted fault: the connection closes without an answer.
@@ -311,7 +312,7 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
-			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":`+strconv.Itoa(sentMessageID)+`}}`)
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":`+strconv.Itoa(sent.lastSentID())+`}}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
@@ -326,8 +327,19 @@ func newBotClouds(t *testing.T, log *slog.Logger, storages docsbot.Storages, opt
 	return b, sent, repo
 }
 
-// sentMessageID is the message id the fake API gives every sent message.
+// sentMessageID is the message id the fake API gives every sent message, or with
+// ownIDs the first one.
 const sentMessageID = 777
+
+// lastSentID is the id of the message sent last.
+func (c *capture) lastSentID() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.ownIDs {
+		return sentMessageID
+	}
+	return sentMessageID + len(c.texts) - 1
+}
 
 // copiedMessageID is the message id the fake API gives the first copy made by copyMessage(s).
 const copiedMessageID = 901

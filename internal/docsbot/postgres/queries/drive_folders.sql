@@ -31,9 +31,14 @@ delete
 from drive_folders
 where user_id = @user_id;
 
--- name: HasDriveFolderReservation :one
-select exists(select 1 from drive_folders
-    where provider = 'google' and account_key = @account_key::text and category = @category)::boolean;
+-- name: DriveFolderReservationAge :one
+-- Seconds since a folder creation was last reserved in the account, by any of
+-- its users. The database clock on both sides: it also wrote created_at.
+select extract(epoch from now() - created_at)::double precision as seconds
+from drive_folders
+where provider = 'google' and account_key = @account_key::text and category = @category
+order by created_at desc
+limit 1;
 
 -- name: ClearDriveFolderReservation :exec
 delete from drive_folders

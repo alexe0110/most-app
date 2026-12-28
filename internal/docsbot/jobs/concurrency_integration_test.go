@@ -188,7 +188,7 @@ func TestUpload_twoClientsEditAndSweepWhileUploading(t *testing.T) {
 	storage.mu.Lock()
 	defer storage.mu.Unlock()
 	require.Equal(t, 1, storage.calls)
-	require.Equal(t, []string{"Новое"}, storage.names)
+	require.Equal(t, []string{"Новое.pdf"}, storage.names)
 	status, remote := backupState(t, pool, id)
 	require.Equal(t, "backed_up", status)
 	require.Equal(t, "drive-1", remote)
@@ -303,7 +303,7 @@ func TestStorageSync_otherUserProgressesWhileFirstBlocked(t *testing.T) {
 	require.Equal(t, []docsbot.UserID{docsbot.UserID(uid), e.user}, storage.users)
 }
 
-func TestStorageSync_restartWithInflightClaimRequiresManualRecovery(t *testing.T) {
+func TestStorageSync_restartFinishesInflightClaim(t *testing.T) {
 	storage := &cloudDrive{fakeDrive: fakeDrive{}}
 	e := setupSync(t, storage)
 	_, err := e.svc.Rename(t.Context(), e.user, e.id, "First rename")
@@ -327,9 +327,8 @@ func TestStorageSync_restartWithInflightClaimRequiresManualRecovery(t *testing.T
 	awaitQueueDrained(t, e.pool)
 	current, err := repo.DocumentByID(t.Context(), e.user, e.id)
 	require.NoError(t, err)
-	require.Equal(t, docsbot.SyncFailed, current.SyncStatus)
-	require.Equal(t, docsbot.SyncReasonUncertain, current.SyncReason)
-	require.Empty(t, storage.placed(), "recovery cannot repeat the uncertain remote write")
+	require.Equal(t, docsbot.SyncOK, current.SyncStatus)
+	require.Empty(t, current.SyncReason)
+	require.Equal(t, []string{"First rename.pdf"}, storage.placed(), "the new worker makes the change again")
 	require.Equal(t, 1, e.jobCount(t, "storage_sync", "completed"))
-	require.ErrorIs(t, e.svc.RetrySync(t.Context(), e.user, e.id), docsbot.ErrNotRetryable)
 }

@@ -64,6 +64,7 @@ func TestDocuments_numberPendingAlbum(t *testing.T) {
 	saved := albumDoc(t, repo, a, "g1", "p3")
 	mustSave(t, repo, a, saved.ID, docsbot.CatOther)
 	p4 := albumDoc(t, repo, a, "g1", "p4")
+	unlisted := albumDoc(t, repo, a, "g1", "p5")
 	other := albumDoc(t, repo, a, "g2", "q1")
 	foreign := albumDoc(t, repo, b, "g1", "foreign")
 	titleOf := func(user docsbot.UserID, id docsbot.DocumentID) string {
@@ -74,11 +75,13 @@ func TestDocuments_numberPendingAlbum(t *testing.T) {
 	}
 	savedTitle := titleOf(a, saved.ID)
 
-	require.NoError(t, repo.NumberPendingAlbum(ctx, a, "g1", "Отпуск"))
+	ordered := []docsbot.AlbumPart{{ID: p4.ID}, {ID: other.ID, Ext: ".gz"}, {ID: saved.ID}, {ID: p1.ID, Ext: ".p7s"}, {ID: foreign.ID}, {ID: p2.ID}}
+	require.NoError(t, repo.NumberPendingAlbum(ctx, a, "g1", "Отпуск", ordered))
 
-	require.Equal(t, "Отпуск (1)", titleOf(a, p1.ID), "arrival order")
-	require.Equal(t, "Отпуск (2)", titleOf(a, p2.ID))
-	require.Equal(t, "Отпуск (3)", titleOf(a, p4.ID), "numbers skip the saved document")
+	require.Equal(t, "Отпуск (1)", titleOf(a, p4.ID), "the given order, not the arrival one")
+	require.Equal(t, "Отпуск (2).p7s", titleOf(a, p1.ID), "numbers skip what is not pending in this album")
+	require.Equal(t, "Отпуск (3)", titleOf(a, p2.ID))
+	require.Empty(t, titleOf(a, unlisted.ID), "a document of the album that is not listed keeps its title")
 	require.Equal(t, savedTitle, titleOf(a, saved.ID), "a saved document is untouched")
 	require.Empty(t, titleOf(a, other.ID), "another album is untouched")
 	require.Empty(t, titleOf(b, foreign.ID), "another user's album is untouched")
@@ -146,7 +149,8 @@ func TestDocuments_duplicateAfterDeleteCreatesNewDocument(t *testing.T) {
 	require.NoError(t, err)
 	dup, err := repo.Admit(ctx, in, openLimits())
 	require.NoError(t, err)
-	require.Equal(t, docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: first}, dup, "a live duplicate answers by its document")
+	require.Equal(t, docsbot.AdmissionDuplicate, dup.Outcome)
+	require.Equal(t, first.ID, dup.Doc.ID, "a live duplicate answers by its document")
 
 	_, err = repo.DeleteDocument(ctx, user, first.ID, docsbot.Binding{})
 	require.NoError(t, err)
@@ -250,4 +254,44 @@ func TestService_discardAlbumDeletesPendingOnly(t *testing.T) {
 	n, err = svc.DiscardAlbum(ctx, a, "", offered)
 	require.NoError(t, err)
 	require.Zero(t, n, "no album id deletes nothing")
+}
+
+// Files sent one by one and then as an album are saved by one choice, however old
+// the first pickers are and however often the album comes: the limits do not count
+// a file the user already has.
+func TestReceive_filesSentAgainAsAnAlbumAreSavedTogether(t *testing.T) {
+	pool := dbtest.New(t)
+	repo := newAdapters(pool, noJobs{})
+	user := docsbot.UserID(makeUser(t, repo, 950).ID.String())
+	svc := docsbot.NewService(docsbot.Ports{Repo: repo.Documents, Uploads: repo.Documents, Events: docsbottest.NoEvents{}})
+	ctx := t.Context()
+	const files = 10
+	ids := make([]docsbot.DocumentID, files)
+	send := func(i int, group string) {
+		t.Helper()
+		in := sent(user, string(rune('a'+i)))
+		in.MediaGroupID = group
+		rep, err := svc.Receive(ctx, in)
+		require.NoError(t, err)
+		require.IsType(t, docsbot.NeedCategory{}, rep)
+		ids[i] = rep.(docsbot.NeedCategory).Doc.ID
+	}
+	for _, group := range []string{"", "B", "C", "D"} {
+		for i := range files {
+			send(i, group)
+		}
+	}
+
+	got, err := svc.ChooseCategoryGroup(ctx, user, ids[0], docsbot.CatReceipts)
+	require.NoError(t, err)
+	require.Len(t, got.Docs, files)
+	for _, id := range ids { // the pickers of the single files and of the earlier albums
+		again, err := svc.ChooseCategoryGroup(ctx, user, id, docsbot.CatOther)
+		require.NoError(t, err)
+		require.True(t, again.Already)
+		one, err := svc.ChooseCategory(ctx, user, id, docsbot.CatOther)
+		require.NoError(t, err)
+		require.True(t, one.Already)
+		require.Equal(t, docsbot.CatReceipts, backupOf(t, repo, user, id).Category)
+	}
 }

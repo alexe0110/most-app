@@ -186,6 +186,78 @@ func TestBackups_failReason(t *testing.T) {
 	require.Empty(t, reason(doc.ID), "a foreign user cannot fail the document")
 }
 
+// A refused upload is queued again without its path. Nothing but that very
+// reservation, under the same connection, may be released.
+func TestBackups_releaseReservation(t *testing.T) {
+	const locator = "app:/Работа/scan.pdf"
+	tests := []struct {
+		name    string
+		setup   string // applied to the reserved row
+		locator string
+		foreign bool
+		consent bool // a new one since the reservation
+		want    bool
+	}{
+		{name: "own reservation", locator: locator, want: true},
+		{name: "renamed since", setup: "title = 'new', meta_version = 5", locator: locator, want: true},
+		{name: "another path", locator: "app:/Работа/scan (1).pdf"},
+		{name: "confirmed copy", setup: "backup_reason = 'independent'", locator: locator},
+		{name: "another user", locator: locator, foreign: true},
+		{name: "new consent", locator: locator, consent: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSyncEnv(t)
+			ctx := t.Context()
+			exec := func(q string, args ...any) {
+				_, err := e.pool.Exec(ctx, q, args...)
+				require.NoError(t, err)
+			}
+			for _, u := range []docsbot.UserID{e.user, e.otherUser} {
+				exec(`insert into docs_settings (user_id, storage_provider) values ($1::uuid, 'yandex')`, string(u))
+				exec(`insert into integrations (user_id, bot, provider, status, account_key, generation) values ($1::uuid, 'docs', 'yandex', 'active', 'a', 1)`, string(u))
+			}
+			id := e.seed(t, e.user, "disk", "pending", "ok")
+			bound := docsbot.WithBinding(ctx, docsbot.Binding{Provider: docsbot.ProviderYandex, Active: true, Account: "a", Generation: 1})
+			ok, err := e.repo.ReserveIndependent(bound, e.user, id, docsbot.IndependentReservation{Locator: locator})
+			require.NoError(t, err)
+			require.True(t, ok)
+			if tt.setup != "" {
+				exec(`update documents set `+tt.setup+` where id = $1::uuid`, string(id))
+			}
+			if tt.consent {
+				exec(`update integrations set generation = 2`)
+			}
+			before := backupOf(t, e.repo, e.user, id)
+			user := e.user
+			if tt.foreign {
+				user = e.otherUser
+			}
+
+			err = e.repo.ReleaseIndependent(bound, user, id, tt.locator)
+
+			if tt.consent {
+				require.ErrorIs(t, err, docsbot.ErrBindingChanged)
+			} else {
+				require.NoError(t, err)
+			}
+			want := before
+			if tt.want {
+				want.BackupStatus, want.BackupReason = docsbot.BackupPending, ""
+				want.RemoteID, want.BackupProvider, want.BackupAccount = "", "", ""
+			}
+			require.Equal(t, want, backupOf(t, e.repo, e.user, id))
+			ok, err = e.repo.ReserveIndependent(bound, e.user, id, docsbot.IndependentReservation{Locator: "app:/Работа/scan (2).pdf", Version: want.MetaVersion})
+			if tt.consent {
+				require.ErrorIs(t, err, docsbot.ErrBindingChanged)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, ok, "a new path only after the old one is given up")
+		})
+	}
+}
+
 func TestBackups_independentReservationSurvivesStaleWork(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := t.Context()

@@ -10,12 +10,23 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/alexe0110/most-app/internal/platform/oauth"
 )
 
 // This file resolves the folders files go into: "<root>/<category folder>",
 // the category folder cached per account.
+
+// folderReservationTTL is how long a folder creation without a clear answer
+// keeps another one from starting. Drive shows a folder it made long before
+// that, and the queue's backoff outlasts it: the last attempt of a job comes
+// about four minutes after the one before.
+const folderReservationTTL = 2 * time.Minute
+
+// errFolderPending means a folder may be on its way: its creation was sent
+// recently and it is not in Drive yet. A later attempt will know.
+var errFolderPending = errors.New("gdrive: folder creation unconfirmed")
 
 // FolderCache caches resolved Drive folder ids per (user, account, cacheKey):
 // a folder belongs to the Drive account it was found in. Declared here,
@@ -24,7 +35,9 @@ type FolderCache interface {
 	FolderID(ctx context.Context, userID, account, cacheKey string) (id string, ok bool, err error)
 	SaveFolderID(ctx context.Context, userID, account, cacheKey, id string) error
 	DeleteFolderID(ctx context.Context, userID, account, cacheKey string) error
-	FolderPending(ctx context.Context, account, key string) (bool, error)
+	// FolderPending reports a folder creation reserved in the account and how
+	// long ago that was.
+	FolderPending(ctx context.Context, account, key string) (age time.Duration, ok bool, err error)
 	ReserveFolder(ctx context.Context, user, account, key string) error
 	ClearFolderPending(ctx context.Context, user, account, key string) error
 }
@@ -113,6 +126,9 @@ func (s *Service) ensureFolder(ctx context.Context, httpc *http.Client, slot fol
 
 // findOrCreateFolder reserves even the uncached root before a create call.
 // The key is distinct from category slugs and includes the parent and name.
+// The reservation goes once the outcome is known: the folder is there, or Drive
+// refused to make it. Without a clear answer it stays for folderReservationTTL,
+// so that attempts in between look for the folder and do not make a second one.
 func (s *Service) findOrCreateFolder(ctx context.Context, httpc *http.Client, slot folderSlot, name, parentID string) (string, error) {
 	id, err := s.findFolder(ctx, httpc, name, parentID)
 	if err != nil {
@@ -126,32 +142,33 @@ func (s *Service) findOrCreateFolder(ctx context.Context, httpc *http.Client, sl
 		return s.createFolder(ctx, httpc, name, parentID)
 	}
 	key := fmt.Sprintf("!pending:%x", sha256.Sum256([]byte(slot.account+"\x00"+parentID+"\x00"+name)))
-	pending, err := s.cache.FolderPending(ctx, slot.account, key)
+	age, pending, err := s.cache.FolderPending(ctx, slot.account, key)
 	if err != nil {
 		return "", err
 	}
-	if id == "" {
-		if pending {
-			return "", ErrNotOwner
-		}
-		if err := s.cache.ReserveFolder(ctx, slot.userID, slot.account, key); err != nil {
-			return "", err
-		}
-		id, err = s.createFolder(ctx, httpc, name, parentID)
-		if err != nil {
-			return "", err
-		}
-		if id == "" {
-			return "", ErrNotOwner
-		}
-		pending = true
-	}
-	if pending {
+	if pending && (id != "" || age >= folderReservationTTL) {
 		if err := s.cache.ClearFolderPending(ctx, slot.userID, slot.account, key); err != nil {
 			return "", err
 		}
+		pending = false
 	}
-	return id, nil
+	if id != "" {
+		return id, nil
+	}
+	if pending {
+		return "", errFolderPending
+	}
+	if err := s.cache.ReserveFolder(ctx, slot.userID, slot.account, key); err != nil {
+		return "", err
+	}
+	id, createErr := s.createFolder(ctx, httpc, name, parentID)
+	if createErr != nil && !refused(createErr) {
+		return "", createErr
+	}
+	if err := s.cache.ClearFolderPending(ctx, slot.userID, slot.account, key); err != nil {
+		return "", errors.Join(createErr, err)
+	}
+	return id, createErr
 }
 
 // folderAlive reports whether a cached folder still exists and is not trashed.
@@ -201,6 +218,9 @@ func (s *Service) createFolder(ctx context.Context, httpc *http.Client, name, pa
 		"application/json; charset=UTF-8", bytes.NewReader(body), &out)
 	if err != nil {
 		return "", fmt.Errorf("drive create folder: %w", err)
+	}
+	if out.ID == "" {
+		return "", errors.New("drive create folder: no id in the answer")
 	}
 	return out.ID, nil
 }

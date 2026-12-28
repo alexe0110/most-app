@@ -136,8 +136,8 @@ func TestConvertAlbum_retryAtOnce(t *testing.T) {
 	}
 }
 
-// Telegram took the PDF but did not echo the file: it is delivered, so the photos go,
-// and the buttons that could not save it go too.
+// Telegram took the PDF but did not echo the file: there is nothing to store it by. The
+// user is told how to save it, and the photos stay with the button that saves them.
 func TestConvertAlbum_deliveredWithoutTheStoredFile(t *testing.T) {
 	t.Parallel()
 	h, ft := albumHarness(t)
@@ -151,8 +151,11 @@ func TestConvertAlbum_deliveredWithoutTheStoredFile(t *testing.T) {
 	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
 
 	require.Len(t, h.docs, 1)
-	require.Equal(t, 1, h.edits, "the buttons of the PDF are removed")
-	require.Empty(t, h.repo.Docs)
+	require.Len(t, h.repo.Docs, 2)
+	choice := h.editMarkups[len(h.editMarkups)-1]
+	require.Contains(t, choice, "5:"+converter.TextPDFForward)
+	require.Contains(t, choice, "d:gpk:")
+	require.NotContains(t, choice, "conv:alb:")
 }
 
 func TestConvertAlbum_eventFailureChangesNothing(t *testing.T) {
@@ -168,7 +171,7 @@ func TestConvertAlbum_eventFailureChangesNothing(t *testing.T) {
 	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
 
 	require.Len(t, h.docs, 1)
-	require.Empty(t, h.repo.Docs)
+	require.Equal(t, docsbot.StatusPending, storedPDF(t, h).Status)
 }
 
 // A press that arrives while the PDF is being made or sent: what was saved one by
@@ -211,11 +214,13 @@ func TestConvertAlbum_pressesWhileTheWorkRuns(t *testing.T) {
 				require.Len(t, h.docs, 1, "one PDF")
 				require.Equal(t, []string{"img01", "img02"}, h.downloads)
 				require.Equal(t, 1, converted(h))
-				if !save {
-					require.Empty(t, h.repo.Docs)
-					return
+				require.Len(t, h.repo.Docs, 3, "one stored PDF")
+				h.bot.ProcessUpdate(ctx, callbackOn("d:cat:"+string(storedPDF(t, h).ID)+":work", 6))
+				if save {
+					require.Len(t, h.repo.Docs, 3)
+				} else {
+					require.Len(t, h.repo.Docs, 1)
 				}
-				require.Len(t, h.repo.Docs, 2)
 				for _, d := range h.repo.Docs {
 					require.Equal(t, docsbot.StatusSaved, d.Status)
 				}
@@ -246,28 +251,6 @@ func TestConvertAlbum_cancelledDeliveryKeepsOriginals(t *testing.T) {
 
 	require.Len(t, h.repo.Docs, 2)
 	require.Zero(t, converted(h))
-}
-
-// The PDF is delivered but the originals cannot be removed: they stay waiting for a
-// category, and the PDF can still be saved.
-func TestConvertAlbum_discardFailureKeepsTheResultSavable(t *testing.T) {
-	t.Parallel()
-	h, ft := albumHarness(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	for n := 1; n <= 2; n++ {
-		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
-	}
-	ft.Fire()
-	h.repo.DiscardAlbumErr = errors.New("db down")
-
-	h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
-
-	require.Len(t, h.docs, 1)
-	require.Len(t, h.repo.Docs, 2)
-	token := resultToken.FindStringSubmatch(h.docMarkups[0])
-	require.NotNil(t, token)
-	h.bot.ProcessUpdate(ctx, callbackOn("conv:sv:"+token[1], 7))
-	require.Len(t, h.repo.Docs, 3)
 }
 
 // Real sizes can differ from the declared ones. The offer comes back with its

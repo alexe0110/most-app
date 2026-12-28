@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -114,4 +115,45 @@ func TestFolders_categoryFolderID(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok, "a Google folder is not the Yandex one")
 	require.Empty(t, id)
+}
+
+// A folder reservation is seen by every user of the account together with its
+// age, and is gone for all of them once cleared.
+func TestFolders_reservationAge(t *testing.T) {
+	pool := dbtest.New(t)
+	repo := newAdapters(pool, noJobs{})
+	ctx := t.Context()
+	user, other := makeUser(t, repo, 700).ID.String(), makeUser(t, repo, 701).ID.String()
+	pending := func(account, key string) (time.Duration, bool) {
+		t.Helper()
+		age, ok, err := repo.FolderPending(ctx, account, key)
+		require.NoError(t, err)
+		return age, ok
+	}
+
+	_, ok := pending("account-a", "!pending:x")
+	require.False(t, ok)
+
+	require.NoError(t, repo.ReserveFolder(ctx, user, "account-a", "!pending:x"))
+	age, ok := pending("account-a", "!pending:x")
+	require.True(t, ok)
+	require.Less(t, age, time.Minute)
+	for _, slot := range [][2]string{{"account-b", "!pending:x"}, {"account-a", "!pending:y"}} {
+		_, ok = pending(slot[0], slot[1])
+		require.False(t, ok, "%v is another folder", slot)
+	}
+
+	_, err := pool.Exec(ctx, `update drive_folders set created_at = now() - interval '3 minutes'`)
+	require.NoError(t, err)
+	age, ok = pending("account-a", "!pending:x")
+	require.True(t, ok)
+	require.InDelta(t, 3*time.Minute, age, float64(30*time.Second))
+
+	require.NoError(t, repo.ReserveFolder(ctx, other, "account-a", "!pending:x"))
+	age, _ = pending("account-a", "!pending:x")
+	require.Less(t, age, time.Minute, "the latest reservation counts")
+
+	require.NoError(t, repo.ClearFolderPending(ctx, other, "account-a", "!pending:x"))
+	_, ok = pending("account-a", "!pending:x")
+	require.False(t, ok, "no user keeps a reservation")
 }

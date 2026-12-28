@@ -34,13 +34,14 @@ func (w *purgeOAuthStatesWorker) Work(ctx context.Context, _ *river.Job[PurgeOAu
 	return nil
 }
 
-// RegisterPurgeOAuthStates adds the purge_oauth_states worker and returns a
-// daily periodic job. Call it before passing workers to New.
+// RegisterPurgeOAuthStates adds the purge_oauth_states worker and returns its
+// periodic job: daily and on start, as purge_users. Call it before passing workers
+// to New.
 func RegisterPurgeOAuthStates(workers *river.Workers, pool *pgxpool.Pool, log *slog.Logger) *river.PeriodicJob {
 	river.AddWorker(workers, &purgeOAuthStatesWorker{pool: pool, log: log})
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(purgeInterval),
 		func() (river.JobArgs, *river.InsertOpts) { return PurgeOAuthStatesArgs{}, nil },
-		&river.PeriodicJobOpts{RunOnStart: false},
+		&river.PeriodicJobOpts{RunOnStart: true},
 	)
 }

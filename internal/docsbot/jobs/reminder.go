@@ -23,6 +23,13 @@ const ReminderQueue = "reminders"
 // the Telegram rate per process low, and reminders are rare.
 const reminderWorkers = 1
 
+// reminderAttempts lets a reminder outlive hours without Telegram: River waits
+// attempt^4 seconds (±10%) after each failure, which adds up to 39 974 s, about
+// 11 hours, before the 12th attempt. Reminders are due in the morning, so the last
+// attempt is on the evening of the same day; a 13th would come at night. A job
+// keeps the limit it was inserted with.
+const reminderAttempts = 12
+
 // ExpiryReminderArgs is the River job that sends one expiry reminder. Version
 // is the reminder version it was scheduled for: an edit or a deletion makes
 // it stale, and it does nothing then.
@@ -42,11 +49,16 @@ func ReminderQueueConfig() river.QueueConfig { return river.QueueConfig{MaxWorke
 // unique by its arguments, so inserting the same version again is a no-op.
 func (q *Queue) InsertReminder(ctx context.Context, tx pgx.Tx, user docsbot.UserID, r docsbot.Reminder) error {
 	args := ExpiryReminderArgs{UserID: string(user), DocumentID: string(r.DocID), Version: r.Version}
-	opts := &river.InsertOpts{Queue: ReminderQueue, ScheduledAt: r.RemindAt, UniqueOpts: river.UniqueOpts{ByArgs: true}}
-	if _, err := q.client.InsertTx(ctx, tx, args, opts); err != nil {
+	if _, err := q.client.InsertTx(ctx, tx, args, reminderInsertOpts(r.RemindAt)); err != nil {
 		return fmt.Errorf("insert reminder job: %w", err)
 	}
 	return nil
+}
+
+func reminderInsertOpts(at time.Time) *river.InsertOpts {
+	return &river.InsertOpts{
+		Queue: ReminderQueue, ScheduledAt: at, MaxAttempts: reminderAttempts, UniqueOpts: river.UniqueOpts{ByArgs: true},
+	}
 }
 
 // ReminderSender is the subset of docsbot.Service the reminder worker needs.
@@ -72,7 +84,8 @@ type reminderWorker struct {
 // Telegram took the message or retries are exhausted. A crash or a Telegram
 // timeout after delivery can make River run the job again and the user
 // may get it twice; that is preferred to losing it. A transient failure is
-// retried up to River's attempts; a refused chat is closed without retries.
+// retried up to the job's attempts (reminderAttempts); a refused chat is closed
+// without retries.
 func (w *reminderWorker) Work(ctx context.Context, job *river.Job[ExpiryReminderArgs]) error {
 	user, id, version := docsbot.UserID(job.Args.UserID), docsbot.DocumentID(job.Args.DocumentID), job.Args.Version
 	attrs := []any{"job_id", job.ID, "attempt", job.Attempt, "user_id", user, "doc_id", id}

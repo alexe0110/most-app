@@ -1,6 +1,7 @@
 package yadisk
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -18,13 +19,25 @@ import (
 
 const testToken = "tok-SECRET"
 
-type fakeTokens struct{ err error }
+// fakeTokens hands out testToken, and renewed for a rejected one unless it is empty.
+type fakeTokens struct {
+	err, renewErr error
+	renewed       string
+	rejected      *[]string // the tokens asked to be replaced
+}
 
 func (f fakeTokens) AccessToken(context.Context, string) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
 	return testToken, nil
+}
+
+func (f fakeTokens) RenewAccessToken(_ context.Context, _, rejected string) (string, error) {
+	if f.rejected != nil {
+		*f.rejected = append(*f.rejected, rejected)
+	}
+	return cmp.Or(f.renewed, testToken), f.renewErr
 }
 
 type fakeFile struct {
@@ -45,6 +58,7 @@ type fakeDisk struct {
 	put202  bool           // PUT to the upload href answers 202 and parks the file
 	keepOld bool           // with put202, an overwritten file stays visible until the new one lands
 	putData []byte         // if set, PUT stores these bytes instead of the body (a damaged upload)
+	refuse  string         // the token answered with 401
 	fail    map[string]int // "METHOD /url/path" -> forced status
 	once    map[string]int // like fail, for the first call only
 	calls   []fakeCall
@@ -129,6 +143,10 @@ func (d *fakeDisk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := q.Get("path")
 	key := r.Method + " " + r.URL.Path
 	d.calls = append(d.calls, fakeCall{r.Method, r.URL.Path, p, r.Header.Get("Authorization"), q})
+	if d.refuse != "" && r.Header.Get("Authorization") == "OAuth "+d.refuse {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	st := d.fail[key]
 	if o := d.once[key]; o != 0 {
 		st = o
@@ -178,6 +196,10 @@ func (d *fakeDisk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data = d.putData
 		}
 		f := &fakeFile{data: data, props: map[string]any{}, kind: "file"}
+		if d.files[p] != nil && q.Get("overwrite") != "true" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
 		if d.put202 {
 			// Worst case for an overwrite: the old file is gone before the new one lands.
 			if !d.keepOld {
@@ -230,7 +252,7 @@ func (d *fakeDisk) link(w http.ResponseWriter, p string, overwrite bool) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]string{"href": d.url + "/href?path=" + url.QueryEscape(p), "method": "PUT"})
+	_ = json.NewEncoder(w).Encode(map[string]string{"href": d.url + "/href?path=" + url.QueryEscape(p) + "&overwrite=" + strconv.FormatBool(overwrite), "method": "PUT"})
 }
 
 func (d *fakeDisk) move(w http.ResponseWriter, from, to string) {

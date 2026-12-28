@@ -252,26 +252,8 @@ func centerCrop(b image.Rectangle, cols, rows int) image.Rectangle {
 // resize uses the high-quality kernel when its scratch memory is bounded.
 func resize(src image.Image, r image.Rectangle, w, h int) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	stickerScaler(r.Dx(), r.Dy(), w, h).Scale(dst, dst.Bounds(), src, r, xdraw.Src, nil)
+	boundedScaler(r.Dx(), r.Dy(), w, h).Scale(dst, dst.Bounds(), src, r, xdraw.Src, nil)
 	return dst
-}
-
-const maxStickerKernelScratch = 128 << 20
-
-func stickerScaler(sw, sh, dw, dh int) xdraw.Scaler {
-	// CatmullRom uses a [4]float64 intermediate pixel for every source row
-	// and destination column. Its support of 2 needs at most 4*max(src,dst)+
-	// 2*dst contributions per axis (16 bytes each) and a 24-byte source
-	// entry per destination coordinate on 64-bit platforms. Even with a
-	// bounded pixel count, long narrow images can exhaust these buffers.
-	// The supported dimensions make these uint64 products overflow-safe.
-	tmp := 32 * uint64(dw) * uint64(sh)
-	dstAxes := uint64(dw) + uint64(dh)
-	contributions := 4*(uint64(max(sw, dw))+uint64(max(sh, dh))) + 2*dstAxes
-	if tmp+16*contributions+24*dstAxes > maxStickerKernelScratch {
-		return xdraw.ApproxBiLinear
-	}
-	return xdraw.CatmullRom
 }
 
 // fitPNG encodes img as PNG within maxBytes: full color if it fits, else 256

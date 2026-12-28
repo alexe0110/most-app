@@ -194,7 +194,7 @@ func (r *Documents) DeleteDocument(ctx context.Context, user docsbot.UserID, id 
 		}
 		if docsbot.BackupReason(row.BackupReason.String).Manual() {
 			provider := docsbot.Provider(row.BackupProvider.String)
-			if provider == "" && docsbot.BackupReason(row.BackupReason.String) != docsbot.BackupReasonUncertain {
+			if provider == "" {
 				provider = docsbot.ProviderYandex
 			}
 			deleted = docsbot.Deleted{RemoteKept: true, Provider: provider}

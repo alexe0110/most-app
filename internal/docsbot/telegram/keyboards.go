@@ -9,7 +9,6 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
-	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/emoji"
 )
 
@@ -38,7 +37,14 @@ func pairRows(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardBu
 // and the question. It has no category yet, so the icon is that of a file, or of
 // a photo sent as one.
 func pickerText(doc docsbot.Document) string {
-	return pickerHead(doc) + "\n\n" + textChooseCategory
+	return pickerHead(doc) + "\n\n" + askNew(textChooseCategory)
+}
+
+// askNew adds to a question about files not saved yet how long the bot waits for the
+// answer. A saved document waits for nothing, so its questions go without it.
+func askNew(question string) string {
+	hours := int(docsbot.PendingTTL.Hours())
+	return question + "\n" + fmt.Sprintf(textPendingTTL, hours, plural(hours, pluralHourOne, pluralHourFew, pluralHourMany))
 }
 
 // pickerHead (HTML) is what a new file is. The title of an unnamed one comes
@@ -79,14 +85,6 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 		categories[i] = models.InlineKeyboardButton{Text: c.Label(), CallbackData: docCB(action, id, string(c))}
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, pairRows(categories)...)}
-}
-
-// albumChoiceKeyboard offers an album as one PDF or saved file by file.
-func albumChoiceKeyboard(token string, pickDoc docsbot.DocumentID) *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: converter.BtnAlbumPDF, CallbackData: converter.AlbumCB(token)}},
-		{{Text: btnAlbumEach, CallbackData: docCB(actGroupPick, pickDoc)}},
-	}}
 }
 
 // renameCancelKeyboard is the single "Отмена" button under the rename prompt.
@@ -184,6 +182,16 @@ func deleteDataKeyboard() *models.InlineKeyboardMarkup {
 		{emoji.Send.On(models.InlineKeyboardButton{Text: btnExportAll, CallbackData: docCB(actExport, "")})},
 		{{Text: btnCancel, CallbackData: docCB(actDeleteDataNo, "")}},
 	}}
+}
+
+// deleteDataButton asks to confirm the deletion of all the user's data.
+func deleteDataButton() models.InlineKeyboardButton {
+	return emoji.Trash.On(models.InlineKeyboardButton{Text: btnDeleteData, CallbackData: docCB(actDeleteData, "")})
+}
+
+// deleteDataAgainKeyboard asks again for the deletion an export put off.
+func deleteDataAgainKeyboard() *models.InlineKeyboardMarkup {
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{deleteDataButton()}}}
 }
 
 // exportMoreKeyboard continues the export from where this page ended.

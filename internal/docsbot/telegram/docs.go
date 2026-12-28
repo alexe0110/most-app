@@ -39,11 +39,13 @@ type docs struct {
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
 	confirms *tg.TTLMap[int64, struct{}]
-	// searches: a user's last search query, for «К списку» of a card opened from the
-	// results. get keeps the entry so repeated presses work.
-	searches *tg.TTLMap[int64, string]
+	// searches: the query a results message answers, for its pages and «К списку» of a
+	// card opened from it. Get keeps the entry so repeated presses work.
+	searches *tg.TTLMap[originKey, string]
 	// origins: where each card message was opened from, see originKey.
 	origins *tg.TTLMap[originKey, string]
+	// updating: the cards that wait for a sync, see UpdatingCards.
+	updating *tg.TTLMap[docsbot.DocumentID, originKey]
 	// settingsMsgs remembers the /settings message per chat for the OAuth return.
 	settingsMsgs *tg.TTLMap[int64, settingsMsg]
 	// albums collects the parts of an album; albumTimer times its end, nil: time.AfterFunc.
@@ -69,10 +71,10 @@ type docs struct {
 	albumPDFs *converter.Converter
 	// pauseFile and pauseAlbum space out export sends under the Bot API rate limit.
 	pauseFile, pauseAlbum time.Duration
-	// exports holds the users with an export in flight: one at a time per user.
-	// A false value means deletion invalidated the active export's checkpoint.
+	// exports holds the users with an export or a data deletion in flight: one of
+	// them at a time per user, see dataTask.
 	exportsMu      sync.Mutex
-	exports        map[docsbot.UserID]bool
+	exports        map[docsbot.UserID]dataTask
 	exportProgress *tg.TTLMap[docsbot.UserID, exportProgress]
 	exportStarts   *tg.TTLMap[originKey, struct{}]
 	// copyChecks holds each user's running copy check, one at a time;
@@ -86,14 +88,15 @@ func newDocs(svc *docsbot.Service, auth Authorizer, log *slog.Logger, opts ...Op
 		svc: svc, auth: auth, log: log,
 		renames:      tg.NewTTLMap[int64, renameEntry](renameTTL, tg.MaxStoreEntries, time.Now),
 		confirms:     tg.NewTTLMap[int64, struct{}](confirmTTL, tg.MaxStoreEntries, time.Now),
-		searches:     tg.NewTTLMap[int64, string](searchTTL, tg.MaxStoreEntries, time.Now),
+		searches:     tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
 		origins:      tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now),
+		updating:     NewUpdatingCards().m,
 		settingsMsgs: tg.NewTTLMap[int64, settingsMsg](settingsTTL, tg.MaxStoreEntries, time.Now),
 
 		driveFolder: gdrive.DefaultRootFolder,
 
 		pauseFile: exportPause, pauseAlbum: exportPerFilePause,
-		exports:        map[docsbot.UserID]bool{},
+		exports:        map[docsbot.UserID]dataTask{},
 		exportProgress: tg.NewTTLMap[docsbot.UserID, exportProgress](exportTTL, tg.MaxStoreEntries, time.Now),
 		exportStarts:   tg.NewTTLMap[originKey, struct{}](exportTTL, tg.MaxStoreEntries, time.Now),
 		copyChecks:     tg.NewTTLMap[int64, copyCheckRun](copyCheckTTL, tg.MaxStoreEntries, time.Now),
@@ -150,7 +153,7 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	}
 	chatID := u.Message.Chat.ID
 	if strings.HasPrefix(u.Message.Text, "/") {
-		d.dropFeedback(u.Message.From.ID) // any command leaves the feedback mode, an unknown one too
+		d.endInput(ctx, b, u.Message.From.ID) // an unknown command is a command too
 		d.out(b).Send(ctx, chatID, textUnknown)
 		return
 	}
@@ -162,6 +165,12 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onDeleteConfirm(ctx, b, chatID, user, u.Message.Text)
 		return
 	}
+	if isConfirmWord(u.Message.Text) {
+		// The confirmation lapsed, gave way to another prompt, was lost on restart or
+		// never asked for: the word answers neither that prompt nor a search.
+		d.out(b).Send(ctx, chatID, textDeleteNotAsked)
+		return
+	}
 	if e, ok := d.renames.Take(u.Message.From.ID); ok {
 		if e.expiry {
 			d.applyExpiry(ctx, b, e, u.Message)
@@ -170,12 +179,6 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		}
 		return
 	}
-	if isConfirmWord(u.Message.Text) {
-		// The confirmation lapsed (or the bot restarted): do not search for the word.
-		d.out(b).Send(ctx, chatID, textDeleteExpired)
-		return
-	}
-	d.searches.Set(u.Message.From.ID, u.Message.Text)
 	d.runSearch(ctx, b, chatID, user, u.Message.Text)
 }
 
@@ -191,13 +194,7 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		}
 		return
 	}
-	if p.data.action != actFeedback && p.data.action != actFeedbackCancel {
-		d.dropFeedback(p.tgUser) // any other button abandons the feedback prompt
-	}
-	if p.data.action != actRenameCancel {
-		// Any other button abandons a rename prompt that sits on another message.
-		d.releaseRename(ctx, b, p)
-	}
+	d.endInputOnPress(ctx, b, p)
 	switch p.data.action {
 	case actCategory:
 		d.onCategory(ctx, b, p)
@@ -323,18 +320,47 @@ func toastFor(c callbackData) string {
 }
 
 // out is the one way this handler talks to Telegram's message API.
-func (d *docs) out(b *bot.Bot) emoji.Screens {
-	return emoji.NewScreens(tg.NewSender(b, d.log), !d.plainEmoji)
+func (d *docs) out(b *bot.Bot) screens {
+	return screens{Screens: emoji.NewScreens(tg.NewSender(b, d.log), !d.plainEmoji), updating: d.updating}
+}
+
+// screens is emoji.Screens that forgets the card noted on a message (UpdatingCards)
+// when another screen takes its place. It does so before the edit starts, or the end
+// of the sync could be drawn over the screen. The card itself goes out by editNoted.
+type screens struct {
+	emoji.Screens
+	updating *tg.TTLMap[docsbot.DocumentID, originKey]
+}
+
+func (s screens) Edit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) {
+	forgetCard(s.updating, originKey{chatID, msgID})
+	s.Screens.Edit(ctx, chatID, msgID, text, kb...)
+}
+
+func (s screens) TryEdit(ctx context.Context, chatID int64, msgID int, text string, kb ...*models.InlineKeyboardMarkup) error {
+	forgetCard(s.updating, originKey{chatID, msgID})
+	return s.Screens.TryEdit(ctx, chatID, msgID, text, kb...)
+}
+
+// editNoted is Edit for a card or a status its caller has just passed to noteCard or
+// noteStatusCard.
+func (s screens) editNoted(ctx context.Context, at originKey, text string, kb *models.InlineKeyboardMarkup) {
+	s.Screens.Edit(ctx, at.chat, at.msg, text, kb)
 }
 
 // fail logs the real error once and shows the user a generic message.
 func (d *docs) fail(ctx context.Context, b *bot.Bot, chatID int64, what string, err error) {
+	d.logError(ctx, what, err)
+	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
+}
+
+// logError logs an error of a handler with the user it happened to.
+func (d *docs) logError(ctx context.Context, what string, err error) {
 	if user, ok := userID(ctx); ok {
 		d.log.ErrorContext(ctx, what, "err", err, "user_id", user)
-	} else {
-		d.log.ErrorContext(ctx, what, "err", err)
+		return
 	}
-	d.out(b).Send(ctx, chatID, textError, d.problemKeyboard(strings.ReplaceAll(what, " ", "_")))
+	d.log.ErrorContext(ctx, what, "err", err)
 }
 
 // userID reads the internal user id the ensureUser middleware put in ctx.

@@ -12,7 +12,6 @@ import (
 const (
 	renameTTL   = 5 * time.Minute
 	originTTL   = 30 * time.Minute
-	searchTTL   = 10 * time.Minute
 	confirmTTL  = 2 * time.Minute
 	settingsTTL = 24 * time.Hour // the user may take a while on Google's consent screen
 	// copyCheckTTL outlives the handler that runs a check: besides the page
@@ -48,7 +47,8 @@ type copyCheckRun struct {
 
 // originKey is a card message; its origin is where the card was opened from (a
 // list page "l:<cat>:<page>", the search "s", or nowhere ""), so edits of the card
-// keep its «К списку». Losing it after originTTL only loses the way back.
+// keep its «К списку». Losing it after originTTL only loses the way back. A search
+// needs its query for that, so searches has the same key and the same TTL.
 type originKey struct {
 	chat int64
 	msg  int
@@ -102,6 +102,61 @@ type Origins struct {
 // NewNotifier (WithNotifierOrigins).
 func NewOrigins() *Origins {
 	return &Origins{m: tg.NewTTLMap[originKey, string](originTTL, tg.MaxStoreEntries, time.Now)}
+}
+
+// UpdatingCards is, per document, the last message that shows its card saying the
+// cloud copy is being updated («Обновляю…»). The docs handlers note it and the
+// Notifier redraws it once the copy is up to date. Losing an entry is harmless:
+// the card keeps saying so until it is opened again.
+type UpdatingCards struct {
+	m *tg.TTLMap[docsbot.DocumentID, originKey]
+}
+
+// NewUpdatingCards makes the shared memory; pass it to Register
+// (WithUpdatingCards) and to NewNotifier (WithNotifierUpdatingCards). It lives as
+// long as origins: a card redrawn later would lose its «К списку».
+func NewUpdatingCards() *UpdatingCards {
+	return &UpdatingCards{m: tg.NewTTLMap[docsbot.DocumentID, originKey](originTTL, tg.MaxStoreEntries, time.Now)}
+}
+
+// WithUpdatingCards makes the docs handlers note in c the cards that wait for a
+// sync.
+func WithUpdatingCards(c *UpdatingCards) Option {
+	return func(d *docs) { d.updating = c.m }
+}
+
+// forgetCard drops what is noted of the message at: it shows something else now.
+func forgetCard(m *tg.TTLMap[docsbot.DocumentID, originKey], at originKey) {
+	m.DeleteFunc(func(_ docsbot.DocumentID, card originKey) bool { return card == at })
+}
+
+// noteCard is for a message about to show the document's card: it notes the card
+// if the copy is being updated, and reports that. What was noted of the message
+// before is forgotten either way.
+func noteCard(m *tg.TTLMap[docsbot.DocumentID, originKey], at originKey, doc docsbot.Document) bool {
+	forgetCard(m, at)
+	if !doc.Syncing() {
+		return false
+	}
+	m.Set(doc.ID, at)
+	return true
+}
+
+// noteStatusCard is noteCard for a status message about to be redrawn: only that
+// of a single document is its card.
+func noteStatusCard(m *tg.TTLMap[docsbot.DocumentID, originKey], v docsbot.StatusView) (docsbot.DocumentID, bool) {
+	at := originKey{v.Message.ChatID, v.Message.MessageID}
+	if v.Message.Kind != docsbot.StatusSingle || len(v.Lines) != 1 {
+		forgetCard(m, at)
+		return "", false
+	}
+	return v.Lines[0].ID, noteCard(m, at, v.Lines[0])
+}
+
+// isNoted reports whether the message is still the one noted for the document.
+func isNoted(m *tg.TTLMap[docsbot.DocumentID, originKey], id docsbot.DocumentID, at originKey) bool {
+	shown, ok := m.Get(id)
+	return ok && shown == at
 }
 
 // SettingsMessages is the settings-message memory shared by the docs handlers

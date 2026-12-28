@@ -3,30 +3,25 @@ package converter
 // User-facing texts of the album PDF. Russian, kept in one place per project
 // convention.
 
-// Texts the docs adapter also has. A copy, because the converter cannot import
-// the telegram package.
-const (
-	textError      = "Что-то пошло не так. Попробуй ещё раз через минуту — твои документы на месте."
-	textSendFailed = "Не удалось отправить файл. Попробуй ещё раз."
-)
+// textSendFailed is also a text of the docs adapter. A copy, because the converter
+// cannot import the telegram package.
+const textSendFailed = "Не удалось отправить файл. Попробуй ещё раз."
 
 // Making the PDF. After a failure the buttons of the offer are back, so the photos
 // can also be saved one by one.
 const (
-	// BtnAlbumPDF is the button of the offer, which the docs adapter draws.
-	BtnAlbumPDF = "Собрать в один PDF"
+	BtnAlbumPDF  = "Собрать в один PDF"
+	BtnAlbumEach = "Сохранить по отдельности"
 
 	// textSendUnsure: the PDF was sent and Telegram did not say that it took it.
 	// %s = BtnAlbumPDF.
 	textSendUnsure = "Не знаю, дошёл ли PDF: Telegram не подтвердил отправку. Проверь чат. Если файла нет, нажми «%s» ещё раз."
 
 	textProgress = "⏳ Обрабатываю…"
-	textDone     = "Готово ✅"
 
 	textMediaBusy = "Сейчас много файлов в обработке. Попробуй чуть позже."
 
-	textAlbumTooMany = "В один PDF помещается не больше %d страниц. Сохрани фото по одному."
-	textAlbumTooBig  = "Фото в альбоме больше %d\u00A0МБ вместе — в один PDF не поместятся. Сохрани их по одному."
+	textAlbumTooBig = "Фото в альбоме больше %d\u00A0МБ вместе — в один PDF не поместятся. Сохрани их по одному."
 
 	textDownloadFailed = "Не удалось получить файл. Попробуй ещё раз."
 	textImageTooLarge  = "Изображение слишком большое. Пришли снимок поменьше."
@@ -41,16 +36,18 @@ const (
 
 // The PDF in the chat.
 const (
-	nameScan = "Скан %s.pdf" // %s = date, 02.01.2006
+	textResultPages = "Готово: %d %s." // caption: pages, plural("страница")
 
-	textResultPages = "Готово: %d %s." // pages, plural("страница")
-	btnSavePDF      = "💾 Сохранить PDF"
-	btnSkipResult   = "Ничего не делать"
+	// What the message of the offer says afterwards; it is above the PDF. BtnAlbumEach
+	// stays under it until the photos are gone.
+	textPDFReady    = "PDF ниже, выбери для него категорию. После этого фото без категории уберу из бота. Нужны и они — сохрани их по отдельности."
+	textPDFSaved    = "PDF сохранён."
+	textPhotosGone  = "Фото без категории убрал из бота, они остались в этом чате."
+	textPDFForward  = "PDF ниже, но сам сохранить его не могу. Нужен в документах — перешли его сюда."
+	textPDFNotSaved = "PDF ниже, но в документы он не попал. Нажми «%s» ещё раз — сохраню его, второй файл не пришлю." // BtnAlbumPDF
 
-	// textResultOld answers a choice under a PDF that is not remembered any more.
-	textResultOld = "Эта кнопка уже не работает. Чтобы сохранить файл, перешли его сюда."
-	// toastOld answers any button of a message Telegram no longer gives.
-	toastOld = "Эта кнопка уже не работает"
+	// ToastOld answers a button of the album PDF on a message Telegram no longer gives.
+	ToastOld = "Эта кнопка уже не работает"
 )
 
 // Plural forms (one, few, many) for plural().

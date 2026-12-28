@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -13,98 +14,119 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-// convResult is a sent PDF waiting for the user's "save or just the file" choice.
-// The file is already in Telegram: file holds the ids Telegram returned for it, so
-// saving needs no upload.
-type convResult struct {
-	user docsbot.UserID
-	file docsbot.IncomingFile
+// albumLink leads from a stored PDF back to the photos it was made of. They are
+// dropped only when the PDF is a saved document: until then they are all the user
+// has in the bot. The link ends when the user chooses to save them one by one, and
+// losing it is harmless: the photos wait on, and the purge takes them.
+type albumLink struct {
+	user   docsbot.UserID
+	group  string
+	photos []docsbot.DocumentID
+	chatID int64
+	msgID  int // the message of the choice, whose button saves the photos one by one
 }
 
-// sendPDF uploads the PDF with the save and do-nothing buttons. After an error that
-// is not a refusal (tg.IsRefusal) the PDF may still have arrived. The choice is remembered only if Telegram echoes the stored
-// file back; if it doesn't, the buttons are removed again, since they could not work.
-func (c *Converter) sendPDF(ctx context.Context, b *bot.Bot, p press, name string, pdf fileop.Result) error {
-	token := tg.NewToken()
+func (run albumRun) link() albumLink {
+	photos := make([]docsbot.DocumentID, len(run.album.images))
+	for i, img := range run.album.images {
+		photos[i] = img.DocumentID
+	}
+	return albumLink{user: run.user, group: run.album.group, photos: photos, chatID: run.chatID, msgID: run.msgID}
+}
+
+// sendPDF uploads the PDF under its title and returns it as a file to store: the
+// bytes stay with Telegram. After an error that is not a refusal (tg.IsRefusal) the
+// PDF may still have arrived. Without an echo of the stored file FileID is "".
+func (c *Converter) sendPDF(ctx context.Context, b *bot.Bot, chatID int64, title string, pdf fileop.Result) (docsbot.IncomingFile, error) {
 	msg, err := b.SendDocument(ctx, &bot.SendDocumentParams{
-		ChatID:      p.chatID,
-		Document:    &models.InputFileUpload{Filename: name, Data: bytes.NewReader(pdf.Data)},
-		Caption:     fmt.Sprintf(textResultPages, pdf.Pages, plural(pdf.Pages, pluralPageOne, pluralPageFew, pluralPageMany)),
-		ReplyMarkup: resultKeyboard(token),
+		ChatID:   chatID,
+		Document: &models.InputFileUpload{Filename: docsbot.RemoteName(title, "application/pdf", docsbot.KindDocument), Data: bytes.NewReader(pdf.Data)},
+		Caption:  fmt.Sprintf(textResultPages, pdf.Pages, plural(pdf.Pages, pluralPageOne, pluralPageFew, pluralPageMany)),
 	})
 	if tg.IsRefusal(err) {
-		return tg.APIError("sendDocument", err)
+		return docsbot.IncomingFile{}, tg.APIError("sendDocument", err)
 	}
 	if err != nil { // the SDK quotes an answer it cannot decode, with the ids and the caption of the file
-		return tg.PrivateAPIError("sendDocument", err)
+		return docsbot.IncomingFile{}, tg.PrivateAPIError("sendDocument", err)
 	}
 	if msg == nil || msg.Document == nil {
-		if msg != nil {
-			c.out(b).ClearKeyboard(ctx, p.chatID, msg.ID)
-		}
-		return nil
+		return docsbot.IncomingFile{}, nil
 	}
-	c.results.put(token, p.tgUser, convResult{user: p.user, file: sentFile(msg.Document, name, pdf)})
-	return nil
-}
-
-// sentFile describes a sent PDF for saving it later: the ids of doc, the copy
-// Telegram has stored, and what the operation knows about the file.
-func sentFile(doc *models.Document, name string, r fileop.Result) docsbot.IncomingFile {
 	return docsbot.IncomingFile{
-		Kind: docsbot.KindDocument, FileID: doc.FileID, FileUniqueID: doc.FileUniqueID,
-		Title: docsbot.TrimExt(name), FileSize: doc.FileSize, MIME: doc.MimeType,
-		PageCount: r.Pages,
-	}
+		Kind: docsbot.KindDocument, FileID: msg.Document.FileID, FileUniqueID: msg.Document.FileUniqueID,
+		Title: title, FileSize: msg.Document.FileSize, MIME: msg.Document.MimeType, PageCount: pdf.Pages,
+	}, nil
 }
 
-// resultKeyboard is the choice under a sent PDF.
-func resultKeyboard(token string) *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-		{{Text: btnSavePDF, CallbackData: buttonData(actSave, token)}},
-		{{Text: btnSkipResult, CallbackData: buttonData(actSkip, token)}},
-	}}
-}
-
-// onSave stores the PDF as a new pending document and asks for its category:
-// conv:sv:<token>.
-func (c *Converter) onSave(ctx context.Context, b *bot.Bot, p press) {
-	token := p.data.token
-	res, ok := c.results.take(token, p.tgUser) // a double tap saves once
-	if !ok {
-		c.clearButtons(ctx, b, p)
-		c.out(b).Send(ctx, p.chatID, textResultOld)
+// savePDF stores the delivered PDF as a new document and asks for its category. The
+// photos stay; when the PDF could not be stored, so does the offer, for another try
+// without a second file.
+func (c *Converter) savePDF(ctx context.Context, b *bot.Bot, run albumRun) {
+	if run.album.pdf.FileID == "" {
+		c.show(ctx, b, run.chatID, run.msgID, textPDFForward, eachKeyboard(run.album.each))
 		return
 	}
-	file := res.file
-	file.UserID = res.user
-	rep, err := c.svc.Receive(ctx, file)
+	rep, err := c.svc.Receive(ctx, run.album.pdf)
+	notSaved, choice := fmt.Sprintf(textPDFNotSaved, BtnAlbumPDF), choiceKeyboard(run.data.token, run.album.each)
 	if err != nil {
-		c.log.ErrorContext(ctx, "save converted file", "err", err, "user_id", res.user)
-		c.results.put(token, p.tgUser, res) // for another try
-		// A second tap that came meanwhile has removed the buttons.
-		c.out(b).SetKeyboard(ctx, p.chatID, p.msgID, resultKeyboard(token))
-		c.out(b).Send(ctx, p.chatID, textError, tg.WithKeyboard(c.reportable(nil, scenarioSave)))
+		c.log.ErrorContext(ctx, "save album pdf", "err", err, "user_id", run.user)
+		c.offerAgain(ctx, b, run, notSaved, c.reportable(choice, scenarioSave))
 		return
 	}
-	c.clearButtons(ctx, b, p)
-	if r, ok := rep.(docsbot.AlreadySaved); ok {
-		c.docs.SendAlreadySaved(ctx, b, p.chatID, res.user, r.Doc.ID)
-		return
-	}
-	c.docs.SendNotice(ctx, b, p.chatID, rep)
-}
-
-// onSkip keeps only the file: conv:skip:<token>.
-func (c *Converter) onSkip(ctx context.Context, b *bot.Bot, p press) {
-	_, ok := c.results.take(p.data.token, p.tgUser)
-	c.clearButtons(ctx, b, p)
-	if !ok {
-		c.out(b).Send(ctx, p.chatID, textResultOld)
+	switch r := rep.(type) {
+	case docsbot.NeedCategory:
+		c.offerPhotos(ctx, b, run, r.Doc.ID, textPDFReady)
+		c.docs.SendNotice(ctx, b, run.chatID, rep)
+	case docsbot.AlreadySaved: // the user has forwarded and saved it before another try
+		c.offerPhotos(ctx, b, run, r.Doc.ID, textPDFSaved)
+		c.docs.SendAlreadySaved(ctx, b, run.chatID, run.user, r.Doc.ID)
+		c.PDFSaved(ctx, b, run.user, r.Doc.ID)
+	default: // over a limit: the notice says which and what to do
+		c.offerAgain(ctx, b, run, notSaved, choice)
+		c.docs.SendNotice(ctx, b, run.chatID, rep)
 	}
 }
 
-// clearButtons removes the keyboard from the message a button was pressed on.
-func (c *Converter) clearButtons(ctx context.Context, b *bot.Bot, p press) {
-	c.out(b).ClearKeyboard(ctx, p.chatID, p.msgID)
+// offerPhotos shows text about the stored PDF on the message of the choice, which now
+// offers only its photos one by one. They are linked to the PDF before the button is
+// there, since its press ends the link.
+func (c *Converter) offerPhotos(ctx context.Context, b *bot.Bot, run albumRun, pdf docsbot.DocumentID, text string) {
+	c.links.Set(pdf, run.link())
+	run.msgID = c.show(ctx, b, run.chatID, run.msgID, text, eachKeyboard(run.album.each))
+	if _, ok := c.links.Take(pdf); ok { // not pressed yet; the message may be a new one
+		c.links.Set(pdf, run.link())
+	}
+}
+
+// KeepPhotos is called when the user chose to save the photos of an album one by one;
+// photo is any of them. A PDF of theirs does not replace them any more.
+func (c *Converter) KeepPhotos(user docsbot.UserID, photo docsbot.DocumentID) {
+	c.links.DeleteFunc(func(_ docsbot.DocumentID, l albumLink) bool {
+		return l.user == user && slices.Contains(l.photos, photo)
+	})
+}
+
+// PDFSaved is called when the user has chosen a category for a document. If it is
+// the PDF of an album, its photos that still wait for theirs are not needed any more.
+func (c *Converter) PDFSaved(ctx context.Context, b *bot.Bot, user docsbot.UserID, id docsbot.DocumentID) {
+	if link, ok := c.links.TakeIf(id, func(l albumLink) bool { return l.user == user }); ok {
+		c.discardPhotos(ctx, b, link)
+	}
+}
+
+// discardPhotos drops the photos of a saved PDF, those still waiting for a category.
+// The message of the choice then has nothing left to offer. It is still that message:
+// what turns it into their picker, and then their status, ends the link.
+func (c *Converter) discardPhotos(ctx context.Context, b *bot.Bot, link albumLink) {
+	n, err := c.svc.DiscardAlbum(ctx, link.user, link.group, link.photos)
+	if err != nil {
+		c.log.ErrorContext(ctx, "discard album", "err", err, "user_id", link.user)
+		return
+	}
+	c.log.InfoContext(ctx, "album originals discarded", "user_id", link.user, "count", n)
+	text := textPDFSaved
+	if n > 0 {
+		text += " " + textPhotosGone
+	}
+	c.out(b).Edit(ctx, link.chatID, link.msgID, text, tg.WithKeyboard(nil))
 }

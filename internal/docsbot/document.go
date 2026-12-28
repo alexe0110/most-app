@@ -28,7 +28,7 @@ type BackupStatus string
 const (
 	BackupNone      BackupStatus = "none"
 	BackupPending   BackupStatus = "pending"
-	BackupUploading BackupStatus = "uploading"
+	BackupUploading BackupStatus = "uploading" // a file may have been sent to Google Drive
 	BackupBackedUp  BackupStatus = "backed_up"
 	BackupFailed    BackupStatus = "failed"
 	// BackupTooLarge marks a file above the Telegram download limit; it stays in Telegram.
@@ -88,15 +88,19 @@ const (
 	BackupReasonUnavailable BackupReason = "unavailable"
 	// BackupReasonManual requires the user to inspect Yandex Disk before taking action.
 	BackupReasonManual BackupReason = "manual"
-	// BackupReasonUncertain marks an unconfirmed upload whose remote copy may exist.
+	// BackupReasonUncertain marks a Google Drive upload without a confirmed
+	// result: the file may be there. A repeat looks for it first, so the user may
+	// repeat it, but only to Google Drive. The account it was sent to is not
+	// recorded: the repeat goes to the connected one.
 	BackupReasonUncertain BackupReason = "uncertain"
 	// BackupReasonIndependent records Yandex acknowledging a separate copy.
 	BackupReasonIndependent BackupReason = "independent"
 )
 
-// Manual reports that a backup cannot be recovered automatically on Yandex Disk.
+// Manual reports a Yandex Disk copy, made or possible, that the user must not
+// upload again: the bot cannot tell it from another file.
 func (r BackupReason) Manual() bool {
-	return r == BackupReasonManual || r == BackupReasonIndependent || r == BackupReasonUncertain
+	return r == BackupReasonManual || r == BackupReasonIndependent
 }
 
 // SyncStatus tracks whether the remote file matches the document's title, category
@@ -119,10 +123,12 @@ const SyncReasonRevoked = "revoked"
 const SyncReasonManual = "manual"
 
 // SyncReasonInFlight marks a committed remote-write claim. If its session
-// disappears, neither retrying the old write nor starting a new one is safe.
+// disappears, the write may have happened or not (Document.PlaceRepeatable).
 const SyncReasonInFlight = "in_flight"
 
-// SyncReasonUncertain requires the user to inspect a possibly applied write.
+// SyncReasonUncertain marks a write that may have happened or not. The user
+// has to inspect the file unless the write may be repeated
+// (Document.PlaceRepeatable).
 const SyncReasonUncertain = "uncertain"
 
 // Kind records how the file was sent, so it can be resent with the right method.
@@ -178,13 +184,44 @@ type Document struct {
 	UpdatedAt       time.Time
 }
 
-// UploadRetryable reports that the document's upload failed and may be repeated:
-// not when its outcome is unknown or it left a separate copy, a blind repeat
-// would make another file. ClaimFailedForRetry has the same rule in SQL and
-// decides at the moment of the retry; it also takes a backed-up document whose
-// file is gone, which is no failed upload and is repeated from its card.
-func (d Document) UploadRetryable() bool {
-	return d.BackupStatus == BackupFailed && !d.BackupReason.Manual()
+// UploadRetryable reports that the document's upload failed and may be repeated
+// to the user's chosen cloud ("" for none), once the connection to it can take it
+// (Binding.CanUpload). A blind repeat could make a second file, so it may not when
+// the upload left, or may have left, a separate copy on Yandex Disk; and one that
+// may have left a file on Google Drive is repeated only there, where the file is
+// looked for first. ClaimFailedForRetry has the same rule in SQL and decides at
+// the moment of the retry; it also takes a backed-up document whose file is gone,
+// which is no failed upload and is repeated from its card.
+func (d Document) UploadRetryable(chosen Provider) bool {
+	return d.BackupStatus == BackupFailed && !d.BackupReason.Manual() &&
+		(d.BackupReason != BackupReasonUncertain || chosen == ProviderGoogle)
+}
+
+// PlaceRepeatable reports that the pending change of the document's copy may be
+// sent again whatever became of the last attempt. On Google Drive a file keeps
+// its id across a move or rename, so putting it in its place twice is the same as
+// once. New content and Yandex Disk, where a file is its path, are not like that.
+// ClaimRemoteSync and ClaimSyncFailed have the same rule in SQL.
+func (d Document) PlaceRepeatable() bool {
+	return d.BackupProvider == ProviderGoogle && !d.ContentDirty
+}
+
+// Syncing reports a backed-up document whose copy is being brought up to date.
+func (d Document) Syncing() bool { return d.InDrive() && d.SyncStatus == SyncPending }
+
+// SyncRetryable reports that the update of the document's copy failed and may be
+// repeated by the user. ClaimSyncFailed decides at the moment of the retry.
+func (d Document) SyncRetryable() bool {
+	if !d.InDrive() || d.SyncStatus != SyncFailed {
+		return false
+	}
+	switch d.SyncReason {
+	case SyncReasonManual, SyncReasonInFlight:
+		return false
+	case SyncReasonUncertain:
+		return d.PlaceRepeatable()
+	}
+	return true
 }
 
 // StatusMessage is the single Telegram message that tracks a batch of uploads.
@@ -211,6 +248,9 @@ const (
 
 // InDrive reports whether the document has been backed up to the user's cloud storage.
 func (d Document) InDrive() bool { return d.BackupStatus == BackupBackedUp }
+
+// Lost reports a backed-up document whose file is known to be gone from the cloud.
+func (d Document) Lost() bool { return d.InDrive() && d.SyncStatus == SyncMissing }
 
 // IncomingFile is a file just received from Telegram, before it is stored.
 type IncomingFile struct {

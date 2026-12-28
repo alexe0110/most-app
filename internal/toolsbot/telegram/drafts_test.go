@@ -121,7 +121,7 @@ func TestDraft_photoWhileFailureShown(t *testing.T) {
 		outcome string
 	}{
 		// The first edit says «Обрабатываю».
-		{"a failure", func(e *env) { e.files.data["file-id-1"] = []byte("text") }, "editMessageText", 2, "В PDF будет 2\u00a0страницы", "unsupported"},
+		{"a failure", func(e *env) { e.files.data["file-id-1"] = []byte("text") }, "editMessageText", 2, "Что сделать с фото?", "unsupported"},
 		{"nobody knows if the file has arrived", func(e *env) {
 			e.api.answers["sendDocument"] = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
 		}, "editMessageText", 2, "Что сделать с фото?", "delivery_unknown"},
@@ -202,8 +202,15 @@ func TestDraft_photoDeliveredTwice(t *testing.T) {
 	e.send(u)
 
 	require.Len(t, e.api.all(), 1)
+	e.files.data["file-id-1"] = []byte("text")
 	e.send(e.press(menu, toPDF))
-	require.Equal(t, []string{"done"}, e.outcomes())
+	require.Equal(t, []string{"unsupported"}, e.outcomes())
+	failed, calls := e.live(), len(e.api.all())
+
+	e.send(u)
+
+	require.Len(t, e.api.all(), calls, "it is not a new file after a failure either")
+	require.Equal(t, failed, e.live())
 }
 
 // A part that comes after the operation has started begins a new draft.
@@ -295,6 +302,7 @@ func TestDraft_doubleTap(t *testing.T) {
 		{"clean", func(e *env) { e.document("word.pdf") }, nil, clean},
 		{"clean on the screen", func(e *env) { e.document("word.pdf") }, []string{info}, clean},
 		{"to the actions", pdf, []string{info}, "К действиям"},
+		{"another action after a failure", func(e *env) { e.send(e.file(1, "a.pdf", "application/pdf", []byte("text"), 0)) }, []string{keep}, "Повернуть"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -85,15 +85,12 @@ type Deleted struct {
 // Card is one document's detail view.
 type Card struct {
 	Doc Document
-	// CategoryFolderID is the id of the document's category folder in the cloud;
-	// empty while the folder has not been created.
-	CategoryFolderID string
 	// FileInOldFolder is set right after a backed-up document changed category
 	// while its cloud is not the active one: the file stays in its previous
 	// category folder, so the card links to the file.
 	FileInOldFolder bool
-	// Chosen is the user's chosen cloud, connected or not ("" for none): where
-	// CategoryFolderID is and where an upload of the document goes.
+	// Chosen is the user's chosen cloud, connected or not ("" for none): where an
+	// upload of the document goes.
 	Chosen Provider
 	// OtherAccount means the copy is in the chosen cloud, but in another account
 	// than the connection's: the bot leaves it as it is.
@@ -165,7 +162,8 @@ type SettingsView struct {
 	Total  int
 	// InDrive is saved documents with a copy recorded in the active cloud, in
 	// its account or one not known yet; 0 without one. A recorded copy, not a
-	// live check: the file may have gone since.
+	// live check: the file may have gone since. Like OtherClouds and OtherAccount,
+	// it leaves out Missing.
 	InDrive int
 	// OtherClouds is saved documents with a copy recorded in clouds other than
 	// the active one, without empty entries; without an active cloud that is every
@@ -177,17 +175,26 @@ type SettingsView struct {
 	// AccountUnknown means the chosen grant works but its account is unknown:
 	// nothing can be uploaded again until it is known (Binding.CanUpload).
 	AccountUnknown bool
-	// OnlyTelegram counts saved documents without a recorded or ambiguous cloud
+	// OnlyTelegram counts saved documents without a recorded or possible cloud
 	// copy. Pending (queued or being uploaded) and Failed are among them.
 	OnlyTelegram int
 	Pending      int
 	Failed       int
-	// Retryable is what RetryFailed would take now, Uploadable what TransferSaved
-	// would: the same documents and those never sent to a cloud.
+	// Retryable is what RetryFailed would take now, among Failed and Unknown;
+	// Uploadable what TransferSaved would: the same documents and those never sent
+	// to a cloud.
 	Retryable  int
 	Uploadable int
-	// Unknown counts documents whose upload ended without a known outcome.
+	// Unknown counts documents whose upload to either cloud ended without a known
+	// outcome; those sent to Google Drive may be repeated there.
 	Unknown int
+	// Missing counts documents whose file is known to be gone from its cloud,
+	// whichever that is; Restorable are those of them RetryBackup would take now.
+	Missing    int
+	Restorable int
+	// Checkable is the copies CheckCopies can verify in the active cloud, those
+	// among Missing included: a file may come back from the trash.
+	Checkable int
 	// InlineEnabled is the «send from any chat» switch.
 	InlineEnabled bool
 }
@@ -313,9 +320,5 @@ func (v StatusView) Binding() Binding {
 func (v StatusView) Card(doc Document) Card {
 	card := cardOf(v.Binding(), doc)
 	card.Reminder = v.Reminder
-	class := v.Binding().Copy(doc)
-	if !doc.BackupReason.Manual() && (class == CopyOwn || class == CopyNone) {
-		card.CategoryFolderID = v.FolderByCat[doc.Category]
-	}
 	return card
 }

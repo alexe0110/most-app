@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -136,20 +137,59 @@ func TestAlbum_pages(t *testing.T) {
 	}
 }
 
-// A part that comes after the answer is one more page.
+// A part that comes after the answer is one more page, even if an operation on the
+// others has ended meanwhile.
 func TestAlbum_latePart(t *testing.T) {
+	tests := []struct {
+		name     string
+		meantime func(e *env)
+	}{
+		{"nothing was done", func(*env) {}},
+		{"a failure", func(e *env) {
+			e.files.err = errors.New("down")
+			e.tap("Собрать PDF")
+			e.files.err = nil
+		}},
+		{"a result", func(e *env) { e.tap("Собрать PDF") }},
+		{"a result to be worked on again", func(e *env) { e.tap("Собрать PDF"); e.tap(again) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, photosOn()...)
+				e.send(inAlbum(e.picture(3, 60, 20)))
+				e.send(inAlbum(e.picture(1, 20, 60)))
+				wait(longerThanAnAlbum)
+				tt.meantime(e)
+				before := len(e.files.all())
+
+				e.send(inAlbum(e.picture(2, 40, 40)))
+				wait(longerThanAnAlbum)
+
+				require.Contains(t, e.live().text, "<b>В PDF будет 3\u00a0страницы</b>")
+				e.tap("Собрать PDF")
+				require.Equal(t, []string{"file-id-1", "file-id-2", "file-id-3"}, e.files.all()[before:])
+			})
+		})
+	}
+}
+
+// A late part of an album does not get into the files of another attempt.
+func TestAlbum_latePartOfReplaced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t, photosOn()...)
-		e.send(inAlbum(e.picture(3, 60, 20)))
+		e := newEnv(t, everythingOn()...)
 		e.send(inAlbum(e.picture(1, 20, 60)))
+		e.send(inAlbum(e.picture(2, 20, 60)))
+		wait(longerThanAnAlbum)
+		e.send(e.pdf(4, 100)) // of another kind
+		e.send(e.file(5, "a.png", "image/png", []byte("text"), 0))
+		e.tap(toPDF)
+		require.Equal(t, []string{"unsupported"}, e.outcomes())
+
+		e.send(inAlbum(e.picture(3, 40, 40)))
 		wait(longerThanAnAlbum)
 
-		e.send(inAlbum(e.picture(2, 40, 40)))
-		wait(longerThanAnAlbum)
-
-		require.Contains(t, e.live().text, "<b>В PDF будет 3\u00a0страницы</b>")
-		e.tap("Собрать PDF")
-		require.Equal(t, []string{"file-id-1", "file-id-2", "file-id-3"}, e.files.all())
+		require.Contains(t, e.live().text, "Что сделать с фото?")
 	})
 }
 

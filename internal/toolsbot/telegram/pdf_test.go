@@ -88,6 +88,38 @@ func TestPDF_rotate(t *testing.T) {
 	}
 }
 
+// The caption tells about a signature only when a source has one.
+func TestPDF_signed(t *testing.T) {
+	const lost = "\nЭлектронная подпись или метка времени исходного файла в этом PDF не действует, оригинал остался в чате"
+	signed, plain := fixture(t, "pdf_active.pdf"), fixture(t, "word.pdf")
+	tests := []struct {
+		name  string
+		files [][]byte
+		tap   []string
+		lost  bool
+	}{
+		{"rotated", [][]byte{signed}, []string{"Повернуть", "90°"}, true},
+		{"merged, one of the files is signed", [][]byte{plain, signed}, []string{"Склеить"}, true},
+		{"merged, none is signed", [][]byte{plain, plain}, []string{"Склеить"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, pdfsOn()...)
+			for i, data := range tt.files {
+				e.send(e.file(i+1, "a.pdf", "application/pdf", data, 0))
+			}
+
+			for _, label := range tt.tap {
+				e.tap(label)
+			}
+
+			require.Equal(t, []string{"done"}, e.outcomes())
+			require.Equal(t, tt.lost, strings.HasSuffix(e.result().text, lost), e.result().text)
+			require.Equal(t, tt.lost, strings.Contains(e.result().text, "подпись"))
+		})
+	}
+}
+
 // PDFs come one by one, in any order and one of them twice.
 func TestPDF_merge(t *testing.T) {
 	e := newEnv(t, pdfsOn()...)
@@ -135,6 +167,7 @@ func TestPDF_failure(t *testing.T) {
 		{"broken", [][]byte{[]byte("%PDF-1.4 text")}, []string{"Повернуть", "90°"}, "Не смог открыть PDF: файл повреждён или защищён паролем.", "unreadable"},
 		{"behind a password", [][]byte{lockedPDF(t, "user")}, []string{"Повернуть", "90°"}, "Не смог открыть PDF: файл повреждён или защищён паролем.", "unreadable"},
 		{"one of several is behind a password", [][]byte{good, lockedPDF(t, "user")}, []string{"Склеить"}, "PDF не склеил: один из файлов", "unreadable"},
+		{"one of several forbids changes", [][]byte{good, lockedPDF(t, "")}, []string{"Склеить"}, "PDF не склеил: в одном из файлов запрещены изменения. Отмени и пришли остальные без него.", "encrypted"},
 		{"too many pages together", [][]byte{half, half}, []string{"Склеить"}, "Вместе слишком много страниц: в один PDF помещается до 500\u00a0страниц.", "too_many_pages"},
 		{"the pages cannot be counted", [][]byte{[]byte("text")}, []string{"Оставить страницы"}, "Не смог открыть PDF", "unreadable"},
 		{"too large together", [][]byte{good, make([]byte, 20*mb)}, []string{"Склеить"}, "Файлы вместе больше 20\u00a0МБ", "too_large"},

@@ -10,6 +10,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/convert"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 	"github.com/alexe0110/most-app/internal/toolsbot"
@@ -196,7 +197,8 @@ func (h *handlers) report(ctx context.Context, b *bot.Bot, t task, live message,
 		h.show(ctx, b, d, unsureText(partUnsureResend), nil)
 	default:
 		reason := failureText(t, err)
-		reopened, ok := h.dialogs.settle(t.user, d.token, next{phase: phaseOpen, step: stepMenu, msg: d.msg})
+		// A refusal for the load is no attempt: the files may still be being collected.
+		reopened, ok := h.dialogs.settle(t.user, d.token, next{phase: phaseOpen, tried: !admission.Rejected(err), step: stepMenu, msg: d.msg})
 		if !ok {
 			h.show(ctx, b, d, notDoneText(reason, textSendAgain), nil)
 			return
@@ -228,9 +230,9 @@ func (h *handlers) clearProgress(ctx context.Context, b *bot.Bot, d draft) {
 // of «О файле» act on the file at once, a file waits for a repeat.
 func afterResult(op toolsbot.Operation, msg message) next {
 	if op == toolsbot.OpFileInfo {
-		return next{phase: phaseOpen, step: stepInfo, msg: msg}
+		return next{phase: phaseOpen, tried: true, step: stepInfo, msg: msg}
 	}
-	return next{phase: phaseDone, msg: msg}
+	return next{phase: phaseDone, tried: true, msg: msg}
 }
 
 // show rewrites the draft's message, or sends another one if that fails, and

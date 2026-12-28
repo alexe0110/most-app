@@ -55,6 +55,9 @@ func TestService_Rename_sync(t *testing.T) {
 		{"not backed up only renames", true, func(d *docsbot.Document) { d.BackupStatus = docsbot.BackupPending; d.RemoteID = "" }, docsbot.SyncOK, 0, 1},
 		{"missing remote file is left alone", true, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncMissing }, docsbot.SyncMissing, 0, 1},
 		{"file in another cloud only renames", true, inYandex, docsbot.SyncOK, 0, 1},
+		{"an unconfirmed change does not stop the next one", true, func(d *docsbot.Document) {
+			d.SyncStatus, d.SyncReason = docsbot.SyncFailed, docsbot.SyncReasonUncertain
+		}, docsbot.SyncPending, 1, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,16 +200,6 @@ func TestService_SyncRemote(t *testing.T) {
 			wantRemote: "remote-2",
 		},
 		{
-			name: "empty id from place requires manual recovery and keeps previous id",
-			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
-			storage: func(c *[]string) docsbottest.FakeStorage {
-				return docsbottest.FakeStorage{Calls: c, PlaceNoID: true}
-			},
-			wantSync:   docsbot.SyncFailed,
-			wantReason: docsbot.SyncReasonUncertain,
-			wantCalls:  []string{"place:doc-1:remote-1:other:Договор.pdf"},
-		},
-		{
 			name:      "dirty content is replaced first",
 			mod:       func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending; d.ContentDirty = true },
 			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
@@ -263,13 +256,30 @@ func TestService_SyncRemote(t *testing.T) {
 			wantNoop: true, wantSync: docsbot.SyncFailed,
 		},
 		{
-			name: "ambiguous move requires manual recovery",
-			mod:  func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncPending },
-			storage: func(c *[]string) docsbottest.FakeStorage {
-				return docsbottest.FakeStorage{Calls: c, PlaceErr: errors.New("503")}
+			name: "a change its worker never finished is made again",
+			mod: func(d *docsbot.Document) {
+				d.SyncStatus, d.SyncReason = docsbot.SyncPending, docsbot.SyncReasonInFlight
 			},
-			wantSync: docsbot.SyncFailed, wantReason: docsbot.SyncReasonUncertain,
+			storage:   func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
+			wantSync:  docsbot.SyncOK,
 			wantCalls: []string{"place:doc-1:remote-1:other:Договор.pdf"},
+		},
+		{
+			name: "new content its worker never finished is left to the user",
+			mod: func(d *docsbot.Document) {
+				d.SyncStatus, d.SyncReason, d.ContentDirty = docsbot.SyncPending, docsbot.SyncReasonInFlight, true
+			},
+			storage:  func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
+			wantSync: docsbot.SyncFailed, wantReason: docsbot.SyncReasonUncertain,
+		},
+		{
+			name: "an unfinished change of a file in another cloud fails like a disconnect",
+			mod: func(d *docsbot.Document) {
+				d.SyncStatus, d.SyncReason = docsbot.SyncPending, docsbot.SyncReasonInFlight
+				d.BackupAccount = accountB
+			},
+			storage:  func(c *[]string) docsbottest.FakeStorage { return docsbottest.FakeStorage{Calls: c} },
+			wantNoop: true, wantSync: docsbot.SyncFailed,
 		},
 	}
 	for _, tt := range tests {
@@ -393,17 +403,27 @@ func TestService_SyncRemote_completionErrorIsReturned(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 	require.Empty(t, syncs.Jobs, "no follow-up before the id is stored")
 	require.Equal(t, docsbot.SyncReasonInFlight, repo.Docs[doc.ID].SyncReason)
-	// Restart sees the durable marker, so the old mutation is never repeated.
-	restarted := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
-	result, err := restarted.SyncRemote(t.Context(), user, doc.ID)
+	// The next worker takes the change over and applies the latest edit with it.
+	var calls []string
+	restarted := docsbottest.NewService(repo, docsbottest.FakeStorage{Calls: &calls}, docsbottest.FakeFiles{}, &docsbottest.FakeUploads{Repo: repo}, repo, docsbottest.NewFakeStatus(repo), syncs)
+	_, err = restarted.SyncRemote(t.Context(), user, doc.ID)
 	require.NoError(t, err)
-	require.True(t, result.Manual)
-	require.Equal(t, docsbot.SyncReasonUncertain, repo.Docs[doc.ID].SyncReason)
+	require.Equal(t, []string{"place:doc-1:remote-1:other:changed meanwhile.pdf"}, calls)
+	require.Equal(t, docsbot.SyncOK, repo.Docs[doc.ID].SyncStatus)
+	require.Empty(t, repo.Docs[doc.ID].SyncReason)
 }
 
 func TestService_RetrySync(t *testing.T) {
 	repo := docsbottest.NewFakeRepo()
 	failed := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus = docsbot.SyncFailed })
+	unconfirmed := backedUpDoc(repo, func(d *docsbot.Document) {
+		d.SyncStatus, d.SyncReason = docsbot.SyncFailed, docsbot.SyncReasonUncertain
+	})
+	manual := backedUpDoc(repo, func(d *docsbot.Document) { d.SyncStatus, d.SyncReason = docsbot.SyncFailed, docsbot.SyncReasonManual })
+	yandex := backedUpDoc(repo, func(d *docsbot.Document) {
+		d.SyncStatus, d.SyncReason = docsbot.SyncFailed, docsbot.SyncReasonUncertain
+		inYandex(d)
+	})
 	ok := backedUpDoc(repo, nil)
 	svc, syncs := syncService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{})
 
@@ -411,6 +431,10 @@ func TestService_RetrySync(t *testing.T) {
 	require.Equal(t, docsbot.SyncPending, repo.Docs[failed.ID].SyncStatus)
 	require.Len(t, syncs.Jobs, 1)
 	require.ErrorIs(t, svc.RetrySync(t.Context(), user, failed.ID), docsbot.ErrNotRetryable, "second tap")
+	require.NoError(t, svc.RetrySync(t.Context(), user, unconfirmed.ID))
+	require.Len(t, syncs.Jobs, 2)
+	require.ErrorIs(t, svc.RetrySync(t.Context(), user, manual.ID), docsbot.ErrNotRetryable)
+	require.ErrorIs(t, svc.RetrySync(t.Context(), user, yandex.ID), docsbot.ErrNotRetryable)
 	require.ErrorIs(t, svc.RetrySync(t.Context(), user, ok.ID), docsbot.ErrNotRetryable)
 	require.ErrorIs(t, svc.RetrySync(t.Context(), stranger, failed.ID), docsbot.ErrNotRetryable)
 }
@@ -451,6 +475,7 @@ func TestService_TrashRemote(t *testing.T) {
 		{"ok", docsbot.ProviderGoogle, false, nil, nil, []string{"trash:remote-1"}},
 		{"already gone counts as done", docsbot.ProviderGoogle, false, docsbot.ErrRemoteMissing, nil, []string{"trash:remote-1"}},
 		{"revoked is returned", docsbot.ProviderGoogle, false, docsbot.ErrStorageRevoked, docsbot.ErrStorageRevoked, []string{"trash:remote-1"}},
+		{"a passing failure is returned for a repeat", docsbot.ProviderGoogle, false, errLookup, errLookup, []string{"trash:remote-1"}},
 		{"a job without a provider is Google", "", false, nil, nil, []string{"trash:remote-1"}},
 		{"a file in another cloud is left there, like a disconnect", docsbot.ProviderYandex, false, nil, docsbot.ErrStorageDisconnected, nil},
 		{"no chosen cloud is a disconnect", docsbot.ProviderGoogle, true, nil, docsbot.ErrStorageDisconnected, nil},
@@ -466,6 +491,7 @@ func TestService_TrashRemote(t *testing.T) {
 			err := svc.TrashRemote(t.Context(), user, tt.provider, docsbot.RemoteRef{DocID: "doc-1", RemoteID: "remote-1", Account: docsbottest.AccountA})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
+				require.NotErrorIs(t, err, docsbot.ErrStorageManual)
 			} else {
 				require.NoError(t, err)
 			}

@@ -39,7 +39,9 @@ func (d *docs) runSearch(ctx context.Context, b *bot.Bot, chatID int64, user doc
 		d.svc.Track(ctx, user, docsbot.EventSearch, docsbot.EventProps{Empty: &empty})
 	}
 	text, kb := renderFound(found)
-	d.out(b).Send(ctx, chatID, text, kb)
+	if id := d.out(b).Send(ctx, chatID, text, kb); id != 0 && !found.BlankQuery {
+		d.searches.Set(originKey{chatID, id}, query)
+	}
 }
 
 // onInlineSwitch applies the wanted inline-mode state from d:inl:<1|0> and
@@ -114,8 +116,8 @@ func (d *docs) onListBack(ctx context.Context, b *bot.Bot, p press) {
 	d.out(b).Edit(ctx, chatID, msgID, text, kb)
 }
 
-// onSearchBack shows a page of the user's last search in place of the message:
-// the pager of the results and «К списку» of a card opened from them.
+// onSearchBack shows a page of the message's own search in its place: the pager of
+// the results and «К списку» of a card opened from them.
 func (d *docs) onSearchBack(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
@@ -127,10 +129,10 @@ func (d *docs) onSearchBack(ctx context.Context, b *bot.Bot, p press) {
 	d.editSearch(ctx, b, p, page)
 }
 
-// editSearch re-runs the user's remembered search at page in place of the
-// pressed message; without a remembered query it shows the catalog.
+// editSearch re-runs at page the search the pressed message answers; without a
+// remembered query it shows the catalog.
 func (d *docs) editSearch(ctx context.Context, b *bot.Bot, p press, page int) {
-	q, ok := d.searches.Get(p.tgUser)
+	q, ok := d.searches.Get(p.at())
 	if !ok {
 		d.editCatalog(ctx, b, p.user, p.chatID, p.msgID)
 		return
@@ -140,6 +142,7 @@ func (d *docs) editSearch(ctx context.Context, b *bot.Bot, p press, page int) {
 		d.fail(ctx, b, p.chatID, "search", err)
 		return
 	}
+	d.searches.Set(p.at(), q) // paging keeps the results alive
 	text, kb := renderFound(found)
 	d.out(b).Edit(ctx, p.chatID, p.msgID, text, kb)
 }

@@ -287,12 +287,12 @@ func TestService_retryNothingToRepeatWithoutACloud(t *testing.T) {
 	status := docsbottest.NewFakeStatus(repo)
 	sm, err := status.Create(t.Context(), user, 7, 70, docsbot.StatusBatch)
 	require.NoError(t, err)
-	uncertain := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, StatusMessageID: sm.ID,
-		BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUncertain})
+	unknown := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, StatusMessageID: sm.ID,
+		BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonManual})
 	uploads := &docsbottest.FakeUploads{Repo: repo}
 	svc := docsbottest.NewService(repo, docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, uploads, repo, status, &docsbottest.FakeSyncs{Repo: repo})
 
-	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, uncertain.ID, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
+	require.ErrorIs(t, svc.RetryBackup(t.Context(), user, unknown.ID, docsbot.CardMessage{}), docsbot.ErrNotRetryable)
 	n, err := svc.RetryStatusFailed(t.Context(), user, sm.ID)
 	require.NoError(t, err)
 	require.Zero(t, n)

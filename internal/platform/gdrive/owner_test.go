@@ -2,6 +2,7 @@ package gdrive
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +25,7 @@ func TestOwner(t *testing.T) {
 		anyErr  bool // some error other than a missing file is expected
 	}{
 		{name: "owner", body: `{"owners":[{"permissionId":"perm-1"}]}`, want: "perm-1"},
-		{name: "trashed is missing", body: `{"trashed":true,"owners":[{"permissionId":"perm-1"}]}`, wantErr: ErrFileNotFound},
+		{name: "trashed is missing", body: `{"trashed":true,"owners":[{"permissionId":"perm-1"}]}`, wantErr: ErrFileTrashed},
 		{name: "404 is missing", status: http.StatusNotFound, wantErr: ErrFileNotFound},
 		{name: "401 is revoked", status: http.StatusUnauthorized, wantErr: ErrAccessRevoked},
 		{name: "oauth revoked", clients: fakeClients{err: oauth.ErrAccessRevoked}, wantErr: ErrAccessRevoked},
@@ -58,6 +59,7 @@ func TestOwner(t *testing.T) {
 				require.NotErrorIs(t, err, ErrFileNotFound)
 			case tt.wantErr != nil:
 				require.ErrorIs(t, err, tt.wantErr)
+				require.Equal(t, errors.Is(tt.wantErr, ErrFileTrashed), errors.Is(err, ErrFileTrashed))
 			default:
 				require.NoError(t, err)
 				require.Equal(t, "GET /drive/v3/files/f1?fields=owners(permissionId),trashed", request, "no names or emails are asked for")

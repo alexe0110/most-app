@@ -143,16 +143,18 @@ func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
 		{BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonUnavailable},
 		{BackupStatus: docsbot.BackupFailed},
 	}
+	// An upload of unknown outcome is repeated to Google Drive alone.
 	buttons := []struct {
 		label, data string
-		want        int
+		want        map[docsbot.Provider]int
 	}{
-		{telegram.BtnRetryUpload, "d:rta", 4},
-		{telegram.BtnUploadAll, "d:tr", 6},
+		{telegram.BtnRetryUpload, "d:rta", map[docsbot.Provider]int{google: 5, yandex: 4}},
+		{telegram.BtnUploadAll, "d:tr", map[docsbot.Provider]int{google: 7, yandex: 6}},
 	}
 	for _, chosen := range []docsbot.Provider{google, yandex} {
 		for _, button := range buttons {
 			t.Run(string(chosen)+"/"+button.data, func(t *testing.T) {
+				want := button.want[chosen]
 				cloud := docsbottest.FakeStorage{IsConnected: true}
 				b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbottest.TwoClouds(cloud, cloud))
 				repo.Chosen = chosen
@@ -164,21 +166,30 @@ func TestSettings_uploadButtonsCountWhatTheyClaim(t *testing.T) {
 				before := maps.Clone(repo.Docs)
 
 				b.ProcessUpdate(ctx, dataCallback("d:st:c"))
-				require.Contains(t, telegram.Labels(t, last(sent.editMarkups)), fmt.Sprintf("%s (%d)", button.label, button.want))
+				require.Contains(t, telegram.Labels(t, last(sent.editMarkups)), fmt.Sprintf("%s (%d)", button.label, want))
 				b.ProcessUpdate(ctx, dataCallback(button.data))
 
 				claimed := 0
 				for id, doc := range repo.Docs {
 					if doc.BackupStatus != before[id].BackupStatus {
-						require.Equal(t, docsbot.BackupPending, doc.BackupStatus)
+						require.Equal(t, claimedStatus(before[id]), doc.BackupStatus)
 						claimed++
 					}
 				}
-				require.Equal(t, button.want, claimed)
-				require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, button.want))
+				require.Equal(t, want, claimed)
+				require.Contains(t, last(sent.edits), fmt.Sprintf(telegram.TextStatusProgress, 0, want))
 			})
 		}
 	}
+}
+
+// claimedStatus is what a retry makes of doc: a file of unknown fate stays
+// «maybe sent».
+func claimedStatus(doc docsbot.Document) docsbot.BackupStatus {
+	if doc.BackupReason == docsbot.BackupReasonUncertain {
+		return docsbot.BackupUploading
+	}
+	return docsbot.BackupPending
 }
 
 // A press that finds nothing to upload says so. The message shows the cloud
@@ -328,7 +339,7 @@ func TestDeleteData_prompt(t *testing.T) {
 	require.Equal(t, "🗑️ <b>Удалить все твои данные?</b>\n"+
 		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n"+
 		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n"+
-		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n"+
+		"Советую сначала забрать документы кнопкой ниже.\n\n"+
 		"Чтобы подтвердить, пришли слово <b>УДАЛИТЬ</b>. Любой другой текст отменит удаление.", telegram.Glyphs(sent.texts[0]))
 	require.Equal(t, []string{"HTML"}, sent.sendModes)
 	require.Equal(t, []string{"📤 " + telegram.BtnExportAll, telegram.BtnCancel}, telegram.Labels(t, sent.markups[0]))
@@ -403,7 +414,7 @@ func TestDeleteData_confirmationIsSingleUse(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("удалить"))
 
 	require.Equal(t, 1, strings.Count(strings.Join(sent.snapshot(&sent.texts), "\n"), "Данные удалены"))
-	require.True(t, has(sent.texts, "Время на подтверждение вышло"), "the second word is not a confirmation any more: %q", sent.texts)
+	require.Equal(t, telegram.TextDeleteNotAsked, last(sent.snapshot(&sent.texts)), "the second word is not a confirmation any more")
 }
 
 func TestDeleteData_wordWithoutPromptIsNotASearch(t *testing.T) {
@@ -423,7 +434,7 @@ func TestDeleteData_wordWithoutPromptIsNotASearch(t *testing.T) {
 
 			b.ProcessUpdate(ctx, textUpdate(tt.reply))
 
-			require.Equal(t, []string{telegram.TextDeleteExpired}, sent.snapshot(&sent.texts))
+			require.Equal(t, []string{telegram.TextDeleteNotAsked}, sent.snapshot(&sent.texts))
 			require.Len(t, repo.Docs, 1, "nothing is deleted")
 			require.Empty(t, repo.Events, "not counted as a search")
 		})
@@ -460,7 +471,7 @@ func TestDeleteData_cancelButton(t *testing.T) {
 	b.ProcessUpdate(ctx, textUpdate("УДАЛИТЬ"))
 	require.Len(t, repo.Docs, 1)
 	require.False(t, has(sent.texts, "Данные удалены"), "sent %q", sent.texts)
-	require.True(t, has(sent.texts, "Время на подтверждение вышло"), "sent %q", sent.texts)
+	require.Equal(t, telegram.TextDeleteNotAsked, last(sent.snapshot(&sent.texts)))
 }
 
 func TestDeleteData_cancelButtonWithoutArmedConfirmation(t *testing.T) {

@@ -1,7 +1,6 @@
 package yadisk
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -48,17 +47,24 @@ type PreparedUpload struct {
 }
 
 // PrepareUpload recovers a verified legacy copy or chooses a free readable path.
+// It sends no file, so its failures may be retried; only doubt about a previous
+// copy is ErrManual.
 func (s *Service) PrepareUpload(ctx context.Context, userID string, up Upload) (PreparedUpload, error) {
+	prepared, err := s.prepareUpload(ctx, userID, up)
+	return prepared, retryable(err)
+}
+
+func (s *Service) prepareUpload(ctx context.Context, userID string, up Upload) (PreparedUpload, error) {
 	if !validSegment(up.FolderName) || !validSegment(up.Name) || !validSegment(up.DocID) {
 		return PreparedUpload{}, errUnverified
 	}
-	token, err := s.token(ctx, userID)
+	sess, err := s.session(ctx, userID)
 	if err != nil {
 		return PreparedUpload{}, err
 	}
 	want := contentOf(up.Data)
 	to := Placement{FolderName: up.FolderName, Name: up.Name, DocID: up.DocID}
-	locator, err := s.findPrevious(ctx, token, to, &want, true)
+	locator, err := s.findPrevious(ctx, sess, to, &want, true)
 	if err == nil {
 		return PreparedUpload{File: File{ID: locator, NeedsPlacement: !placedName(to.FolderName, to.Name, locator)}}, nil
 	}
@@ -66,18 +72,18 @@ func (s *Service) PrepareUpload(ctx context.Context, userID string, up Upload) (
 		return PreparedUpload{}, err
 	}
 	// A previous version could have written here before its result was saved.
-	if err := s.checkWithToken(ctx, token, IndependentPath(up.DocID), up.DocID, &want); !errors.Is(err, ErrFileNotFound) {
+	if err := s.checkWithToken(ctx, sess, IndependentPath(up.DocID), up.DocID, &want); !errors.Is(err, ErrFileNotFound) {
 		if err == nil {
 			err = errMutation
 		}
 		return PreparedUpload{}, err
 	}
-	if err := s.ensureFolder(ctx, token, up.FolderName); err != nil {
+	if err := s.ensureFolder(ctx, sess, up.FolderName); err != nil {
 		return PreparedUpload{}, err
 	}
 	for n := 0; n < maxNameTries; n++ {
 		locator := filePath(up.FolderName, nameVariant(up.Name, n))
-		href, err := s.uploadLink(ctx, token, locator)
+		href, err := s.uploadLink(ctx, sess, locator)
 		if errors.Is(err, errConflict) {
 			continue
 		}
@@ -91,11 +97,11 @@ func (s *Service) PrepareUpload(ctx context.Context, userID string, up Upload) (
 
 // findPrevious examines all pages before trusting a candidate. Recheck it
 // directly because a listing is evidence of what was present when it was read.
-func (s *Service) findPrevious(ctx context.Context, token string, to Placement, want *content, allowUnmarked bool) (string, error) {
+func (s *Service) findPrevious(ctx context.Context, sess *session, to Placement, want *content, allowUnmarked bool) (string, error) {
 	var candidate resource
 	var matchingUnmarked bool
 	for page := 0; page < maxListPages; page++ {
-		items, last, err := s.listPage(ctx, token, to.FolderName, page*listLimit)
+		items, last, err := s.listPage(ctx, sess, to.FolderName, page*listLimit)
 		if err != nil {
 			return "", err
 		}
@@ -113,13 +119,13 @@ func (s *Service) findPrevious(ctx context.Context, token string, to Placement, 
 			}
 		}
 		if last {
-			return s.verifyPrevious(ctx, token, to, want, candidate, matchingUnmarked && !allowUnmarked)
+			return s.verifyPrevious(ctx, sess, to, want, candidate, matchingUnmarked && !allowUnmarked)
 		}
 	}
 	return "", fmt.Errorf("yadisk folder scan incomplete: %w", errUnverified)
 }
 
-func (s *Service) verifyPrevious(ctx context.Context, token string, to Placement, want *content, candidate resource, matchingUnmarked bool) (string, error) {
+func (s *Service) verifyPrevious(ctx context.Context, sess *session, to Placement, want *content, candidate resource, matchingUnmarked bool) (string, error) {
 	if candidate.Name == "" {
 		if matchingUnmarked {
 			return "", errUnverified
@@ -130,7 +136,7 @@ func (s *Service) verifyPrevious(ctx context.Context, token string, to Placement
 		return "", err
 	}
 	locator := filePath(to.FolderName, candidate.Name)
-	if err := s.checkWithToken(ctx, token, locator, to.DocID, want); err != nil {
+	if err := s.checkWithToken(ctx, sess, locator, to.DocID, want); err != nil {
 		if errors.Is(err, ErrFileNotFound) {
 			return "", errUnverified
 		}
@@ -139,7 +145,7 @@ func (s *Service) verifyPrevious(ctx context.Context, token string, to Placement
 	return locator, nil
 }
 
-func (s *Service) listPage(ctx context.Context, token, folder string, offset int) ([]resource, bool, error) {
+func (s *Service) listPage(ctx context.Context, sess *session, folder string, offset int) ([]resource, bool, error) {
 	var out struct {
 		Type     string
 		Embedded struct {
@@ -152,7 +158,7 @@ func (s *Service) listPage(ctx context.Context, token, folder string, offset int
 		"limit":  {strconv.Itoa(listLimit)},
 		"offset": {strconv.Itoa(offset)},
 	}
-	_, err := s.do(ctx, request{op: "folder.list", method: http.MethodGet, token: token, url: s.resourceURL("", v), out: &out})
+	_, err := s.do(ctx, request{op: "folder.list", method: http.MethodGet, sess: sess, url: s.resourceURL("", v), out: &out})
 	if err != nil {
 		return nil, false, fileErr("yadisk list folder", err)
 	}
@@ -163,28 +169,10 @@ func (s *Service) listPage(ctx context.Context, token, folder string, offset int
 	return items, len(items) < listLimit, nil
 }
 
-// PutIndependent sends the file using the already prepared URL, without
-// fetching another grant or choosing a different destination on failure.
-func (s *Service) PutIndependent(ctx context.Context, prepared PreparedUpload, up Upload) error {
-	status, err := s.do(ctx, request{
-		op: "upload.put", method: http.MethodPut, url: prepared.Href, contentType: up.MIME, body: bytes.NewReader(up.Data),
-	})
-	switch {
-	case err == nil && status == http.StatusCreated:
-		return ErrIndependentCopy
-	case errors.Is(err, ErrStorageFull):
-		return err
-	case err != nil:
-		return fmt.Errorf("yadisk copy outcome unknown: %w: %w", ErrManual, err)
-	default:
-		return fmt.Errorf("yadisk copy not confirmed (status %d): %w", status, ErrManual)
-	}
-}
-
-func (s *Service) uploadLink(ctx context.Context, token, locator string) (string, error) {
+func (s *Service) uploadLink(ctx context.Context, sess *session, locator string) (string, error) {
 	var out struct{ Href string }
 	v := url.Values{"path": {locator}, "overwrite": {"false"}}
-	_, err := s.do(ctx, request{op: "upload.link", method: http.MethodGet, token: token, url: s.resourceURL("/upload", v), out: &out})
+	_, err := s.do(ctx, request{op: "upload.link", method: http.MethodGet, sess: sess, url: s.resourceURL("/upload", v), out: &out})
 	if err != nil {
 		return "", err
 	}

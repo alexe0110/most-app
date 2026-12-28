@@ -101,6 +101,27 @@ func TestCheckCopies_rendersExactCounts(t *testing.T) {
 	require.NotEmpty(t, buttonData(t, last(sent.editMarkups), telegram.BtnReupload))
 }
 
+// Separate copies on Yandex Disk are never checked: the section does not offer
+// it, and a button of an older message says there is nothing to check.
+func TestCheckCopies_nothingItCanVerify(t *testing.T) {
+	cloud := &checkCloud{}
+	cloud.IsConnected = true
+	b, sent, repo := newBotClouds(t, slog.New(slog.DiscardHandler), docsbot.Storages{docsbot.ProviderYandex: cloud})
+	repo.Chosen = docsbot.ProviderYandex
+	repo.Seed(docsbot.Document{
+		UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Category: docsbot.CatOther, Title: "Полис", SyncStatus: docsbot.SyncOK,
+		BackupStatus: docsbot.BackupFailed, BackupReason: docsbot.BackupReasonIndependent, BackupProvider: docsbot.ProviderYandex, RemoteID: "r0",
+	})
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+	b.ProcessUpdate(ctx, dataCallback("d:st:c"))
+	require.Empty(t, buttonData(t, last(sent.editMarkups), telegram.BtnCheckCopies))
+
+	b.ProcessUpdate(ctx, dataCallback("d:ck"))
+	require.Equal(t, "🔍 Копий на Яндекс Диске для проверки нет.", telegram.Glyphs(last(sent.edits)))
+	require.Equal(t, "d:st:c", buttonData(t, last(sent.editMarkups), telegram.BtnToCloud))
+}
+
 func TestCheckCopies_moreContinuesFromTheCursor(t *testing.T) {
 	b, sent, ctx, _ := checkBot(t, &checkCloud{}, 7)
 

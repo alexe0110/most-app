@@ -219,6 +219,10 @@ func TestStatusMessages_purgeClosedKeepsOpenAndRecent(t *testing.T) {
 	failed := newDoc(t, repo, u, "p3")
 	require.NoError(t, repo.Attach(ctx, user, failed, withFailed.ID))
 	require.NoError(t, repo.SetBackupStatus(ctx, user, failed, docsbot.BackupFailed))
+	uncertain := newClosed(user, 8, "30 hours")
+	unconfirmed := newDoc(t, repo, u, "p4")
+	require.NoError(t, repo.Attach(ctx, user, unconfirmed, uncertain.ID))
+	require.NoError(t, repo.FailBackup(ctx, user, unconfirmed, docsbot.BackupReasonUncertain))
 	for i, reason := range []docsbot.BackupReason{docsbot.BackupReasonManual, docsbot.BackupReasonIndependent} {
 		sm := newClosed(user, 6+i, "30 hours")
 		id := newDoc(t, repo, u, string(reason))
@@ -229,7 +233,7 @@ func TestStatusMessages_purgeClosedKeepsOpenAndRecent(t *testing.T) {
 	n, err := repo.PurgeClosed(ctx, time.Now().Add(-24*time.Hour))
 
 	require.NoError(t, err)
-	require.Equal(t, 4, n, "only the retryable failed upload keeps its old message")
+	require.Equal(t, 4, n, "only the retryable failed uploads keep their old messages")
 	_, err = repo.ByID(ctx, user, old.ID)
 	require.ErrorIs(t, err, docsbot.ErrNotFound)
 	_, err = repo.ByID(ctx, otherID, oldOther.ID)
@@ -240,6 +244,8 @@ func TestStatusMessages_purgeClosedKeepsOpenAndRecent(t *testing.T) {
 	require.NoError(t, err, "open stays however old")
 	_, err = repo.ByID(ctx, user, withFailed.ID)
 	require.NoError(t, err, "closed long ago but a document in it failed to upload: kept")
+	_, err = repo.ByID(ctx, user, uncertain.ID)
+	require.NoError(t, err, "a Google upload without a confirmed result is repeated from there too")
 
 	got, err := repo.DocumentByID(ctx, user, attached)
 	require.NoError(t, err, "documents outlive their status message")

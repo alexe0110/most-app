@@ -232,6 +232,7 @@ type fakeGoogle struct {
 	revokeStatus  int  // status for /revoke (0 => 200)
 	expiresIn     int  // access token lifetime in seconds (0 => 3600)
 	rotate        bool // refresh returns a new refresh token, as Yandex may
+	numbered      bool // every refresh returns another access token: access-1, access-2, ...
 	// subject is the account id /about and /info answer with ("" => "account-a").
 	subject string
 	// accountStatus fails /about and /info with this status (0 => 200).
@@ -286,7 +287,11 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if expiresIn == 0 {
 			expiresIn = 3600
 		}
-		body := fmt.Sprintf(`{"access_token":"access-xyz","token_type":"Bearer","expires_in":%d`, expiresIn)
+		access := "access-xyz"
+		if f.numbered {
+			access = fmt.Sprintf("access-%d", f.refreshes.Load())
+		}
+		body := fmt.Sprintf(`{"access_token":%q,"token_type":"Bearer","expires_in":%d`, access, expiresIn)
 		if grant == "authorization_code" && !f.omitRefresh {
 			body += `,"refresh_token":"` + refreshPlaintext + `"`
 		}

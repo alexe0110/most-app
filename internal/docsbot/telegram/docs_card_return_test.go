@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -51,22 +52,22 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 				for i := range 12 {
 					doc := seedPassport(repo, fmt.Sprintf("Паспорт %02d", i), fmt.Sprintf("u%d", i))
 					yandexCopy(repo, doc.ID, docsbot.BackupReasonManual, "app:/Паспорт и ID/a.pdf")
-					b.ProcessUpdate(ctx, dataCallback("d:rms:"+string(doc.ID)+":"+expires+":0"))
+					b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:rms:"+string(doc.ID)+":"+expires+":0"))
 				}
 				b.ProcessUpdate(ctx, textUpdate("паспорт")) // the search its pages belong to
-				b.ProcessUpdate(ctx, dataCallback(page))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, page))
 				text, docs := last(sent.edits), listed(last(sent.editMarkups))
 				require.NotEmpty(t, docs)
 				id := strings.Split(docs[1], ":")[2]
 
-				b.ProcessUpdate(ctx, dataCallback(docs[1]))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, docs[1]))
 				card := last(sent.editMarkups)
 				for i, step := range detour {
 					if strings.HasPrefix(step, "d:") {
 						if !strings.Contains(step, "*") {
 							step += "*"
 						}
-						b.ProcessUpdate(ctx, dataCallback(strings.Replace(step, "*", id, 1)))
+						b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, strings.Replace(step, "*", id, 1)))
 						continue
 					}
 					b.ProcessUpdate(ctx, textUpdateID(50+i, step))
@@ -74,11 +75,43 @@ func TestCard_keepsTheWayBack(t *testing.T) {
 
 				require.Equal(t, card, last(sent.editMarkups), "the same card")
 				require.Contains(t, card, `{"text":"`+telegram.BtnToList+`","callback_data":"`+page+`"}`)
-				b.ProcessUpdate(ctx, dataCallback(page))
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, page))
 				require.Equal(t, text, last(sent.edits))
 				require.Equal(t, docs, listed(last(sent.editMarkups)), "the same page")
 			})
 		}
+	}
+}
+
+// A card opened out of old search results leads back to them for as long as it has
+// the button.
+func TestCard_keepsAnOldSearch(t *testing.T) {
+	tests := []struct {
+		name  string
+		steps []string // presses twenty minutes apart, "*" is the document
+	}{
+		{"opened late", []string{"d:oc:*:s:1"}},
+		{"redrawn", []string{"d:oc:*:s:1", "d:cb:*", "d:cb:*"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+			b, sent, repo := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithWayBackClock(func() time.Time { return now }))
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Паспорт", "u1")
+			b.ProcessUpdate(ctx, textUpdate("паспорт"))
+			results := last(sent.texts)
+			for _, step := range tt.steps {
+				now = now.Add(20 * time.Minute)
+				b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, strings.Replace(step, "*", string(doc.ID), 1)))
+			}
+			require.Contains(t, last(sent.editMarkups), telegram.BtnToList)
+
+			now = now.Add(20 * time.Minute)
+			b.ProcessUpdate(ctx, dataCallbackMsg(sentMessageID, "d:sb:1"))
+
+			require.Equal(t, results, last(sent.edits))
+		})
 	}
 }
 

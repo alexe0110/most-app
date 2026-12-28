@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -218,30 +220,96 @@ func TestUpload_docIDIsEscapedInQuery(t *testing.T) {
 	require.Contains(t, d.lastFileQ, `value='x\' or trashed=true or name=\''`)
 }
 
-func TestUpload_reconciliationOnlyReads(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		found bool
-	}{{"missing", false}, {"found", true}} {
-		t.Run(tt.name, func(t *testing.T) {
-			d := &fakeDrive{}
-			if tt.found {
-				d.stored = []storedFile{{id: "previous", docID: "doc-1", parent: "old-folder", name: "old.pdf"}}
+// The file is known to be there once it is found: a folder that then cannot be
+// resolved for the second try to move it does not change that.
+func TestUpload_foundFileStaysKnownThroughTheFolderRetry(t *testing.T) {
+	t.Parallel()
+	moved := false
+	d := &fakeDrive{stored: []storedFile{{id: "f1", docID: "doc-1", parent: "old-folder", name: "scan.pdf"}}, patch404: 1}
+	tr := &faultyTransport{fault: faultUnavailable, times: 1, match: func(r *http.Request) bool {
+		retry := moved // the first request after the move
+		moved = moved || r.Method == http.MethodPatch
+		return retry
+	}}
+	svc := newFaultyService(t, d, newFakeCache(), tr)
+	up := testUpload()
+	up.DocID = "doc-1"
+
+	_, err := svc.Upload(t.Context(), "user-1", up)
+
+	require.ErrorIs(t, err, ErrUploadUnclear)
+	require.Zero(t, d.uploads)
+}
+
+// Whatever became of the first create, a repeat of the document's upload ends
+// with one file: it looks for the file before making another.
+func TestUpload_repeatAfterLostAnswerKeepsOneFile(t *testing.T) {
+	t.Parallel()
+	isUpload := func(r *http.Request) bool { return r.URL.Path == "/upload/drive/v3/files" }
+	for _, f := range []fault{faultRateLimited, faultUnavailable, faultTimeout, faultBroken, faultNoID, faultCutBody} {
+		for _, landed := range []bool{false, true} {
+			if landed && f.refused() {
+				continue // Drive said it made nothing
 			}
+			t.Run(fmt.Sprintf("%s, file made %t", f.name, landed), func(t *testing.T) {
+				t.Parallel()
+				d := &fakeDrive{}
+				tr := &faultyTransport{match: isUpload, fault: f, landed: landed, times: 1}
+				svc := newFaultyService(t, d, newFakeCache(), tr)
+				up := testUpload()
+				up.DocID = "doc-1"
+
+				_, err := svc.Upload(t.Context(), "user-1", up)
+				require.Error(t, err)
+				require.NotErrorIs(t, err, ErrNotOwner, "a repeat may help")
+				require.Equal(t, !f.refused(), errors.Is(err, ErrUploadUnclear))
+
+				got, err := svc.Upload(t.Context(), "user-1", up)
+				require.NoError(t, err)
+				require.Len(t, d.stored, 1)
+				require.Equal(t, d.stored[0].id, got.ID)
+				wantCreates := 2
+				if landed {
+					wantCreates = 1
+				}
+				require.Equal(t, wantCreates, tr.seen)
+			})
+		}
+	}
+}
+
+// A lookup that does not say for certain that the document has no file never
+// leads to another one.
+func TestUpload_unsureLookupCreatesNothing(t *testing.T) {
+	t.Parallel()
+	mine := storedFile{id: "f1", docID: "doc-1", parent: "old-folder", name: "scan.pdf"}
+	foreign, second := mine, mine
+	foreign.foreign, second.id = true, "f2"
+	tests := []struct {
+		name    string
+		stored  []storedFile
+		partial string
+		refused bool // for good, a repeat does not help
+	}{
+		{name: "file of another owner", stored: []storedFile{foreign}, refused: true},
+		{name: "two files of the document", stored: []storedFile{mine, second}, refused: true},
+		{name: "incomplete search", partial: "incompleteSearch"},
+		{name: "more pages", partial: "nextPageToken"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := &fakeDrive{stored: tt.stored, partial: tt.partial}
 			svc := newService(t, d, fakeClients{}, newFakeCache())
 			up := testUpload()
 			up.DocID = "doc-1"
-			up.Reconcile = true
-			got, err := svc.Upload(t.Context(), "user-1", up)
-			if tt.found {
-				require.NoError(t, err)
-				require.Equal(t, "previous", got.ID)
-			} else {
-				require.ErrorIs(t, err, ErrNotOwner)
-			}
-			require.Contains(t, d.lastFileQ, "value='doc-1'")
+
+			_, err := svc.Upload(t.Context(), "user-1", up)
+
+			require.Error(t, err)
+			require.Equal(t, tt.refused, errors.Is(err, ErrNotOwner))
+			require.Equal(t, len(tt.stored) > 0, errors.Is(err, ErrUploadUnclear), "the file is there")
 			require.Zero(t, d.uploads)
-			require.Empty(t, d.created)
 			require.Empty(t, d.patches)
 		})
 	}

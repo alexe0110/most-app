@@ -20,7 +20,7 @@ func uploadForTest(ctx context.Context, s *Service, up Upload) (File, error) {
 	if err != nil || prepared.Href == "" {
 		return prepared.File, err
 	}
-	err = s.PutIndependent(ctx, prepared, up)
+	err = s.PutIndependent(ctx, "u", prepared, up)
 	return prepared.File, err
 }
 
@@ -103,66 +103,6 @@ func TestUpload_preservesExistingFileOnNameConflict(t *testing.T) {
 	requireNoMutations(t, d)
 }
 
-func TestUpload_isNotLinkedOnPartialOutcome(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		put202  bool
-		putCode int
-	}{
-		{"asynchronous admission", true, 0},
-		{"unexpected successful status", false, http.StatusNoContent},
-		{"server error after submitting bytes", false, http.StatusServiceUnavailable},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			d, up := newFakeDisk(t), sampleUpload()
-			d.put202, d.fail["PUT /href"] = tt.put202, tt.putCode
-
-			got, err := uploadForTest(t.Context(), d.svc(), up)
-			require.ErrorIs(t, err, ErrManual)
-			require.Equal(t, filePath(up.FolderName, up.Name), got.ID)
-			require.Equal(t, 1, d.count("PUT /href"))
-			requireNoMutations(t, d)
-
-			if tt.put202 {
-				d.land()
-				require.Equal(t, up.Data, d.file(got.ID).data)
-			}
-		})
-	}
-}
-
-type interruptedUpload struct {
-	http.RoundTripper
-	cancel context.CancelFunc
-}
-
-func (t interruptedUpload) RoundTrip(r *http.Request) (*http.Response, error) {
-	resp, err := t.RoundTripper.RoundTrip(r)
-	if err != nil || r.URL.Path != "/href" {
-		return resp, err
-	}
-	_ = resp.Body.Close() // Simulate losing the response after Disk received the bytes.
-	t.cancel()
-	return nil, context.Canceled
-}
-
-func TestUpload_cancelAfterBytesReachDisk(t *testing.T) {
-	d, up := newFakeDisk(t), sampleUpload()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	client := &http.Client{Transport: interruptedUpload{RoundTripper: http.DefaultTransport, cancel: cancel}, Timeout: defaultTimeout}
-	s := New(fakeTokens{}, WithBaseURL(d.url), WithHTTPClient(client))
-
-	file, err := uploadForTest(ctx, s, up)
-
-	require.ErrorIs(t, err, ErrManual)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, filePath(up.FolderName, up.Name), file.ID)
-	require.Equal(t, up.Data, d.file(file.ID).data)
-	require.Equal(t, 1, d.count("PUT /href"))
-	requireNoMutations(t, d)
-}
-
 func TestUpload_verifiesUniquenessAcrossPages(t *testing.T) {
 	d, up := newFakeDisk(t), sampleUpload()
 	d.addFile(filePath(up.FolderName, "a.pdf"), up.Data, up.DocID)
@@ -208,35 +148,29 @@ func TestUpload_readFailuresAndCancellation(t *testing.T) {
 	})
 }
 
-func TestUpload_linkLockedDistinguishesTrafficLimitFromMaintenance(t *testing.T) {
-	tests := []struct {
-		name     string
-		body     string
-		terminal bool
-	}{
-		{"monthly traffic limit", `{"error":"UPLOAD_TRAFFIC_LIMIT_EXCEEDED"}`, true},
-		{"temporary lock", `{}`, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := newFakeDisk(t)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/disk/resources/upload" {
-					w.WriteHeader(http.StatusLocked)
-					_, _ = w.Write([]byte(tt.body))
-					return
-				}
-				d.ServeHTTP(w, r)
-			}))
-			defer server.Close()
+// Nothing has been sent before the link is there, so a refusal on the way to it
+// is an ordinary failure whatever its status.
+func TestPrepareUpload_refusalIsRetryable(t *testing.T) {
+	const list, folder, link = "GET /v1/disk/resources", "PUT /v1/disk/resources", "GET /v1/disk/resources/upload"
+	statuses := []int{http.StatusBadRequest, http.StatusNotFound, http.StatusLocked, http.StatusTooManyRequests, http.StatusServiceUnavailable}
+	for _, step := range []string{list, folder, link} {
+		for _, status := range statuses {
+			if step == list && status == http.StatusNotFound {
+				continue // an absent folder holds no previous copy
+			}
+			t.Run(fmt.Sprintf("%s %d", step, status), func(t *testing.T) {
+				d := newFakeDisk(t)
+				d.fail[step] = status
 
-			file, err := uploadForTest(t.Context(), New(fakeTokens{}, WithBaseURL(server.URL)), sampleUpload())
+				prepared, err := d.svc().PrepareUpload(t.Context(), "u", sampleUpload())
 
-			require.Error(t, err)
-			require.Equal(t, tt.terminal, errors.Is(err, ErrManual))
-			require.Empty(t, file.ID)
-			require.Zero(t, d.count("PUT /href"))
-		})
+				require.Error(t, err)
+				require.NotErrorIs(t, err, ErrManual)
+				require.NotErrorIs(t, err, ErrStorageFull)
+				require.Empty(t, prepared.Href)
+				require.Zero(t, d.count("PUT /href"))
+			})
+		}
 	}
 }
 

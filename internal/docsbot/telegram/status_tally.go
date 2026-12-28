@@ -20,7 +20,8 @@ const (
 	uploadQuota
 	uploadRevoked
 	uploadUnavailable
-	uploadUnknown // the file may have landed or not
+	uploadUnclear // the file may have landed or not, and a repeat finds out
+	uploadUnknown // the same, but it is for the user to find out
 	uploadMissing // the file was there and is gone
 	uploadTooLarge
 	uploadTelegramOnly
@@ -79,7 +80,12 @@ func failedState(d docsbot.Document, b docsbot.Binding) uploadState {
 			return uploadOtherAccount
 		}
 		return uploadDone
-	case docsbot.BackupReasonManual, docsbot.BackupReasonUncertain:
+	case docsbot.BackupReasonManual:
+		return uploadUnknown
+	case docsbot.BackupReasonUncertain:
+		if d.UploadRetryable(b.Provider) {
+			return uploadUnclear
+		}
 		return uploadUnknown
 	case docsbot.BackupReasonQuota:
 		return uploadQuota
@@ -131,7 +137,7 @@ func tallyStatus(docs []docsbot.Document, b docsbot.Binding) statusTally {
 		}
 		state := uploadStateOf(d, b)
 		switch {
-		case !d.UploadRetryable():
+		case !d.UploadRetryable(b.Provider):
 		case b.CanUpload():
 			st.retryable++
 		case state != uploadRevoked:

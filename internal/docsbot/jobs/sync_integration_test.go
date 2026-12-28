@@ -74,6 +74,10 @@ func (quietSyncNotifier) SyncOutcome(context.Context, docsbot.UserID, docsbot.Do
 	return nil
 }
 
+func (quietSyncNotifier) SyncDone(context.Context, docsbot.UserID, docsbot.DocumentID) error {
+	return nil
+}
+
 func (quietSyncNotifier) Reconnect(context.Context, docsbot.UserID) error { return nil }
 
 func (quietSyncNotifier) RemoteKept(context.Context, docsbot.UserID, docsbot.Provider) error {

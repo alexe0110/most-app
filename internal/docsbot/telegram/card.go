@@ -88,11 +88,15 @@ func storageLine(card docsbot.Card) string {
 			text += " " + textUploadOtherAccount
 		}
 		return troubleLine(text)
+	case doc.BackupReason == docsbot.BackupReasonUncertain && doc.UploadRetryable(card.Chosen):
+		return troubleLine(fmt.Sprintf(textStorageUploadUnclear, cloud.Acc) + retryNote(card))
+	case doc.BackupReason == docsbot.BackupReasonUncertain:
+		return troubleLine(fmt.Sprintf(textStorageUploadUnknown, cloud.Loc))
 	}
 	return troubleLine(fmt.Sprintf(textStorageFailed, cloud.Acc) + retryNote(card))
 }
 
-// retryNote goes after a storage line about a failed upload or a lost file: what
+// retryNote goes after a storage line about an upload to repeat or a lost file: what
 // to do first when the connection cannot take it again. It is "" when it can, and
 // for a file of another account or cloud: seeing to the chosen one won't help it.
 func retryNote(card docsbot.Card) string {
@@ -130,12 +134,12 @@ func copyLine(card docsbot.Card, cloud cloudName) string {
 	case doc.SyncStatus != docsbot.SyncFailed:
 		return placeLine(fmt.Sprintf(textStorageInDrive, cloud.Title))
 	}
-	switch doc.SyncReason {
-	case docsbot.SyncReasonRevoked:
+	switch {
+	case doc.SyncReason == docsbot.SyncReasonRevoked:
 		return troubleLine(fmt.Sprintf(textStorageSyncRevoked, cloud.Dat, cloud.Account))
-	case docsbot.SyncReasonUncertain:
+	case doc.SyncReason == docsbot.SyncReasonUncertain && !doc.SyncRetryable():
 		return troubleLine(fmt.Sprintf(textStorageSyncUnknown, cloud.Loc))
-	case docsbot.SyncReasonManual:
+	case doc.SyncReason == docsbot.SyncReasonManual:
 		return troubleLine(fmt.Sprintf(textStorageSyncManual, cloud.Loc))
 	}
 	return troubleLine(fmt.Sprintf(textStorageSyncFailed, cloud.Loc))

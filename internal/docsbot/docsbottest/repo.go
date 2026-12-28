@@ -38,6 +38,8 @@ type FakeRepo struct {
 	EventsErr         error                            // returned by Record and RecordStart when set
 	CountSavedErr     error                            // returned by CountSaved when set
 	NumberErr         error                            // returned by NumberPendingAlbum when set
+	PendingAlbumErr   error                            // returned by PendingByMediaGroup when set
+	AdmitErrs         map[string]error                 // returned by Admit for a file, by its unique id
 	DiscardAlbumErr   error                            // returned by DeletePendingAlbumDocuments when set
 	Started           map[docsbot.UserID]bool          // users with a recorded start event
 	Feedbacks         []FeedbackEntry                  // recorded feedback requests, in order
@@ -74,14 +76,7 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 		d.ID = docsbot.DocumentID(fmt.Sprintf("doc-%d", r.seq))
 	}
 	if d.CreatedAt.IsZero() {
-		// Like the column default now(), but strictly increasing so that sorting
-		// by creation time is deterministic on a coarse clock.
-		now := time.Now()
-		if !now.After(r.lastCreated) {
-			now = r.lastCreated.Add(time.Nanosecond)
-		}
-		r.lastCreated = now
-		d.CreatedAt = now
+		d.CreatedAt = r.nowLocked()
 	}
 	if d.BackupStatus == "" {
 		d.BackupStatus = docsbot.BackupNone
@@ -95,6 +90,17 @@ func (r *FakeRepo) seedLocked(d docsbot.Document) docsbot.Document {
 	}
 	r.Docs[d.ID] = d
 	return d
+}
+
+// nowLocked is like the database's now(), but strictly increasing so that sorting
+// by creation time is deterministic on a coarse clock. The caller holds mu.
+func (r *FakeRepo) nowLocked() time.Time {
+	now := time.Now()
+	if !now.After(r.lastCreated) {
+		now = r.lastCreated.Add(time.Nanosecond)
+	}
+	r.lastCreated = now
+	return now
 }
 
 func (r *FakeRepo) DocumentByFileUniqueID(_ context.Context, user docsbot.UserID, uid string) (docsbot.Document, error) {
@@ -121,6 +127,14 @@ func (r *FakeRepo) DocumentByID(_ context.Context, user docsbot.UserID, id docsb
 func (r *FakeRepo) PendingByMediaGroup(_ context.Context, user docsbot.UserID, group string) ([]docsbot.Document, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.PendingAlbumErr != nil {
+		return nil, r.PendingAlbumErr
+	}
+	return r.pendingAlbumLocked(user, group), nil
+}
+
+// pendingAlbumLocked is PendingByMediaGroup for callers already holding r.mu.
+func (r *FakeRepo) pendingAlbumLocked(user docsbot.UserID, group string) []docsbot.Document {
 	var out []docsbot.Document
 	for _, d := range r.Docs {
 		if d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
@@ -128,7 +142,7 @@ func (r *FakeRepo) PendingByMediaGroup(_ context.Context, user docsbot.UserID, g
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out, nil
+	return out
 }
 
 func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot.UserID, group string, offered []docsbot.DocumentID) (int, error) {
@@ -154,29 +168,20 @@ func (r *FakeRepo) DeletePendingAlbumDocuments(ctx context.Context, user docsbot
 	return n, nil
 }
 
-func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string) error {
+func (r *FakeRepo) NumberPendingAlbum(_ context.Context, user docsbot.UserID, group, base string, ordered []docsbot.AlbumPart) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.NumberErr != nil {
 		return r.NumberErr
 	}
-	var ids []docsbot.DocumentID
-	for id, d := range r.Docs {
-		if d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
-			ids = append(ids, id)
+	n := 0
+	for _, part := range ordered {
+		d, ok := r.Docs[part.ID]
+		if ok && d.UserID == user && d.MediaGroupID == group && d.Status == docsbot.StatusPending {
+			n++
+			d.Title = fmt.Sprintf("%s (%d)%s", base, n, part.Ext)
+			r.Docs[part.ID] = d
 		}
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		a, b := r.Docs[ids[i]], r.Docs[ids[j]]
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	})
-	for n, id := range ids {
-		d := r.Docs[id]
-		d.Title = fmt.Sprintf("%s (%d)", base, n+1)
-		r.Docs[id] = d
 	}
 	return nil
 }
@@ -207,11 +212,36 @@ func (r *FakeRepo) MarkUploading(_ context.Context, user docsbot.UserID, id docs
 }
 
 func (r *FakeRepo) SetBackupStatus(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, s docsbot.BackupStatus) error {
-	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus, d.BackupReason = s, "" })
+	return r.update(user, id, func(d *docsbot.Document) {
+		if !uploadSettled(*d) {
+			d.BackupStatus, d.BackupReason = s, ""
+			r.touchLocked(id, time.Now())
+		}
+	})
 }
 
 func (r *FakeRepo) FailBackup(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, reason docsbot.BackupReason) error {
-	return r.update(user, id, func(d *docsbot.Document) { d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason })
+	return r.update(user, id, func(d *docsbot.Document) {
+		if !uploadSettled(*d) {
+			d.BackupStatus, d.BackupReason = docsbot.BackupFailed, reason
+			r.touchLocked(id, time.Now())
+		}
+	})
+}
+
+// touchLocked records when the document was last updated. The caller holds mu.
+func (r *FakeRepo) touchLocked(id docsbot.DocumentID, at time.Time) {
+	if r.Updated == nil {
+		r.Updated = map[docsbot.DocumentID]time.Time{}
+	}
+	r.Updated[id] = at
+}
+
+// uploadSettled mirrors the guard of the real updates: a late job leaves a
+// recorded outcome alone.
+func uploadSettled(d docsbot.Document) bool {
+	return d.InDrive() || d.BackupStatus == docsbot.BackupTooLarge ||
+		d.BackupReason.Manual() || d.BackupReason == docsbot.BackupReasonUncertain
 }
 
 func (r *FakeRepo) ReserveIndependent(ctx context.Context, user docsbot.UserID, id docsbot.DocumentID, attempt docsbot.IndependentReservation) (bool, error) {
@@ -242,6 +272,15 @@ func (r *FakeRepo) FinishIndependent(_ context.Context, user docsbot.UserID, id 
 	})
 }
 
+func (r *FakeRepo) ReleaseIndependent(_ context.Context, user docsbot.UserID, id docsbot.DocumentID, locator string) error {
+	return r.update(user, id, func(d *docsbot.Document) {
+		if d.RemoteID == locator && d.BackupReason == docsbot.BackupReasonManual {
+			d.BackupStatus, d.BackupReason = docsbot.BackupPending, ""
+			d.RemoteID, d.BackupProvider, d.BackupAccount = "", "", ""
+		}
+	})
+}
+
 // update applies fn to the user's document under the lock. Like the real
 // user-scoped UPDATE, a missing or foreign document is a silent no-op.
 func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*docsbot.Document)) error {
@@ -252,24 +291,6 @@ func (r *FakeRepo) update(user docsbot.UserID, id docsbot.DocumentID, fn func(*d
 		r.Docs[id] = d
 	}
 	return nil
-}
-
-// claimFailed mirrors ClaimFailedForRetry: failed (or backed up and missing) -> pending, once.
-func (r *FakeRepo) claimFailed(user docsbot.UserID, id docsbot.DocumentID) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d, ok := r.Docs[id]
-	missing := d.BackupStatus == docsbot.BackupBackedUp && d.SyncStatus == docsbot.SyncMissing
-	if !ok || d.UserID != user || (d.BackupStatus != docsbot.BackupFailed && !missing) ||
-		d.BackupReason.Manual() {
-		return false
-	}
-	if missing {
-		d.RemoteID, d.BackupProvider = "", ""
-	}
-	d.BackupStatus, d.SyncStatus, d.SyncReason = docsbot.BackupPending, docsbot.SyncOK, ""
-	r.Docs[id] = d
-	return true
 }
 
 // StuckUploads mirrors the real query, assuming every user has an active

@@ -14,7 +14,7 @@ import (
 const attachDocumentToStatus = `-- name: AttachDocumentToStatus :exec
 update documents
 set status_message_id = $1,
-    updated_at        = now()
+    updated_at        = case when backup_status = 'uploading' then updated_at else now() end
 where documents.id = $2
   and documents.user_id = $3
   and exists (select 1
@@ -29,6 +29,8 @@ type AttachDocumentToStatusParams struct {
 	UserID          pgtype.UUID
 }
 
+// While a file may have been sent, updated_at is the time docsbot.UploadSettleTime
+// counts from: the message is no reason to wait longer.
 func (q *Queries) AttachDocumentToStatus(ctx context.Context, arg AttachDocumentToStatusParams) error {
 	_, err := q.db.Exec(ctx, attachDocumentToStatus, arg.StatusMessageID, arg.ID, arg.UserID)
 	return err
@@ -59,7 +61,7 @@ where closed_at < $1
                   from documents d
                   where d.status_message_id = status_messages.id
                     and d.backup_status = 'failed'
-                    and coalesce(d.backup_reason, '') not in ('manual', 'independent', 'uncertain'))
+                    and coalesce(d.backup_reason, '') not in ('manual', 'independent'))
 `
 
 // Global TTL purge: status messages closed before @older_than. Documents keep

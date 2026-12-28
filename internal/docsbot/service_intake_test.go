@@ -47,19 +47,19 @@ func TestService_TitleAlbum(t *testing.T) {
 	tests := []struct {
 		name    string
 		caption string
-		want    []string // titles in arrival order
+		want    []string // titles in arrival order; the numbers follow the given one: c, a, b
 		other   string   // title of the document of another album
 	}{
-		{"numbered in arrival order", "Отпуск", []string{"Отпуск (1)", "Отпуск (2)", "Отпуск (3)"}, "keep"},
-		{"caption is normalized", "  Отпуск\n2026 ", []string{"Отпуск 2026 (1)", "Отпуск 2026 (2)", "Отпуск 2026 (3)"}, "keep"},
+		{"numbered in the given order", "Отпуск", []string{"Отпуск (2)", "Отпуск (3)", "Отпуск (1)"}, "keep"},
+		{"caption is normalized", "  Отпуск\n2026 ", []string{"Отпуск 2026 (2)", "Отпуск 2026 (3)", "Отпуск 2026 (1)"}, "keep"},
 		{"blank caption changes nothing", " \n ", []string{"a", "b", "c"}, "keep"},
 		{
 			"long caption leaves room for the number",
 			strings.Repeat("я", docsbot.MaxTitleRunes+10),
 			[]string{
-				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (1)",
 				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (2)",
 				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (3)",
+				strings.Repeat("я", docsbot.MaxTitleRunes-5) + " (1)",
 			},
 			"keep",
 		},
@@ -67,24 +67,48 @@ func TestService_TitleAlbum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
-			var ids []docsbot.DocumentID
+			var docs []docsbot.Document
 			for _, title := range []string{"a", "b", "c"} {
-				d := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", Title: title})
-				ids = append(ids, d.ID)
+				docs = append(docs, repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "alb", Title: title}))
 			}
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "other", Title: tt.other})
 			saved := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusSaved, MediaGroupID: "alb", Title: "saved"})
 			svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption))
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", tt.caption, []docsbot.Document{other, docs[2], saved, docs[0], docs[1]}))
 
 			var got []string
-			for _, id := range ids {
-				got = append(got, repo.Docs[id].Title)
+			for _, d := range docs {
+				got = append(got, repo.Docs[d.ID].Title)
 			}
 			require.Equal(t, tt.want, got)
 			require.Equal(t, tt.other, repo.Docs[other.ID].Title, "another album is untouched")
 			require.Equal(t, "saved", repo.Docs[saved.ID].Title, "a saved document is untouched")
+		})
+	}
+}
+
+// A scan without a caption is dated by the user's day, not by that of UTC.
+func TestService_AlbumPDFTitle(t *testing.T) {
+	lateEvening := time.Date(2026, 11, 9, 22, 30, 0, 0, time.UTC)
+	almaty := time.FixedZone("UTC+5", 5*60*60)
+	tests := []struct {
+		name, caption string
+		loc           *time.Location
+		want          string
+	}{
+		{"no caption, the next day by the service's clock", "", almaty, "Скан 10.11.2026"},
+		{"no caption, UTC", "", time.UTC, "Скан 09.11.2026"},
+		{"a blank caption", " \n\t", almaty, "Скан 10.11.2026"},
+		{"a caption", " Договор  аренды\n", almaty, "Договор аренды"},
+		{"a long caption", strings.Repeat("я", 300), almaty, strings.Repeat("я", docsbot.MaxTitleRunes)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := docsbottest.NewService(docsbottest.NewFakeRepo(), docsbottest.FakeStorage{}, docsbottest.FakeFiles{}, nil, nil, nil, nil,
+				docsbot.WithClock(func() time.Time { return lateEvening }), docsbot.WithLocation(tt.loc))
+
+			require.Equal(t, tt.want, svc.AlbumPDFTitle(tt.caption))
 		})
 	}
 }
@@ -94,7 +118,29 @@ func TestService_TitleAlbum_failureIsReturned(t *testing.T) {
 	repo.NumberErr = errors.New("db down")
 	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
 
-	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск"), repo.NumberErr)
+	require.ErrorIs(t, svc.TitleAlbum(t.Context(), user, "alb", "Отпуск", []docsbot.Document{{ID: "a"}}), repo.NumberErr)
+}
+
+// The numbered titles keep the extensions that nothing else tells.
+func TestService_TitleAlbum_keepsExtensions(t *testing.T) {
+	const unknown = "application/octet-stream"
+	repo := docsbottest.NewFakeRepo()
+	var docs []docsbot.Document
+	for _, d := range []docsbot.Document{
+		{Title: "Письмо.p7s", MIME: unknown}, {Title: "Договор", MIME: "application/pdf"}, {Title: "Выписка.csv", MIME: "text/plain"}, {Title: "backup.tar.gz", MIME: "application/gzip"},
+	} {
+		d.UserID, d.Status, d.MediaGroupID, d.Kind = user, docsbot.StatusPending, "alb", docsbot.KindDocument
+		docs = append(docs, repo.Seed(d))
+	}
+	svc, _ := edgeService(repo, docsbottest.FakeStorage{})
+	long := strings.Repeat("я", docsbot.MaxTitleRunes)
+
+	for caption, base := range map[string]string{"Сделка": "Сделка", long: long[:2*(docsbot.MaxTitleRunes-5-len(".tar.gz"))]} {
+		require.NoError(t, svc.TitleAlbum(t.Context(), user, "alb", caption, docs))
+		for i, want := range []string{" (1).p7s", " (2)", " (3).csv", " (4).tar.gz"} {
+			require.Equal(t, base+want, repo.Docs[docs[i].ID].Title)
+		}
+	}
 }
 
 func TestService_ChooseCategoryGroup_parallelTapsSaveOnce(t *testing.T) {
@@ -254,17 +300,16 @@ func TestService_ChooseCategoryGroup_savesWholeAlbum(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := docsbottest.NewFakeRepo()
 			svc, uploads := edgeService(repo, docsbottest.FakeStorage{IsConnected: tt.connected})
-			var first docsbot.DocumentID
+			var docs []docsbot.Document
 			for _, uid := range []string{"p1", "p2", "p3"} {
 				in := intakeFile(uid)
 				in.MediaGroupID = "album-1"
 				rep, err := svc.Receive(t.Context(), in)
 				require.NoError(t, err)
-				if first == "" {
-					first = rep.(docsbot.NeedCategory).Doc.ID
-				}
+				docs = append(docs, rep.(docsbot.NeedCategory).Doc)
 			}
-			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск"))
+			first := docs[0].ID
+			require.NoError(t, svc.TitleAlbum(t.Context(), user, "album-1", "Отпуск", docs))
 			// A pending document of another album and of another user stay untouched.
 			other := repo.Seed(docsbot.Document{UserID: user, Status: docsbot.StatusPending, MediaGroupID: "album-2", TgFileUniqueID: "x"})
 			foreign := repo.Seed(docsbot.Document{UserID: stranger, Status: docsbot.StatusPending, MediaGroupID: "album-1", TgFileUniqueID: "y"})
@@ -368,7 +413,8 @@ func TestService_Receive_duplicateAndDeleteSemantics(t *testing.T) {
 
 	again, err := svc.Receive(ctx, intakeFile("dup"))
 	require.NoError(t, err)
-	require.Equal(t, docsbot.NeedCategory{Doc: pending}, again, "pending file re-asks the category")
+	require.Equal(t, pending.ID, again.(docsbot.NeedCategory).Doc.ID, "pending file re-asks the category")
+	require.True(t, again.(docsbot.NeedCategory).Doc.CreatedAt.After(pending.CreatedAt), "and its wait starts over")
 
 	_, err = svc.ChooseCategory(ctx, user, pending.ID, docsbot.CatOther)
 	require.NoError(t, err)

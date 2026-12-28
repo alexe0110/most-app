@@ -44,7 +44,7 @@ func TestMergePDF(t *testing.T) {
 	out, err := convert.MergePDF(t.Context(), [][]byte{makePDF(t, 2), makePDF(t, 3), makePDF(t, 1)})
 
 	require.NoError(t, err)
-	require.Equal(t, 6, pagesOf(t, out))
+	require.Equal(t, 6, pagesOf(t, out.Data))
 }
 
 func TestMergePDF_limits(t *testing.T) {
@@ -57,6 +57,78 @@ func TestMergePDF_limits(t *testing.T) {
 
 	_, err = convert.MergePDF(t.Context(), [][]byte{makePDF(t, 300), makePDF(t, 300)})
 	require.ErrorIs(t, err, convert.ErrPDFTooManyPages, "the result would exceed the page limit")
+}
+
+// protectedPDF opens without a password and tells what may be done with it.
+func protectedPDF(t *testing.T, permissions model.PermissionFlags, keyLength int) []byte {
+	t.Helper()
+	conf := model.NewStatelessConfiguration()
+	conf.OwnerPW, conf.Permissions = "owner", permissions
+	conf.EncryptKeyLength, conf.EncryptUsingAES = keyLength, keyLength > 40
+	var out bytes.Buffer
+	require.NoError(t, api.Encrypt(t.Context(), bytes.NewReader(makePDF(t, 2)), &out, conf))
+	return out.Bytes()
+}
+
+// No encrypted PDF can be merged; that its author forbids changes is said only when so.
+func TestPDF_permissions(t *testing.T) {
+	const none, assemble = model.PermissionsNone, model.PermissionAssembleRev3
+	tests := []struct {
+		name string
+		pdf  []byte
+		want error // of a merge
+	}{
+		{"nothing is allowed", protectedPDF(t, none, 256), convert.ErrPDFRestricted},
+		{"printing only", protectedPDF(t, model.PermissionsPrint, 128), convert.ErrPDFRestricted},
+		{"changes are allowed", protectedPDF(t, none|model.PermissionModify, 256), convert.ErrPDFInvalid},
+		{"assembling is allowed", protectedPDF(t, none|assemble, 256), convert.ErrPDFInvalid},
+		{"the bit of assembling means nothing yet", protectedPDF(t, none|assemble, 40), convert.ErrPDFRestricted},
+		{"everything is allowed", protectedPDF(t, model.PermissionsAll, 256), convert.ErrPDFInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := convert.MergePDF(t.Context(), [][]byte{makePDF(t, 1), tt.pdf})
+			require.ErrorIs(t, err, tt.want)
+			require.Empty(t, out)
+
+			turned, err := convert.RotatePDF(t.Context(), tt.pdf, 90)
+			require.NoError(t, err)
+			require.Equal(t, 2, pagesOf(t, turned.Data))
+			picked, err := convert.SelectPages(t.Context(), tt.pdf, "2", true)
+			require.NoError(t, err)
+			require.Equal(t, 1, pagesOf(t, picked.Data))
+		})
+	}
+}
+
+func TestPDF_signatureLost(t *testing.T) {
+	signed, plain := fixture(t, "pdf_active.pdf"), makePDF(t, 1)
+	tests := []struct {
+		name string
+		edit func(ctx context.Context, pdf []byte) (convert.EditedPDF, error)
+	}{
+		{"rotate", func(ctx context.Context, pdf []byte) (convert.EditedPDF, error) {
+			return convert.RotatePDF(ctx, pdf, 90)
+		}},
+		{"select pages", func(ctx context.Context, pdf []byte) (convert.EditedPDF, error) {
+			return convert.SelectPages(ctx, pdf, "1", true)
+		}},
+		{"merge as the first", func(ctx context.Context, pdf []byte) (convert.EditedPDF, error) {
+			return convert.MergePDF(ctx, [][]byte{pdf, plain})
+		}},
+		{"merge as the last", func(ctx context.Context, pdf []byte) (convert.EditedPDF, error) {
+			return convert.MergePDF(ctx, [][]byte{plain, pdf})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for lost, pdf := range map[bool][]byte{true: signed, false: plain} {
+				out, err := tt.edit(t.Context(), pdf)
+				require.NoError(t, err)
+				require.Equal(t, lost, out.SignatureLost)
+			}
+		})
+	}
 }
 
 func TestSelectPages(t *testing.T) {
@@ -76,7 +148,7 @@ func TestSelectPages(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := convert.SelectPages(t.Context(), makePDF(t, 5), tt.sel, tt.keep)
 			require.NoError(t, err)
-			require.Equal(t, tt.want, pagesOf(t, out))
+			require.Equal(t, tt.want, pagesOf(t, out.Data))
 		})
 	}
 }
@@ -130,9 +202,9 @@ func TestRotatePDF(t *testing.T) {
 	for _, deg := range []int{90, 180, 270} {
 		out, err := convert.RotatePDF(t.Context(), makePDF(t, 2), deg)
 		require.NoError(t, err)
-		require.Equal(t, 2, pagesOf(t, out))
+		require.Equal(t, 2, pagesOf(t, out.Data))
 
-		ctx, err := api.ReadContext(t.Context(), bytes.NewReader(out), model.NewDefaultConfiguration())
+		ctx, err := api.ReadContext(t.Context(), bytes.NewReader(out.Data), model.NewDefaultConfiguration())
 		require.NoError(t, err)
 		require.NoError(t, api.ValidateContext(t.Context(), ctx))
 		for page := 1; page <= 2; page++ {

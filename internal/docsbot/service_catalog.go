@@ -7,10 +7,7 @@ import (
 	"strings"
 )
 
-// Card returns one document's detail, scoped to the user. A document not in the
-// cloud links to its category folder in the user's chosen cloud, where its upload
-// goes. Folder links follow the chosen cloud, connected or not: a revoked grant
-// leaves the folders where they are.
+// Card returns one document's detail, scoped to the user.
 func (s *Service) Card(ctx context.Context, user UserID, id DocumentID) (Card, error) {
 	card, _, _, err := s.card(ctx, user, id)
 	return card, err
@@ -30,14 +27,6 @@ func (s *Service) card(ctx context.Context, user UserID, id DocumentID) (Card, B
 	if card.Reminder, err = s.cardReminder(ctx, user, id); err != nil {
 		return Card{}, Binding{}, nil, err
 	}
-	if doc.InDrive() || doc.BackupReason.Manual() {
-		// The file may still sit in an older category folder until the sync worker
-		// moves it, so link only to the file itself.
-		return card, b, storage, nil
-	}
-	if card.CategoryFolderID, err = s.categoryFolder(ctx, user, b, doc.Category); err != nil {
-		return Card{}, Binding{}, nil, err
-	}
 	return card, b, storage, nil
 }
 
@@ -50,7 +39,8 @@ func cardOf(b Binding, doc Document) Card {
 }
 
 // categoryFolder returns the cached id of the category's folder in the chosen
-// cloud's account, "" when it is not known or there is no cloud.
+// cloud's account, "" when it is not known or there is no cloud. A revoked grant
+// leaves the folders where they are, so the connection does not matter.
 func (s *Service) categoryFolder(ctx context.Context, user UserID, b Binding, cat Category) (string, error) {
 	if b.Provider == "" {
 		return "", nil
@@ -81,13 +71,19 @@ func (s *Service) OpenCard(ctx context.Context, user UserID, id DocumentID) (Car
 }
 
 // Rename changes a document's title to a normalized, non-blank value of at most
-// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. The
-// file of a document backed up to the active cloud is renamed by the sync worker.
+// MaxTitleRunes runes: a longer title is refused (ErrTitleTooLong), not cut. A file of
+// unknown type keeps the extension of its old title, which counts too. The file of a
+// document backed up to the active cloud is renamed by the sync worker.
 func (s *Service) Rename(ctx context.Context, user UserID, id DocumentID, title string) (Card, error) {
 	title = collapseTitle(title)
 	if title == "" {
 		return Card{}, ErrEmptyTitle
 	}
+	old, err := s.repo.DocumentByID(ctx, user, id)
+	if err != nil {
+		return Card{}, fmt.Errorf("load document: %w", err)
+	}
+	title += missingExt(title, old)
 	if len([]rune(title)) > MaxTitleRunes {
 		return Card{}, ErrTitleTooLong
 	}
@@ -130,12 +126,8 @@ func (s *Service) Recategorize(ctx context.Context, user UserID, id DocumentID, 
 		return Card{}, err
 	}
 	// Outside the active cloud or its account nothing moves the file: it stays
-	// in its old folder. The card links to the file itself, and the new
-	// category's folder would mislead.
-	if card.Doc.InDrive() && !b.Acts(old) && old.Category != cat {
-		card.FileInOldFolder = true
-		card.CategoryFolderID = ""
-	}
+	// in its old folder.
+	card.FileInOldFolder = card.Doc.InDrive() && !b.Acts(old) && old.Category != cat
 	return card, nil
 }
 

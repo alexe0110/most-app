@@ -174,12 +174,12 @@ func TestEditPDF_deadline(t *testing.T) {
 	const limit = 20 * time.Second
 	start := time.Now()
 
-	_, err := editPDF(t.Context(), func(ctx context.Context) ([]byte, error) {
+	_, err := editPDF(t.Context(), func(ctx context.Context) (convert.EditedPDF, error) {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
 		require.False(t, deadline.Before(start.Add(limit)))
 		require.False(t, deadline.After(time.Now().Add(limit)))
-		return testPDF(t, 100), nil
+		return convert.EditedPDF{Data: testPDF(t, 100)}, nil
 	})
 
 	require.NoError(t, err)
@@ -190,9 +190,12 @@ func TestEditPDF_failedCountLeavesPagesUnknown(t *testing.T) {
 	t.Parallel()
 	made := make([]byte, convert.MaxInputBytes+1)
 
-	res, err := editPDF(t.Context(), func(context.Context) ([]byte, error) { return made, nil })
+	res, err := editPDF(t.Context(), func(context.Context) (convert.EditedPDF, error) {
+		return convert.EditedPDF{Data: made, SignatureLost: true}, nil
+	})
 
 	require.NoError(t, err)
 	require.Len(t, res.Data, len(made))
 	require.Zero(t, res.Pages)
+	require.True(t, res.SignatureLost)
 }

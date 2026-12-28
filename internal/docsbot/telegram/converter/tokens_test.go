@@ -1,6 +1,7 @@
 package converter
 
 import (
+	"log/slog"
 	"reflect"
 	"strconv"
 	"sync"
@@ -13,39 +14,13 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-func TestResultStore_take(t *testing.T) {
+func TestTokenMap_putEvictsExpired(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	clock := func() time.Time { return now }
-	s := newTokenMap[convResult](clock)
-	s.put("tok", 1, convResult{user: "u1"})
-
-	_, ok := s.take("tok", 2)
-	require.False(t, ok, "another user's token is refused")
-	_, ok = s.take("missing", 1)
-	require.False(t, ok)
-
-	r, ok := s.take("tok", 1)
-	require.True(t, ok, "foreign attempt must not burn the owner's token")
-	require.Equal(t, docsbot.UserID("u1"), r.user)
-	_, ok = s.take("tok", 1)
-	require.False(t, ok, "double tap acts once")
-
-	s.put("old", 1, convResult{})
-	now = now.Add(tokenTTL + time.Second)
-	_, ok = s.take("old", 1)
-	require.False(t, ok, "expired token")
-	_, ok = s.take("old", 1)
-	require.False(t, ok)
-}
-
-func TestResultStore_putEvictsExpired(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	s := newTokenMap[convResult](func() time.Time { return now })
-	s.put("a", 1, convResult{})
+	s := newTokenMap[convAlbum](func() time.Time { return now })
+	s.put("a", 1, convAlbum{})
 	now = now.Add(tokenTTL + time.Minute)
-	s.put("b", 1, convResult{})
+	s.put("b", 1, convAlbum{})
 	require.Equal(t, 1, s.m.Len())
 }
 
@@ -74,8 +49,7 @@ func TestAlbumStore(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestStores_concurrent(_ *testing.T) {
-	results := newTokenMap[convResult](time.Now)
+func TestTokenMap_concurrent(_ *testing.T) {
 	albums := newTokenMap[convAlbum](time.Now)
 
 	var wg sync.WaitGroup
@@ -84,20 +58,18 @@ func TestStores_concurrent(_ *testing.T) {
 		go func() {
 			defer wg.Done()
 			tok := strconv.Itoa(i)
-			results.put(tok, 1, convResult{})
 			albums.put(tok, 1, convAlbum{user: "u"})
 			albums.peek(tok, 1)
-			results.take(tok, 1)
 			albums.take(tok, 1)
 		}()
 	}
 	wg.Wait()
 }
 
-func TestResultStore_singleWinnerOnConcurrentTake(t *testing.T) {
+func TestTokenMap_singleWinnerOnConcurrentTake(t *testing.T) {
 	t.Parallel()
-	s := newTokenMap[convResult](time.Now)
-	s.put("t", 1, convResult{})
+	s := newTokenMap[convAlbum](time.Now)
+	s.put("t", 1, convAlbum{})
 
 	var wins int
 	var mu sync.Mutex
@@ -147,16 +119,16 @@ func TestStores_holdNoBytes(t *testing.T) {
 	}
 
 	walk("album", reflect.TypeFor[convAlbum](), map[reflect.Type]bool{})
-	walk("result", reflect.TypeFor[convResult](), map[reflect.Type]bool{})
+	walk("link", reflect.TypeFor[albumLink](), map[reflect.Type]bool{})
 }
 
 func TestTokenMap_ownership(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	s := newTokenMap[convResult](func() time.Time { return now })
+	s := newTokenMap[convAlbum](func() time.Time { return now })
 
 	t.Run("a foreign peek and take leave the token to its owner", func(t *testing.T) {
-		s.put("a", 1, convResult{user: "u1"})
+		s.put("a", 1, convAlbum{user: "u1"})
 		_, ok := s.peek("a", 2)
 		require.False(t, ok)
 		_, ok = s.take("a", 2)
@@ -168,7 +140,7 @@ func TestTokenMap_ownership(t *testing.T) {
 		require.Equal(t, docsbot.UserID("u1"), r.user)
 	})
 	t.Run("peek does not consume", func(t *testing.T) {
-		s.put("b", 1, convResult{})
+		s.put("b", 1, convAlbum{})
 		for range 3 {
 			_, ok := s.peek("b", 1)
 			require.True(t, ok)
@@ -179,7 +151,7 @@ func TestTokenMap_ownership(t *testing.T) {
 		require.False(t, ok, "taken")
 	})
 	t.Run("putting a token back renews its life and keeps one owner", func(t *testing.T) {
-		s.put("c", 1, convResult{})
+		s.put("c", 1, convAlbum{})
 		now = now.Add(tokenTTL - time.Second)
 		v, ok := s.take("c", 1)
 		require.True(t, ok)
@@ -188,14 +160,14 @@ func TestTokenMap_ownership(t *testing.T) {
 		_, ok = s.peek("c", 1)
 		require.True(t, ok, "the retry got a fresh TTL")
 
-		s.put("c", 2, convResult{}) // the same token under another owner replaces it
+		s.put("c", 2, convAlbum{}) // the same token under another owner replaces it
 		_, ok = s.peek("c", 1)
 		require.False(t, ok)
 		_, ok = s.peek("c", 2)
 		require.True(t, ok)
 	})
 	t.Run("an expired token is gone for the owner too", func(t *testing.T) {
-		s.put("d", 1, convResult{})
+		s.put("d", 1, convAlbum{})
 		now = now.Add(tokenTTL + time.Second)
 		_, ok := s.peek("d", 1)
 		require.False(t, ok)
@@ -236,23 +208,23 @@ func TestTokenMap_foreignPressesNeverWinARace(t *testing.T) {
 
 func TestTokenMap_isBoundedByTheCap(t *testing.T) {
 	t.Parallel()
-	s := &tokenMap[convResult]{m: tg.NewTTLMap[string, owned[convResult]](tokenTTL, 5, time.Now)}
+	s := &tokenMap[convAlbum]{m: tg.NewTTLMap[string, owned[convAlbum]](tokenTTL, 5, time.Now)}
 
 	for i := range 20 {
-		s.put(strconv.Itoa(i), 1, convResult{})
+		s.put(strconv.Itoa(i), 1, convAlbum{})
 	}
 
-	require.Equal(t, 5, s.m.Len(), "a flood of results does not pile up")
+	require.Equal(t, 5, s.m.Len(), "a flood of albums does not pile up")
 }
 
-// The token stores are the ones that leaked; this pins their TTL and cap to the
-// constants.
-func TestTokenMaps_areBoundedByTTLAndCap(t *testing.T) {
+// The stores are bounded in time and in number. A stored PDF is linked to its photos
+// for as long as it may wait for a category.
+func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 	t.Parallel()
-	results, albums := newTokenMap[convResult](time.Now), newTokenMap[convAlbum](time.Now)
+	c := New(Deps{Log: slog.New(slog.DiscardHandler)})
 
-	require.Equal(t, tokenTTL, results.m.TTL())
-	require.Equal(t, tg.MaxStoreEntries, results.m.Limit())
-	require.Equal(t, tokenTTL, albums.m.TTL())
-	require.Equal(t, tg.MaxStoreEntries, albums.m.Limit())
+	require.Equal(t, tokenTTL, c.albums.m.TTL())
+	require.Equal(t, tg.MaxStoreEntries, c.albums.m.Limit())
+	require.Equal(t, docsbot.PendingTTL, c.links.TTL())
+	require.Equal(t, tg.MaxStoreEntries, c.links.Limit())
 }

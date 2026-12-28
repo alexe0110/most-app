@@ -97,7 +97,8 @@ func (h *handlers) onAlbumPart(ctx context.Context, b *bot.Bot, u *models.Update
 
 // answerAlbum runs on the timer's goroutine, outside the handlers' deadline. An
 // album gets one answer, so its late parts get none; only a late photo or file of
-// an album in a draft is handled like one sent on its own.
+// an album that went into a draft does: it joins the album or, if that is not there any
+// more, is handled like one sent on its own.
 func (h *handlers) answerAlbum(work context.Context, b *bot.Bot, key albumKey, user int64, r received) {
 	ctx, cancel := context.WithTimeout(work, tg.HandlerTimeout)
 	defer cancel()

@@ -26,6 +26,10 @@ type staticTokens struct{}
 
 func (staticTokens) AccessToken(context.Context, string) (string, error) { return "tok", nil }
 
+func (staticTokens) RenewAccessToken(context.Context, string, string) (string, error) {
+	return "tok", nil
+}
+
 func TestYadiskStorage_carriesDocID(t *testing.T) {
 	data := []byte("known content")
 	sum := md5.Sum(data) //nolint:gosec // see import
@@ -87,6 +91,7 @@ func TestStorageErr(t *testing.T) {
 		{yadisk.ErrStorageFull, docsbot.ErrStorageFull},
 		{yadisk.ErrManual, docsbot.ErrStorageManual},
 		{yadisk.ErrIndependentCopy, docsbot.ErrIndependentCopy},
+		{gdrive.ErrUploadNotListed, docsbot.ErrUploadSettling},
 		{gdrive.ErrFileNotFound, docsbot.ErrRemoteMissing},
 		{fmt.Errorf("yadisk move: %w", yadisk.ErrFileNotFound), docsbot.ErrRemoteMissing},
 		{plain, plain},
@@ -98,6 +103,61 @@ func TestStorageErr(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			require.ErrorIs(t, storageErr(tt.in), tt.want)
+		})
+	}
+}
+
+// The error of an upload tells whether the file may be in Drive, and keeps the
+// cause that ends the job at once.
+func TestGdriveStorage_uploadTellsWhetherTheFileMayBeThere(t *testing.T) {
+	is := func(method, prefix string) func(*http.Request) bool {
+		return func(r *http.Request) bool { return r.Method == method && strings.HasPrefix(r.URL.Path, prefix) }
+	}
+	send, place := is(http.MethodPost, "/upload/"), is(http.MethodPatch, "/drive/")
+	folder, lookup := is(http.MethodPost, "/drive/v3/files"), is(http.MethodGet, "/drive/v3/files")
+	tests := []struct {
+		name        string
+		match       func(*http.Request) bool // the calls answered with fault
+		fault       answerFault
+		there       bool // an earlier upload left the file
+		findOnly    bool
+		wantErr     error // nil for success
+		wantUnclear bool
+		wantFolders int
+	}{
+		{name: "the answer to the file is lost", match: send, fault: faultBroken, wantErr: faultBroken.err, wantUnclear: true, wantFolders: 2},
+		{name: "no access when the file is sent", match: send, fault: fault401, wantErr: docsbot.ErrStorageRevoked, wantFolders: 2},
+		{name: "the folder is not made", match: folder, fault: faultBroken, wantErr: faultBroken.err},
+		{name: "the lookup fails", match: lookup, fault: faultBroken, wantErr: faultBroken.err},
+		{name: "found, but no access to move it", match: place, fault: fault401, there: true, wantErr: docsbot.ErrStorageRevoked, wantUnclear: true, wantFolders: 2},
+		{name: "found, but no folder to move it to", match: folder, fault: faultBroken, there: true, findOnly: true, wantErr: faultBroken.err, wantUnclear: true},
+		{name: "only looked for and found", there: true, findOnly: true, wantFolders: 2},
+		{name: "only looked for, not listed yet", findOnly: true, wantErr: docsbot.ErrUploadSettling},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			drive := &memoryDrive{}
+			if tt.there {
+				drive.add(driveFile{Name: "old.pdf", AppProperties: map[string]string{"most_doc_id": "doc-1"}})
+			}
+			tr := &spoiledCloud{cloud: drive, match: tt.match, fault: tt.fault, times: always}
+			if tt.match == nil {
+				tr.times = 0
+			}
+			files := drive.count(false)
+
+			_, err := newMemoryDrive(tr).Upload(t.Context(), docsbottest.TestUserID, docsbot.StorageUpload{
+				Category: docsbot.CatPassport, Name: "a.pdf", Data: []byte(fileBytes), DocID: "doc-1", Account: docsbottest.AccountA, FindOnly: tt.findOnly,
+			})
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+			require.Equal(t, tt.wantUnclear, errors.Is(err, docsbot.ErrUploadUnclear))
+			require.Equal(t, files, drive.count(false), "no file is made")
+			require.Equal(t, tt.wantFolders, drive.count(true))
 		})
 	}
 }

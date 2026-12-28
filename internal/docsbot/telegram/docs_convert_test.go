@@ -109,6 +109,26 @@ func TestRetiredButtons(t *testing.T) {
 	}
 }
 
+// The buttons that older PDFs of albums have under them saved the PDF or left it alone.
+// They say how to save it now, once each, and touch no document.
+func TestRetiredButtons_underAPDF(t *testing.T) {
+	for _, data := range []string{"conv:sv:0123456789abcdef", "conv:skip:0123456789abcdef", "conv:sv:", "conv:sv", "conv:skip"} {
+		t.Run(data, func(t *testing.T) {
+			b, sent, repo := newToolsBot(t, "most_tools_dev_bot")
+			seedPending(repo, 2)
+			before := maps.Clone(repo.Docs)
+
+			b.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), dataCallback(data))
+
+			require.Equal(t, []string{"Эта кнопка уже не работает. Чтобы сохранить файл, перешли его сюда."}, sent.texts)
+			require.Equal(t, []string{""}, sent.answers)
+			require.Len(t, sent.markupEdits, 1, "the buttons are removed")
+			require.Equal(t, before, repo.Docs)
+			require.Empty(t, repo.Events, "the other bot is not offered")
+		})
+	}
+}
+
 // /convert with words after it is the same command, and it ends the feedback mode:
 // the next file is a document again.
 func TestConvert_leavesTheFeedbackMode(t *testing.T) {

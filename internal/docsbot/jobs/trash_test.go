@@ -38,19 +38,25 @@ func trashJob(attempt, maxAttempts int) *river.Job[StorageTrashArgs] {
 // no access, or no attempts left. A transient error is River's to retry.
 func TestTrashWorker_work(t *testing.T) {
 	boom := errors.New("drive 503")
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
 	tests := []struct {
 		name     string
+		provider docsbot.Provider
 		err      error
 		attempt  int
 		wantErr  error
 		wantKept int
 		wantLog  string
 	}{
-		{"trashed", nil, 1, nil, 0, "remote trash completed"},
-		{"revoked access: file stays, not retried", docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
-		{"disconnected by user: file stays, not retried", docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
-		{"early failure is retried silently", boom, 1, boom, 0, "trash retry"},
-		{"rescued attempt tells the user and skips mutation", boom, 3, nil, 1, "remote trash requires manual recovery"},
+		{"trashed", google, nil, 1, nil, 0, "remote trash completed"},
+		{"revoked access: file stays, not retried", google, docsbot.ErrStorageRevoked, 1, nil, 1, "remote trash skipped: no storage access"},
+		{"disconnected by user: file stays, not retried", google, docsbot.ErrStorageDisconnected, 1, nil, 1, "remote trash skipped: no storage access"},
+		{"another owner: file stays, not retried", google, docsbot.ErrStorageManual, 1, nil, 1, "remote trash requires manual recovery"},
+		{"early failure is retried silently", google, boom, 1, boom, 0, "trash retry"},
+		{"later failure is retried silently", google, boom, 2, boom, 0, "trash retry"},
+		{"repeat that worked says nothing", google, nil, 2, nil, 0, "remote trash completed"},
+		{"last failure tells the user", google, boom, 3, boom, 1, "remote trash failed permanently"},
+		{"rescued Yandex attempt tells the user and skips mutation", yandex, boom, 3, nil, 1, "remote trash requires manual recovery"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -59,7 +65,9 @@ func TestTrashWorker_work(t *testing.T) {
 			notify := &spyReconnect{}
 			w := &trashWorker{svc: svc, notify: notify, log: log}
 
-			err := w.Work(t.Context(), trashJob(tt.attempt, 3))
+			job := trashJob(tt.attempt, 3)
+			job.Args.Provider = string(tt.provider)
+			err := w.Work(t.Context(), job)
 
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -67,9 +75,9 @@ func TestTrashWorker_work(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			if tt.attempt == 1 {
+			if tt.provider == google || tt.attempt == 1 {
 				require.Equal(t, docsbot.UserID("u1"), svc.user)
-				require.Equal(t, docsbot.ProviderGoogle, svc.provider)
+				require.Equal(t, tt.provider, svc.provider)
 				require.Equal(t, "remote-1", svc.remoteID)
 			} else {
 				require.Empty(t, svc.remoteID)
@@ -77,7 +85,7 @@ func TestTrashWorker_work(t *testing.T) {
 			require.Empty(t, svc.account, "account keys are not stored in retained jobs")
 			require.Equal(t, tt.wantKept, notify.kept)
 			if tt.wantKept > 0 {
-				require.Equal(t, docsbot.ProviderGoogle, notify.keptIn, "the notice names the job's cloud")
+				require.Equal(t, tt.provider, notify.keptIn, "the notice names the job's cloud")
 			}
 			require.Zero(t, notify.outcome+notify.syncOutcome+notify.reconnect, "only the kept-file notice")
 			out := buf.String()

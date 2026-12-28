@@ -176,19 +176,26 @@ func TestRepo_BackupStatusCounts(t *testing.T) {
 	saveDocIn(t, repo, u, "e", docsbot.ProviderYandex)
 	saveDoc(t, repo, u, "c", "failed")
 	saveDoc(t, repo, u, "d", "none")
+	saveDocIn(t, repo, u, "g", docsbot.ProviderGoogle)
+	saveDocIn(t, repo, u, "h", docsbot.ProviderGoogle)
 	// Two copies of one account; a failed upload keeps an account an old binary
 	// left behind without its copy, which counts as none.
 	_, err := pool.Exec(ctx, `update documents set backup_account = 'k' where tg_file_unique_id in ('a', 'f', 'c')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `update documents set sync_status = case tg_file_unique_id when 'g' then 'missing' else 'failed' end,
+		sync_reason = case tg_file_unique_id when 'h' then 'uncertain' end where tg_file_unique_id in ('g', 'h')`)
 	require.NoError(t, err)
 
 	counts, err := repo.BackupStatusCounts(ctx, docsbot.UserID(u.ID.String()))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []docsbot.BackupStatusCount{
-		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Account: "k", Count: 2},
-		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Count: 1},
-		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderYandex, Count: 1},
-		{Status: docsbot.BackupFailed, Count: 1},
-		{Status: docsbot.BackupNone, Count: 1},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Account: "k", Sync: docsbot.SyncOK, Count: 2},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Sync: docsbot.SyncOK, Count: 1},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Sync: docsbot.SyncMissing, Count: 1},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderGoogle, Sync: docsbot.SyncFailed, SyncReason: docsbot.SyncReasonUncertain, Count: 1},
+		{Status: docsbot.BackupBackedUp, Provider: docsbot.ProviderYandex, Sync: docsbot.SyncOK, Count: 1},
+		{Status: docsbot.BackupFailed, Sync: docsbot.SyncOK, Count: 1},
+		{Status: docsbot.BackupNone, Sync: docsbot.SyncOK, Count: 1},
 	}, counts)
 }
 

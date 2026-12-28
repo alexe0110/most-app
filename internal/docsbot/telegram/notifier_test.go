@@ -326,6 +326,7 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 	tests := []struct {
 		name     string
 		status   docsbot.BackupStatus
+		reason   docsbot.BackupReason
 		uploaded docsbot.Provider // the document's own cloud
 		chosen   docsbot.Provider // "" keeps Google
 		lost     bool             // the access to the chosen cloud is gone
@@ -338,6 +339,11 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 		{name: "failed on yandex", status: docsbot.BackupFailed, chosen: docsbot.ProviderYandex, wantText: "⚠️ Не удалось загрузить «Doc» на Яндекс Диск. Документ в Telegram на месте."},
 		{name: "failed, the access is lost", status: docsbot.BackupFailed, lost: true,
 			wantText: "⚠️ Не удалось загрузить «Doc» на Google Диск. Документ в Telegram на месте. Чтобы повторить загрузку, проверь облако в /settings."},
+		{name: "outcome unknown", status: docsbot.BackupFailed, reason: docsbot.BackupReasonUncertain,
+			wantText: "📁 <b>Doc</b>\n\n⚠️ Результат загрузки на Google Диск неизвестен: при повторе сначала поищу файл там. Документ в Telegram на месте."},
+		{name: "outcome unknown, the access is lost", status: docsbot.BackupFailed, reason: docsbot.BackupReasonUncertain, lost: true,
+			wantText: "📁 <b>Doc</b>\n\n⚠️ Результат загрузки на Google Диск неизвестен: при повторе сначала поищу файл там. Документ в Telegram на месте. " +
+				"Чтобы повторить загрузку, проверь облако в /settings."},
 		{name: "too large sends nothing", status: docsbot.BackupTooLarge},
 	}
 	for _, tt := range tests {
@@ -348,7 +354,7 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			}
 			cloud := docsbottest.FakeStorage{IsConnected: !tt.lost}
 			e.repo.LinkClouds(docsbottest.TwoClouds(cloud, cloud))
-			doc := docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status}
+			doc := docsbot.Document{UserID: docsbottest.TestUserID, Title: "Doc", BackupStatus: tt.status, BackupReason: tt.reason}
 			if tt.uploaded != "" {
 				doc.RemoteID, doc.BackupProvider = "F1", tt.uploaded
 			}
@@ -365,7 +371,7 @@ func TestNotifier_UploadOutcome_notGrouped(t *testing.T) {
 			require.Len(t, sends, 1)
 			require.Equal(t, tt.wantText, telegram.Glyphs(sends[0].text))
 			require.Equal(t, tt.status == docsbot.BackupFailed && !tt.lost, strings.Contains(sends[0].markup, telegram.BtnRetryUpload))
-			require.Equal(t, tt.lost, strings.Contains(sends[0].markup, telegram.BtnMyDocs))
+			require.Equal(t, tt.lost && tt.reason == "", strings.Contains(sends[0].markup, telegram.BtnMyDocs))
 			require.Equal(t, tt.status == docsbot.BackupBackedUp && tt.uploaded == docsbot.ProviderGoogle,
 				strings.Contains(sends[0].markup, "drive.google.com/file/d/F1"), "a link only where the cloud gives one: %s", sends[0].markup)
 		})

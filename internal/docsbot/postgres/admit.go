@@ -14,7 +14,8 @@ import (
 // Admit decides on a received file and stores it as pending in one short
 // transaction. The owner lock comes first, so one user's parallel sends are
 // checked and inserted one at a time while other users are not blocked; then
-// the duplicate, the counts and limits.Verdict, and the insert.
+// the duplicate (askAgain, if it is pending), the counts and limits.Verdict, and
+// the insert.
 func (r *Documents) Admit(ctx context.Context, in docsbot.IncomingFile, limits docsbot.IntakeLimits) (docsbot.Admission, error) {
 	uid, err := parseUUID(string(in.UserID))
 	if err != nil {
@@ -28,6 +29,11 @@ func (r *Documents) Admit(ctx context.Context, in docsbot.IncomingFile, limits d
 		existing, found, err := documentByUniqueID(ctx, q, uid, in.FileUniqueID)
 		if err != nil {
 			return err
+		}
+		if found && existing.Status == docsbot.StatusPending {
+			if existing, found, err = askAgain(ctx, q, uid, existing, in.MediaGroupID); err != nil {
+				return err
+			}
 		}
 		if found {
 			adm = docsbot.Admission{Outcome: docsbot.AdmissionDuplicate, Doc: existing}
@@ -51,6 +57,35 @@ func (r *Documents) Admit(ctx context.Context, in docsbot.IncomingFile, limits d
 		return docsbot.Admission{}, err
 	}
 	return adm, nil
+}
+
+// askAgain readies a pending document, sent again with the album group ("" for
+// none), for another question about its category: the wait starts over, and the
+// document joins that album. The album it leaves goes along: the picker of an album
+// saves the album of its document, so whatever stayed behind could lose its picker.
+// found is false when the purge, which takes no owner lock, has deleted the document.
+func askAgain(ctx context.Context, q *Queries, uid pgtype.UUID, doc docsbot.Document, group string) (renewed docsbot.Document, found bool, err error) {
+	id, err := parseUUID(string(doc.ID))
+	if err != nil {
+		return docsbot.Document{}, false, err
+	}
+	to := pgtype.Text{String: group, Valid: group != ""}
+	if to.Valid && doc.MediaGroupID != "" && doc.MediaGroupID != group {
+		err := q.MovePendingAlbum(ctx, MovePendingAlbumParams{
+			UserID: uid, FromGroup: pgtype.Text{String: doc.MediaGroupID, Valid: true}, ToGroup: to,
+		})
+		if err != nil {
+			return docsbot.Document{}, false, fmt.Errorf("move pending album: %w", err)
+		}
+	}
+	row, err := q.RenewPending(ctx, RenewPendingParams{ID: id, UserID: uid, MediaGroupID: to})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return docsbot.Document{}, false, nil
+	}
+	if err != nil {
+		return docsbot.Document{}, false, fmt.Errorf("renew pending document: %w", err)
+	}
+	return toDocument(row), true, nil
 }
 
 // insertPending stores the file as a pending document. A conflict on the file

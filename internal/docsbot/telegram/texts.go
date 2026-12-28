@@ -88,6 +88,9 @@ const (
 	textChooseCategory       = "Куда сохранить документ?"
 	textChooseCategoryGroup  = "Куда сохранить файлы?"
 	textChooseCategoryPhotos = "Куда сохранить фотографии?"
+	// textPendingTTL is the last line of a question about a file not saved yet:
+	// docsbot.PendingTTL in hours, plural("час").
+	textPendingTTL = "Жду выбора %d\u00A0%s, потом удалю из бота."
 	// textPickerFile stands for a new file with neither a name nor a known type.
 	textPickerFile = "Файл"
 	// textAlbumHead is the new files of an album: count, plural("фотография") or
@@ -95,9 +98,13 @@ const (
 	textAlbumHead       = "<b>%d %s</b>"
 	textAlbumDuplicates = "Уже есть в твоих документах: %d"
 	textAlbumRefused    = "Не принял: %d" // the reason is a message of its own
+	textAlbumFailed     = "Не сохранил из-за сбоя: %d. Пришли альбом ещё раз."
 	textAlbumChoice     = "Собрать фото в один PDF или сохранить каждое как отдельный документ?"
-	textGroupTooLarge   = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
-	textAlreadySaved    = "Уже есть в твоих документах."                      // heads the card of a file sent again
+	// textAlbumChoiceNew: some photos of the album were saved before; they are in
+	// textAlbumDuplicates above.
+	textAlbumChoiceNew = "Собрать новые фото в один PDF или сохранить каждое как отдельный документ? Уже сохранённые в PDF не войдут."
+	textGroupTooLarge  = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
+	textAlreadySaved   = "Уже есть в твоих документах."                      // heads the card of a file sent again
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
 	// textChangeCategory follows the title while the category picker replaces the card.
@@ -185,7 +192,10 @@ const (
 	textStorageUnverified = "Не удалось подтвердить аккаунт копии %s. Проверь файл вручную. Документ в Telegram на месте."
 	// textStorageSyncRevoked: Dat, then cloudName.Account.
 	textStorageSyncRevoked = "Нет доступа %s. Файл можно получить в Telegram. Чтобы проверить копию, подключи тот же %s."
-	// textStorageUploadUnknown: the upload may have landed or not: Loc.
+	// textStorageUploadUnclear: the upload may have landed or not, and a repeat
+	// finds out: Acc.
+	textStorageUploadUnclear = "Результат загрузки %s неизвестен: при повторе сначала поищу файл там. Документ в Telegram на месте."
+	// textStorageUploadUnknown: the same, but the bot will not find out: Loc.
 	textStorageUploadUnknown = "Не удалось проверить загрузку. Файл остался в Telegram. Проверь папку %s. Возможно, копия уже там."
 	// textUploadOtherAccount goes with it, here and on the copy's screen, when
 	// that was another account of the cloud.
@@ -220,8 +230,9 @@ const (
 	textCopyKeptMaybe    = "Если копия там есть, изменения и удаление документа в боте её не затронут."
 
 	// Notes under a card after a change that does not reach the cloud file: Loc.
-	textIndependentEdit = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную."
-	textDriveFileStayed = "Файл остался %s в прежней папке — перенеси его вручную, если нужно."
+	textSeparateCopyKept = "Изменение сохранено в Telegram. Копия %s осталась с прежним именем и в прежней папке."
+	textManualCopyEdit   = "Изменение сохранено в Telegram. Если копия есть %s, измени её вручную." // the upload's outcome is unknown
+	textDriveFileStayed  = "Файл остался %s в прежней папке — перенеси его вручную, если нужно."
 
 	// textGroupNotice is sent once to a group the bot was added to, right before it leaves.
 	textGroupNotice = "Я работаю только в личных сообщениях: документы не должны попадать в общий чат. Напиши мне в личку."
@@ -244,6 +255,10 @@ const (
 	pluralPhotoOne  = "фотография"
 	pluralPhotoFew  = "фотографии"
 	pluralPhotoMany = "фотографий"
+
+	pluralHourOne  = "час"
+	pluralHourFew  = "часа"
+	pluralHourMany = "часов"
 
 	pluralFileOne  = "файл"
 	pluralFileFew  = "файла"
@@ -324,13 +339,15 @@ const (
 	textExportUncertain    = "\nTelegram не подтвердил отправку. При повторе некоторые документы могут прийти ещё раз."
 	textExportLimited      = "\nTelegram ограничил частоту отправки. Попробуй чуть позже."
 	textExportExpired      = "Место остановки больше недоступно — возможно, бот перезапустился. Начни заново командой /export."
+	textExportRefused      = "\nTelegram не принял документ «%s»." // title
+	textExportSkipped      = "\n\nНе прислал:"                     // a line per title follows
 	textExportNoMore       = "Больше присылать нечего — остальные документы уже удалены."
 
 	// textDeleteDataPrompt comes after emoji.Trash: %s = confirmWord.
 	textDeleteDataPrompt = "<b>Удалить все твои данные?</b>\n" +
 		"Удалю документы, категории, сроки с напоминаниями и подключение к облаку.\n\n" +
 		"Файлы, уже загруженные в облако, останутся у тебя. Сообщения в этом чате я удалить не могу.\n\n" +
-		"Советую сначала забрать документы: кнопка ниже или команда /export.\n\n" +
+		"Советую сначала забрать документы кнопкой ниже.\n\n" +
 		"Чтобы подтвердить, пришли слово <b>%s</b>. Любой другой текст отменит удаление."
 	// confirmWord is the word the user must type to delete all their data; the prompt
 	// shows it, so the text and the check share this one value.
@@ -338,7 +355,12 @@ const (
 	textDataDeleted = "Данные удалены. Файлы в облаке остались у тебя; сообщения в этом чате можно удалить вручную.\n\n" +
 		"Напиши /start, чтобы начать заново."
 	textDeleteWrongWord = "Удаление отменено, твои данные на месте."
-	textDeleteExpired   = "Время на подтверждение вышло — открой /settings ещё раз."
+	// textDeleteNotAsked: the word came and no confirmation waits for it. Whether one
+	// did, the bot does not know.
+	textDeleteNotAsked = "Сейчас удаление не ждёт подтверждения. Начать можно в /settings."
+	// textDeleteWaitsForExport: the word came while the documents were being sent.
+	textDeleteWaitsForExport = "Сейчас присылаю документы, поэтому ничего не удалил. Когда закончу, нажми кнопку ниже."
+	textDeleteRunning        = "Удаляю твои данные — подожди немного."
 	// textDisconnectConfirm: cloudName.Nom.
 	textDisconnectConfirm = "Отключить %s? Файлы, которые уже там, останутся. " +
 		"Новые документы будут храниться в Telegram."
@@ -439,11 +461,6 @@ const (
 	btnInlineDisabled = "Включить в настройках"
 )
 
-// Inline button labels for an album of images; the other one is converter.BtnAlbumPDF.
-const (
-	btnAlbumEach = "Сохранить по отдельности"
-)
-
 // The status message of a batch of uploads (HTML). A «count» is countText: «4
 // фото» when all of them are photos, «4 документа» otherwise.
 const (
@@ -483,6 +500,7 @@ const (
 	textReasonRevoked = "Я потерял доступ %s. Подключи его заново в /settings и повтори загрузку."
 	// textReasonUnavailable: the reason is not known, only that the upload is over.
 	textReasonUnavailable = "Загрузка не завершилась. Попробуй повторить её."
+	textReasonUnclear     = "Результат неизвестен: при повторе сначала поищу файл %s."                     // cloudName.Loc
 	textReasonUnknown     = "Проверь папку %s. Возможно, копия уже там. Подробнее — в карточке документа." // cloudName.Loc
 	textReasonTooLarge    = "Файлы больше %d\u00A0МБ в облако не загружаю."                                // docsbot.MaxDriveBytes in MB
 )
@@ -515,12 +533,12 @@ const (
 		"Документы хранятся в Telegram. Если нужны ещё и копии, подключи %s: новые документы буду загружать туда сам.\n\n" +
 		"Одновременно работает одно облако. Если его отключить, загруженные файлы останутся на месте.\n\n" +
 		"Файлы больше %d\u00A0МБ в облако не загружаю."
-	// textHelpPDF: emoji.File, fileop.MaxPhotos, fileop.MaxPhotosBytes in MB. One of
-	// the lines below follows, by whether Most Tools is configured.
+	// textHelpPDF: emoji.File, maxAlbumFiles, fileop.MaxPhotosBytes in MB. One of the
+	// lines below follows, by whether Most Tools is configured.
 	textHelpPDF = "%s <b>Работа с PDF</b>\n\n" +
 		"Пришли несколько новых фото альбомом — предложу собрать их в один PDF. " +
 		"Страницы пойдут в том же порядке. В один PDF помещается до %d страниц и до %d\u00A0МБ фото.\n\n" +
-		"Готовый PDF пришлю в чат, его можно сохранить в документы."
+		"Готовый PDF пришлю в чат и спрошу, в какую категорию его сохранить."
 	textHelpPDFTools = "Для остальной работы с PDF и фото есть отдельный бот — Most Tools."
 	textHelpPDFOnly  = "Других действий с PDF здесь нет."
 	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
@@ -555,6 +573,8 @@ const (
 	// toastButtonGone answers a button that has outlived what it did, where there is
 	// no message to answer with.
 	toastButtonGone = "Эта кнопка больше не работает. Подробнее — /convert"
+	// textPDFButtonGone answers the buttons that older PDFs of albums have under them.
+	textPDFButtonGone = "Эта кнопка уже не работает. Чтобы сохранить файл, перешли его сюда."
 )
 
 // /settings and its sections (HTML).
@@ -582,14 +602,18 @@ const (
 	textSettingsTotal        = "<b>%d %s</b>"                         // count, plural("документ")
 	textSettingsCopies       = "• %s — %d"                            // cloudName.LocTitle, copies recorded there
 	textSettingsOtherAccount = "• %s, в другом аккаунте — %d"         // cloudName.LocTitle, count
+	textSettingsMissing      = "• Файла больше нет в облаке — %d"     // count
 	textSettingsUnknown      = "• Результат загрузки неизвестен — %d" // count
 	textSettingsTelegram     = "• Только в Telegram — %d"             // count
 
 	// Uploads that have not reached the cloud, among those in Telegram only.
 	textSettingsPending = "В очереди на загрузку — %d"
 	textSettingsFailed  = "Не загрузились — %d"
-	// textSettingsRetry follows textSettingsFailed where the retry button is not.
+	// textSettingsRetry: some of textSettingsFailed or textSettingsUnknown can be
+	// repeated, where the retry button is not.
 	textSettingsRetry = "Повторить загрузку можно в разделе «Облако»."
+	// textSettingsRestore: some of textSettingsMissing can be uploaded again.
+	textSettingsRestore = "Каких файлов нет, покажет «Проверить копии» в разделе «Облако». Загрузить заново можно из карточки."
 	// textCloudUnknown: the uploads may have landed or not.
 	textCloudUnknown = "Результат загрузки неизвестен — %d. Проверь папку в облаке: копии могут быть уже там."
 

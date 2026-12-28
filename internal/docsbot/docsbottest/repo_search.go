@@ -10,8 +10,8 @@ import (
 )
 
 // Search follows docsbot.SearchQuery like the SQL: title substring (literal),
-// category or, with Fuzzy, trigram similarity; ordered by rank, similarity,
-// newest first, then id.
+// category or trigram similarity to the title (Fuzzy) or its words (FuzzyWord);
+// ordered by rank, similarity, newest first, then id.
 func (r *FakeRepo) Search(_ context.Context, user docsbot.UserID, q docsbot.SearchQuery) ([]docsbot.Document, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -20,19 +20,20 @@ func (r *FakeRepo) Search(_ context.Context, user docsbot.UserID, q docsbot.Sear
 		rank int
 		sim  float64
 	}
+	text := docsbot.FoldSearch(q.Text)
 	var hits []hit
 	for _, d := range r.recentFor(user) {
-		h := hit{doc: d, rank: searchRank(d, q)}
+		title := docsbot.FoldSearch(d.Title)
+		h := hit{doc: d}
 		if q.Fuzzy {
-			h.sim = similarity(d.Title, q.Text)
+			h.sim = similarity(title, text)
 		}
-		if h.rank == rankNone {
-			continue
+		fuzzy := h.sim > docsbot.FuzzyThreshold ||
+			q.FuzzyWord && strictWordSimilarity(text, title) > docsbot.FuzzyWordThreshold
+		h.rank = searchRank(title, text, matchesCategory(d.Category, q.Cats), fuzzy)
+		if h.rank != rankNone {
+			hits = append(hits, h)
 		}
-		if h.rank == rankFuzzy && h.sim <= docsbot.FuzzyThreshold {
-			continue
-		}
-		hits = append(hits, h)
 	}
 	// recentFor already orders newest first, then by id; a stable sort keeps it within equal rank and similarity.
 	sort.SliceStable(hits, func(i, j int) bool {
@@ -58,9 +59,8 @@ const (
 	rankNone
 )
 
-// searchRank is d's rank for q; rankFuzzy only says no other rule matched.
-func searchRank(d docsbot.Document, q docsbot.SearchQuery) int {
-	title, text := strings.ToLower(d.Title), strings.ToLower(q.Text)
+// searchRank is the rank of a folded title for a folded text.
+func searchRank(title, text string, category, fuzzy bool) int {
 	switch {
 	case title == text:
 		return rankExact
@@ -68,12 +68,17 @@ func searchRank(d docsbot.Document, q docsbot.SearchQuery) int {
 		return rankPrefix
 	case strings.Contains(title, text):
 		return rankSubstring
-	case slices.Contains(q.Cats, d.Category), slices.Contains(q.Cats, docsbot.CatOther) && !d.Category.Valid():
+	case category:
 		return rankCategory
-	case q.Fuzzy:
+	case fuzzy:
 		return rankFuzzy
 	}
 	return rankNone
+}
+
+// matchesCategory reports whether cat is one of cats; a retired slug is CatOther.
+func matchesCategory(cat docsbot.Category, cats []docsbot.Category) bool {
+	return slices.Contains(cats, cat) || slices.Contains(cats, docsbot.CatOther) && !cat.Valid()
 }
 
 // recentFor lists the user's saved documents, newest first (ties by id), like the SQL.

@@ -137,6 +137,16 @@ func (c *tokenCache) makeRoom(now time.Time) {
 	}
 }
 
+// forget drops the token for key only while it is still accessToken: a newer one
+// is somebody's fresh refresh.
+func (c *tokenCache) forget(key, accessToken string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[key]; ok && e.tok.AccessToken == accessToken {
+		delete(c.entries, key)
+	}
+}
+
 // drop forgets the cached token for key.
 func (c *tokenCache) drop(key string) {
 	c.mu.Lock()

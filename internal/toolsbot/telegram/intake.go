@@ -149,17 +149,18 @@ func (h *handlers) screen(d draft) (string, *models.InlineKeyboardMarkup) {
 	return draftText(d, ops), menuKeyboard(d, ops)
 }
 
-// draftText says what the draft is and what can be added to it.
+// draftText says what the draft is and what can be added to it: nothing once an attempt
+// on it has ended.
 func draftText(d draft, ops toolsbot.Operations) string {
 	first := d.files[0]
-	pdf, joined := first.kind == kindPDF, together(ops, first.kind)
+	pdf, joined := first.kind == kindPDF, !d.tried && together(ops, first.kind)
 	icon := emoji.File
 	if first.kind == kindImage {
 		icon = emoji.Photos
 	}
 	switch {
 	case len(d.files) > 1:
-		return batchText(icon, first.kind, len(d.files))
+		return batchText(icon, first.kind, len(d.files), d.tried)
 	case pdf && joined && len(choicesFor(d.files, ops)) == 0: // merging is all there is, and one file is not enough
 		return fmt.Sprintf(textDraftMergeOnly, icon.Tag(), first.facts(), fileLimit())
 	}
@@ -177,9 +178,13 @@ func draftText(d draft, ops toolsbot.Operations) string {
 }
 
 // batchText is about n files of the kind that become one PDF.
-func batchText(icon emoji.Icon, k kind, n int) string {
+func batchText(icon emoji.Icon, k kind, n int, tried bool) string {
 	full := n >= maxDraftFiles
 	switch {
+	case k == kindPDF && tried:
+		return fmt.Sprintf(textDraftAgainPDF, icon.Tag(), files(n), btnMerge)
+	case tried:
+		return fmt.Sprintf(textDraftAgain, icon.Tag(), pages(n), btnBuildPDF)
 	case k == kindPDF && full:
 		return fmt.Sprintf(textDraftFullPDF, icon.Tag(), files(n), btnMerge)
 	case k == kindPDF:

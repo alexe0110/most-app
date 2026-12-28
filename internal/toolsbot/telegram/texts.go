@@ -124,6 +124,11 @@ const (
 	textDraftFull = "%s <b>В PDF будет %s</b>\n" +
 		"Соберу в том порядке, в котором ты прислал фото. Больше не поместится.\n\n" +
 		"Нажми «%s»." // pages, btnBuildPDF
+	// textDraftAgain and textDraftAgainPDF: an attempt on the files has ended, and new
+	// ones start a draft of their own.
+	textDraftAgain = "%s <b>В PDF будет %s</b>\n" +
+		"Соберу в том порядке, в котором ты прислал фото.\n\n" +
+		"Нажми «%s». Новые фото возьму отдельно от этих." // pages, btnBuildPDF
 	textDraftAddPDF    = "Можно прислать ещё PDF: склею все в один, до %s."         // fileLimit
 	textDraftMergeOnly = "%s <b>Пришли ещё PDF</b>\n%s\n\nСклею все в один, до %s." // the facts, fileLimit
 	textDraftManyPDF   = "%s <b>Склею %s</b>\n" +
@@ -132,6 +137,9 @@ const (
 	textDraftFullPDF = "%s <b>Склею %s</b>\n" +
 		"В том порядке, в котором ты их прислал. Больше за раз не возьму.\n\n" +
 		"Нажми «%s»." // files, btnMerge
+	textDraftAgainPDF = "%s <b>Склею %s</b>\n" +
+		"В том порядке, в котором ты их прислал.\n\n" +
+		"Нажми «%s». Новые PDF возьму отдельно от этих." // files, btnMerge
 	partWithPhoto = "фото"
 	partWithPDF   = "PDF"
 	partWithFile  = "файлом"
@@ -204,6 +212,7 @@ const (
 	textNoGain           = "Сжимать нечего: картинка уже меньше %s или после сжатия меньше не станет."
 	textUnreadablePDF    = "Не смог открыть PDF: файл повреждён или защищён паролем. Пришли другой."
 	textUnreadablePDFOne = "PDF не склеил: один из файлов повреждён или защищён паролем. Отмени и пришли остальные без него."
+	textRestrictedPDFOne = "PDF не склеил: в одном из файлов запрещены изменения. Отмени и пришли остальные без него."
 	textTooManyPages     = "В PDF слишком много страниц: обрабатываю до %s. Пришли PDF поменьше."                   // pageLimit
 	textTooManyPagesAll  = "Вместе слишком много страниц: в один PDF помещается до %s. Отмени и пришли меньше PDF." // pageLimit
 
@@ -224,6 +233,7 @@ const (
 	captionDone      = "<b>Готово</b>\n%s"
 	captionMissed    = "<b>Готово</b>\n%s\nДо %s сжать не вышло: меньше не получилось"       // targetSize
 	captionClean     = "<b>Готово</b>\n%s\nЭто очищенная копия, оригинал остался в чате\n%s" // what was checked
+	captionSigned    = "\nЭлектронная подпись или метка времени исходного файла в этом PDF не действует, оригинал остался в чате"
 	captionFieldList = "Все поля списком: в сообщение они не поместились"
 	partWas          = "было %s" // the size of the source
 

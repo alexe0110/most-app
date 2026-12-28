@@ -45,17 +45,17 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 	conv := converter.New(converter.Deps{Log: deps.Log, Svc: deps.Svc, Files: deps.Files, Media: deps.Media, Saved: d, Problems: d})
 	d.albumPDFs = conv
 
-	b.RegisterHandler(bot.HandlerTypeMessageText, "start", bot.MatchTypeCommand, d.leavingFeedback(d.start))
-	b.RegisterHandler(bot.HandlerTypeMessageText, "help", bot.MatchTypeCommand, d.leavingFeedback(d.help))
-	b.RegisterHandler(bot.HandlerTypeMessageText, "settings", bot.MatchTypeCommand, d.leavingFeedback(d.settings))
-	b.RegisterHandler(bot.HandlerTypeMessageText, "list", bot.MatchTypeCommand, d.leavingFeedback(d.list))
-	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.leavingFeedback(d.exportCmd)) // not in Commands(): the settings and the delete-data prompt lead to it
-	b.RegisterHandler(bot.HandlerTypeMessageText, "convert", bot.MatchTypeCommand, d.leavingFeedback(d.convert))  // not in Commands(): it only says where the work has moved
-	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.feedbackCmd)
+	b.RegisterHandler(bot.HandlerTypeMessageText, "start", bot.MatchTypeCommand, d.endingInput(d.start))
+	b.RegisterHandler(bot.HandlerTypeMessageText, "help", bot.MatchTypeCommand, d.endingInput(d.help))
+	b.RegisterHandler(bot.HandlerTypeMessageText, "settings", bot.MatchTypeCommand, d.endingInput(d.settings))
+	b.RegisterHandler(bot.HandlerTypeMessageText, "list", bot.MatchTypeCommand, d.endingInput(d.list))
+	b.RegisterHandler(bot.HandlerTypeMessageText, "export", bot.MatchTypeCommand, d.endingInput(d.exportCmd)) // not in Commands(): the settings and the delete-data prompt lead to it
+	b.RegisterHandler(bot.HandlerTypeMessageText, "convert", bot.MatchTypeCommand, d.endingInput(d.convert))  // not in Commands(): it only says where the work has moved
+	b.RegisterHandler(bot.HandlerTypeMessageText, "feedback", bot.MatchTypeCommand, d.endingInput(d.feedbackCmd))
 	b.RegisterHandlerMatchFunc(d.feedback.Owns, d.feedback.OnMessage)
 	b.RegisterHandlerMatchFunc(d.feedback.OwnsReply, d.onFeedbackReply)
-	conv.Register(b)
-	b.RegisterHandlerMatchFunc(ownsRetired, d.onRetired) // after the converter: every "conv:" button it did not take
+	conv.Register(b, d.endingInput)
+	b.RegisterHandlerMatchFunc(ownsRetired, d.endingInput(d.onRetired)) // after the converter: every "conv:" button it did not take
 	b.RegisterHandlerMatchFunc(ownsInline, d.inline)
 	b.RegisterHandlerMatchFunc(ownsChosenInline, d.chosenInline)
 	b.RegisterHandlerMatchFunc(d.ownsCallback, d.callback)
@@ -69,6 +69,7 @@ func Register(b *bot.Bot, deps Deps, opts ...Option) func() {
 		d.confirms.Clear()
 		d.searches.Clear()
 		d.origins.Clear()
+		d.updating.Clear()
 		d.settingsMsgs.Clear()
 		d.exportProgress.Clear()
 		d.exportStarts.Clear()

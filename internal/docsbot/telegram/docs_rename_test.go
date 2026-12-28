@@ -36,7 +36,7 @@ func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
 				b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rnc:"+string(id)))
 			} else {
 				b.ProcessUpdate(ctx, textUpdateID(50, "Новое имя"))
-				require.Equal(t, "Новое имя", repo.Docs[id].Title)
+				require.Equal(t, "Новое имя.pdf", repo.Docs[id].Title, "the file has no content type")
 			}
 
 			require.Equal(t, 11, sent.editIDs[len(sent.editIDs)-1])

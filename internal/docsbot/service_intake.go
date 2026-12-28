@@ -9,7 +9,8 @@ import (
 
 // Receive stores a freshly sent file as pending and asks for a category. A file
 // already saved returns AlreadySaved; a still-pending one re-asks the category,
-// whatever the limits. The duplicate check, the limits and the insert are one
+// whatever the limits, and waits for it anew with the album it came with now
+// (Repo.Admit). The duplicate check, the limits and the insert are one
 // Repo.Admit under the owner's lock: parallel sends cannot overshoot a limit,
 // and a separate lookup first would only add a round trip for every new file.
 func (s *Service) Receive(ctx context.Context, in IncomingFile) (Reply, error) {
@@ -42,8 +43,8 @@ func replyForExisting(doc Document) Reply {
 	return NeedCategory{Doc: doc}
 }
 
-// DiscardAlbum deletes still-pending originals from a delivered PDF and returns
-// the number removed. The PDF offer may represent only part of the album.
+// DiscardAlbum deletes the still-pending originals of a saved PDF and returns the
+// number removed. The PDF offer may represent only part of the album.
 func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string, offered []DocumentID) (int, error) {
 	if group == "" || len(offered) == 0 {
 		return 0, nil
@@ -59,21 +60,52 @@ func (s *Service) DiscardAlbum(ctx context.Context, user UserID, group string, o
 // albums hold up to ten files.
 const albumNumberRunes = len(" (10)")
 
-// TitleAlbum names the still-pending documents of an album after its caption:
-// "caption (1)", "caption (2)", ... in arrival order. A blank caption changes
-// nothing. The base is cut so the numbered title still fits MaxTitleRunes.
-func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string) error {
+// PendingAlbum lists the documents of an album that still wait for a category:
+// what ChooseCategoryGroup saves. Without an album there are none.
+func (s *Service) PendingAlbum(ctx context.Context, user UserID, group string) ([]Document, error) {
+	if group == "" {
+		return nil, nil
+	}
+	docs, err := s.repo.PendingByMediaGroup(ctx, user, group)
+	if err != nil {
+		return nil, fmt.Errorf("list album: %w", err)
+	}
+	return docs, nil
+}
+
+// TitleAlbum names the given documents of an album, those still pending, after its
+// caption: "caption (1)", "caption (2)", ... in the given order, with the extensions
+// their content types do not give. A blank caption changes nothing. The base is cut so
+// the numbered title still fits MaxTitleRunes.
+func (s *Service) TitleAlbum(ctx context.Context, user UserID, group, caption string, ordered []Document) error {
 	base := NormalizeTitle(caption)
-	if group == "" || base == "" {
+	if group == "" || base == "" || len(ordered) == 0 {
 		return nil
 	}
-	if r := []rune(base); len(r) > MaxTitleRunes-albumNumberRunes {
-		base = strings.TrimSpace(string(r[:MaxTitleRunes-albumNumberRunes]))
+	parts, room := make([]AlbumPart, len(ordered)), MaxTitleRunes-albumNumberRunes
+	for i, doc := range ordered {
+		parts[i] = AlbumPart{ID: doc.ID, Ext: ownExt(doc)}
+		room = min(room, MaxTitleRunes-albumNumberRunes-len(parts[i].Ext)) // extensions are ASCII
 	}
-	if err := s.repo.NumberPendingAlbum(ctx, user, group, base); err != nil {
+	if r := []rune(base); len(r) > room {
+		base = strings.TrimSpace(string(r[:room]))
+	}
+	if err := s.repo.NumberPendingAlbum(ctx, user, group, base, parts); err != nil {
 		return fmt.Errorf("number album: %w", err)
 	}
 	return nil
+}
+
+// scanTitle names the PDF of an album without a caption; its date follows.
+const scanTitle = "Скан"
+
+// AlbumPDFTitle is the title of an album's PDF: the album's caption, else «Скан» with
+// today's date in the service's time zone.
+func (s *Service) AlbumPDFTitle(caption string) string {
+	if title := NormalizeTitle(caption); title != "" {
+		return title
+	}
+	return scanTitle + " " + s.now().In(s.loc).Format("02.01.2006")
 }
 
 // PurgeResult counts what one purge removed.
@@ -88,7 +120,7 @@ type PurgeResult struct {
 // and the status messages closed longer ago than that, and counts both. It is
 // the purge_pending job's use case; on error the result keeps what was done.
 func (s *Service) PurgeStalePending(ctx context.Context) (PurgeResult, error) {
-	cutoff := s.now().Add(-pendingTTL)
+	cutoff := s.now().Add(-PendingTTL)
 	var res PurgeResult
 	var err error
 	if res.Pending, err = s.repo.PurgeStalePending(ctx, cutoff); err != nil {
@@ -114,16 +146,14 @@ func (s *Service) ChooseCategoryGroup(ctx context.Context, user UserID, anyDocID
 		return SavedGroup{}, fmt.Errorf("load document: %w", err)
 	}
 	ids := []DocumentID{anchor.ID}
-	if anchor.MediaGroupID != "" {
-		pending, err := s.repo.PendingByMediaGroup(ctx, user, anchor.MediaGroupID)
-		if err != nil {
-			return SavedGroup{}, fmt.Errorf("list album: %w", err)
-		}
-		if len(pending) > 0 {
-			ids = ids[:0]
-			for _, d := range pending {
-				ids = append(ids, d.ID)
-			}
+	pending, err := s.PendingAlbum(ctx, user, anchor.MediaGroupID)
+	if err != nil {
+		return SavedGroup{}, err
+	}
+	if len(pending) > 0 {
+		ids = ids[:0]
+		for _, d := range pending {
+			ids = append(ids, d.ID)
 		}
 	}
 	var out SavedGroup

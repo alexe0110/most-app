@@ -3,6 +3,7 @@ package docsbot_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,15 +98,15 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.NoError(t, err)
 		ids := map[string]docsbot.DocumentID{}
 		for name, st := range map[string]docsbot.BackupStatus{
-			"failed1": docsbot.BackupFailed, "failed2": docsbot.BackupFailed,
-			"ok": docsbot.BackupBackedUp, "big": docsbot.BackupTooLarge, "busy": docsbot.BackupUploading,
+			"failed1": docsbot.BackupFailed,
+			"ok":      docsbot.BackupBackedUp, "big": docsbot.BackupTooLarge, "busy": docsbot.BackupUploading,
 		} {
 			ids[name] = repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, StatusMessageID: sm.ID}).ID
 		}
-		// Failed as well, but not to be repeated from here: an outcome nobody
-		// knows, a separate copy, another message's upload.
+		// Failed as well. All but the first are not to be repeated from here: a
+		// possible or a made separate copy, another message's upload.
 		for name, doc := range map[string]docsbot.Document{
-			"unknown":   {BackupReason: docsbot.BackupReasonUncertain, StatusMessageID: sm.ID},
+			"failed2":   {BackupReason: docsbot.BackupReasonUncertain, StatusMessageID: sm.ID},
 			"manual":    {BackupReason: docsbot.BackupReasonManual, StatusMessageID: sm.ID},
 			"separate":  {BackupReason: docsbot.BackupReasonIndependent, StatusMessageID: sm.ID},
 			"elsewhere": {BackupReason: docsbot.BackupReasonQuota},
@@ -117,7 +118,7 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		return docsbottest.NewService(repo, docsbottest.FakeStorage{IsConnected: true}, docsbottest.FakeFiles{}, up, repo, status, &docsbottest.FakeSyncs{Repo: repo}), up, repo, sm.ID, ids
 	}
 
-	t.Run("requeues only failed and flips them back to pending", func(t *testing.T) {
+	t.Run("requeues only failed, those of unknown outcome as maybe sent", func(t *testing.T) {
 		svc, up, repo, smID, ids := setup()
 
 		n, err := svc.RetryStatusFailed(ctx, user, smID)
@@ -125,9 +126,10 @@ func TestService_RetryStatusFailed(t *testing.T) {
 		require.Equal(t, 2, n)
 		require.ElementsMatch(t, []docsbot.DocumentID{ids["failed1"], ids["failed2"]}, up.Requeued)
 		require.Equal(t, docsbot.BackupPending, repo.Docs[ids["failed1"]].BackupStatus)
+		require.Equal(t, docsbot.BackupUploading, repo.Docs[ids["failed2"]].BackupStatus)
 		require.Equal(t, docsbot.BackupBackedUp, repo.Docs[ids["ok"]].BackupStatus)
 		require.Equal(t, docsbot.BackupTooLarge, repo.Docs[ids["big"]].BackupStatus)
-		for _, name := range []string{"unknown", "manual", "separate", "elsewhere"} {
+		for _, name := range []string{"manual", "separate", "elsewhere"} {
 			require.Equal(t, docsbot.BackupFailed, repo.Docs[ids[name]].BackupStatus, name)
 		}
 
@@ -162,33 +164,39 @@ func TestService_RetryStatusFailed(t *testing.T) {
 }
 
 // The rule the button is counted by and the claim that decides agree on every
-// state, but for a backed-up document whose file is gone: that one is repeated
-// from its card. The claim here is the fake's; TestRetryUpload_claimsWhatTheDomainOffers
-// holds the query to the same table.
+// state and cloud, but for a backed-up document whose file is gone: that one is
+// repeated from its card. The claim here is the fake's;
+// TestRetryUpload_claimsWhatTheDomainOffers holds the query to the same table.
 func TestDocument_UploadRetryable(t *testing.T) {
-	reasons := []docsbot.BackupReason{
-		"", "weird", docsbot.BackupReasonQuota, docsbot.BackupReasonRevoked, docsbot.BackupReasonUnavailable,
-		docsbot.BackupReasonManual, docsbot.BackupReasonUncertain, docsbot.BackupReasonIndependent,
-	}
-	retryable := map[docsbot.BackupReason]bool{
-		"": true, "weird": true, docsbot.BackupReasonQuota: true, docsbot.BackupReasonRevoked: true, docsbot.BackupReasonUnavailable: true,
+	const google, yandex = docsbot.ProviderGoogle, docsbot.ProviderYandex
+	retryable := map[docsbot.BackupReason][]docsbot.Provider{
+		"": {google, yandex}, "weird": {google, yandex}, docsbot.BackupReasonQuota: {google, yandex},
+		docsbot.BackupReasonRevoked: {google, yandex}, docsbot.BackupReasonUnavailable: {google, yandex},
+		docsbot.BackupReasonUncertain: {google}, docsbot.BackupReasonManual: nil, docsbot.BackupReasonIndependent: nil,
 	}
 	for _, st := range []docsbot.BackupStatus{
 		docsbot.BackupNone, docsbot.BackupPending, docsbot.BackupUploading, docsbot.BackupBackedUp, docsbot.BackupFailed, docsbot.BackupTooLarge,
 	} {
-		for _, reason := range reasons {
+		for reason, clouds := range retryable {
 			for _, sync := range []docsbot.SyncStatus{docsbot.SyncOK, docsbot.SyncMissing} {
-				t.Run(fmt.Sprintf("%s/%s/%s", st, reason, sync), func(t *testing.T) {
-					repo := docsbottest.NewFakeRepo()
-					doc := repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, BackupReason: reason, SyncStatus: sync})
+				for _, chosen := range []docsbot.Provider{google, yandex} {
+					t.Run(fmt.Sprintf("%s/%s/%s/%s", st, reason, sync, chosen), func(t *testing.T) {
+						repo := docsbottest.NewFakeRepo()
+						doc := repo.Seed(docsbot.Document{UserID: user, BackupStatus: st, BackupReason: reason, SyncStatus: sync})
 
-					require.Equal(t, st == docsbot.BackupFailed && retryable[reason], doc.UploadRetryable())
+						require.Equal(t, st == docsbot.BackupFailed && slices.Contains(clouds, chosen), doc.UploadRetryable(chosen))
 
-					claimed, err := (&docsbottest.FakeUploads{Repo: repo}).RetryUpload(t.Context(), user, doc.ID, docsbot.CardMessage{})
-					require.NoError(t, err)
-					gone := doc.InDrive() && sync == docsbot.SyncMissing && !reason.Manual()
-					require.Equal(t, doc.UploadRetryable() || gone, claimed)
-				})
+						cloud := docsbottest.FakeStorage{IsConnected: true}
+						repo.LinkClouds(docsbottest.TwoClouds(cloud, cloud))
+						repo.Chosen = chosen
+						b, err := repo.CloudBinding(t.Context(), user)
+						require.NoError(t, err)
+						claimed, err := (&docsbottest.FakeUploads{Repo: repo}).RetryUpload(docsbot.WithBinding(t.Context(), b), user, doc.ID, docsbot.CardMessage{})
+						require.NoError(t, err)
+						gone := doc.InDrive() && sync == docsbot.SyncMissing && !reason.Manual()
+						require.Equal(t, doc.UploadRetryable(chosen) || gone, claimed)
+					})
+				}
 			}
 		}
 	}

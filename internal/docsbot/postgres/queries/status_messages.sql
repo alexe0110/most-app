@@ -36,9 +36,11 @@ where id = @id
   and user_id = @user_id;
 
 -- name: AttachDocumentToStatus :exec
+-- While a file may have been sent, updated_at is the time docsbot.UploadSettleTime
+-- counts from: the message is no reason to wait longer.
 update documents
 set status_message_id = @status_message_id,
-    updated_at        = now()
+    updated_at        = case when backup_status = 'uploading' then updated_at else now() end
 where documents.id = @id
   and documents.user_id = @user_id
   and exists (select 1
@@ -65,7 +67,7 @@ where closed_at < @older_than
                   from documents d
                   where d.status_message_id = status_messages.id
                     and d.backup_status = 'failed'
-                    and coalesce(d.backup_reason, '') not in ('manual', 'independent', 'uncertain'));
+                    and coalesce(d.backup_reason, '') not in ('manual', 'independent'));
 
 -- name: DeleteUserStatusMessages :exec
 delete

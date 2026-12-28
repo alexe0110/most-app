@@ -112,16 +112,37 @@ where id = @id
   and backup_provider = 'yandex'
   and remote_id = @locator::text;
 
+-- name: ReleaseIndependentUpload :execrows
+-- Nothing was stored at the reserved path: the upload is queued as before the
+-- reservation. Only this attempt's reservation is dropped, as above.
+update documents
+set backup_status = 'pending',
+    backup_reason = null,
+    remote_id = null,
+    backup_provider = null,
+    backup_account = null
+where id = @id
+  and user_id = @user_id
+  and backup_status = 'failed'
+  and backup_reason = 'manual'
+  and backup_provider = 'yandex'
+  and remote_id = @locator::text;
+
 -- name: ClaimFailedForRetry :execrows
 -- Atomically takes a failed upload for retry; 0 rows means it is not failed
 -- (already retried, in flight, done) or not the user's.
+-- One of unknown outcome is taken only while @cloud, the user's active cloud, is
+-- Google Drive (Document.UploadRetryable) and goes back to uploading: a file may
+-- be there. Its updated_at keeps an early retry from sending another file before
+-- docsbot.UploadSettleTime (the interval here) is over, and a late one from
+-- looking stuck to the sweeper.
 -- A backed-up document whose Drive file is gone (sync_status missing) is claimed
 -- too: it is uploaded afresh, so the stale file id is dropped. The upload takes
 -- the current Telegram file, so there is no pending content change any more.
 -- backup_provider and backup_account go with remote_id: the fresh upload may go
 -- to another cloud or account.
 update documents
-set backup_status   = 'pending',
+set backup_status   = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason   = null,
     sync_status     = 'ok',
     sync_reason     = null,
@@ -129,24 +150,27 @@ set backup_status   = 'pending',
     backup_provider = case when backup_status = 'backed_up' then null else backup_provider end,
     backup_account  = case when backup_status = 'backed_up' then null else backup_account end,
     content_dirty   = false,
-    updated_at      = now()
+    updated_at      = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where id = @id
   and documents.user_id = @user_id::uuid
   and (backup_status = 'failed' or (backup_status = 'backed_up' and sync_status = 'missing'))
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain');
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google');
 
 -- name: UpdateDocumentTitle :one
 -- Renames and, in the same statement, decides whether the remote file must
 -- follow: a document backed up to @cloud (the user's active cloud, '' for none),
 -- held by @account or an unknown one ('' unknown), with a live file goes to
 -- sync_status pending; queued reports that. A file in another cloud or account
--- stays as it is. The caller enqueues the sync job in the same transaction.
+-- stays as it is, and so does one whose last change is unconfirmed, unless the
+-- change may be repeated (Document.PlaceRepeatable). The caller enqueues the
+-- sync job in the same transaction.
 update documents
 set title        = @title,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
@@ -159,9 +183,9 @@ returning coalesce(backup_provider = @cloud::text and backup_status = 'backed_up
 update documents
 set category     = @category,
     meta_version = meta_version + 1,
-    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_status  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then 'pending' else sync_status end,
-    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and coalesce(sync_reason, '') <> 'uncertain'
+    sync_reason  = case when backup_provider = @cloud::text and backup_status = 'backed_up' and sync_status <> 'missing' and (coalesce(sync_reason, '') <> 'uncertain' or (backup_provider = 'google' and not content_dirty))
         and (backup_account = nullif(@account::text, '') or (@cloud::text = 'google' and (backup_account is null or @account::text = ''))) then case when sync_reason = 'in_flight' then sync_reason else null end else sync_reason end,
     updated_at   = now()
 where id = @id
@@ -203,33 +227,40 @@ limit @lim offset @off;
 
 -- name: SearchDocuments :many
 -- One search for the chat and inline mode; docsbot.SearchQuery is the rule.
--- @pattern is the query with LIKE metacharacters escaped (backslash escape);
--- @query is raw, for trigram similarity, used only when @fuzzy. @cats are the
--- categories whose label matches the query (docsbot.categoriesMatching); with
--- 'other' among them a slug outside @known (retired, shown as «Другое»)
--- matches too, as in ListDocumentsByCategory. 0.3 is docsbot.FuzzyThreshold.
+-- Titles and @query are compared folded, as docsbot.FoldSearch does: composed,
+-- lower-cased, «ё» as «е». "offset 0" keeps the planner from repeating that for
+-- every comparison. @cats are the categories whose label matches the query
+-- (docsbot.categoriesMatching); with 'other' among them a slug outside @known
+-- (retired, shown as «Другое») matches too, as in ListDocumentsByCategory.
+-- 0.3 is docsbot.FuzzyThreshold, 0.32 is docsbot.FuzzyWordThreshold.
 -- Rank: 0 exact title, 1 title prefix, 2 title substring, 3 category, 4 fuzzy only.
-select *
-from documents
-where user_id = @user_id
-  and status = 'saved'
+select d.*
+from documents d
+cross join lateral (
+    select translate(lower(normalize(d.title, nfc)), 'ё', 'е') as title,
+           translate(lower(normalize(@query::text, nfc)), 'ё', 'е') as query
+    offset 0
+) f
+where d.user_id = @user_id
+  and d.status = 'saved'
   and (
-      title ilike '%' || @pattern || '%' escape '\'
-      or category = any(@cats::text[])
-      or ('other' = any(@cats::text[]) and category <> all(@known::text[]))
-      or (@fuzzy::boolean and similarity(title, @query) > 0.3)
+      strpos(f.title, f.query) > 0
+      or d.category = any(@cats::text[])
+      or ('other' = any(@cats::text[]) and d.category <> all(@known::text[]))
+      or (@fuzzy::boolean and similarity(f.title, f.query) > 0.3)
+      or (@fuzzy_word::boolean and strict_word_similarity(f.query, f.title) > 0.32)
   )
 order by case
-             when title ilike @pattern escape '\' then 0
-             when title ilike @pattern || '%' escape '\' then 1
-             when title ilike '%' || @pattern || '%' escape '\' then 2
-             when category = any(@cats::text[])
-                  or ('other' = any(@cats::text[]) and category <> all(@known::text[])) then 3
+             when f.title = f.query then 0
+             when starts_with(f.title, f.query) then 1
+             when strpos(f.title, f.query) > 0 then 2
+             when d.category = any(@cats::text[])
+                  or ('other' = any(@cats::text[]) and d.category <> all(@known::text[])) then 3
              else 4
              end,
-         case when @fuzzy::boolean then similarity(title, @query) else 0 end desc,
-         created_at desc,
-         id desc
+         case when @fuzzy::boolean then similarity(f.title, f.query) else 0 end desc,
+         d.created_at desc,
+         d.id desc
 limit @lim offset @off;
 
 -- name: RecentSavedDocuments :many
@@ -303,7 +334,8 @@ where id = @id
 returning content_dirty as queued;
 
 -- name: ClaimSyncFailed :execrows
--- Atomically takes a failed sync for retry; 0 rows means it is not failed.
+-- Atomically takes a failed sync for retry; 0 rows means it is not failed or
+-- must not be repeated. Document.SyncRetryable is the same rule.
 update documents
 set sync_status = 'pending',
     sync_reason = null,
@@ -312,7 +344,8 @@ where id = @id
   and user_id = @user_id
   and backup_status = 'backed_up'
   and sync_status = 'failed'
-  and coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight');
+  and (coalesce(sync_reason, '') not in ('manual', 'uncertain', 'in_flight')
+    or (sync_reason = 'uncertain' and backup_provider = 'google' and not content_dirty));
 
 -- name: TransitionSyncStatus :execrows
 -- Conditional: a concurrent edit that queued a sync (pending), a re-upload that
@@ -356,15 +389,17 @@ where documents.id = @id
 
 -- name: ClaimTransferableDocuments :many
 -- Atomically takes every saved document not yet on Drive (none, failed) for
--- upload; a concurrent caller gets no rows for the same documents.
+-- upload; a concurrent caller gets no rows for the same documents. A failed one
+-- is taken as ClaimFailedForRetry does.
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status in ('none', 'failed')
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google')
 returning id, created_at;
 
 -- name: DocumentBackupStatusCounts :many
@@ -374,22 +409,26 @@ select backup_status,
        coalesce(backup_reason, '')::text as backup_reason,
        backup_provider,
        coalesce(case when remote_id is not null then backup_account end, '')::text as backup_account,
+       sync_status,
+       coalesce(sync_reason, '')::text                                              as sync_reason,
        count(*)                                                                     as n
 from documents
 where user_id = @user_id
   and status = 'saved'
-group by 1, 2, 3, 4;
+group by 1, 2, 3, 4, 5, 6;
 
 -- name: ClaimFailedDocuments :many
--- Atomically takes every failed upload of the user for retry.
+-- Atomically takes every failed upload of the user for retry, as
+-- ClaimFailedForRetry does.
 update documents
-set backup_status = 'pending',
+set backup_status = case when backup_reason = 'uncertain' then 'uploading' else 'pending' end,
     backup_reason = null,
-    updated_at    = now()
+    updated_at    = case when backup_reason = 'uncertain' then greatest(updated_at, now() - interval '2 minutes') else now() end
 where documents.user_id = @user_id::uuid
   and status = 'saved'
   and backup_status = 'failed'
-  and coalesce(backup_reason, '') not in ('manual', 'independent', 'uncertain')
+  and coalesce(backup_reason, '') not in ('manual', 'independent')
+  and (coalesce(backup_reason, '') <> 'uncertain' or @cloud::text = 'google')
 returning id, created_at;
 
 -- name: ListSavedDocumentsForExport :many
@@ -415,17 +454,18 @@ where user_id = @user_id
 
 -- name: ListCopiesToCheck :many
 -- One page of the explicit copy check: the user's saved documents with a copy
--- recorded in the provider, including independent Yandex acknowledgements
--- without a locator, not known to be in another account than @account
+-- recorded in the provider, not known to be in another account than @account
 -- ('' unknown matches every copy), after the keyset cursor (created_at, id),
--- oldest first; a null cursor starts from the beginning.
+-- oldest first; a null cursor starts from the beginning. A separate copy on
+-- Yandex Disk (backup_reason independent) is never checked, so it is not listed.
 select *
 from documents
 where user_id = @user_id
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = @provider)
-    or (backup_reason = 'independent' and @provider = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text)
   and (sqlc.narg(after_id)::uuid is null
     or (created_at, id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
 order by created_at, id
@@ -440,9 +480,10 @@ select count(*) as total,
 from documents
 where user_id = @user_id
   and status = 'saved'
-  and ((backup_status = 'backed_up' and remote_id is not null and backup_provider = @provider)
-    or (backup_reason = 'independent' and @provider = 'yandex'))
-  and (remote_id is null or coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
+  and backup_status = 'backed_up'
+  and remote_id is not null
+  and backup_provider = @provider
+  and (coalesce(backup_account, '') = '' or @account::text = '' or backup_account = @account::text);
 
 -- name: DeleteUserDocuments :exec
 delete
@@ -513,18 +554,48 @@ where user_id = @user_id
   and id = any(@document_ids::uuid[]);
 
 -- name: NumberPendingAlbum :exec
--- Titles the still-pending documents of one album "base (1)", "base (2)", ... in
--- arrival order (the order of ListPendingByMediaGroup).
+-- Titles the listed documents of one album that are still pending "base (1)",
+-- "base (2)", ... in the order of the list, each with its element of @extensions.
 update documents d
-set title = @base::text || ' (' || n.num || ')'
-from (select a.id, row_number() over (order by a.created_at, a.id) as num
-      from documents a
+set title = @base::text || ' (' || n.num || ')' || n.ext
+from (select a.id, row_number() over (order by o.ord) as num, (@extensions::text[])[o.ord] as ext
+      from unnest(@document_ids::uuid[]) with ordinality as o (id, ord)
+               join documents a on a.id = o.id
       where a.user_id = @user_id
         and a.media_group_id = @media_group_id
         and a.status = 'pending') n
 where d.id = n.id
   and d.user_id = @user_id
   and d.status = 'pending';
+
+-- name: MovePendingAlbum :exec
+-- The still-pending documents of one album join another, and their wait for a
+-- category starts over. created_at is their order, and now() is one value for the
+-- whole transaction: the microseconds keep them apart.
+update documents d
+set media_group_id = @to_group,
+    created_at     = now() + n.num * interval '1 microsecond',
+    updated_at     = now()
+from (select a.id, row_number() over (order by a.created_at, a.id) as num
+      from documents a
+      where a.user_id = @user_id
+        and a.media_group_id = @from_group
+        and a.status = 'pending') n
+where d.id = n.id
+  and d.user_id = @user_id
+  and d.status = 'pending';
+
+-- name: RenewPending :one
+-- Restarts the wait of a pending document that was sent again; without a new album
+-- it stays in its own. MovePendingAlbum may have given it a later place already.
+update documents
+set media_group_id = coalesce(sqlc.narg(media_group_id), media_group_id),
+    created_at     = greatest(created_at, now()),
+    updated_at     = now()
+where id = @id
+  and user_id = @user_id
+  and status = 'pending'
+returning *;
 
 -- name: UserIntakeStats :one
 -- One round trip for the intake limits, run by Admit under the owner lock:
@@ -543,6 +614,9 @@ where status = 'pending'
   and created_at < @older_than;
 
 -- name: ClaimRemoteSync :execrows
+-- A change already in flight belongs to a worker that is gone, since the caller
+-- holds the document's lock. It is taken over only where repeating it is safe
+-- (Document.PlaceRepeatable).
 update documents
 set sync_status = 'pending', sync_reason = 'in_flight'
 where id = @id and user_id = @user_id
@@ -554,7 +628,8 @@ where id = @id and user_id = @user_id
   and sync_status = @from_status
   and sync_status = 'pending'
   and sync_reason is not distinct from sqlc.narg(from_reason)::text
-  and coalesce(sync_reason, '') not in ('in_flight', 'uncertain');
+  and (coalesce(sync_reason, '') not in ('in_flight', 'uncertain')
+    or (sync_reason = 'in_flight' and backup_provider = 'google' and not content_dirty));
 
 -- name: CompleteRemoteSync :one
 -- The owning session is also the session of this transaction. New metadata
