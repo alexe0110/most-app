@@ -9,9 +9,10 @@ import (
 )
 
 // renderInline turns an inline answer into Telegram results and, for the states
-// that have nothing to show, the button above them that opens the bot. Results
-// carry no caption: the file is sent as it is stored.
-func renderInline(res docsbot.InlineResult) ([]models.InlineQueryResult, *models.InlineQueryResultsButton) {
+// that have nothing to show, the button above them that opens the bot. The file is sent
+// as it is stored; titled puts the title, and nothing else, under a document, which the
+// description tells beforehand. A photo never gets one.
+func renderInline(res docsbot.InlineResult, titled bool) ([]models.InlineQueryResult, *models.InlineQueryResultsButton) {
 	results := make([]models.InlineQueryResult, 0, len(res.Docs))
 	for _, doc := range res.Docs {
 		desc := inlineDescription(doc)
@@ -21,8 +22,12 @@ func renderInline(res docsbot.InlineResult) ([]models.InlineQueryResult, *models
 			})
 			continue
 		}
+		caption := ""
+		if titled {
+			caption, desc = doc.Title, textInlineTitled+desc
+		}
 		results = append(results, &models.InlineQueryResultCachedDocument{
-			ID: string(doc.ID), DocumentFileID: doc.TgFileID, Title: doc.Title, Description: desc,
+			ID: string(doc.ID), DocumentFileID: doc.TgFileID, Title: doc.Title, Description: desc, Caption: caption,
 		})
 	}
 	var text string

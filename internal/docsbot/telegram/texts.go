@@ -464,6 +464,8 @@ const (
 	btnInlineUnknown  = "Открыть Most Files"
 	btnInlineEmpty    = "Добавить документ"
 	btnInlineDisabled = "Включить в настройках"
+	// textInlineTitled opens the description of a result whose title goes to the chat too.
+	textInlineTitled = "С названием · "
 )
 
 // The status message of a batch of uploads (HTML). A «count» is countText: «4
@@ -546,7 +548,7 @@ const (
 		"Готовый PDF пришлю в чат и спрошу, в какую категорию его сохранить."
 	textHelpPDFTools = "Для остальной работы с PDF и фото есть отдельный бот — Most Tools."
 	textHelpPDFOnly  = "Других действий с PDF здесь нет."
-	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
+	// textHelpChats: emoji.Send; inlineHow follows.
 	textHelpChats = "%s <b>Отправка в другие чаты</b>"
 )
 
@@ -628,6 +630,9 @@ const (
 	// on the <code> copies the example.
 	textInlineHow = "Когда отправка включена, набери в любом чате <code>@%s полис</code> и выбери документ."
 	textInlineWho = "Список документов видишь только ты. Выбранный файл увидят все участники чата."
+	// textInlineTitleHow follows textInlineWho: bot username, titledPrefix.
+	textInlineTitleHow = "Чтобы добавить под файлом название документа, начни запрос с плюса: <code>@%s %sполис</code>. " +
+		"Название тоже увидят все участники чата. К фото его не добавляю."
 
 	textMyData = "<b>Мои данные</b>\n" +
 		"Могу прислать в этот чат все сохранённые документы.\n\n" +
