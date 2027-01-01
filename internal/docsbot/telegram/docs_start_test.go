@@ -177,7 +177,7 @@ func TestHelp_topics(t *testing.T) {
 		{"pdf", "d:h:pdf", nil, pdf + `Других действий с PDF здесь нет\.$`, []string{"d:h"}},
 		{"pdf, with Most Tools", "d:h:pdf", []telegram.Option{telegram.WithToolsBot("most_tools_bot")},
 			pdf + `Для остальной работы с PDF и фото есть отдельный бот — Most Tools\.$`, []string{"d:tl:help", "d:h"}},
-		{"other chats", "d:h:chats", all, `^📤 <b>Отправка в другие чаты</b>\n\n.*<code>@most_files_bot полис</code>.*\n\nСписок документов видишь только ты\.`, []string{"d:st:i", "d:h"}},
+		{"other chats", "d:h:chats", all, `^📤 <b>Отправка в другие чаты</b>\n\n.*<code>@most_files_bot полис</code>.*\n\nСписок документов видишь только ты\..*\n\n.*<code>@most_files_bot \+полис</code>.*Название тоже увидят все участники чата\.`, []string{"d:st:i", "d:h"}},
 		{"other chats without the bot's name", "d:h:chats", nil, root, []string{"d:h:exp", "d:h:cloud", "d:h:pdf", "d:fb:h"}},
 		{"a topic there is not", "d:h:zzz", nil, root, []string{"d:h:exp", "d:h:cloud", "d:h:pdf", "d:fb:h"}},
 	}

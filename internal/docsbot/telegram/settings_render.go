@@ -236,11 +236,12 @@ func inlineSection(v docsbot.SettingsView, info screenInfo) (string, [][]models.
 	return b.String(), [][]models.InlineKeyboardButton{{btn}}
 }
 
-// inlineHow is how to send a document from any chat, as far as the bot knows its
-// own name, and who sees what then.
+// inlineHow is who sees what when a document is sent from any chat and, as far as the
+// bot knows its own name, how to send one, with or without its title.
 func inlineHow(info screenInfo) string {
 	if info.botUsername == "" {
 		return textInlineWho
 	}
-	return fmt.Sprintf(textInlineHow, html.EscapeString(info.botUsername)) + "\n\n" + textInlineWho
+	name := html.EscapeString(info.botUsername)
+	return fmt.Sprintf(textInlineHow, name) + "\n\n" + textInlineWho + "\n\n" + fmt.Sprintf(textInlineTitleHow, name, titledPrefix)
 }

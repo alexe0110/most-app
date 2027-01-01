@@ -2,6 +2,7 @@ package converter_test
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,20 +28,22 @@ func pendingAlbum(t *testing.T) (*convHarness, []docsbot.DocumentID) {
 	return h, photos
 }
 
-// The token of the button is gone after a restart. The button says that it no longer
-// works, and the photos that wait for a category still wait.
+// The token of the buttons is gone after a restart. They say that they no longer work,
+// and the photos that wait for a category still wait.
 func TestRestart_buttonsWithoutToken(t *testing.T) {
 	t.Parallel()
-	h, _ := pendingAlbum(t)
+	h, photos := pendingAlbum(t)
 	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
 	originals := maps.Clone(h.repo.Docs)
 
 	for range 3 {
 		h.bot.ProcessUpdate(ctx, callbackOn("conv:alb:aa00000000000000", 5))
+		h.bot.ProcessUpdate(ctx, callbackOn("d:pn:"+string(photos[0])+":aa00000000000000", 5))
 	}
 
-	require.Equal(t, converter.TextAlbumOld, h.lastText())
-	require.Zero(t, h.edits, "«Сохранить по отдельности» next to it still works")
+	require.Equal(t, slices.Repeat([]string{converter.TextAlbumOld}, 6), h.texts)
+	require.Zero(t, h.edits, "«Сохранить по отдельности» next to them still works")
+	require.Empty(t, h.editMarkups)
 	require.Empty(t, h.docs)
 	require.Empty(t, h.downloads)
 	require.Empty(t, h.repo.Events)

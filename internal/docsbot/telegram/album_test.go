@@ -66,7 +66,7 @@ func TestAlbum_threePhotosThreeDocsOnePicker(t *testing.T) {
 	// An all-image album first offers one PDF or separate documents.
 	require.Len(t, sent.texts, 1, "exactly one message for the album: %q", sent.texts)
 	require.Equal(t, "🖼️ <b>3 фотографии</b>\n\nСобрать фото в один PDF или сохранить каждое как отдельный документ?"+waits, telegram.Glyphs(sent.texts[0]))
-	require.Equal(t, []string{"Собрать в один PDF", "Сохранить по отдельности"}, telegram.Labels(t, sent.markups[0]))
+	require.Equal(t, []string{"Собрать в один PDF", "Задать имя PDF", "Сохранить по отдельности"}, telegram.Labels(t, sent.markups[0]))
 	require.Contains(t, sent.markups[0], "conv:alb:")
 
 	pick := regexp.MustCompile(`d:gpk:[^"]+`).FindString(sent.markups[0])
@@ -304,6 +304,7 @@ func TestAlbum_captionNamesEveryElement(t *testing.T) {
 	}
 }
 
+// Neither is the name given to the PDF of the album.
 func TestAlbum_captionIsNeverLogged(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -316,6 +317,11 @@ func TestAlbum_captionIsNeverLogged(t *testing.T) {
 	ft.Fire()
 	require.Equal(t, []string{"СекретнаяПодпись (1)", "СекретнаяПодпись (2)"}, albumTitles(repo))
 	require.NotEmpty(t, sent.texts)
+
+	b.ProcessUpdate(ctx, dataCallback(pdfNameData(sent)))
+	b.ProcessUpdate(ctx, textUpdate("СекретноеИмя"))
+	require.Contains(t, buf.String(), "convert download album image", "the PDF is not made here")
+	require.NotContains(t, buf.String(), "СекретноеИмя")
 
 	// A failing numbering is logged without the caption and does not stop the picker.
 	repo.NumberErr = errors.New("db down")

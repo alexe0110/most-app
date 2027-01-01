@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -153,15 +152,16 @@ func (d *docs) onRenamePrompt(ctx context.Context, b *bot.Bot, p press) {
 	if !p.hasMsg {
 		return
 	}
-	chatID, msgID := p.chatID, p.msgID
 	// The prompt replaces the card, so it repeats the current title.
 	card, ok := d.loadCard(ctx, b, p, id)
 	if !ok {
 		return
 	}
-	d.renames.Set(p.tgUser, renameEntry{id: id, chat: chatID, msg: msgID})
 	prompt := fmt.Sprintf(textRenamePrompt, html.EscapeString(card.Doc.Title), docsbot.MaxTitleRunes)
-	d.out(b).Edit(ctx, chatID, msgID, prompt, renameCancelKeyboard(id))
+	if card.Doc.Kind == docsbot.KindDocument {
+		prompt += "\n\n" + textRenameFileName
+	}
+	d.ask(ctx, b, p.tgUser, renameEntry{id: id, chat: p.chatID, msg: p.msgID}, prompt)
 }
 
 // onRenameCancel drops the rename armed on this message, if any, and puts the
@@ -180,8 +180,8 @@ func (d *docs) onRenameCancel(ctx context.Context, b *bot.Bot, p press) {
 	d.restoreCard(ctx, b, user, p.at(), id)
 }
 
-// releaseRename ends the user's armed rename when they press a button on another
-// message and returns that message to the card it was.
+// releaseRename ends the user's armed prompt when they press a button on another
+// message and returns its own message to what it was.
 func (d *docs) releaseRename(ctx context.Context, b *bot.Bot, p press) {
 	e, ok := d.renames.Take(p.tgUser)
 	if !ok {
@@ -190,7 +190,7 @@ func (d *docs) releaseRename(ctx context.Context, b *bot.Bot, p press) {
 	if p.hasMsg && e.chat == p.chatID && e.msg == p.msgID {
 		return
 	}
-	d.restoreCard(ctx, b, p.user, e.at(), e.id)
+	d.restoreCovered(ctx, b, p.user, p.tgUser, e)
 }
 
 // restoreCard redraws a message as the document's card, keeping where it was
@@ -279,15 +279,12 @@ func (d *docs) statusAt(ctx context.Context, at originKey, doc docsbot.Document)
 // clean), then the prompt message becomes the renamed card, or shows a hint and
 // keeps waiting when the name is unusable.
 func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID, e renameEntry, m *models.Message) {
-	// Cosmetic: a failure (too old, no right) is no reason to fail the rename.
-	out := d.out(b)
-	out.LogFailure(ctx, slog.LevelWarn, "delete user message", out.TryDelete(ctx, m.Chat.ID, m.ID))
+	d.dropAnswer(ctx, b, m)
 	card, err := d.svc.Rename(ctx, user, e.id, m.Text)
+	hint := titleHint(err)
 	switch {
-	case errors.Is(err, docsbot.ErrEmptyTitle):
-		d.renameHint(ctx, b, m.From.ID, e, textRenameEmpty)
-	case errors.Is(err, docsbot.ErrTitleTooLong):
-		d.renameHint(ctx, b, m.From.ID, e, fmt.Sprintf(textRenameTooLong, docsbot.MaxTitleRunes))
+	case hint != "":
+		d.ask(ctx, b, m.From.ID, e, hint)
 	case errors.Is(err, docsbot.ErrNotFound):
 		d.gone(ctx, b, e.chat, e.msg)
 	case err != nil:
@@ -298,10 +295,15 @@ func (d *docs) applyRename(ctx context.Context, b *bot.Bot, user docsbot.UserID,
 	}
 }
 
-// renameHint re-arms the rename and tells, in the prompt message itself, what was wrong.
-func (d *docs) renameHint(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, hint string) {
-	d.renames.Set(tgUser, e)
-	d.out(b).Edit(ctx, e.chat, e.msg, hint, renameCancelKeyboard(e.id))
+// titleHint is what to tell about an unusable title, "" for any other error or none.
+func titleHint(err error) string {
+	switch {
+	case errors.Is(err, docsbot.ErrEmptyTitle):
+		return textRenameEmpty
+	case errors.Is(err, docsbot.ErrTitleTooLong):
+		return fmt.Sprintf(textRenameTooLong, docsbot.MaxTitleRunes)
+	}
+	return ""
 }
 
 // sendFile resends a stored file from its card.

@@ -202,6 +202,8 @@ func TestRenderSettings_cloudSection(t *testing.T) {
 
 func TestRenderSettings_dataAndInlineSections(t *testing.T) {
 	const how = "Когда отправка включена, набери в любом чате <code>@most_files_bot полис</code> и выбери документ.\n\n"
+	const title = "\n\nЧтобы добавить под файлом название документа, начни запрос с плюса: <code>@most_files_bot +полис</code>. " +
+		"Название тоже увидят все участники чата. К фото его не добавляю."
 	const who = "Список документов видишь только ты. Выбранный файл увидят все участники чата."
 	const privacy = "\n\n<a href=\"https://most.example/privacy\">Как я храню данные</a>"
 	tests := []struct {
@@ -217,9 +219,9 @@ func TestRenderSettings_dataAndInlineSections(t *testing.T) {
 			[][]string{{"📤 Прислать все документы"}, {"🗑️ Удалить мои данные"}, {btnToSettings}}, [][]string{{"d:exp:s"}, {"d:dd"}, {"d:st"}}},
 		{"data: nothing to send", settingsData, docsbot.SettingsView{}, screenInfo{}, "📁 " + textMyData,
 			[][]string{{"🗑️ Удалить мои данные"}, {btnToSettings}}, [][]string{{"d:dd"}, {"d:st"}}},
-		{"inline off", settingsInline, docsbot.SettingsView{}, bothClouds(), "📤 <b>Отправка в другие чаты выключена</b>\n\n" + how + who,
+		{"inline off", settingsInline, docsbot.SettingsView{}, bothClouds(), "📤 <b>Отправка в другие чаты выключена</b>\n\n" + how + who + title,
 			[][]string{{"Включить отправку"}, {btnToSettings}}, [][]string{{"d:inl:1"}, {"d:st"}}},
-		{"inline on", settingsInline, docsbot.SettingsView{InlineEnabled: true}, bothClouds(), "📤 <b>Отправка в другие чаты включена</b>\n\n" + how + who,
+		{"inline on", settingsInline, docsbot.SettingsView{InlineEnabled: true}, bothClouds(), "📤 <b>Отправка в другие чаты включена</b>\n\n" + how + who + title,
 			[][]string{{"Выключить отправку"}, {btnToSettings}}, [][]string{{"d:inl:0"}, {"d:st"}}},
 		{"inline without a bot name", settingsInline, docsbot.SettingsView{}, screenInfo{}, "📤 <b>Отправка в другие чаты выключена</b>\n\n" + who,
 			[][]string{{"Включить отправку"}, {btnToSettings}}, [][]string{{"d:inl:1"}, {"d:st"}}},

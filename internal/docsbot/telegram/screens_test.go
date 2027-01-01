@@ -279,10 +279,10 @@ func TestScreens_configuredTextIsEscapedOnce(t *testing.T) {
 		times  int
 	}{
 		{"help", commandUpdate("help"), 1},
-		{"help about other chats", dataCallback("d:h:chats"), 1},
+		{"help about other chats", dataCallback("d:h:chats"), 2},
 		{"settings", commandUpdate("settings"), 1},
 		{"data section", dataCallback("d:st:d"), 1},
-		{"inline section", dataCallback("d:st:i"), 1},
+		{"inline section", dataCallback("d:st:i"), 2},
 		{"start from the inline mode", textUpdate("/start inline"), 1},
 		{"before Google's consent", dataCallback("d:cna:google"), 1},
 		{"before Yandex's consent", dataCallback("d:cna:yandex"), 1},

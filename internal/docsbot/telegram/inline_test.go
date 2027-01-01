@@ -124,25 +124,37 @@ func TestInline_resultsArePlain(t *testing.T) {
 }
 
 func TestInline_nextOffset(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	for range 21 {
-		repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
+	tests := []struct{ name, first, second, caption string }{
+		{"without titles", "d", "d", ""},
+		{"with titles", "+d", "+d", "d"},
+		{"titles from the second page on", "d", "+ d", "d"},
+		{"no titles from the second page on", "+d", "d", ""},
 	}
-	inlineOn(repo)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			for range 21 {
+				repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
+			}
+			inlineOn(repo)
 
-	b.ProcessUpdate(ctx, inlineUpdate("d"))
+			b.ProcessUpdate(ctx, inlineUpdate(tt.first))
 
-	require.Len(t, decodeResults(t, sent.inlines[0].Get("results")), 20)
-	next := sent.inlines[0].Get("next_offset")
-	require.True(t, strings.HasPrefix(next, "20."), next)
+			require.Len(t, decodeResults(t, sent.inlines[0].Get("results")), 20)
+			next := sent.inlines[0].Get("next_offset")
+			require.True(t, strings.HasPrefix(next, "20."), next)
 
-	second := inlineUpdate("d")
-	second.InlineQuery.Offset = next
-	b.ProcessUpdate(ctx, second)
+			second := inlineUpdate(tt.second)
+			second.InlineQuery.Offset = next
+			b.ProcessUpdate(ctx, second)
 
-	require.Len(t, decodeResults(t, sent.inlines[1].Get("results")), 1)
-	require.Empty(t, sent.inlines[1].Get("next_offset"))
+			rest := decodeResults(t, sent.inlines[1].Get("results"))
+			require.Len(t, rest, 1)
+			require.Equal(t, tt.caption, rest[0].Caption)
+			require.Empty(t, sent.inlines[1].Get("next_offset"))
+		})
+	}
 }
 
 // An offset Telegram sends back for another query, or one we never issued,
@@ -207,9 +219,11 @@ func TestInline_buttons(t *testing.T) {
 			}
 
 			b.ProcessUpdate(ctx, inlineUpdate(""))
+			b.ProcessUpdate(ctx, inlineUpdate("+"))
 
-			require.Len(t, sent.inlines, 1)
+			require.Len(t, sent.inlines, 2)
 			raw := sent.inlines[0].Get("button")
+			require.Equal(t, raw, sent.inlines[1].Get("button"), "asking for titles changes nothing here")
 			if tt.wantButton == "" {
 				require.Empty(t, raw)
 				return
@@ -223,6 +237,7 @@ func TestInline_buttons(t *testing.T) {
 			require.Equal(t, "inline", btn.StartParameter)
 			if !tt.seed || tt.disabled {
 				require.JSONEq(t, "[]", sent.inlines[0].Get("results"))
+				require.JSONEq(t, "[]", sent.inlines[1].Get("results"))
 			}
 		})
 	}
@@ -235,9 +250,11 @@ func TestInline_logsNoContent(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Title: "СекретныйТитул", TgFileID: "secret-file-id"})
 	inlineOn(repo)
 
-	b.ProcessUpdate(ctx, inlineUpdate("СекретныйЗапрос"))
+	for _, query := range []string{"СекретныйЗапрос", "+СекретныйЗапрос", "+", "+СекретныйТитул"} {
+		b.ProcessUpdate(ctx, inlineUpdate(query))
+	}
 
-	require.Contains(t, buf.String(), "inline answered")
+	require.Equal(t, 4, strings.Count(buf.String(), "inline answered"))
 	require.NotContains(t, buf.String(), "СекретныйТитул")
 	require.NotContains(t, buf.String(), "СекретныйЗапрос")
 	require.NotContains(t, buf.String(), "secret-file-id")
@@ -311,11 +328,13 @@ func TestInline_disabledUserWithDocumentsGetsNothing(t *testing.T) {
 	repo.Seed(docsbot.Document{UserID: docsbottest.TestUserID, Status: docsbot.StatusSaved, Kind: docsbot.KindDocument, Title: "d", TgFileID: "f"})
 	repo.InlineOn = map[docsbot.UserID]bool{docsbottest.TestUserID: false}
 
-	b.ProcessUpdate(ctx, inlineUpdate("d"))
+	for i, query := range []string{"d", "+d"} {
+		b.ProcessUpdate(ctx, inlineUpdate(query))
 
-	require.Len(t, sent.inlines, 1)
-	require.JSONEq(t, "[]", sent.inlines[0].Get("results"))
-	require.Empty(t, sent.inlines[0].Get("next_offset"))
+		require.Len(t, sent.inlines, i+1)
+		require.JSONEq(t, "[]", sent.inlines[i].Get("results"))
+		require.Empty(t, sent.inlines[i].Get("next_offset"))
+	}
 }
 
 func TestSettings_inlineToggleStale(t *testing.T) {

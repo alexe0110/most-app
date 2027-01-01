@@ -20,7 +20,7 @@ type inputStep struct {
 	arm    func(e *feedbackEnv, doc docsbot.DocumentID)
 	reply  string
 	taken  func(e *feedbackEnv, doc docsbot.DocumentID) bool
-	onCard bool // the prompt took the place of the document's card
+	covers string // a part of what the prompt took the place of; "" for a message of its own
 }
 
 func inputSteps() []inputStep {
@@ -32,21 +32,28 @@ func inputSteps() []inputStep {
 		{"rename", button("d:rn:"), "Новое имя",
 			func(e *feedbackEnv, doc docsbot.DocumentID) bool {
 				return e.repo.Docs[doc].Title == "Новое имя"
-			}, true},
+			}, "<b>Паспорт</b>"},
 		{"expiry date", button("d:rm:"), date,
 			func(e *feedbackEnv, _ docsbot.DocumentID) bool {
 				return has(e.sent.edits, "Когда напомнить?")
-			}, true},
+			}, "<b>Паспорт</b>"},
+		{"PDF name", func(e *feedbackEnv, _ docsbot.DocumentID) { e.send(dataCallback(pdfNameData(e.sent))) }, "Маршрут",
+			func(e *feedbackEnv, _ docsbot.DocumentID) bool { // the PDF can't be made here, but the album keeps its name
+				e.send(dataCallback(pdfNameData(e.sent)))
+				return has(e.sent.edits, "Сейчас — «Маршрут».")
+			}, "Собрать фото в один PDF"},
 		{"delete confirmation", func(e *feedbackEnv, _ docsbot.DocumentID) { e.send(dataCallback("d:dd")) }, "УДАЛИТЬ",
-			func(e *feedbackEnv, _ docsbot.DocumentID) bool { return len(e.repo.Deleted) > 0 }, false},
+			func(e *feedbackEnv, _ docsbot.DocumentID) bool { return len(e.repo.Deleted) > 0 }, ""},
 		{"feedback", func(e *feedbackEnv, _ docsbot.DocumentID) { e.send(commandUpdate("feedback")) }, "не работает",
-			func(e *feedbackEnv, _ docsbot.DocumentID) bool { return len(e.sent.copies) > 0 }, false},
+			func(e *feedbackEnv, _ docsbot.DocumentID) bool { return len(e.sent.copies) > 0 }, ""},
 	}
 }
 
-func newInputEnv(t *testing.T) (*feedbackEnv, docsbot.DocumentID) {
+// newInputEnv has what the steps are about: a document, and an album offered as a PDF.
+func newInputEnv(t *testing.T, chat int64) (*feedbackEnv, docsbot.DocumentID) {
 	t.Helper()
-	e := newFeedbackEnv(t, feedbackChat)
+	e := newFeedbackEnv(t, chat)
+	offerAlbum(e, "named")
 	return e, seedPassport(e.repo, "Паспорт", "u1").ID
 }
 
@@ -99,14 +106,14 @@ func TestInput_endedByAnyOtherAction(t *testing.T) {
 				continue
 			}
 			t.Run(step.name+", "+action.name, func(t *testing.T) {
-				e, doc := newInputEnv(t)
+				e, doc := newInputEnv(t, feedbackChat)
 				step.arm(e, doc)
 				e.sent.edits, e.sent.editIDs = nil, nil
 
 				action.do(e)
-				if step.onCard {
-					require.Contains(t, e.sent.editIDs, 7, "the prompt is the card again")
-					require.True(t, has(e.sent.edits, "<b>Паспорт</b>"), "%q", e.sent.edits)
+				if step.covers != "" {
+					require.Contains(t, e.sent.editIDs, 7, "the prompt is what it was")
+					require.True(t, has(e.sent.edits, step.covers), "%q", e.sent.edits)
 				}
 				e.send(textUpdateID(56, step.reply))
 
@@ -134,7 +141,7 @@ func TestInput_keptByItsOwnButtons(t *testing.T) {
 				continue
 			}
 			t.Run(step.name+", "+name, func(t *testing.T) {
-				e, doc := newInputEnv(t)
+				e, doc := newInputEnv(t, feedbackChat)
 				step.arm(e, doc)
 
 				do(e, doc)
@@ -156,7 +163,7 @@ func TestInput_replacedByTheNextStep(t *testing.T) {
 			}
 			for _, reply := range []string{before.reply, after.reply} {
 				t.Run(before.name+" then "+after.name+", "+reply, func(t *testing.T) {
-					e, doc := newInputEnv(t)
+					e, doc := newInputEnv(t, feedbackChat)
 					before.arm(e, doc)
 					after.arm(e, doc)
 					e.sent.edits = nil
@@ -172,28 +179,28 @@ func TestInput_replacedByTheNextStep(t *testing.T) {
 }
 
 // «Отмена» left under an earlier prompt never hands the text to another step. A title
-// or a date asked for since goes on waiting only past the cancel of another title.
+// or a date asked for since goes on waiting only past the cancel of another title, and
+// so does the name of a PDF.
 func TestInput_cancelOfAnEarlierPrompt(t *testing.T) {
+	typed := []string{"rename", "expiry date", "PDF name"}
 	cancels := []struct {
-		name, data string
-		keeps      []string // the steps that go on waiting
+		name  string
+		data  func(e *feedbackEnv, doc docsbot.DocumentID) string
+		keeps []string // the steps that go on waiting
 	}{
-		{"rename", "d:rnc:", []string{"rename", "expiry date"}},
-		{"delete data", "d:ddn", nil},
-		{"feedback", "d:fbx", nil},
+		{"rename", func(_ *feedbackEnv, doc docsbot.DocumentID) string { return "d:rnc:" + string(doc) }, typed},
+		{"PDF name", func(e *feedbackEnv, _ docsbot.DocumentID) string { return pdfNameCancelData(e.sent) }, typed},
+		{"delete data", func(*feedbackEnv, docsbot.DocumentID) string { return "d:ddn" }, nil},
+		{"feedback", func(*feedbackEnv, docsbot.DocumentID) string { return "d:fbx" }, nil},
 	}
 	for _, step := range inputSteps() {
 		for _, cancel := range cancels {
 			t.Run(step.name+", "+cancel.name, func(t *testing.T) {
-				e, doc := newInputEnv(t)
+				e, doc := newInputEnv(t, feedbackChat)
 				step.arm(e, doc)
-				data := cancel.data
-				if cancel.name == "rename" {
-					data += string(doc)
-				}
 
 				for range 2 { // a double tap
-					e.send(dataCallbackMsg(8, data))
+					e.send(dataCallbackMsg(8, cancel.data(e, doc)))
 				}
 				e.sent.edits = nil
 				e.send(textUpdateID(56, step.reply))
@@ -210,29 +217,29 @@ func TestInput_cancelOfAnEarlierPrompt(t *testing.T) {
 func TestInput_lostOnRestart(t *testing.T) {
 	for _, step := range inputSteps() {
 		t.Run(step.name, func(t *testing.T) {
-			e, doc := newInputEnv(t)
+			e, doc := newInputEnv(t, feedbackChat)
 			step.arm(e, doc)
 
 			e.sent.resetDialogs()
 			e.send(textUpdateID(56, step.reply))
 
-			require.False(t, step.taken(e, doc))
-			require.Equal(t, "Паспорт", e.repo.Docs[doc].Title)
 			if step.reply == "УДАЛИТЬ" {
 				require.Equal(t, telegram.TextDeleteNotAsked, last(e.texts()))
 			} else {
 				require.Contains(t, last(e.texts()), "Ничего не нашёл")
 			}
+			require.False(t, step.taken(e, doc))
+			require.Equal(t, "Паспорт", e.repo.Docs[doc].Title)
 		})
 	}
 }
 
 // A prompt that replaced the delete confirmation does not take its word: neither a
-// deletion nor a document called «УДАЛИТЬ». The prompt goes on waiting.
+// deletion nor a document or a PDF called «УДАЛИТЬ». The prompt goes on waiting.
 func TestInput_deleteWordIsNotAReplyToAnotherPrompt(t *testing.T) {
-	for _, step := range inputSteps()[:2] {
+	for _, step := range inputSteps()[:3] {
 		t.Run(step.name, func(t *testing.T) {
-			e, doc := newInputEnv(t)
+			e, doc := newInputEnv(t, feedbackChat)
 			e.send(dataCallback("d:dd"))
 			step.arm(e, doc)
 
@@ -249,10 +256,9 @@ func TestInput_deleteWordIsNotAReplyToAnotherPrompt(t *testing.T) {
 
 // With no feedback chat /feedback arms nothing, but it is a command like the others.
 func TestInput_endedByFeedbackThatIsOff(t *testing.T) {
-	for _, step := range inputSteps()[:3] {
+	for _, step := range inputSteps()[:4] {
 		t.Run(step.name, func(t *testing.T) {
-			e := newFeedbackEnv(t, 0)
-			doc := seedPassport(e.repo, "Паспорт", "u1").ID
+			e, doc := newInputEnv(t, 0)
 			step.arm(e, doc)
 
 			e.send(commandUpdate("feedback"))
@@ -266,7 +272,7 @@ func TestInput_endedByFeedbackThatIsOff(t *testing.T) {
 
 // Every result message pages the query it answers, whatever was searched for since.
 func TestSearch_pagesOfTwoSearchesDoNotMix(t *testing.T) {
-	e, _ := newInputEnv(t)
+	e := newFeedbackEnv(t, feedbackChat)
 	e.sent.ownIDs = true
 	for i := range 11 {
 		seedPassport(e.repo, fmt.Sprintf("Договор %02d", i), fmt.Sprintf("d%d", i))

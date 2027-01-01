@@ -87,6 +87,25 @@ func (t *TTLMap[K, V]) TakeIf(k K, allow func(V) bool) (V, bool) {
 	return v, true
 }
 
+// Update changes the live value in place and renews its TTL. change gets the value and
+// returns the new one, or false to leave the entry as it is. It runs under the lock, so
+// an entry taken by now is not put back, and it must not use the map. Update returns the
+// new value, or false when nothing was changed.
+func (t *TTLMap[K, V]) Update(k K, change func(V) (V, bool)) (V, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v, ok := t.getLocked(k)
+	if ok {
+		v, ok = change(v)
+	}
+	if !ok {
+		var zero V
+		return zero, false
+	}
+	t.m[k] = ttlEntry[V]{v: v, at: t.now()}
+	return v, true
+}
+
 // Delete drops the entry of k.
 func (t *TTLMap[K, V]) Delete(k K) {
 	t.mu.Lock()

@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -14,6 +15,16 @@ import (
 // inlineCacheSeconds is how long Telegram may reuse an answer: short, so a newly
 // saved document or a flipped setting shows up almost at once.
 const inlineCacheSeconds = 5
+
+// titledPrefix in front of an inline query asks for the title under the document. The
+// sender chooses it for every send: the whole chat reads a title, which may be private.
+const titledPrefix = "+"
+
+// parseInline splits the text after the bot's name into the query and whether the title
+// goes under the document.
+func parseInline(text string) (query string, titled bool) {
+	return strings.CutPrefix(strings.TrimSpace(text), titledPrefix)
+}
 
 // ownsInline matches an inline query (the user typing @bot in some chat).
 func ownsInline(u *models.Update) bool { return u.InlineQuery != nil }
@@ -37,12 +48,13 @@ func (d *docs) chosenInline(ctx context.Context, _ *bot.Bot, _ *models.Update) {
 func (d *docs) inline(ctx context.Context, b *bot.Bot, u *models.Update) {
 	q := u.InlineQuery
 	user, _ := userID(ctx) // "" for a stranger
-	res, err := d.svc.Inline(ctx, user, q.Query, q.Offset)
+	query, titled := parseInline(q.Query)
+	res, err := d.svc.Inline(ctx, user, query, q.Offset)
 	if err != nil {
 		d.log.ErrorContext(ctx, "inline query", "err", err, "user_id", user)
 		res = docsbot.InlineResult{} // answer with nothing so the client stops waiting
 	}
-	results, button := renderInline(res)
+	results, button := renderInline(res, titled)
 
 	start := time.Now()
 	_, err = b.AnswerInlineQuery(ctx, &bot.AnswerInlineQueryParams{

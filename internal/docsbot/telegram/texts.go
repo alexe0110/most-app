@@ -103,10 +103,15 @@ const (
 	// textAlbumChoiceNew: some photos of the album were saved before; they are in
 	// textAlbumDuplicates above.
 	textAlbumChoiceNew = "Собрать новые фото в один PDF или сохранить каждое как отдельный документ? Уже сохранённые в PDF не войдут."
-	textGroupTooLarge  = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
-	textAlreadySaved   = "Уже есть в твоих документах."                      // heads the card of a file sent again
+	// textPDFNamePrompt takes the place of the choice; the hints about an unusable name are
+	// those of a rename. Title, docsbot.MaxTitleRunes.
+	textPDFNamePrompt = "<b>Как назвать PDF?</b>\nСейчас — «%s».\n\nНапиши название без расширения, можно до %d\u00A0символов. Его увидят получатели файла."
+	textGroupTooLarge = "Больше %d\u00A0МБ, остались только в Telegram: %d" // docsbot.MaxDriveBytes in MB, files
+	textAlreadySaved  = "Уже есть в твоих документах."                      // heads the card of a file sent again
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
+	// textRenameFileName follows the prompt for a file; a photo has no name of its own.
+	textRenameFileName = "В Telegram имя самого файла останется прежним."
 	// textChangeCategory follows the title while the category picker replaces the card.
 	textChangeCategory = "В какую категорию перенести?"
 	textRenameEmpty    = "Название пустое. Пришли новое название или нажми «Отмена»."
@@ -459,6 +464,8 @@ const (
 	btnInlineUnknown  = "Открыть Most Files"
 	btnInlineEmpty    = "Добавить документ"
 	btnInlineDisabled = "Включить в настройках"
+	// textInlineTitled opens the description of a result whose title goes to the chat too.
+	textInlineTitled = "С названием · "
 )
 
 // The status message of a batch of uploads (HTML). A «count» is countText: «4
@@ -541,7 +548,7 @@ const (
 		"Готовый PDF пришлю в чат и спрошу, в какую категорию его сохранить."
 	textHelpPDFTools = "Для остальной работы с PDF и фото есть отдельный бот — Most Tools."
 	textHelpPDFOnly  = "Других действий с PDF здесь нет."
-	// textHelpChats: emoji.Send; textInlineHow and textInlineWho follow.
+	// textHelpChats: emoji.Send; inlineHow follows.
 	textHelpChats = "%s <b>Отправка в другие чаты</b>"
 )
 
@@ -623,6 +630,9 @@ const (
 	// on the <code> copies the example.
 	textInlineHow = "Когда отправка включена, набери в любом чате <code>@%s полис</code> и выбери документ."
 	textInlineWho = "Список документов видишь только ты. Выбранный файл увидят все участники чата."
+	// textInlineTitleHow follows textInlineWho: bot username, titledPrefix.
+	textInlineTitleHow = "Чтобы добавить под файлом название документа, начни запрос с плюса: <code>@%s %sполис</code>. " +
+		"Название тоже увидят все участники чата. К фото его не добавляю."
 
 	textMyData = "<b>Мои данные</b>\n" +
 		"Могу прислать в этот чат все сохранённые документы.\n\n" +

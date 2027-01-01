@@ -11,6 +11,7 @@ const textSendFailed = "Не удалось отправить файл. Поп�
 // can also be saved one by one.
 const (
 	BtnAlbumPDF  = "Собрать в один PDF"
+	BtnAlbumName = "Задать имя PDF"
 	BtnAlbumEach = "Сохранить по отдельности"
 
 	// textSendUnsure: the PDF was sent and Telegram did not say that it took it.
@@ -29,9 +30,9 @@ const (
 	textConvertFailed  = "Не удалось обработать изображение. Проверь, что это JPG, PNG или WEBP."
 	textOutputTooLarge = "PDF получился слишком большим. Пришли меньше фото или сохрани их по отдельности."
 
-	// textAlbumOld answers an offer whose album is not remembered: it has been
+	// TextAlbumOld answers an offer whose album is not remembered: it has been
 	// used, or the time or a restart took it. Which of these, the bot does not know.
-	textAlbumOld = "Эта кнопка уже не работает. Пока фото ждут категорию, их можно сохранить по отдельности или прислать альбомом ещё раз."
+	TextAlbumOld = "Эта кнопка уже не работает. Пока фото ждут категорию, их можно сохранить по отдельности или прислать альбомом ещё раз."
 )
 
 // The PDF in the chat.

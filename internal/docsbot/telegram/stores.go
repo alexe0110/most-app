@@ -21,16 +21,19 @@ const (
 	copyCheckTTL = tg.HandlerTimeout
 )
 
-// renameEntry is a text prompt the user armed on a card: a new title, or with
-// expiry an expiry date. It holds the document and the card message that shows
-// the prompt and then the result. One map keeps both, so a user waits for one
-// text at a time and a redraw that ends one prompt ends either. A stale arm
-// (older than renameTTL) is ignored.
+// renameEntry is a text prompt the user armed: on a card for a new title, or with
+// expiry for an expiry date; on the choice about an album for the name of its PDF. It
+// holds the document and the message that shows the prompt and then the result. One
+// map keeps them all, so a user waits for one text at a time and a redraw that ends
+// one prompt ends any. A stale arm (older than renameTTL) is ignored.
 type renameEntry struct {
 	id     docsbot.DocumentID
 	chat   int64
 	msg    int
 	expiry bool
+	// album is the token of the offered album whose PDF gets the name; id is then any
+	// of its photos. "" for a prompt about a document.
+	album string
 }
 
 // at is the message with the prompt.

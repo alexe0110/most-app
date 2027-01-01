@@ -33,8 +33,8 @@ type docs struct {
 	// Yandex's consent page.
 	yandexFolder string
 	log          *slog.Logger
-	// renames: the document a user is renaming or giving an expiry date, and the
-	// message showing the prompt.
+	// renames: the document a user is renaming or giving an expiry date, or the album
+	// whose PDF they are naming, and the message showing the prompt.
 	renames *tg.TTLMap[int64, renameEntry]
 	// confirms: users asked to confirm data deletion; a stale arm just means the
 	// user taps "Удалить мои данные" again.
@@ -144,9 +144,9 @@ func (d *docs) onUnsupported(ctx context.Context, b *bot.Bot, u *models.Update) 
 	d.out(b).Send(ctx, u.Message.Chat.ID, textUnsupported)
 }
 
-// onText handles the text no other handler took: an unknown command, a pending
-// rename or expiry date, otherwise a search. A text sent after the prompt
-// expired (or the bot restarted) is just a search.
+// onText handles the text no other handler took: an unknown command, the answer to a
+// pending prompt (renames), otherwise a search. A text sent after the prompt is over
+// (it expired, the bot restarted, the PDF to name is being made) is just a search.
 func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 	if u.Message == nil || u.Message.From == nil {
 		return
@@ -172,12 +172,18 @@ func (d *docs) onText(ctx context.Context, b *bot.Bot, u *models.Update) {
 		return
 	}
 	if e, ok := d.renames.Take(u.Message.From.ID); ok {
-		if e.expiry {
+		taken := true
+		switch {
+		case e.album != "":
+			taken = d.applyPDFName(ctx, b, user, e, u.Message)
+		case e.expiry:
 			d.applyExpiry(ctx, b, e, u.Message)
-		} else {
+		default:
 			d.applyRename(ctx, b, user, e, u.Message)
 		}
-		return
+		if taken {
+			return
+		}
 	}
 	d.runSearch(ctx, b, chatID, user, u.Message.Text)
 }
@@ -202,6 +208,10 @@ func (d *docs) callback(ctx context.Context, b *bot.Bot, u *models.Update) {
 		d.onCategoryGroup(ctx, b, p)
 	case actGroupPick:
 		d.onGroupPick(ctx, b, p)
+	case actPDFName:
+		d.onPDFName(ctx, b, p)
+	case actPDFNameCancel:
+		d.onPDFNameCancel(ctx, b, p)
 	case actSetCategory:
 		d.onSetCategory(ctx, b, p)
 	case actChangeCat:

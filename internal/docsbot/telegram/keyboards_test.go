@@ -16,6 +16,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/emoji"
 	"github.com/alexe0110/most-app/internal/platform/oauth"
+	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
 func TestCategoryKeyboard_twoPerRowOtherAlone(t *testing.T) {
@@ -97,7 +98,7 @@ func cardKeyboards() keyboardList {
 	unverified.Unverified = true
 	kbs.add(cardView{card: unverified, yandexFolder: "Most Files"}.keyboard())
 	kbs.addRender(renderDeleteConfirm(yandexCopy, cloudState{}, "Most Files"))
-	kbs.add(renameCancelKeyboard(uuidDoc))
+	kbs.add(promptCancelKeyboard(renameEntry{id: uuidDoc}))
 	kbs.add(categoryPickerKeyboard(uuidDoc))
 	kbs.add(retryKeyboard(uuidDoc))
 	kbs.add(openFileKeyboard(yandexCopy.Doc))
@@ -186,6 +187,16 @@ func helpKeyboards() keyboardList {
 	return kbs
 }
 
+// albumKeyboards is the choice about an album and the prompt for the name of its PDF.
+func albumKeyboards() keyboardList {
+	var kbs keyboardList
+	d := newDocs(nil, nil, slog.New(slog.DiscardHandler))
+	d.albumPDFs = converter.New(converter.Deps{Log: d.log})
+	kbs.add(d.offerPDF(albumState{}, uuidDoc, "?"))
+	kbs.add(promptCancelKeyboard(renameEntry{id: uuidDoc, album: tg.NewToken()}))
+	return kbs
+}
+
 // builtKeyboards is every inline keyboard the bot renders, with the worst-case
 // values the limits care about.
 func builtKeyboards() keyboardList {
@@ -194,7 +205,7 @@ func builtKeyboards() keyboardList {
 	for _, action := range []string{actCategory, actCategoryGroup, actSetCategory} {
 		kbs.add(categoryKeyboard(action, uuidDoc))
 	}
-	kbs.add(converter.New(converter.Deps{Log: slog.New(slog.DiscardHandler)}).RegisterAlbum(converter.AlbumOffer{Each: docCB(actGroupPick, uuidDoc)}))
+	kbs = append(kbs, albumKeyboards()...)
 	kbs.add(transferOfferKeyboard())
 	kbs.add(exportMoreKeyboard(docsbot.Export{Next: docsbot.ExportCursor{ID: uuidDoc, CreatedAt: time.UnixMicro(cursorUntil - 1)}, Remaining: 5000}))
 	// The feedback desk draws the prompt's cancel button from this data.
@@ -230,7 +241,7 @@ func TestBuiltButtons_everyOneParsesFitsAndIsKnown(t *testing.T) {
 	for _, d := range data {
 		require.LessOrEqual(t, len(d), 64, d)
 		if strings.HasPrefix(d, converter.AlbumCB("")) {
-			continue // the only button of the converter on a screen of this package
+			continue // the only button the converter handles on a screen of this package
 		}
 		cd, ok := parseCallback(d)
 		require.True(t, ok, d)

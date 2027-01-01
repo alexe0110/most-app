@@ -11,9 +11,9 @@ var (
 	ErrNotFound = errors.New("document not found")
 	// ErrUnknownCategory means the category is not one of KnownCategories.
 	ErrUnknownCategory = errors.New("unknown category")
-	// ErrEmptyTitle means a rename was given a blank title.
+	// ErrEmptyTitle means the user gave a blank title.
 	ErrEmptyTitle = errors.New("empty title")
-	// ErrTitleTooLong means a rename was given a title above MaxTitleRunes.
+	// ErrTitleTooLong means the user gave a title above MaxTitleRunes.
 	ErrTitleTooLong = errors.New("title too long")
 	// ErrFileTooLarge means the file is above Telegram's download limit, so it cannot be backed up to the cloud.
 	ErrFileTooLarge = errors.New("file too large for storage")

@@ -105,19 +105,42 @@ func isInvisibleFormat(r rune) bool {
 // Otherwise (the type is unknown, missing or of another file) the extension is all that
 // tells what the file is, so it stays, whatever the length of the name.
 func FileTitle(fileName, mime string) string {
+	return withTitleSuffix(splitFileTitle(fileName, mime))
+}
+
+// PDFTitle is the title of a PDF the user has named, with the extension or without it.
+// The extension goes by the rules of FileTitle, but nothing is cut: a name still longer
+// than MaxTitleRunes is ErrTitleTooLong. One that leaves the file nothing but its
+// extension is ErrEmptyTitle.
+func PDFTitle(name string) (string, error) {
+	const mime = "application/pdf"
+	base, ext := splitFileTitle(name, mime)
+	title := base + ext
+	switch {
+	case strings.EqualFold(RemoteName(title, mime, KindDocument), ".pdf"):
+		return "", ErrEmptyTitle
+	case utf8.RuneCountInString(title) > MaxTitleRunes:
+		return "", ErrTitleTooLong
+	}
+	return title, nil
+}
+
+// splitFileTitle is FileTitle of any length, in two parts: the extension that stays in
+// the title, "" for none, is apart, so that a cut can spare it.
+func splitFileTitle(fileName, mime string) (base, ext string) {
 	name := collapseTitle(fileName)
-	ext := tailExt(name)
-	base := strings.TrimSpace(strings.TrimSuffix(name, ext))
+	ext = tailExt(name)
+	base = strings.TrimSpace(strings.TrimSuffix(name, ext))
 	if ext == "" || base == "" {
-		return NormalizeTitle(name)
+		return name, ""
 	}
 	// Without its last extension "a.tar.gz" would come back as "a.gz", and so would
 	// "a.tgz": the name of an archive in an archive stays whole.
 	nested := isKnownExt(tailExt(base)) || strings.EqualFold(ext, ".tgz")
 	if sameExt(ext, typeExt(mime, KindDocument)) && !nested {
-		return NormalizeTitle(base)
+		return collapseTitle(base), "" // a lone joiner is blank without its extension
 	}
-	return withTitleSuffix(base, ext)
+	return base, ext
 }
 
 // CaptionTitle is the title of a file sent with a caption: the caption, and the

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/platform/admission"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -65,6 +67,9 @@ type convHarness struct {
 	// dropDocs makes sendDocument close the connection instead of answering (after
 	// recording the upload): the file may have been delivered.
 	dropDocs bool
+	// failEdit and failDelete, when set, are the descriptions editMessageText and
+	// deleteMessage are refused with.
+	failEdit, failDelete string
 	// docAnswer, when set, is the body sendDocument answers with.
 	docAnswer string
 	// logs is what the bot logged, from Info up. Read it when no handler runs.
@@ -75,6 +80,13 @@ type convHarness struct {
 	// onEdit, when set, is called with the reply markup of every editMessageText before
 	// it is answered.
 	onEdit func(markup string)
+	// onAnswer, when set, is called when a button press is answered: the work of the
+	// press has not begun yet.
+	onAnswer func()
+	// media is the budget the PDFs are made under. onAcquire, when set, is called once,
+	// when a PDF asks it for a slot: what it does is done while the PDF waits.
+	media     *admission.Budget
+	onAcquire func()
 	// events is the order of sends ("send:<text>"), edits ("edit:<id>:<text>") and
 	// deletions ("del:<id>").
 	events []string
@@ -117,6 +129,13 @@ func (h *convHarness) serve(fileID string, data []byte) {
 func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 	t.Helper()
 	h := &convHarness{files: map[string][]byte{}, nextMsg: 100}
+	h.media = admission.New(admission.DefaultSlots, nil, func() time.Time { // the budget reads its clock first
+		if call := h.onAcquire; call != nil {
+			h.onAcquire = nil
+			call()
+		}
+		return time.Now()
+	})
 
 	// The image every file download serves — a small, decodable JPEG.
 	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
@@ -173,6 +192,10 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			if h.onEdit != nil {
 				h.onEdit(r.FormValue("reply_markup"))
 			}
+			if h.failEdit != "" {
+				refuseCall(w, h.failEdit)
+				return
+			}
 			writeJSON(w, `{"ok":true,"result":true}`)
 			return
 		case strings.HasSuffix(path, "/deleteMessage"):
@@ -181,6 +204,10 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			h.deleted = append(h.deleted, id)
 			h.events = append(h.events, "del:"+r.FormValue("message_id"))
 			h.mu.Unlock()
+			if h.failDelete != "" {
+				refuseCall(w, h.failDelete)
+				return
+			}
 			writeJSON(w, `{"ok":true,"result":true}`)
 			return
 		case strings.HasSuffix(path, "/sendMessage"):
@@ -192,6 +219,9 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			writeJSON(w, fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id))
 			return
 		default: // answerCallbackQuery, etc.
+			if h.onAnswer != nil && strings.HasSuffix(path, "/answerCallbackQuery") {
+				h.onAnswer()
+			}
 			writeJSON(w, `{"ok":true,"result":{}}`)
 		}
 	}))
@@ -200,7 +230,7 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 	b, err := bot.New("123:ABC", bot.WithServerURL(ts.URL), bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	require.NoError(t, err)
 	svc, repo := docsbottest.NewDeps(docsbottest.FakeStorage{})
-	telegram.Register(b, telegram.Deps{Log: slog.New(slog.NewJSONHandler(&h.logs, nil)), Svc: svc, Auth: docsbottest.FakeAuth{}, Files: h}, opts...)
+	telegram.Register(b, telegram.Deps{Log: slog.New(slog.NewJSONHandler(&h.logs, nil)), Svc: svc, Auth: docsbottest.FakeAuth{}, Files: h, Media: h.media}, opts...)
 
 	h.bot = b
 	h.repo = repo
@@ -277,6 +307,11 @@ func (h *convHarness) allTexts() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return strings.Join(h.texts, "\n")
+}
+
+func refuseCall(w http.ResponseWriter, description string) {
+	w.WriteHeader(http.StatusBadRequest)
+	writeJSON(w, fmt.Sprintf(`{"ok":false,"error_code":400,"description":"%s"}`, description))
 }
 
 func writeJSON(w http.ResponseWriter, body string) {

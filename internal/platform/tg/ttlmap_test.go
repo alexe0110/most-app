@@ -2,6 +2,7 @@ package tg
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,6 +165,7 @@ func TestTTLMap_concurrentMixedOperations(t *testing.T) {
 			m.Set(k, i)
 			m.Get(k)
 			m.TakeIf(k, func(v int) bool { return v%2 == 0 })
+			m.Update(k, func(v int) (int, bool) { return v + 1, v%3 == 0 })
 			m.Take(k + 1)
 			m.DeleteFunc(func(_ int, v int) bool { return v == i })
 			m.Delete(k + 2)
@@ -285,5 +287,70 @@ func TestTTLMap_takeIf(t *testing.T) {
 			_, again := m.TakeIf("k", func(int) bool { return true })
 			require.Equal(t, tt.wantAfter, again)
 		})
+	}
+}
+
+func TestTTLMap_update(t *testing.T) {
+	const ttl = time.Minute
+	double := func(v int) (int, bool) { return 2 * v, true }
+	tests := []struct {
+		name      string
+		set       bool          // whether "k" holds 7
+		age       time.Duration // how long after the set the update happens
+		change    func(int) (int, bool)
+		want      int // the value it returns, 0 when it reports false
+		wantLater int // the value a little over a TTL after the set, 0 for none
+	}{
+		{"a live value is changed and lives anew", true, ttl, double, 14, 14},
+		{"a refused one stays as it was, its time too", true, ttl, func(v int) (int, bool) { return 2 * v, false }, 0, 0},
+		{"an expired one is not brought back", true, ttl + time.Second, double, 0, 0},
+		{"an unknown key is not added", false, 0, double, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+			m := NewTTLMap[string, int](ttl, 10, func() time.Time { return now })
+			start := now
+			if tt.set {
+				m.Set("k", 7)
+			}
+			now = start.Add(tt.age)
+			before, had := m.Get("k")
+
+			got, ok := m.Update("k", tt.change)
+
+			require.Equal(t, tt.want != 0, ok)
+			require.Equal(t, tt.want, got)
+			if !ok {
+				after, has := m.Get("k")
+				require.Equal(t, []any{before, had}, []any{after, has})
+			}
+			now = start.Add(ttl + 2*time.Second)
+			later, _ := m.Get("k")
+			require.Equal(t, tt.wantLater, later)
+		})
+	}
+}
+
+// Whatever the order, a value is taken once, and an update never puts it back.
+func TestTTLMap_updateDoesNotReviveATakenValue(t *testing.T) {
+	for range 200 {
+		m := NewTTLMap[string, int](time.Hour, 10, time.Now)
+		m.Set("k", 1)
+
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { m.Update("k", func(v int) (int, bool) { return v + 1, true }) })
+			wg.Go(func() {
+				if _, ok := m.Take("k"); ok {
+					wins.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+
+		require.EqualValues(t, 1, wins.Load())
+		require.Zero(t, m.Len())
 	}
 }

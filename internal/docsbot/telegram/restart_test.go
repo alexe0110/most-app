@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
 	"github.com/alexe0110/most-app/internal/docsbot/telegram"
+	"github.com/alexe0110/most-app/internal/docsbot/telegram/converter"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -42,6 +44,30 @@ func TestRestart_expiryDateWithoutArmedPromptIsASearch(t *testing.T) {
 	require.Empty(t, repo.Reminders.Scheduled(), "no reminder")
 	require.Zero(t, sent.deletes, "the message is not deleted")
 	require.Len(t, sent.texts, 1, "answered as a search")
+}
+
+// The prompt for the name of a PDF and the album are lost too. The name is searched for,
+// and «Отмена» leaves the button that needs the database only.
+func TestRestart_pdfNamePromptIsForgotten(t *testing.T) {
+	e := newFeedbackEnv(t, feedbackChat)
+	offerAlbum(e, "alb")
+	e.send(dataCallback(pdfNameData(e.sent)))
+	e.sent.resetDialogs()
+	e.sent.edits = nil
+
+	e.send(textUpdateID(56, "Маршрут"))
+	require.Contains(t, last(e.texts()), "Ничего не нашёл")
+	require.Zero(t, e.sent.deletes, "the message is not deleted")
+
+	e.send(dataCallback(pdfNameCancelData(e.sent)))
+	require.Empty(t, e.sent.edits, "the message had no such button: it shows something else")
+	e.send(onPicker(dataCallback(pdfNameCancelData(e.sent))))
+	require.Equal(t, []string{converter.TextAlbumOld}, e.sent.edits)
+	require.Equal(t, []string{converter.BtnAlbumEach}, telegram.Labels(t, last(e.sent.editMarkups)))
+
+	e.send(dataCallback(regexp.MustCompile(`d:gpk:[^"]+`).FindString(last(e.sent.editMarkups))))
+	e.send(dataCallback(regexp.MustCompile(`d:ga:[^"]+:work`).FindString(last(e.sent.editMarkups))))
+	require.Len(t, e.repo.SavedFor(docsbottest.TestUserID), 2)
 }
 
 func TestRestart_plainTextStillSearches(t *testing.T) {

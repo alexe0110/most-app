@@ -300,8 +300,8 @@ func TestConvertAlbum_realSizeOverLimitKeepsTheOffer(t *testing.T) {
 	}
 }
 
-// However the upload ends, the log names neither the file nor the user's chat, and a
-// user who blocked the bot is no error.
+// However the upload ends, the log has neither the name of the file nor the user's
+// chat, and a user who blocked the bot is no error.
 func TestConvertAlbum_uploadFailureLogsNoContent(t *testing.T) {
 	t.Parallel()
 	unsure := fmt.Sprintf(converter.TextSendUnsure, converter.BtnAlbumPDF)
@@ -318,22 +318,17 @@ func TestConvertAlbum_uploadFailureLogsNoContent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h, ft := albumHarness(t)
-			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-			for n := 1; n <= 2; n++ {
-				h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 1000))
-			}
-			ft.Fire()
+			h, _ := offeredAlbum(t, "")
 			h.docAnswer = tt.answer
 
-			h.bot.ProcessUpdate(ctx, onOffer(albumToken.FindString(h.albumMarkup())))
+			nameAlbum(t, h, "Маршрут")
 
 			require.Contains(t, h.lastShown(), tt.says)
 			require.Len(t, h.repo.Docs, 2)
 			logs := h.logs.String()
 			require.Contains(t, logs, tt.level)
 			require.Equal(t, 1, strings.Count(logs, "send album pdf"), "logged once")
-			for _, s := range []string{"secret", "700100200300", "img01", "123:ABC", "Скан", "Готово"} {
+			for _, s := range []string{"secret", "700100200300", "img01", "123:ABC", "Маршрут", "Готово"} {
 				require.NotContains(t, logs, s)
 			}
 		})
