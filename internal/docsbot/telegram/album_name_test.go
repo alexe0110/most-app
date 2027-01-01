@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
@@ -137,6 +138,58 @@ func TestPDFName_twoAlbums(t *testing.T) {
 	require.Contains(t, last(e.sent.edits), "Сейчас — «Скан ")
 	e.send(dataCallbackMsg(8, second))
 	require.Contains(t, last(e.sent.edits), "Сейчас — «Маршрут».")
+}
+
+// A button of the choice pressed on a copy of the message from before the prompt ends
+// the prompt: the text that follows is a search.
+func TestPDFName_choiceButtonWhileThePromptWaits(t *testing.T) {
+	tests := []struct {
+		name   string
+		button *regexp.Regexp
+	}{
+		{"one by one", regexp.MustCompile(`d:gpk:[^"]+`)},
+		{"one PDF", regexp.MustCompile(`conv:alb:[0-9a-f]+`)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFeedbackEnv(t, feedbackChat)
+			offerAlbum(e, "alb")
+			e.send(dataCallback(pdfNameData(e.sent)))
+
+			e.send(dataCallback(tt.button.FindString(e.sent.markups[0])))
+			shown := len(e.sent.edits)
+			e.send(textUpdateID(56, "Маршрут"))
+
+			require.Contains(t, last(e.texts()), "Ничего не нашёл")
+			require.Empty(t, e.sent.deleteIDs)
+			require.Len(t, e.sent.edits, shown)
+		})
+	}
+}
+
+// A prompt older than its TTL takes no name. Its «Отмена» still puts the question back:
+// the album lives longer than the prompt.
+func TestPDFName_promptExpired(t *testing.T) {
+	now := time.Now()
+	ft := &docsbottest.FakeTimer{}
+	b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{},
+		telegram.WithRenames(telegram.NewRenamesAt(func() time.Time { return now })), telegram.WithAlbumTimer(ft.After))
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+	for _, uid := range []string{"p1", "p2"} {
+		b.ProcessUpdate(ctx, albumPhoto("alb", uid))
+	}
+	ft.Fire()
+	b.ProcessUpdate(ctx, dataCallback(pdfNameData(sent)))
+	now = now.Add(5*time.Minute + time.Second)
+
+	b.ProcessUpdate(ctx, textUpdateID(56, "Маршрут"))
+	require.Contains(t, last(sent.texts), "Ничего не нашёл")
+	require.Empty(t, sent.deleteIDs)
+	require.Len(t, sent.edits, 1)
+
+	b.ProcessUpdate(ctx, onPicker(dataCallback(pdfNameCancelData(sent))))
+	require.Equal(t, sent.texts[0], last(sent.edits))
+	require.Equal(t, sent.markups[0], last(sent.editMarkups))
 }
 
 // What another person presses or types has nothing to do with the prompt.

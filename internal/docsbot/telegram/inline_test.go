@@ -128,6 +128,7 @@ func TestInline_nextOffset(t *testing.T) {
 		{"without titles", "d", "d", ""},
 		{"with titles", "+d", "+d", "d"},
 		{"titles from the second page on", "d", "+ d", "d"},
+		{"no titles from the second page on", "+d", "d", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

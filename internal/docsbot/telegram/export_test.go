@@ -168,3 +168,8 @@ func Labels(t *testing.T, markup string) []string {
 
 // TextError is the generic error text.
 const TextError = textError
+
+// NewRenamesAt is NewRenames on a clock of the test.
+func NewRenamesAt(now func() time.Time) *Renames {
+	return &Renames{m: tg.NewTTLMap[int64, renameEntry](renameTTL, tg.MaxStoreEntries, now)}
+}

@@ -65,6 +65,9 @@ type convHarness struct {
 	// dropDocs makes sendDocument close the connection instead of answering (after
 	// recording the upload): the file may have been delivered.
 	dropDocs bool
+	// failEdit and failDelete, when set, are the descriptions editMessageText and
+	// deleteMessage are refused with.
+	failEdit, failDelete string
 	// docAnswer, when set, is the body sendDocument answers with.
 	docAnswer string
 	// logs is what the bot logged, from Info up. Read it when no handler runs.
@@ -176,6 +179,10 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			if h.onEdit != nil {
 				h.onEdit(r.FormValue("reply_markup"))
 			}
+			if h.failEdit != "" {
+				refuseCall(w, h.failEdit)
+				return
+			}
 			writeJSON(w, `{"ok":true,"result":true}`)
 			return
 		case strings.HasSuffix(path, "/deleteMessage"):
@@ -184,6 +191,10 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			h.deleted = append(h.deleted, id)
 			h.events = append(h.events, "del:"+r.FormValue("message_id"))
 			h.mu.Unlock()
+			if h.failDelete != "" {
+				refuseCall(w, h.failDelete)
+				return
+			}
 			writeJSON(w, `{"ok":true,"result":true}`)
 			return
 		case strings.HasSuffix(path, "/sendMessage"):
@@ -283,6 +294,11 @@ func (h *convHarness) allTexts() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return strings.Join(h.texts, "\n")
+}
+
+func refuseCall(w http.ResponseWriter, description string) {
+	w.WriteHeader(http.StatusBadRequest)
+	writeJSON(w, fmt.Sprintf(`{"ok":false,"error_code":400,"description":"%s"}`, description))
 }
 
 func writeJSON(w http.ResponseWriter, body string) {

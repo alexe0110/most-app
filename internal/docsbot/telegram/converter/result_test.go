@@ -87,6 +87,9 @@ func TestPDF_asksForACategoryAtOnce(t *testing.T) {
 		{"a name", "", "Маршрут", `^Маршрут$`, `^Маршрут\.pdf$`},
 		{"a name with the extension", "", "Маршрут.PDF", `^Маршрут$`, `^Маршрут\.pdf$`},
 		{"a name instead of the caption", "Договор аренды", "  Рейс\u200b 1/2 ", `^Рейс 1/2$`, `^Рейс 1_2\.pdf$`},
+		{"a name with quotes", "", `Отель "Рим"; a=b`, `^Отель "Рим"; a=b$`, `^Отель "Рим"; a=b\.pdf$`},
+		{"a name that is a path", "", "../../x", `^\.\./\.\./x$`, `^\.\._\.\._x\.pdf$`},
+		{"a name with emoji", "", "Рим 🧳", `^Рим 🧳$`, `^Рим 🧳\.pdf$`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

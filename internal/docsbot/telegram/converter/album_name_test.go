@@ -171,6 +171,9 @@ func TestNamedPDF_promptOverTheButton(t *testing.T) {
 			require.Contains(t, h.lastText(), "Ничего не нашёл")
 			require.Empty(t, h.deleted)
 			require.Len(t, h.editMarkups, edits)
+			h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID),
+				callbackOn("d:pnc:"+strings.TrimPrefix(albumNaming.FindString(h.albumMarkup()), "d:pn:"), 5))
+			require.Len(t, h.editMarkups, edits, "a late «Отмена» leaves the message as it is")
 			require.Len(t, h.docs, docs)
 			require.Len(t, h.downloads, downloads)
 
@@ -207,19 +210,88 @@ func TestNamedPDF_promptOverTheBusyButton(t *testing.T) {
 	require.Equal(t, "Маршрут.pdf", h.docs[1].filename)
 }
 
-// The name and the "one PDF" button at the same time make one PDF, whoever is first.
-func TestNamedPDF_theButtonAtTheSameTime(t *testing.T) {
+// The name at the same time as the "one PDF" button, or as itself sent once more, makes
+// one PDF, whoever is first.
+func TestNamedPDF_oneBuildUnderARace(t *testing.T) {
 	t.Parallel()
-	for range 5 {
-		h, press := offeredAlbum(t, "")
-		askName(t, h, 5, h.albumMarkup())
+	for name, other := range map[string]func(t *testing.T, h *convHarness, press func()){
+		"the button":          func(_ *testing.T, _ *convHarness, press func()) { press() },
+		"the same text again": func(t *testing.T, h *convHarness, _ func()) { typeName(t, h, "Маршрут") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for range 5 {
+				h, press := offeredAlbum(t, "")
+				askName(t, h, 5, h.albumMarkup())
 
-		var wg sync.WaitGroup
-		wg.Go(press)
-		wg.Go(func() { typeName(t, h, "Маршрут") })
-		wg.Wait()
+				var wg sync.WaitGroup
+				wg.Go(func() { other(t, h, press) })
+				wg.Go(func() { typeName(t, h, "Маршрут") })
+				wg.Wait()
 
-		require.Len(t, h.docs, 1)
-		require.Equal(t, 1, converted(h))
+				require.Len(t, h.docs, 1)
+				require.Equal(t, 1, converted(h))
+			}
+		})
+	}
+}
+
+// Albums named one after the other each get their own name, and the category of one PDF
+// takes the photos of its album only.
+func TestNamedPDF_twoAlbumsEachItsOwnName(t *testing.T) {
+	t.Parallel()
+	h := twoAlbums(t)
+	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+
+	askName(t, h, 5, h.markupBodies[0])
+	typeName(t, h, "Рим")
+	askName(t, h, 6, h.markupBodies[1])
+	typeName(t, h, "Милан")
+
+	require.Len(t, h.docs, 2)
+	require.Equal(t, []string{"Рим.pdf", "Милан.pdf"}, []string{h.docs[0].filename, h.docs[1].filename})
+	require.Equal(t, []string{"img01", "img02", "img03", "img04"}, h.downloads)
+
+	pdf := storedPDF(t, h)
+	h.bot.ProcessUpdate(ctx, callbackOn("d:cat:"+string(pdf.ID)+":inbox", 101))
+
+	require.Equal(t, docsbot.CatInbox, h.repo.Docs[pdf.ID].Category)
+	require.Equal(t, "Рим", h.repo.Docs[pdf.ID].Title)
+	require.Equal(t, map[docsbot.Status]int{docsbot.StatusPending: 2}, photosLeft(h))
+	require.Equal(t, docsbot.StatusPending, photo(t, h, 3).Status)
+	require.Equal(t, docsbot.StatusPending, photo(t, h, 4).Status)
+}
+
+// What Telegram refuses around the prompt does not lose the name: the user's message
+// that can't be removed, a hint that is on the message already, a prompt that can't be
+// edited any more, where the progress comes in a message of its own. No line of the log
+// has what the user typed.
+func TestNamedPDF_telegramRefusals(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		fail  func(h *convHarness)
+		typed []string
+	}{
+		{"the message is not removed", func(h *convHarness) { h.failDelete = "Bad Request: message can't be deleted" }, []string{"Секрет"}},
+		{"the same hint again", func(h *convHarness) { h.failEdit = "Bad Request: message is not modified" }, []string{".pdf", ".pdf", "Секрет"}},
+		{"the prompt can't be edited", func(h *convHarness) { h.failEdit = "Bad Request: message can't be edited" }, []string{"Секрет"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := offeredAlbum(t, "")
+			askName(t, h, 5, h.albumMarkup())
+			tt.fail(h)
+
+			for _, text := range tt.typed {
+				typeName(t, h, text)
+			}
+
+			require.Len(t, h.docs, 1)
+			require.Equal(t, "Секрет.pdf", h.docs[0].filename)
+			require.Equal(t, "Секрет", storedPDF(t, h).Title)
+			require.NotContains(t, h.logs.String(), "Секрет")
+		})
 	}
 }

@@ -211,6 +211,13 @@ func TestPDFTitle(t *testing.T) {
 		{"a lone joiner before the extension", "\u200d.pdf", "", "", docsbot.ErrEmptyTitle},
 		{"blank", " \n\u200b\t", "", "", docsbot.ErrEmptyTitle},
 		{"empty", "", "", "", docsbot.ErrEmptyTitle},
+		{"only joiners and other zero-width characters", "\u200d\u200c\u2060\ufeff\u200d", "", "", docsbot.ErrEmptyTitle},
+		{"a path upwards", "../../x", "../../x", ".._.._x.pdf", nil},
+		{"quotes", `Отель "Рим"; x='y'`, `Отель "Рим"; x='y'`, `Отель "Рим"; x='y'.pdf`, nil},
+		{"lines", "Маршрут\r\nпо Италии", "Маршрут по Италии", "Маршрут по Италии.pdf", nil},
+		{"the longest of emoji", strings.Repeat("🧳", docsbot.MaxTitleRunes), strings.Repeat("🧳", docsbot.MaxTitleRunes), strings.Repeat("🧳", docsbot.MaxTitleRunes) + ".pdf", nil},
+		{"too many emoji", strings.Repeat("🧳", docsbot.MaxTitleRunes+1), "", "", docsbot.ErrTitleTooLong},
+		{"a joined emoji", "👨\u200d👩\u200d👧", "👨\u200d👩\u200d👧", "👨\u200d👩\u200d👧.pdf", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

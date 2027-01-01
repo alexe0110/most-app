@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,12 +70,15 @@ func TestInline_plusInTheQuery(t *testing.T) {
 		{"полис", []string{"Полис"}, false},
 		{"заявка +7", []string{"Заявка +7"}, false},
 		{"+нет такого", nil, true},
+		// The plus is not counted into the limit of a query, which is cut to 100 runes.
+		{"+" + strings.Repeat("ю", docsbot.MaxTitleRunes), []string{strings.Repeat("ю", docsbot.MaxTitleRunes)}, true},
+		{"+" + strings.Repeat("ю", docsbot.MaxTitleRunes+50), []string{strings.Repeat("ю", docsbot.MaxTitleRunes)}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			b, sent, repo := newBot(t)
 			var docs []docsbot.Document
-			for _, title := range []string{"Полис", "Заявка +7", "Рейс 7", "Билет", "Справка", "Старое"} {
+			for _, title := range []string{"Полис", "Заявка +7", "Рейс 7", "Билет", "Справка", "Старое", strings.Repeat("ю", docsbot.MaxTitleRunes)} {
 				docs = append(docs, docsbot.Document{Kind: docsbot.KindDocument, Category: docsbot.CatOther, Title: title})
 			}
 			seedInline(repo, docs...)
@@ -105,6 +109,7 @@ func TestInline_titleAfterRename(t *testing.T) {
 	doc := seedPassport(repo, "Старое", "file")
 	inlineOn(repo)
 
+	b.ProcessUpdate(ctx, inlineUpdate("+"))
 	b.ProcessUpdate(ctx, dataCallback("d:rn:"+string(doc.ID)))
 	b.ProcessUpdate(ctx, textUpdateID(55, "Маршрут"))
 	b.ProcessUpdate(ctx, dataCallback("d:snd:"+string(doc.ID)))
@@ -113,9 +118,10 @@ func TestInline_titleAfterRename(t *testing.T) {
 
 	require.Equal(t, []string{"file"}, sent.exportAttempts)
 	require.Equal(t, []string{"Маршрут · Паспорт и ID"}, sent.files)
-	require.Len(t, sent.inlines, 2)
+	require.Len(t, sent.inlines, 3)
+	require.Equal(t, "Старое", decodeResults(t, sent.inlines[0].Get("results"))[0].Caption)
 	for i, caption := range []string{"", "Маршрут"} {
-		res := decodeResults(t, sent.inlines[i].Get("results"))
+		res := decodeResults(t, sent.inlines[i+1].Get("results"))
 		require.Len(t, res, 1)
 		require.Equal(t, []string{"file", "Маршрут", caption}, []string{res[0].DocumentFileID, res[0].Title, res[0].Caption})
 	}
