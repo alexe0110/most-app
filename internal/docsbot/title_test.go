@@ -165,6 +165,7 @@ func TestFileTitle(t *testing.T) {
 		{"control characters", "Сп\x00ра\tвка\u202e.pdf", pdf, "Сп ра вка"},
 		{"path separators stay in the title", `a/b\c.pdf`, pdf, `a/b\c`},
 		{"nothing but an extension", ".pdf", pdf, ".pdf"},
+		{"a lone joiner and an extension", "\u200d.pdf", pdf, ""},
 		{"empty", "", pdf, ""},
 		{"spaces around", "  ВНЖ .pdf\n", pdf, "ВНЖ"},
 		{"a long name", long + long + ".pdf", pdf, long},
@@ -175,6 +176,52 @@ func TestFileTitle(t *testing.T) {
 			got := docsbot.FileTitle(tt.file, tt.mime)
 			require.Equal(t, tt.want, got)
 			require.Equal(t, got, docsbot.NormalizeTitle(got), "receiving the file does not cut it again")
+		})
+	}
+}
+
+// The name a user gives to a PDF is its title, whether they typed the extension or not,
+// and the file is called the same. It is never cut.
+func TestPDFTitle(t *testing.T) {
+	long := strings.Repeat("я", docsbot.MaxTitleRunes)
+	tests := []struct {
+		name, in, want, file string
+		err                  error
+	}{
+		{"a name", "Маршрут", "Маршрут", "Маршрут.pdf", nil},
+		{"with the extension", "Маршрут.pdf", "Маршрут", "Маршрут.pdf", nil},
+		{"in capitals", "Маршрут.PDF", "Маршрут", "Маршрут.pdf", nil},
+		{"words and spaces around", "  Маршрут   по Италии .pdf\n", "Маршрут по Италии", "Маршрут по Италии.pdf", nil},
+		{"dots inside", "Акт v1.2a", "Акт v1.2a", "Акт v1.2a.pdf", nil},
+		{"digits with a dot", "1.2", "1.2", "1.2.pdf", nil},
+		{"a date", "Скан 30.12.2026", "Скан 30.12.2026", "Скан 30.12.2026.pdf", nil},
+		{"an extension under the extension", "Отчёт.docx.pdf", "Отчёт.docx.pdf", "Отчёт.docx.pdf", nil},
+		{"an archive in its name", "a.tar.pdf", "a.tar.pdf", "a.tar.pdf", nil},
+		{"slashes", `Рейс 1/2\3`, `Рейс 1/2\3`, "Рейс 1_2_3.pdf", nil},
+		{"control and invisible characters", "Мар\x00шрут\t\u200bв\u202eРим", "Мар шрут в Рим", "Мар шрут в Рим.pdf", nil},
+		{"the longest", long, long, long + ".pdf", nil},
+		{"the longest with the extension", long + ".pdf", long, long + ".pdf", nil},
+		{"too long", long + "я", "", "", docsbot.ErrTitleTooLong},
+		{"too long with the extension", long + "я.pdf", "", "", docsbot.ErrTitleTooLong},
+		{"another extension", "Договор.docx", "Договор.docx", "Договор.pdf", nil},
+		{"only the extension", ".pdf", "", "", docsbot.ErrEmptyTitle},
+		{"only the extension, in capitals", " .PDF ", "", "", docsbot.ErrEmptyTitle},
+		{"only another extension", ".docx", "", "", docsbot.ErrEmptyTitle},
+		{"invisible before the extension", "\u200b.pdf", "", "", docsbot.ErrEmptyTitle},
+		{"a lone joiner before the extension", "\u200d.pdf", "", "", docsbot.ErrEmptyTitle},
+		{"blank", " \n\u200b\t", "", "", docsbot.ErrEmptyTitle},
+		{"empty", "", "", "", docsbot.ErrEmptyTitle},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := docsbot.PDFTitle(tt.in)
+
+			require.Equal(t, tt.err, err)
+			require.Equal(t, tt.want, got)
+			if err == nil {
+				require.Equal(t, got, docsbot.NormalizeTitle(got), "storing the PDF does not change it")
+				require.Equal(t, tt.file, docsbot.RemoteName(got, "application/pdf", docsbot.KindDocument))
+			}
 		})
 	}
 }

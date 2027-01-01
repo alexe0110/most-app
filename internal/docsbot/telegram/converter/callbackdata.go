@@ -38,8 +38,8 @@ func parseCallback(data string) (callbackData, bool) {
 // buttonData is the data of a button, the inverse of parseCallback.
 func buttonData(action, token string) string { return CallbackPrefix + action + ":" + token }
 
-// AlbumCB is the data of the "one PDF" button of an album; token comes from
-// RegisterAlbum.
+// AlbumCB is the data of the "one PDF" button of an album; token is that of its
+// AlbumOffer.
 func AlbumCB(token string) string { return buttonData(actAlbum, token) }
 
 // ownsCallback matches the button that works.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -23,7 +22,7 @@ func (d *docs) onReminder(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	if card.Reminder == nil {
-		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
+		d.ask(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
 		return
 	}
 	text, kb := renderReminder(card)
@@ -35,7 +34,7 @@ func (d *docs) onReminderDate(ctx context.Context, b *bot.Bot, p press) {
 	if p.data.docID == "" || !p.hasMsg {
 		return
 	}
-	d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
+	d.ask(ctx, b, p.tgUser, expiryEntry(p), d.expiryPrompt())
 }
 
 // onReminderLeads offers the leads for the date in the button.
@@ -64,7 +63,7 @@ func (d *docs) onReminderSet(ctx context.Context, b *bot.Bot, p press) {
 	case errors.Is(err, docsbot.ErrLeadUnavailable):
 		d.showLeads(ctx, b, p.tgUser, expiryEntry(p), date, textReminderLeadGone)
 	case hint != "":
-		d.askExpiry(ctx, b, p.tgUser, expiryEntry(p), hint)
+		d.ask(ctx, b, p.tgUser, expiryEntry(p), hint)
 	case err != nil:
 		d.fail(ctx, b, p.chatID, "set reminder", err)
 	default:
@@ -108,12 +107,10 @@ func (d *docs) onUpcoming(ctx context.Context, b *bot.Bot, p press) {
 // rename, then the prompt message offers the leads, or tells what was wrong
 // and keeps waiting.
 func (d *docs) applyExpiry(ctx context.Context, b *bot.Bot, e renameEntry, m *models.Message) {
-	// Cosmetic: a failure (too old, no right) is no reason to refuse the date.
-	out := d.out(b)
-	out.LogFailure(ctx, slog.LevelWarn, "delete user message", out.TryDelete(ctx, m.Chat.ID, m.ID))
+	d.dropAnswer(ctx, b, m)
 	date, err := d.svc.ParseExpiry(m.Text)
 	if hint := d.expiryHint(err); hint != "" {
-		d.askExpiry(ctx, b, m.From.ID, e, hint)
+		d.ask(ctx, b, m.From.ID, e, hint)
 		return
 	}
 	d.showLeads(ctx, b, m.From.ID, e, date, "")
@@ -128,7 +125,7 @@ func (d *docs) showLeads(ctx context.Context, b *bot.Bot, tgUser int64, e rename
 		if hint == "" {
 			hint = textExpiryPast
 		}
-		d.askExpiry(ctx, b, tgUser, e, hint)
+		d.ask(ctx, b, tgUser, e, hint)
 		return
 	}
 	text, kb := renderLeads(e.id, date, opts)
@@ -136,13 +133,6 @@ func (d *docs) showLeads(ctx context.Context, b *bot.Bot, tgUser int64, e rename
 		text = note + "\n\n" + text
 	}
 	d.out(b).Edit(ctx, e.chat, e.msg, text, kb)
-}
-
-// askExpiry arms the date prompt and shows text in the prompt message, with
-// «Отмена» back to the card. Typing the date is the next text message.
-func (d *docs) askExpiry(ctx context.Context, b *bot.Bot, tgUser int64, e renameEntry, text string) {
-	d.renames.Set(tgUser, e)
-	d.out(b).Edit(ctx, e.chat, e.msg, text, renameCancelKeyboard(e.id))
 }
 
 // expiryEntry is the date prompt on the pressed message for its document.

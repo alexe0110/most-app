@@ -114,22 +114,26 @@ func (d *docs) flushAlbum(ctx context.Context, b *bot.Bot, st albumState) {
 	slices.SortStableFunc(st.fresh, func(a, b albumFile) int { return a.msgID - b.msgID })
 	d.titleAlbum(ctx, st)
 	pending, known := d.albumPending(ctx, st)
+	offered := known && d.offersPDF(st, pending)
 	var question string
 	var kb *models.InlineKeyboardMarkup
 	switch {
-	case known && d.offersPDF(st, pending):
+	case offered:
 		question = textAlbumChoice
 		if st.dups > 0 {
 			question = textAlbumChoiceNew
 		}
-		kb = d.offerPDF(st, docCB(actGroupPick, pending[0].ID))
 	case len(pending) > 0:
 		question = albumQuestion(pending)
 		kb = categoryKeyboard(actCategoryGroup, pending[0].ID)
 	case st.failed > 0:
 		kb = d.problemKeyboard("receive_document") // as for a single file
 	}
-	if text := albumText(st, pending, question); text != "" {
+	text := albumText(st, pending, question)
+	if offered {
+		kb = d.offerPDF(st, pending[0].ID, text)
+	}
+	if text != "" {
 		d.out(b).Send(ctx, st.chatID, text, kb)
 	}
 	if text, ok := rejectionText(st.reject); ok {
@@ -239,14 +243,16 @@ func (st albumState) broughtAll(pending []docsbot.Document) bool {
 }
 
 // offerPDF remembers the album for the "one PDF" button and returns the keyboard of
-// the choice; each is the data of its other button.
-func (d *docs) offerPDF(st albumState, each string) *models.InlineKeyboardMarkup {
+// the choice; photo is any of the album, question the message (HTML) the keyboard is for.
+func (d *docs) offerPDF(st albumState, photo docsbot.DocumentID, question string) *models.InlineKeyboardMarkup {
 	images := make([]converter.AlbumImage, len(st.fresh))
 	for i, f := range st.fresh {
 		images[i] = converter.AlbumImage{MsgID: f.msgID, FileID: f.doc.TgFileID, Size: f.doc.FileSize, DocumentID: f.doc.ID}
 	}
+	token := tg.NewToken()
 	return d.albumPDFs.RegisterAlbum(converter.AlbumOffer{
-		User: st.user, TgUser: st.tgUser, Group: st.group, Caption: st.caption, Images: images, Each: each,
+		Token: token, User: st.user, TgUser: st.tgUser, Group: st.group, Caption: st.caption, Images: images,
+		Question: question, Naming: docCB(actPDFName, photo, token), Each: docCB(actGroupPick, photo),
 	})
 }
 

@@ -54,6 +54,8 @@ func callbackCases() []struct {
 		{"ga", "d:ga:" + string(uuidDoc) + ":" + slug, d(actCategoryGroup, uuidDoc, slug)},
 		{"sc", "d:sc:" + string(uuidDoc) + ":" + slug, d(actSetCategory, uuidDoc, slug)},
 		{"gpk", "d:gpk:" + string(uuidDoc), d(actGroupPick, uuidDoc)},
+		{"pn", "d:pn:" + string(uuidDoc) + ":0123456789abcdef", d(actPDFName, uuidDoc, "0123456789abcdef")},
+		{"pnc", "d:pnc:" + string(uuidDoc) + ":0123456789abcdef", d(actPDFNameCancel, uuidDoc, "0123456789abcdef")},
 		{"m", "d:m:" + string(uuidDoc), d(actMore, uuidDoc)},
 		{"cp", "d:cp:" + string(uuidDoc), d(actCopy, uuidDoc)},
 		{"cp from the card", "d:cp:" + string(uuidDoc) + ":c", d(actCopy, uuidDoc, "c")},

@@ -87,10 +87,14 @@ func categoryKeyboard(action string, id docsbot.DocumentID) *models.InlineKeyboa
 	return &models.InlineKeyboardMarkup{InlineKeyboard: append(rows, pairRows(categories)...)}
 }
 
-// renameCancelKeyboard is the single "Отмена" button under the rename prompt.
-func renameCancelKeyboard(id docsbot.DocumentID) *models.InlineKeyboardMarkup {
+// promptCancelKeyboard is the single "Отмена" button under a text prompt.
+func promptCancelKeyboard(e renameEntry) *models.InlineKeyboardMarkup {
+	data := docCB(actRenameCancel, e.id)
+	if e.album != "" {
+		data = docCB(actPDFNameCancel, e.id, e.album)
+	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: btnCancel, CallbackData: docCB(actRenameCancel, id)},
+		{Text: btnCancel, CallbackData: data},
 	}}}
 }
 

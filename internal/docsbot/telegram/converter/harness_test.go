@@ -75,6 +75,9 @@ type convHarness struct {
 	// onEdit, when set, is called with the reply markup of every editMessageText before
 	// it is answered.
 	onEdit func(markup string)
+	// onAnswer, when set, is called when a button press is answered: the work of the
+	// press has not begun yet.
+	onAnswer func()
 	// events is the order of sends ("send:<text>"), edits ("edit:<id>:<text>") and
 	// deletions ("del:<id>").
 	events []string
@@ -192,6 +195,9 @@ func newConvHarness(t testing.TB, opts ...telegram.Option) *convHarness {
 			writeJSON(w, fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, id))
 			return
 		default: // answerCallbackQuery, etc.
+			if h.onAnswer != nil && strings.HasSuffix(path, "/answerCallbackQuery") {
+				h.onAnswer()
+			}
 			writeJSON(w, `{"ok":true,"result":{}}`)
 		}
 	}))

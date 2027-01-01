@@ -12,7 +12,6 @@ import (
 // Texts shared with the external tests: they assert on the same constants the bot
 // renders, so a rewording does not break them.
 const (
-	TextAlbumOld       = textAlbumOld
 	TextDownloadFailed = textDownloadFailed
 	TextPDFForward     = textPDFForward
 	TextPDFNotSaved    = textPDFNotSaved

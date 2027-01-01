@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexe0110/most-app/internal/docsbot"
+	"github.com/alexe0110/most-app/internal/docsbot/docsbottest"
+	"github.com/alexe0110/most-app/internal/platform/fileop"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -66,6 +68,7 @@ func TestTokenMap_concurrent(_ *testing.T) {
 	wg.Wait()
 }
 
+// A name given at the same time does not bring a taken album back.
 func TestTokenMap_singleWinnerOnConcurrentTake(t *testing.T) {
 	t.Parallel()
 	s := newTokenMap[convAlbum](time.Now)
@@ -78,6 +81,7 @@ func TestTokenMap_singleWinnerOnConcurrentTake(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			s.update("t", 1, func(a convAlbum) (convAlbum, bool) { a.title = "Маршрут"; return a, true })
 			if _, ok := s.take("t", 1); ok {
 				mu.Lock()
 				wins++
@@ -166,6 +170,37 @@ func TestTokenMap_ownership(t *testing.T) {
 		_, ok = s.peek("c", 2)
 		require.True(t, ok)
 	})
+	t.Run("an update is the owner's and renews the life", func(t *testing.T) {
+		rename := func(a convAlbum) (convAlbum, bool) { a.title = "Маршрут"; return a, a.user == "u1" }
+		s.put("u", 1, convAlbum{user: "u1"})
+		s.put("other", 1, convAlbum{user: "u2"})
+		now = now.Add(tokenTTL - time.Second)
+		_, ok := s.update("u", 2, rename)
+		require.False(t, ok, "foreign")
+		_, ok = s.update("other", 1, rename)
+		require.False(t, ok, "refused")
+		_, ok = s.update("unknown", 1, rename)
+		require.False(t, ok)
+		a, _ := s.peek("u", 1)
+		require.Empty(t, a.title)
+
+		a, ok = s.update("u", 1, rename)
+		require.True(t, ok)
+		require.Equal(t, "Маршрут", a.title)
+		now = now.Add(tokenTTL - time.Second)
+		_, ok = s.peek("other", 1)
+		require.False(t, ok, "a refused update does not renew")
+		a, ok = s.take("u", 1)
+		require.True(t, ok, "still the same owner's")
+		require.Equal(t, "Маршрут", a.title)
+
+		_, ok = s.update("u", 1, rename)
+		require.False(t, ok, "a taken token does not come back")
+		s.put("u", 1, convAlbum{user: "u1"})
+		now = now.Add(tokenTTL + time.Second)
+		_, ok = s.update("u", 1, rename)
+		require.False(t, ok, "nor does an expired one")
+	})
 	t.Run("an expired token is gone for the owner too", func(t *testing.T) {
 		s.put("d", 1, convAlbum{})
 		now = now.Add(tokenTTL + time.Second)
@@ -227,4 +262,74 @@ func TestStores_areBoundedByTTLAndCap(t *testing.T) {
 	require.Equal(t, tg.MaxStoreEntries, c.albums.m.Limit())
 	require.Equal(t, docsbot.PendingTTL, c.links.TTL())
 	require.Equal(t, tg.MaxStoreEntries, c.links.Limit())
+}
+
+// A name is asked for and taken only from the user whose album it is, and only while
+// there is no PDF; none is taken before it is asked for. The choice can be shown again
+// for as long as the album is remembered.
+func TestAlbumRef(t *testing.T) {
+	t.Parallel()
+	svc, _ := docsbottest.NewDeps(docsbottest.FakeStorage{})
+	owner := AlbumRef{Token: "t", User: "u1", TgUser: 1}
+	tests := []struct {
+		name           string
+		ref            AlbumRef
+		album          convAlbum
+		title, refusal string
+		choice         bool
+	}{
+		{"an album with a caption", owner, convAlbum{title: "Отпуск"}, "Отпуск", "", true},
+		{"another Telegram user", AlbumRef{Token: "t", User: "u1", TgUser: 2}, convAlbum{asked: true}, "", TextAlbumOld, false},
+		{"another account", AlbumRef{Token: "t", User: "u2", TgUser: 1}, convAlbum{asked: true}, "", TextAlbumOld, false},
+		{"another album", AlbumRef{Token: "t2", User: "u1", TgUser: 1}, convAlbum{asked: true}, "", TextAlbumOld, false},
+		{"the PDF is in the chat", owner, convAlbum{asked: true, pdf: docsbot.IncomingFile{FileID: "f"}}, "", TextAlbumOld, true},
+		{"photos over the limit", owner, convAlbum{images: []AlbumImage{{Size: fileop.MaxPhotosBytes}, {Size: 1}}}, "", tooBigText(), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := New(Deps{Log: slog.New(slog.DiscardHandler), Svc: svc})
+			tt.album.user, tt.album.question = "u1", "<b>?</b>"
+			c.albums.put("t", 1, tt.album)
+			takesNoName := func() {
+				require.False(t, c.AwaitsName(tt.ref))
+				c.BuildNamed(t.Context(), nil, tt.ref, "Маршрут") // does nothing: there is no bot to use
+				album, kept := c.albums.peek("t", 1)
+				require.True(t, kept)
+				require.Equal(t, tt.album.title, album.title)
+			}
+
+			takesNoName()
+			title, refusal := c.ProposedTitle(tt.ref)
+			require.Equal(t, []string{tt.title, tt.refusal}, []string{title, refusal})
+			question, kb, ok := c.Choice(tt.ref)
+			require.Equal(t, tt.choice, ok)
+			if ok {
+				require.Equal(t, "<b>?</b>", question)
+				require.Equal(t, tt.album.choiceKeyboard("t"), kb)
+			}
+			if refusal != "" {
+				takesNoName()
+				return
+			}
+			require.True(t, c.AwaitsName(tt.ref))
+		})
+	}
+}
+
+// The prompt for a name lives on past the time the album had left when it was shown.
+func TestProposedTitle_keepsTheAlbumForThePrompt(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	svc, _ := docsbottest.NewDeps(docsbottest.FakeStorage{})
+	c := New(Deps{Log: slog.New(slog.DiscardHandler), Svc: svc})
+	c.albums = newTokenMap[convAlbum](func() time.Time { return now })
+	c.albums.put("t", 1, convAlbum{user: "u1"})
+	now = now.Add(tokenTTL - time.Second)
+
+	_, refusal := c.ProposedTitle(AlbumRef{Token: "t", User: "u1", TgUser: 1})
+
+	require.Empty(t, refusal)
+	now = now.Add(tokenTTL)
+	_, _, ok := c.Choice(AlbumRef{Token: "t", User: "u1", TgUser: 1})
+	require.True(t, ok)
 }

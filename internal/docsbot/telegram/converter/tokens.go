@@ -40,6 +40,19 @@ func (s *tokenMap[V]) take(token string, owner int64) (V, bool) {
 	return e.v, ok
 }
 
+// update changes the owner's value in place, renewing its TTL; change may refuse it, see
+// tg.TTLMap.Update. A value taken by now, expired or of another owner reports false.
+func (s *tokenMap[V]) update(token string, owner int64, change func(V) (V, bool)) (V, bool) {
+	e, ok := s.m.Update(token, func(e owned[V]) (owned[V], bool) {
+		if e.owner != owner {
+			return e, false
+		}
+		v, ok := change(e.v)
+		return owned[V]{owner: owner, v: v}, ok
+	})
+	return e.v, ok
+}
+
 // peek returns the owner's value without removing it.
 func (s *tokenMap[V]) peek(token string, owner int64) (V, bool) {
 	e, ok := s.m.Get(token)

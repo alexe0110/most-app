@@ -77,22 +77,31 @@ func lastChoice(t *testing.T, h *convHarness) string {
 }
 
 // The delivered PDF is a new document that asks for its category like any other. It is
-// named after the caption of the album. The photos wait on, and can still be saved one
-// by one.
+// uploaded once, under the name the user gave or the caption of the album. The photos
+// wait on, and can still be saved one by one.
 func TestPDF_asksForACategoryAtOnce(t *testing.T) {
 	t.Parallel()
-	tests := []struct{ name, caption, title, file string }{
-		{"no caption", "", `^Скан \d{2}\.\d{2}\.\d{4}$`, `^Скан \d{2}\.\d{2}\.\d{4}\.pdf$`},
-		{"a caption", "  Договор аренды\nи акт к нему", `^Договор аренды$`, `^Договор аренды\.pdf$`},
+	tests := []struct{ name, caption, typed, title, file string }{
+		{"no caption", "", "", `^Скан \d{2}\.\d{2}\.\d{4}$`, `^Скан \d{2}\.\d{2}\.\d{4}\.pdf$`},
+		{"a caption", "  Договор аренды\nи акт к нему", "", `^Договор аренды$`, `^Договор аренды\.pdf$`},
+		{"a name", "", "Маршрут", `^Маршрут$`, `^Маршрут\.pdf$`},
+		{"a name with the extension", "", "Маршрут.PDF", `^Маршрут$`, `^Маршрут\.pdf$`},
+		{"a name instead of the caption", "Договор аренды", "  Рейс\u200b 1/2 ", `^Рейс 1/2$`, `^Рейс 1_2\.pdf$`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h, press := offeredAlbum(t, tt.caption)
 
-			press()
+			if tt.typed == "" {
+				press()
+			} else {
+				nameAlbum(t, h, tt.typed)
+			}
 
 			require.Len(t, h.docs, 1)
+			require.Equal(t, []string{"img01", "img02"}, h.downloads)
+			require.Equal(t, 1, converted(h))
 			require.Regexp(t, tt.file, h.docs[0].filename)
 			require.Empty(t, h.docMarkups[0], "no buttons under the file")
 			pdf := storedPDF(t, h)
@@ -106,6 +115,7 @@ func TestPDF_asksForACategoryAtOnce(t *testing.T) {
 			require.Contains(t, lastChoice(t, h), converter.TextPDFReady)
 			require.Contains(t, lastChoice(t, h), "d:gpk:")
 			require.NotContains(t, lastChoice(t, h), "conv:alb:")
+			require.NotContains(t, lastChoice(t, h), "d:pn:")
 		})
 	}
 }
@@ -289,6 +299,7 @@ func TestPDF_notStored(t *testing.T) {
 			require.Contains(t, lastChoice(t, h), fmt.Sprintf(converter.TextPDFNotSaved, converter.BtnAlbumPDF))
 			require.Contains(t, lastChoice(t, h), "conv:alb:")
 			require.Contains(t, lastChoice(t, h), "d:gpk:")
+			require.NotContains(t, lastChoice(t, h), "d:pn:", "the file in the chat has its name")
 			require.Equal(t, tt.fail, strings.Contains(lastChoice(t, h), "d:fb:e:convert_save:"))
 			require.Len(t, h.repo.Docs, before)
 			require.Equal(t, 2, photosLeft(h)[docsbot.StatusPending])

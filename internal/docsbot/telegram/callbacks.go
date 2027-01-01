@@ -22,6 +22,8 @@ const (
 	actCategory       = "cat" // pick a category for a new document
 	actCategoryGroup  = "ga"  // pick a category for a whole album: d:ga:<docID>:<slug>
 	actGroupPick      = "gpk" // album choice -> category picker: d:gpk:<docID>
+	actPDFName        = "pn"  // ask for the name of an album's PDF: d:pn:<docID>:<token>, docID is any photo
+	actPDFNameCancel  = "pnc" // back to the album choice: d:pnc:<docID>:<token>
 	actSetCategory    = "sc"  // change an existing document's category
 	actChangeCat      = "chc" // show the category picker for a card
 	actCardBack       = "cb"  // back to the card from a screen in its place: d:cb:<docID>
@@ -86,8 +88,9 @@ type callbackData struct {
 // document id; for every other action it is the first argument.
 func carriesDocID(action string) bool {
 	switch action {
-	case actCategory, actCategoryGroup, actGroupPick, actSetCategory, actChangeCat, actCardBack, actSend,
-		actMore, actCopy, actRename, actRenameCancel, actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
+	case actCategory, actCategoryGroup, actGroupPick, actPDFName, actPDFNameCancel,
+		actSetCategory, actChangeCat, actCardBack, actSend, actMore, actCopy, actRename, actRenameCancel,
+		actDeleteAsk, actDeleteYes, actDeleteNo, actOpenCard,
 		actRetry, actRetrySync, actExportMore, actCheckCopies,
 		actReminder, actReminderDate, actReminderLeads, actReminderSet, actReminderDelete:
 		return true

@@ -15,7 +15,11 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
-var albumToken = regexp.MustCompile(`conv:alb:([0-9a-f]+)`)
+// The data of the buttons of an offered album that make its PDF and ask for its name.
+var (
+	albumToken  = regexp.MustCompile(`conv:alb:([0-9a-f]+)`)
+	albumNaming = regexp.MustCompile(`d:pn:[^"]+`)
+)
 
 // albumImageUpdate is album photo n (message id n), sent as part of album "alb".
 func albumImageUpdate(n, size int) *models.Update {
@@ -148,6 +152,7 @@ func onOffer(data string) *models.Update {
 	return u
 }
 
+// Neither button starts what will not end in a PDF.
 func TestConvertAlbum_tooBigRefused(t *testing.T) {
 	t.Parallel()
 	h, ft := albumHarness(t)
@@ -156,14 +161,16 @@ func TestConvertAlbum_tooBigRefused(t *testing.T) {
 		h.bot.ProcessUpdate(ctx, albumImageUpdate(n, 11<<20))
 	}
 	ft.Fire()
-	tok := albumToken.FindStringSubmatch(h.albumMarkup())
-	require.NotNil(t, tok)
 
-	h.bot.ProcessUpdate(ctx, callbackUpdate("conv:alb:"+tok[1]))
+	for i, button := range []*regexp.Regexp{albumToken, albumNaming} {
+		h.bot.ProcessUpdate(ctx, callbackOn(button.FindString(h.albumMarkup()), 5))
+		require.Len(t, h.texts, i+2, "told in a message of its own")
+		require.Contains(t, h.lastText(), "20\u00a0МБ")
+	}
 
+	require.Empty(t, h.editMarkups, "the buttons stay")
 	require.Empty(t, h.docs)
 	require.Empty(t, h.downloads, "limits are checked before downloading")
-	require.Contains(t, h.lastText(), "20\u00a0МБ")
 	require.Len(t, h.repo.Docs, 2, "photos stay pending to save one by one")
 }
 
@@ -219,11 +226,15 @@ func TestConvertAlbum_tokenBelongsToTheTelegramUserWhoSentIt(t *testing.T) {
 	tok := albumToken.FindStringSubmatch(h.albumMarkup())
 	require.NotNil(t, tok)
 
-	stranger := callbackUpdate("conv:alb:" + tok[1])
-	stranger.CallbackQuery.From.ID = testUser + 1
-	h.bot.ProcessUpdate(ctx, stranger)
+	for i, data := range []string{tok[0], albumNaming.FindString(h.albumMarkup())} {
+		stranger := callbackUpdate(data)
+		stranger.CallbackQuery.From.ID = testUser + 1
+		h.bot.ProcessUpdate(ctx, stranger)
 
-	require.Contains(t, h.lastText(), "уже не работает", "a stranger's press is a stale one")
+		require.Len(t, h.texts, i+2)
+		require.Contains(t, h.lastText(), "уже не работает", "a stranger's press is a stale one")
+	}
+	require.Empty(t, h.editMarkups, "a stranger is not asked for a name")
 	require.Empty(t, h.downloads, "nothing was fetched for a stranger")
 	require.Empty(t, h.docs)
 

@@ -67,7 +67,7 @@ func (c *Converter) savePDF(ctx context.Context, b *bot.Bot, run albumRun) {
 		return
 	}
 	rep, err := c.svc.Receive(ctx, run.album.pdf)
-	notSaved, choice := fmt.Sprintf(textPDFNotSaved, BtnAlbumPDF), choiceKeyboard(run.data.token, run.album.each)
+	notSaved, choice := fmt.Sprintf(textPDFNotSaved, BtnAlbumPDF), run.album.choiceKeyboard(run.data.token)
 	if err != nil {
 		c.log.ErrorContext(ctx, "save album pdf", "err", err, "user_id", run.user)
 		c.offerAgain(ctx, b, run, notSaved, c.reportable(choice, scenarioSave))

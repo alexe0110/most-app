@@ -98,6 +98,7 @@ const (
 	TextFoundMore            = textFoundMore
 	TextFoundRange           = textFoundRange
 	TextGone                 = textGone
+	TextPDFNamePrompt        = textPDFNamePrompt
 	TextRenamePrompt         = textRenamePrompt
 	TextSettingsTotal        = textSettingsTotal
 	TextStatusProgress       = textStatusProgress

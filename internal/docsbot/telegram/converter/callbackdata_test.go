@@ -7,6 +7,7 @@ import (
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexe0110/most-app/internal/docsbot"
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
@@ -46,24 +47,38 @@ func TestParseCallback(t *testing.T) {
 	require.False(t, ownsCallback(&models.Update{}))
 }
 
-// The choice is the converter's button over the one its caller handles. The first one
-// goes once the PDF is in the chat. The data fits Telegram's limit.
+// The choice is the converter's button over the ones its caller handles. The name is
+// offered until the PDF is in the chat. The data fits Telegram's limit.
 func TestChoiceKeyboard(t *testing.T) {
 	t.Parallel()
-	const each = "d:gpk:0190b3a0-0000-7000-8000-000000000000"
 	token := tg.NewToken()
+	pdf := models.InlineKeyboardButton{Text: "Собрать в один PDF", CallbackData: "conv:alb:" + token}
+	name := models.InlineKeyboardButton{Text: "Задать имя PDF", CallbackData: "d:pn:0190b3a0-0000-7000-8000-000000000000:" + token}
+	each := models.InlineKeyboardButton{Text: "Сохранить по отдельности", CallbackData: "d:gpk:0190b3a0-0000-7000-8000-000000000000"}
+	tests := []struct {
+		name  string
+		album convAlbum
+		want  []models.InlineKeyboardButton
+	}{
+		{"a new album", convAlbum{naming: name.CallbackData, each: each.CallbackData}, []models.InlineKeyboardButton{pdf, name, each}},
+		{"nobody to ask for the name", convAlbum{each: each.CallbackData}, []models.InlineKeyboardButton{pdf, each}},
+		{"the PDF is in the chat", convAlbum{naming: name.CallbackData, each: each.CallbackData, pdf: docsbot.IncomingFile{FileID: "f"}},
+			[]models.InlineKeyboardButton{pdf, each}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kb := tt.album.choiceKeyboard(token)
 
-	kb := choiceKeyboard(token, each)
-
-	require.Len(t, kb.InlineKeyboard, 2)
-	require.Equal(t, kb.InlineKeyboard[1:], eachKeyboard(each).InlineKeyboard)
-	for i, want := range []string{"conv:alb:" + token, each} {
-		row := kb.InlineKeyboard[i]
-		require.Len(t, row, 1, "one button per row")
-		require.LessOrEqual(t, utf8.RuneCountInString(row[0].Text), 25, row[0].Text)
-		require.Equal(t, want, row[0].CallbackData)
-		require.LessOrEqual(t, len(want), 64, want)
-		require.Equal(t, i == 0, ownsCallback(&models.Update{CallbackQuery: &models.CallbackQuery{Data: want}}), want)
+			var got []models.InlineKeyboardButton
+			for _, row := range kb.InlineKeyboard {
+				require.Len(t, row, 1, "one button per row")
+				require.LessOrEqual(t, utf8.RuneCountInString(row[0].Text), 25, row[0].Text)
+				require.LessOrEqual(t, len(row[0].CallbackData), 64, row[0].CallbackData)
+				require.Equal(t, row[0] == pdf, ownsCallback(&models.Update{CallbackQuery: &models.CallbackQuery{Data: row[0].CallbackData}}))
+				got = append(got, row...)
+			}
+			require.Equal(t, tt.want, got)
+		})
 	}
 }
 
