@@ -110,6 +110,8 @@ const (
 	textAlreadySaved  = "Уже есть в твоих документах."                      // heads the card of a file sent again
 
 	textRenamePrompt = "<b>Сейчас — «%s». Пришли новое название. Можно до %d\u00A0символов.</b>" // title, docsbot.MaxTitleRunes
+	// textRenameFileName follows the prompt for a file; a photo has no name of its own.
+	textRenameFileName = "В Telegram имя самого файла останется прежним."
 	// textChangeCategory follows the title while the category picker replaces the card.
 	textChangeCategory = "В какую категорию перенести?"
 	textRenameEmpty    = "Название пустое. Пришли новое название или нажми «Отмена»."

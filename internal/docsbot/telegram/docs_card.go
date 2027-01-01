@@ -158,6 +158,9 @@ func (d *docs) onRenamePrompt(ctx context.Context, b *bot.Bot, p press) {
 		return
 	}
 	prompt := fmt.Sprintf(textRenamePrompt, html.EscapeString(card.Doc.Title), docsbot.MaxTitleRunes)
+	if card.Doc.Kind == docsbot.KindDocument {
+		prompt += "\n\n" + textRenameFileName
+	}
 	d.ask(ctx, b, p.tgUser, renameEntry{id: id, chat: p.chatID, msg: p.msgID}, prompt)
 }
 

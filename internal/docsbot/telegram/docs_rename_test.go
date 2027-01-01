@@ -16,6 +16,11 @@ import (
 	"github.com/alexe0110/most-app/internal/platform/tg"
 )
 
+// fileRenamePrompt is the prompt to rename a file, which also tells what stays.
+func fileRenamePrompt(title string) string {
+	return fmt.Sprintf(telegram.TextRenamePrompt, title, docsbot.MaxTitleRunes) + "\n\n" + telegram.TextRenameFileName
+}
+
 // A status message card can be renamed. The rename ends in the status rendering, so the
 // retry row stays, both after «Отмена» and after a successful rename.
 func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
@@ -30,7 +35,7 @@ func TestRename_onStatusCardKeepsStatusRendering(t *testing.T) {
 			repo.Docs[id] = d
 
 			b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rn:"+string(id)))
-			require.Equal(t, fmt.Sprintf(telegram.TextRenamePrompt, "file0.pdf", docsbot.MaxTitleRunes), sent.edits[len(sent.edits)-1])
+			require.Equal(t, fileRenamePrompt("file0.pdf"), sent.edits[len(sent.edits)-1])
 
 			if finish == "cancel" {
 				b.ProcessUpdate(ctx, dataCallbackMsg(11, "d:rnc:"+string(id)))
@@ -75,27 +80,41 @@ func TestRename_statusRedrawEndsThePrompt(t *testing.T) {
 	require.True(t, has(texts, "Ничего не нашёл"), "answered as a search: %q", texts)
 }
 
+// Only a file has a name of its own that the prompt has to tell about.
 func TestRename_editsCardInPlace(t *testing.T) {
-	b, sent, repo := newBot(t)
-	ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
-	doc := seedPassport(repo, "Старое", "u1")
-	b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":l:"+string(docsbot.CatPassport)+":1"))
+	tests := []struct {
+		kind   docsbot.Kind
+		prompt string
+	}{
+		{docsbot.KindDocument, fileRenamePrompt("Старое")},
+		{docsbot.KindPhoto, fmt.Sprintf(telegram.TextRenamePrompt, "Старое", docsbot.MaxTitleRunes)},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.kind), func(t *testing.T) {
+			b, sent, repo := newBot(t)
+			ctx := tg.ContextWithUserID(t.Context(), docsbottest.TestUserID)
+			doc := seedPassport(repo, "Старое", "u1")
+			doc.Kind = tt.kind
+			repo.Docs[doc.ID] = doc
+			b.ProcessUpdate(ctx, dataCallback("d:oc:"+string(doc.ID)+":l:"+string(docsbot.CatPassport)+":1"))
 
-	b.ProcessUpdate(ctx, dataCallback("d:rn:"+string(doc.ID)))
+			b.ProcessUpdate(ctx, dataCallback("d:rn:"+string(doc.ID)))
 
-	prompt := sent.edits[len(sent.edits)-1]
-	require.Equal(t, fmt.Sprintf(telegram.TextRenamePrompt, "Старое", docsbot.MaxTitleRunes), prompt, "the card message turns into the prompt")
-	require.Equal(t, "d:rnc:"+string(doc.ID), cancelData(t, sent.editMarkups[len(sent.editMarkups)-1]))
-	require.Empty(t, sent.texts, "no separate prompt message, no force reply")
+			require.Equal(t, tt.prompt, last(sent.edits), "the card message turns into the prompt")
+			require.Equal(t, "d:rnc:"+string(doc.ID), cancelData(t, last(sent.editMarkups)))
+			require.Empty(t, sent.texts, "no separate prompt message, no force reply")
 
-	b.ProcessUpdate(ctx, textUpdateID(55, "Новое имя"))
+			b.ProcessUpdate(ctx, textUpdateID(55, "Новое имя"))
 
-	require.Empty(t, sent.texts, "no new message at all")
-	require.Equal(t, "Новое имя", repo.Docs[doc.ID].Title)
-	require.Equal(t, []int{55}, sent.deleteIDs, "the user's message is removed")
-	require.Equal(t, 7, sent.editIDs[len(sent.editIDs)-1], "the same message is edited")
-	require.Contains(t, sent.edits[len(sent.edits)-1], "Новое имя")
-	require.True(t, has(sent.editMarkups, "d:lc:"+string(docsbot.CatPassport)+":1"), "origin kept: %q", sent.editMarkups)
+			require.Empty(t, sent.texts, "no new message at all")
+			require.Equal(t, "Новое имя", repo.Docs[doc.ID].Title)
+			require.Equal(t, []int{55}, sent.deleteIDs, "the user's message is removed")
+			require.Equal(t, 7, sent.editIDs[len(sent.editIDs)-1], "the same message is edited")
+			require.Contains(t, last(sent.edits), "Новое имя")
+			require.NotContains(t, last(sent.edits), telegram.TextRenameFileName, "the prompt has told it")
+			require.True(t, has(sent.editMarkups, "d:lc:"+string(docsbot.CatPassport)+":1"), "origin kept: %q", sent.editMarkups)
+		})
+	}
 }
 
 // cancelData extracts the callback data of the only button of a prompt keyboard.
@@ -128,6 +147,7 @@ func TestRename_invalidTitleKeepsWaiting(t *testing.T) {
 			b.ProcessUpdate(ctx, textUpdateID(55, tt.text))
 
 			require.Contains(t, sent.edits[len(sent.edits)-1], tt.wantHint, "hint in the same message")
+			require.NotContains(t, last(sent.edits), telegram.TextRenameFileName, "the prompt has told it")
 			require.Equal(t, 7, sent.editIDs[len(sent.editIDs)-1])
 			require.Equal(t, "d:rnc:"+string(doc.ID), cancelData(t, sent.editMarkups[len(sent.editMarkups)-1]))
 			require.Empty(t, sent.texts)
@@ -224,7 +244,7 @@ func TestRename_newPromptRestoresPreviousCard(t *testing.T) {
 
 	require.Equal(t, []int{7, 9}, sent.editIDs)
 	require.Contains(t, sent.edits[0], "Первое", "the first message is a card again")
-	require.Equal(t, fmt.Sprintf(telegram.TextRenamePrompt, "Второе", docsbot.MaxTitleRunes), sent.edits[1])
+	require.Equal(t, fileRenamePrompt("Второе"), sent.edits[1])
 	b.ProcessUpdate(ctx, textUpdateID(63, "Новое для второго"))
 	require.Equal(t, "Новое для второго", repo.Docs[c.ID].Title)
 	require.Equal(t, "Первое", repo.Docs[a.ID].Title)
