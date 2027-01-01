@@ -63,7 +63,7 @@ func TestPDFName_promptAndCancel(t *testing.T) {
 			cancel := cancelData(t, e.sent.editMarkups[0])
 			require.Equal(t, pdfNameCancelData(e.sent), cancel)
 
-			e.send(dataCallback(cancel))
+			e.send(onPicker(dataCallback(cancel)))
 			require.Equal(t, e.texts(), e.sent.edits[1:], "the question as it was sent")
 			require.Equal(t, e.sent.markups, e.sent.editMarkups[1:], "with its buttons")
 			require.Equal(t, []int{7, 7}, e.sent.editIDs)
@@ -217,18 +217,19 @@ func TestPDFName_anotherPerson(t *testing.T) {
 	require.Equal(t, working, e.sent.edits[1])
 }
 
-// The album is forgotten while the prompt waits. A text is a search then, and the prompt
-// keeps its «Отмена». That one, like any other action, leaves a way to save the photos
-// one by one.
+// The album is forgotten while the prompt waits. A text is a search then, and neither it
+// nor any other action touches the prompt. Its «Отмена» still works: it leaves a way to
+// save the photos one by one.
 func TestPDFName_albumForgotten(t *testing.T) {
 	tests := []struct {
-		name, text string
-		next       *models.Update // nil is «Отмена»
+		name string
+		next *models.Update
+		says string // in a message of its own
 	}{
-		{"a name, then «Отмена»", "Маршрут", nil},
-		{"an unusable name, then «Отмена»", ".pdf", nil},
-		{"a command", "", commandUpdate("list")},
-		{"a button of another message", "", dataCallbackMsg(8, "d:lb")},
+		{"a name", textUpdateID(56, "Маршрут"), "Ничего не нашёл"},
+		{"an unusable name", textUpdateID(56, ".pdf"), "Ничего не нашёл"},
+		{"a command", commandUpdate("list"), "Пока нет документов"},
+		{"a button of another message", dataCallbackMsg(8, "d:lb"), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -241,25 +242,22 @@ func TestPDFName_albumForgotten(t *testing.T) {
 			}
 			ft.Fire()
 			asking.ProcessUpdate(ctx, dataCallback(pdfNameData(sent)))
-			photo, next := strings.Split(pdfNameData(sent), ":")[2], tt.next
-			if next == nil {
-				next = onPicker(dataCallback(pdfNameCancelData(sent)))
-			}
+			photo, cancel := strings.Split(pdfNameData(sent), ":")[2], onPicker(dataCallback(pdfNameCancelData(sent)))
 			// The same prompts, and a converter that has never seen the album.
 			b, sent, _ := newBotOpts(t, slog.New(slog.DiscardHandler), docsbottest.FakeStorage{}, telegram.WithRenames(prompts))
 
-			if tt.text != "" {
-				b.ProcessUpdate(ctx, textUpdateID(56, tt.text))
-				require.Contains(t, last(sent.texts), "Ничего не нашёл")
-				require.Empty(t, sent.edits)
-				require.Empty(t, sent.deleteIDs)
+			b.ProcessUpdate(ctx, tt.next)
+			if tt.says != "" {
+				require.Contains(t, last(sent.texts), tt.says)
 			}
-			b.ProcessUpdate(ctx, next)
+			require.NotContains(t, sent.editIDs, 7)
+			require.Empty(t, sent.deleteIDs)
 
-			require.Equal(t, 7, sent.editIDs[0])
-			require.Equal(t, converter.TextAlbumOld, sent.edits[0])
-			require.Equal(t, []string{converter.BtnAlbumEach}, telegram.Labels(t, sent.editMarkups[0]))
-			require.Contains(t, sent.editMarkups[0], `"d:gpk:`+photo+`"`)
+			b.ProcessUpdate(ctx, cancel)
+			require.Equal(t, 7, sent.editIDs[len(sent.editIDs)-1])
+			require.Equal(t, converter.TextAlbumOld, last(sent.edits))
+			require.Equal(t, []string{converter.BtnAlbumEach}, telegram.Labels(t, last(sent.editMarkups)))
+			require.Contains(t, last(sent.editMarkups), `"d:gpk:`+photo+`"`)
 		})
 	}
 }

@@ -102,12 +102,7 @@ func (c *Converter) out(b *bot.Bot) tg.Sender { return tg.NewSender(b, c.log) }
 func (c *Converter) show(ctx context.Context, b *bot.Bot, chatID int64, msgID int, text string, kb *models.InlineKeyboardMarkup) int {
 	out := c.out(b)
 	if msgID > 0 {
-		// An omitted keyboard keeps the old one, which is what a nil kb means here.
-		var opts []tg.MsgOpt
-		if kb != nil {
-			opts = append(opts, tg.WithKeyboard(kb))
-		}
-		err := out.TryEdit(ctx, chatID, msgID, text, opts...)
+		err := out.TryEdit(ctx, chatID, msgID, text, tg.WithKeyboard(kb))
 		if err == nil {
 			return msgID
 		}

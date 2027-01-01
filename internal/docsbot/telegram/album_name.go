@@ -46,31 +46,39 @@ func (d *docs) onPDFName(ctx context.Context, b *bot.Bot, p press) {
 	d.ask(ctx, b, p.tgUser, e, fmt.Sprintf(textPDFNamePrompt, html.EscapeString(title), docsbot.MaxTitleRunes))
 }
 
-// onPDFNameCancel puts the choice about the album back. A press that comes late, when the
-// message shows something else, leaves it alone.
+// onPDFNameCancel ends the prompt and puts the choice about the album back. A press of a
+// button the message has lost leaves the message alone: it shows something else.
 func (d *docs) onPDFNameCancel(ctx context.Context, b *bot.Bot, p press) {
 	e, ok := d.pdfNameEntry(p)
 	if !ok {
 		return
 	}
-	if dropRename(d.renames, p.tgUser, p.chatID, p.msgID) || p.onButton() {
-		d.restoreChoice(ctx, b, p.user, p.tgUser, e)
+	dropRename(d.renames, p.tgUser, p.chatID, p.msgID)
+	if !p.onButton() {
+		return
 	}
-}
-
-// restoreChoice turns the prompt for the name of a PDF back into the choice about its
-// album.
-func (d *docs) restoreChoice(ctx context.Context, b *bot.Bot, user docsbot.UserID, tgUser int64, e renameEntry) {
-	question, kb, ok := d.albumPDFs.Choice(e.albumRef(user, tgUser))
-	if !ok {
+	if _, _, known := d.albumPDFs.Choice(e.albumRef(p.user, p.tgUser)); !known {
 		d.albumForgotten(ctx, b, e)
 		return
 	}
-	d.out(b).Edit(ctx, e.chat, e.msg, question, kb)
+	d.restoreChoice(ctx, b, p.user, p.tgUser, e)
 }
 
-// albumForgotten says on the message of the prompt that the album is not remembered any
-// more. What is left is to save its photos one by one: that needs the database only.
+// restoreChoice turns the prompt for the name of a PDF back into the choice about its
+// album. When the album does not wait for a name any more, the message is left alone: a
+// build has it, or the album is forgotten and the «Отмена» of the prompt still works.
+func (d *docs) restoreChoice(ctx context.Context, b *bot.Bot, user docsbot.UserID, tgUser int64, e renameEntry) {
+	ref := e.albumRef(user, tgUser)
+	if !d.albumPDFs.AwaitsName(ref) {
+		return
+	}
+	if question, kb, ok := d.albumPDFs.Choice(ref); ok {
+		d.out(b).Edit(ctx, e.chat, e.msg, question, kb)
+	}
+}
+
+// albumForgotten answers «Отмена» under a prompt whose album is not remembered any more.
+// What is left is to save its photos one by one: that needs the database only.
 func (d *docs) albumForgotten(ctx context.Context, b *bot.Bot, e renameEntry) {
 	kb := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 		{Text: converter.BtnAlbumEach, CallbackData: docCB(actGroupPick, e.id)},

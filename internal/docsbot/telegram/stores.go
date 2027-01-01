@@ -63,11 +63,10 @@ func dropRenamesOn(m *tg.TTLMap[int64, renameEntry], chat int64, msg int) {
 	m.DeleteFunc(func(_ int64, e renameEntry) bool { return e.chat == chat && e.msg == msg })
 }
 
-// dropRename forgets the user's rename if it is armed on that message, and reports
-// that; one armed on another message (a newer prompt) is left alone.
-func dropRename(m *tg.TTLMap[int64, renameEntry], user, chat int64, msg int) bool {
-	_, armed := m.TakeIf(user, func(e renameEntry) bool { return e.chat == chat && e.msg == msg })
-	return armed
+// dropRename forgets the user's rename if it is armed on that message; one armed
+// on another message (a newer prompt) is left alone.
+func dropRename(m *tg.TTLMap[int64, renameEntry], user, chat int64, msg int) {
+	m.DeleteFunc(func(u int64, e renameEntry) bool { return u == user && e.chat == chat && e.msg == msg })
 }
 
 // settingsMsg is a chat's settings message and the section it shows, so that the

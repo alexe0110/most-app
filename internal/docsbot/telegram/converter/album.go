@@ -65,8 +65,12 @@ type convAlbum struct {
 	question string
 	naming   string
 	each     string
-	// asked: the prompt for the name is on the message of the choice. A PDF made meanwhile
-	// by its button ends the prompt, whatever comes of it.
+	// asked: the user was asked for the name on the message of the choice, and a name may
+	// still come. What ends that: a name given, a refusal of the PDF it has begun, and any
+	// build that gets the album, whatever comes of it, since the message is the build's then.
+	// What does not: the "one PDF" button while it waits for a slot or when it is refused
+	// one; «Отмена» or another action, after which the docs adapter has forgotten the prompt
+	// and brings no text here.
 	asked bool
 	// pdf is the PDF once it is in the chat, by the ids Telegram gave it: what is left
 	// then is to store it, which needs no second file. Its FileID is "" until then.
@@ -125,7 +129,7 @@ func (c *Converter) onAlbum(ctx context.Context, b *bot.Bot, p press) {
 	}
 	refusal := TextAlbumOld
 	if album, ok := c.albums.peek(p.data.token, p.tgUser); ok && album.user == p.user {
-		refusal = c.build(ctx, b, p, album)
+		refusal = c.build(ctx, b, p, album, false)
 	}
 	if refusal != "" {
 		c.out(b).Send(ctx, p.chatID, refusal)
@@ -169,8 +173,8 @@ func (c *Converter) AwaitsName(ref AlbumRef) bool {
 
 // BuildNamed makes the PDF of the album that waits for its name under the title the user
 // gave, a docsbot.PDFTitle. The album keeps the title, so that the "one PDF" button
-// repeats with it after a failure. The message is the prompt, so a refusal goes there,
-// with the choice. An album that does not wait any more has lost to a press of that
+// repeats with it after a failure. The prompt gives way to the progress at once, and a
+// refusal to the choice. An album that does not wait any more has lost to a press of that
 // button, whose progress the message shows: like a double tap, it stops here in silence.
 func (c *Converter) BuildNamed(ctx context.Context, b *bot.Bot, ref AlbumRef, title string) {
 	album, ok := c.albums.update(ref.Token, ref.TgUser, func(a convAlbum) (convAlbum, bool) {
@@ -185,16 +189,28 @@ func (c *Converter) BuildNamed(ctx context.Context, b *bot.Bot, ref AlbumRef, ti
 		tgUser: ref.TgUser, user: ref.User, hasUser: true, chatID: ref.ChatID, msgID: ref.MsgID, hasMsg: true,
 		data: callbackData{action: actAlbum, token: ref.Token},
 	}
-	if refusal := c.build(ctx, b, p, album); refusal != "" {
-		c.show(ctx, b, ref.ChatID, ref.MsgID, refusal, album.choiceKeyboard(ref.Token))
+	// Nothing to press from here on: an «Отмена» would not stop what waits for a slot.
+	p.msgID = c.show(ctx, b, ref.ChatID, ref.MsgID, textProgress, nil)
+	refusal := c.build(ctx, b, p, album, true)
+	if refusal == "" {
+		return
+	}
+	// The refusal also takes the place of a prompt brought up meanwhile from an old copy of
+	// the message. No album: the button's build has got it and shows its progress.
+	album, ok = c.albums.update(ref.Token, ref.TgUser, func(a convAlbum) (convAlbum, bool) {
+		a.asked = false
+		return a, true
+	})
+	if ok {
+		c.show(ctx, b, ref.ChatID, p.msgID, refusal, album.choiceKeyboard(ref.Token))
 	}
 }
 
 // build merges the images of the album into one PDF, sends it and stores it as a new
 // document; one that is in the chat already it only stores. The photos stay as they are,
-// see PDFSaved. It returns why it did not start, "" when it did or when another press
-// has the album.
-func (c *Converter) build(ctx context.Context, b *bot.Bot, p press, album convAlbum) (refusal string) {
+// see PDFSaved. shown: the message has the progress already. It returns why it did not
+// start, "" when it did or when another press has the album.
+func (c *Converter) build(ctx context.Context, b *bot.Bot, p press, album convAlbum, shown bool) (refusal string) {
 	if album.delivered() {
 		if album, ok := c.albums.take(p.data.token, p.tgUser); ok {
 			c.savePDF(ctx, b, albumRun{press: p, album: album, msgID: p.msgID})
@@ -214,9 +230,11 @@ func (c *Converter) build(ctx context.Context, b *bot.Bot, p press, album convAl
 	if !ok { // a double tap stops here
 		return ""
 	}
-	album.asked = false // the progress takes the place of a prompt shown while this waited
-	run := albumRun{press: p, album: album}
-	run.msgID = c.show(ctx, b, p.chatID, p.msgID, textProgress, nil)
+	album.asked = false // ends a prompt shown while this waited: the message is the build's now
+	run := albumRun{press: p, album: album, msgID: p.msgID}
+	if !shown {
+		run.msgID = c.show(ctx, b, p.chatID, p.msgID, textProgress, nil)
+	}
 	if run.album.pdf, ok = c.deliver(ctx, b, run); ok {
 		c.savePDF(ctx, b, run)
 	}

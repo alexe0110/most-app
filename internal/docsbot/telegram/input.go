@@ -30,7 +30,7 @@ func (d *docs) dropAnswer(ctx context.Context, b *bot.Bot, m *models.Message) {
 }
 
 // restoreCovered gives the message of a prompt back what the prompt has covered: the
-// document's card, or the choice about an album.
+// document's card, or the choice about an album unless its PDF is being made already.
 func (d *docs) restoreCovered(ctx context.Context, b *bot.Bot, user docsbot.UserID, tgUser int64, e renameEntry) {
 	if e.album != "" {
 		d.restoreChoice(ctx, b, user, tgUser, e)

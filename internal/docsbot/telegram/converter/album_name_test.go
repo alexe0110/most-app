@@ -39,6 +39,11 @@ func typeName(t *testing.T, h *convHarness, name string) {
 	}})
 }
 
+// namingCancel is the data of «Отмена» under the prompt for the name of the first album.
+func namingCancel(h *convHarness) string {
+	return "d:pnc:" + strings.TrimPrefix(albumNaming.FindString(h.albumMarkup()), "d:pn:")
+}
+
 // twoAlbums offers two albums of two photos each.
 func twoAlbums(t *testing.T) *convHarness {
 	t.Helper()
@@ -171,8 +176,7 @@ func TestNamedPDF_promptOverTheButton(t *testing.T) {
 			require.Contains(t, h.lastText(), "Ничего не нашёл")
 			require.Empty(t, h.deleted)
 			require.Len(t, h.editMarkups, edits)
-			h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID),
-				callbackOn("d:pnc:"+strings.TrimPrefix(albumNaming.FindString(h.albumMarkup()), "d:pn:"), 5))
+			h.bot.ProcessUpdate(tg.ContextWithUserID(t.Context(), docsbottest.TestUserID), callbackOn(namingCancel(h), 5))
 			require.Len(t, h.editMarkups, edits, "a late «Отмена» leaves the message as it is")
 			require.Len(t, h.docs, docs)
 			require.Len(t, h.downloads, downloads)
